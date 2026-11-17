@@ -14,6 +14,7 @@ We aim to build up community, not barriers, so these are not strict rules. Pleas
 * [Adding a new package to TeamTomo](#adding-a-new-package-to-teamtomo)
 * [Pull requests and review processes](#pull-requests-and-review-processes)
 * [Feature requests and additions](#feature-requests-and-additions)
+* [Fourier conventions](#fourier-conventions)
 
 🚧 More topics and guides to come! 🚧
 
@@ -50,3 +51,23 @@ Before opening a pull request, make sure it passes CI locally: run `pre-commit` 
 ### Feature requests and additions
 
 🚧 Under construction 🚧
+
+### Fourier conventions
+
+`rfft` halves the last axis to `n // 2 + 1` columns, so widths `2k` and `2k + 1` give the same number of columns. The real space shape can't be recovered from an rfft tensor, and assuming an even width gives silently wrong frequencies for odd sizes. Code in TeamTomo follows these rules:
+
+1. A function that takes a DFT or rfft tensor and needs its frequencies also takes `image_shape`, the real space shape before the transform, as in `torch_grid_utils.fftfreq_grid(image_shape, rfft, ...)`. A more specific name such as `patch_shape` is fine.
+2. Never work out a real space width from an rfft as `2 * (w_rfft - 1)`.
+3. Every `torch.fft.irfft`, `irfft2` and `irfftn` call passes `s=`.
+4. Code that only supports even (or square/cubic) sizes checks its input and raises a `ValueError` instead of guessing.
+
+The center of an axis of length `n` is index `n // 2` for either parity, which is where `fftshift` puts DC. To transform an array centered at `n // 2`, `ifftshift` it before the forward FFT and `fftshift` the result of the inverse FFT:
+
+```python
+dft = torch.fft.rfftn(torch.fft.ifftshift(image, dim=(-2, -1)), dim=(-2, -1))
+...
+image = torch.fft.irfftn(dft, s=image_shape, dim=(-2, -1))
+image = torch.fft.fftshift(image, dim=(-2, -1))
+```
+
+For even `n` the two shifts are the same; for odd `n` they differ by one pixel. Test new Fourier code on both an even and an odd size.
