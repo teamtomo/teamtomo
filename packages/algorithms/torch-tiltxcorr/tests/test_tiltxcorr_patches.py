@@ -4,6 +4,8 @@ from torch_image_interpolation import insert_into_image_2d
 from torch_tilt_series import TiltSeries
 
 from torch_tiltxcorr import chop_tracks, tiltxcorr_patches
+from torch_tiltxcorr.tiltxcorr_patches import _stretch_patches
+from torch_tiltxcorr.utils import apply_stretch_perpendicular_to_tilt_axis
 
 SIZE = 256
 TILT_ANGLES = torch.arange(-60.0, 61.0, 3.0)
@@ -81,6 +83,24 @@ def test_patches_leaving_the_image_are_unobserved():
     assert torch.isfinite(tracks[observed]).all()
     half = SIZE / 2 - 32
     assert tracks[observed].abs().max() <= half + 1e-4
+
+
+@pytest.mark.parametrize("n, size", [(1, 32), (5, 32), (32, 32), (32, 48)])
+def test_stretch_of_a_batch_matches_stretch_of_each_image(n, size):
+    """A batch of patches is stretched patch by patch, whatever its length.
+
+    Regression test: with as many patches as the patch sidelength
+    (n == h == w) the stretched batch used to come back with the patch
+    dimension last, so every "patch" mixed pixels of all the others.
+    """
+    g = torch.Generator().manual_seed(0)
+    patches = torch.randn(n, size, size, generator=g)
+    stretched = apply_stretch_perpendicular_to_tilt_axis(patches, 30.0, 1.2)
+    assert stretched.shape == patches.shape
+    for k in range(n):
+        single = apply_stretch_perpendicular_to_tilt_axis(patches[k], 30.0, 1.2)
+        assert torch.allclose(stretched[k], single, atol=1e-5)
+    assert torch.equal(_stretch_patches(patches, 30.0, 1.2), stretched)
 
 
 def test_chop_tracks():
