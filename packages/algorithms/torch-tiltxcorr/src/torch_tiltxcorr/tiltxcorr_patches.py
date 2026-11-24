@@ -257,13 +257,9 @@ def _stretch_patches(
     patches: torch.Tensor, tilt_axis_angle: float, scale: float
 ) -> torch.Tensor:
     """`apply_stretch_perpendicular_to_tilt_axis` for a `(n, h, w)` batch."""
-    stretched = apply_stretch_perpendicular_to_tilt_axis(
+    return apply_stretch_perpendicular_to_tilt_axis(
         patches, tilt_axis_angle=tilt_axis_angle, scale_factor=scale
-    )
-    # a (n, h, w) batch is sampled as n channels and comes back as (h, w, n)
-    if stretched.shape != patches.shape:
-        stretched = stretched.permute(2, 0, 1)
-    return stretched.contiguous()
+    ).contiguous()
 
 
 def _stretch_matrix(

@@ -32,7 +32,25 @@ def apply_stretch_perpendicular_to_tilt_axis(
     tilt_axis_angle: float,
     scale_factor: float,
 ) -> torch.Tensor:
+    """Stretch image(s) perpendicular to the tilt axis, about the image center.
+
+    Parameters
+    ----------
+    image : torch.Tensor
+        `(h, w)` image or `(..., h, w)` batch of images; every image gets the
+        same stretch.
+    tilt_axis_angle : float
+        Tilt axis angle in degrees.
+    scale_factor : float
+        Stretch factor perpendicular to the tilt axis.
+
+    Returns
+    -------
+    torch.Tensor
+        Stretched image(s), always the same shape as `image`.
+    """
     # grab image dimensions and calculate center
+    batch_shape = image.shape[:-2]
     h, w = image.shape[-2:]
     device = image.device
     center = torch.tensor((h // 2, w // 2), device=device, dtype=image.dtype)
@@ -53,10 +71,19 @@ def apply_stretch_perpendicular_to_tilt_axis(
     M = T1 @ R1 @ S0 @ R0 @ T0
 
     # apply transform
-    image = affine_transform_image_2d(
-        image, matrices=M, interpolation="bicubic", yx_matrices=True
-    )
-    return image
+    # affine_transform_image_2d reads leading dimensions as channels and puts
+    # them last: a (n, h, w) batch comes back as (h, w, n). Flatten the batch
+    # to one channel dimension and move it back to the front explicitly, so
+    # the output shape never depends on n (a caller cannot tell (h, w, n)
+    # from (n, h, w) by shape when n == h == w).
+    if not batch_shape:
+        return affine_transform_image_2d(
+            image, matrices=M, interpolation="bicubic", yx_matrices=True
+        )
+    stretched = affine_transform_image_2d(
+        image.reshape(-1, h, w), matrices=M, interpolation="bicubic", yx_matrices=True
+    )  # (h, w, n)
+    return stretched.movedim(-1, 0).reshape(*batch_shape, h, w)
 
 
 def calculate_cross_correlation(
