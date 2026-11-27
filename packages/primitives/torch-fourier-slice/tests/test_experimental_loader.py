@@ -1,7 +1,7 @@
 """Tests for the experimental Mojo kernel loader's error reporting.
 
-The kernels module and the GPU check are faked, so these run on any machine,
-with or without Mojo or a GPU.
+The kernels module, the ``mojo`` package and the GPU check are faked, so these
+run on any machine, with or without Mojo or a GPU.
 """
 
 import sys
@@ -13,8 +13,16 @@ from torch_fourier_slice.experimental._backend import _loader
 
 
 @pytest.fixture
-def cpu_only_build(monkeypatch):
-    """Make `_load` import a kernels build without GPU entry points."""
+def fresh_load(monkeypatch):
+    """Let `_load` run again under the test's fakes, and forget it afterwards."""
+    _loader._load.cache_clear()
+    yield
+    _loader._load.cache_clear()  # the next call reloads for real
+
+
+@pytest.fixture
+def cpu_only_build(monkeypatch, fresh_load):
+    """Make the loader import a kernels build without GPU entry points."""
     mojo = types.ModuleType("mojo")
     mojo.importer = types.ModuleType("mojo.importer")
     monkeypatch.setitem(sys.modules, "mojo", mojo)
@@ -26,19 +34,9 @@ def cpu_only_build(monkeypatch):
     )
 
 
-def _load_into(monkeypatch):
-    """Run `_load` and store its outcome as the module-level import would."""
-    try:
-        monkeypatch.setattr(_loader, "_MODULE", _loader._load())
-        monkeypatch.setattr(_loader, "_LOAD_ERROR", None)
-    except Exception as exc:
-        monkeypatch.setattr(_loader, "_LOAD_ERROR", exc)
-
-
 def test_cpu_only_cache_on_a_gpu_machine_says_to_rebuild(monkeypatch, cpu_only_build):
     """A cache built without a GPU, loaded where one is present, names the fix."""
     monkeypatch.setattr(_loader, "_gpu_present", lambda: True)
-    _load_into(monkeypatch)
 
     assert not _loader.mojo_kernels_available()
     with pytest.raises(_loader._StaleKernelCacheError, match="__mojocache__"):
@@ -47,17 +45,15 @@ def test_cpu_only_cache_on_a_gpu_machine_says_to_rebuild(monkeypatch, cpu_only_b
 
 def test_cpu_only_cache_without_a_gpu_loads(monkeypatch, cpu_only_build):
     monkeypatch.setattr(_loader, "_gpu_present", lambda: False)
-    _load_into(monkeypatch)
 
     assert _loader.mojo_kernels_available()
     assert _loader.kernels() is sys.modules["fourier_slice_kernels"]
 
 
-def test_other_load_errors_suggest_installing_mojo(monkeypatch):
-    monkeypatch.setattr(
-        _loader, "_LOAD_ERROR", ModuleNotFoundError("No module named 'mojo'")
-    )
-    with pytest.raises(ImportError, match="mojo") as raised:
+def test_missing_mojo_says_which_platforms_install_it(monkeypatch, fresh_load):
+    monkeypatch.setitem(sys.modules, "mojo.importer", None)  # import fails
+
+    assert not _loader.mojo_kernels_available()
+    with pytest.raises(ImportError, match="mojo and max") as raised:
         _loader.kernels()
-    assert not isinstance(raised.value, _loader._StaleKernelCacheError)
-    assert "pip install" in str(raised.value)
+    assert isinstance(raised.value.__cause__, ModuleNotFoundError)

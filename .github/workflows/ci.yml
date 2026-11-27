@@ -2,7 +2,9 @@
 #
 # This CI workflow runs on pushes to the main branch, pull requests, and on a schedule (weekly).
 # It tests the entire package leveraging the uv workspace to recursively run tests across all
-# known packages and across multiple Python versions (3.11, 3.12, 3.13).
+# known packages and across multiple Python versions (3.12, 3.13, 3.14). The packages
+# support 3.11, but the workspace lock starts at 3.12 (torch-local-resolution), so
+# uv would run a 3.11 job on 3.12.
 # NOTE: Deployment is handled by the separate deploy.yaml workflow triggered on package
 # tags; this CI workflow only runs tests and does not publish packages.
 
@@ -55,10 +57,11 @@ jobs:
   test:
     name: Test All Packages | Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.12", "3.13", "3.14"]
 
     steps:
       - uses: actions/checkout@v7
@@ -80,40 +83,12 @@ jobs:
           uv run python -V
           uv run pytest --version
 
-      # NOTE: base pyproject.toml configuration already discovers all packages
-      # in the workspace, so no need to specify paths here.
-      - name: Run all tests
-        run: uv run pytest --cov=packages/ --cov-report=xml
-
-  # The `test` job installs no Mojo, so torch-fourier-slice's Mojo kernel tests
-  # (including the Mojo-vs-reference parity tests) skip there. This job installs
-  # the `mojo` extra and runs those tests on the CPU; GPU tests skip (no GPU).
-  test-mojo:
-    name: Test torch-fourier-slice | Mojo kernels (CPU)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      MOJO_DIR: packages/primitives/torch-fourier-slice/src/torch_fourier_slice/experimental/_backend/_mojo
-
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7.1.0
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          cache-dependency-glob: |
-            **/pyproject.toml
-            uv.lock
-
-      - name: Install workspace dependencies with the mojo extra
-        run: uv sync --all-packages --group test --extra mojo --locked
-
-      # `mojo build` compiles for the host CPU (and GPU, if any), and the
-      # importer names the compiled module by a hash of the sources only. Key
-      # the cache on the Mojo/MAX versions and the effective build target too,
-      # so a runner with a different CPU never loads an incompatible build.
+      # The Mojo kernels (torch-fourier-slice, torch-image-interpolation) compile
+      # into each package's `_mojo/__mojocache__`. `mojo build` compiles for the
+      # host CPU (and GPU, if any), and the importer names the compiled module by
+      # a hash of the sources only. Key the cache on the Python and Mojo/MAX
+      # versions and the effective build target too, so a runner never loads an
+      # incompatible build.
       - name: Identify the Mojo toolchain and build target
         id: mojo
         run: |
@@ -127,18 +102,22 @@ jobs:
         id: mojo-cache
         uses: actions/cache/restore@v6
         with:
-          path: ${{ env.MOJO_DIR }}/__mojocache__
-          key: tfs-mojo-${{ steps.mojo.outputs.versions }}-${{ steps.mojo.outputs.target }}-${{ hashFiles(format('{0}/**/*.mojo', env.MOJO_DIR)) }}
+          path: packages/**/_mojo/__mojocache__
+          key: mojo-py${{ matrix.python-version }}-${{ steps.mojo.outputs.versions }}-${{ steps.mojo.outputs.target }}-${{ hashFiles('packages/**/*.mojo') }}
 
       # Fails the job if the kernels don't build or load: otherwise every Mojo
       # test would skip and the job would pass without testing them.
       - name: Build and load the Mojo kernels
         run: |
           uv run --no-sync python - <<'EOF'
+          import torch_image_interpolation as tii
           from torch_fourier_slice import experimental
+          from torch_image_interpolation._mojo_backend import _kernels
 
           if not experimental.mojo_kernels_available():
               experimental.kernels()  # re-raises the build/load error
+          if not tii.mojo_available("cpu"):
+              _kernels.cpu_kernels()  # re-raises the build/load error
           print("Mojo kernels loaded")
           EOF
 
@@ -147,9 +126,11 @@ jobs:
         if: steps.mojo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: ${{ env.MOJO_DIR }}/__mojocache__
+          path: packages/**/_mojo/__mojocache__
           key: ${{ steps.mojo-cache.outputs.cache-primary-key }}
 
-      # -rs lists each skip reason, so the log shows only the GPU tests skip.
-      - name: Run torch-fourier-slice tests
-        run: uv run --no-sync pytest packages/primitives/torch-fourier-slice/tests -rs
+      # NOTE: base pyproject.toml configuration already discovers all packages
+      # in the workspace, so no need to specify paths here. -rs lists each skip
+      # reason, so the log shows only the GPU tests skip (no GPU on CI).
+      - name: Run all tests
+        run: uv run pytest -rs --cov=packages/ --cov-report=xml

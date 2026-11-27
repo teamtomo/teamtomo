@@ -6,30 +6,48 @@ exposed to Python via Mojo's documented ``mojo.importer`` hook: importing
 (cached in ``_mojo/__mojocache__/``) and loads it.
 
 The module is compiled + loaded **eagerly** when this module is first imported
-(i.e. when ``torch_fourier_slice.experimental`` is imported). If the optional
-``mojo`` package is missing or the build fails, the error is stored and surfaced
-on use; :func:`mojo_kernels_available` reports the status so callers can degrade
+(i.e. when ``torch_fourier_slice.experimental`` is imported). If the ``mojo``
+package is missing or the build fails, the error is stored and raised on use;
+:func:`mojo_kernels_available` reports the status so callers can degrade
 gracefully.
 """
 
 from __future__ import annotations
 
+import functools
 import pathlib
 import sys
 import warnings
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 _MOJO_DIR = pathlib.Path(__file__).parent / "_mojo"
-
-_MODULE: object | None = None
-_LOAD_ERROR: Exception | None = None
 
 
 class _StaleKernelCacheError(ImportError):
     """The cached build lacks the GPU entry points a GPU on this machine needs."""
 
 
-def _load():
-    import mojo.importer  # noqa: F401  (installs the .mojo import hook)
+def _gpu_present() -> bool:
+    import torch
+
+    return torch.cuda.is_available() or torch.backends.mps.is_available()
+
+
+def _import_kernels() -> ModuleType:
+    """Build (or load the cached build of) the kernels.
+
+    Each failure raises with a message that says how to fix it.
+    """
+    try:
+        import mojo.importer  # noqa: F401  (installs the .mojo import hook)
+    except ModuleNotFoundError as exc:
+        raise ImportError(
+            "the experimental Mojo kernels need the mojo and max packages, which "
+            "torch-fourier-slice installs on Linux and Apple Silicon macOS"
+        ) from exc
 
     if str(_MOJO_DIR) not in sys.path:
         sys.path.insert(0, str(_MOJO_DIR))
@@ -58,38 +76,29 @@ def _load():
     return fourier_slice_kernels
 
 
-def _gpu_present() -> bool:
-    import torch
-
-    return torch.cuda.is_available() or torch.backends.mps.is_available()
-
-
-try:  # eager compile + load on first import of this module
-    _MODULE = _load()
-except Exception as exc:
-    _LOAD_ERROR = exc
+@functools.cache
+def _load() -> ModuleType | Exception:
+    """The kernels module, or the error that stopped it loading (computed once)."""
+    try:
+        return _import_kernels()
+    except Exception as exc:
+        return exc
 
 
-def kernels():
+def kernels() -> ModuleType:
     """Return the loaded Mojo ``fourier_slice_kernels`` module."""
-    if isinstance(_LOAD_ERROR, _StaleKernelCacheError):
-        raise _LOAD_ERROR  # its own message has the fix, not the install hint
-    if _LOAD_ERROR is not None:
-        raise ImportError(
-            "experimental Mojo kernels failed to load. Install the optional "
-            "'mojo' extra: pip install 'torch-fourier-slice[mojo]'"
-        ) from _LOAD_ERROR
-    return _MODULE
+    module = _load()
+    if isinstance(module, Exception):
+        raise module
+    return module
 
 
 def mojo_kernels_available() -> bool:
     """Return True if the Mojo kernels compiled and loaded on this system."""
-    return _LOAD_ERROR is None
+    return not isinstance(_load(), Exception)
 
 
-_SESSION: object | None = None
-
-
+@functools.cache
 def device_session():
     """Return the process-wide cached GPU ``DeviceSession``.
 
@@ -97,7 +106,7 @@ def device_session():
     Constructing a context per call leaked Metal queues and crashed long
     training loops after ~1000 steps; one cached session avoids that.
     """
-    global _SESSION
-    if _SESSION is None:
-        _SESSION = kernels().DeviceSession()
-    return _SESSION
+    return kernels().DeviceSession()
+
+
+_load()  # eager compile + load on first import of this module
