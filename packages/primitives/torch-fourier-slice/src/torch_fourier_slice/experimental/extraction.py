@@ -37,7 +37,8 @@ Shared parameters (both forms):
   real space (yx), as in the canonical layer: the slice is that of the image
   whose value at ``r`` is the unmagnified projection's at ``A r``, scaled by
   ``1 / |det A|``. Each pixel at frequency ``k`` samples ``(A^-1)^T k`` before
-  the Ewald offset and the rotation, inside the kernel. Not differentiable.
+  the Ewald offset and the rotation, inside the kernel. Not differentiable: one
+  that requires grad raises.
 - ``apply_ewald_curvature`` / ``ewald_voltage_kv`` / ``ewald_flip_sign`` /
   ``ewald_px_size``: bend the slice onto an Ewald sphere, as in the canonical
   layer (default: flat slice).

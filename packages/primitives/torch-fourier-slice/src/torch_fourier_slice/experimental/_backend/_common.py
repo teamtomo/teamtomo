@@ -28,6 +28,17 @@ class Magnification(NamedTuple):
         """The magnification for a real-space ``(2, 2)`` matrix (None for none)."""
         if transform_matrix is None:
             return cls()
+        if (
+            isinstance(transform_matrix, torch.Tensor)
+            and transform_matrix.requires_grad
+            and torch.is_grad_enabled()
+        ):
+            # the kernels take the matrix as constants, so a gradient would be
+            # silently dropped
+            raise NotImplementedError(
+                "transform_matrix gets no gradient in the experimental layer: "
+                "detach it, or use the canonical torch_fourier_slice functions"
+            )
         a = torch.as_tensor(transform_matrix).detach().to("cpu", torch.float64)
         if a.shape != (2, 2):
             raise ValueError(f"transform_matrix must be (2, 2), got {tuple(a.shape)}")

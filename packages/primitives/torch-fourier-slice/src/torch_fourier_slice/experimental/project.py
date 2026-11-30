@@ -148,7 +148,7 @@ def project_3d_to_2d(
         as in :func:`torch_fourier_slice.project_3d_to_2d`: the image at ``r`` is
         the projection at ``A r``, scaled by ``1 / |det A|``. The kernel applies
         it to each pixel's sample position, so it costs no extra interpolation.
-        Not differentiable.
+        Not differentiable: one that requires grad raises.
     apply_ewald_curvature : bool
         If True, bend the central slice onto an Ewald sphere. If False (default),
         use a flat central slice.
