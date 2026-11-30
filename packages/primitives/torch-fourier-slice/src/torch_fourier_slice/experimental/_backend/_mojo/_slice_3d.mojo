@@ -50,9 +50,7 @@ def _extract_slice_3d_pixel[
         return  # outside the cutoff: leave the (pre-zeroed) output at 0
 
     var rb = 0 if p.bv_rot == 1 else i_bv
-    var s_yx = _magnified_coord(p, coord_y, coord_x)
-    var sy = s_yx[0]
-    var sx = s_yx[1]
+    var sy, sx = _magnified_coord(p, coord_y, coord_x)
     var k = _rotated_coord(
         rot, (rb * p.bp + i_bp) * 9, sx, sy, _ewald_sz(p, sx, sy)
     )
@@ -122,9 +120,7 @@ def _insert_slice_3d_pixel[
 
     # the 3D shift phase needs the rotated coordinate, so compute `k` first
     var rb = 0 if p.bv_rot == 1 else i_bv
-    var s_yx = _magnified_coord(p, coord_y, coord_x)
-    var sy = s_yx[0]
-    var sx = s_yx[1]
+    var sy, sx = _magnified_coord(p, coord_y, coord_x)
     var k = _rotated_coord(
         rot, (rb * p.bp + i_bp) * 9, sx, sy, _ewald_sz(p, sx, sy)
     )
