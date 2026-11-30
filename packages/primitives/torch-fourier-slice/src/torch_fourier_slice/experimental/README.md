@@ -165,7 +165,7 @@ files, all compiled together on first import:
 
 | file | contents |
 |------|----------|
-| `_common.mojo` | shared types & constants: `Float32Ptr`, `FourierSliceParams`, the per-kernel **buffer structs**, `C2`/`C8` complex SIMD, `LINEAR`/`CUBIC`, geometry/complex helpers, `_ptr`/`_dptr` |
+| `_common.mojo` | shared types & constants: `Float32Ptr`, `SliceParams` / `LineParams` (and the `ScatterFlags` both pass to the shared scatter), the per-kernel **buffer structs**, `C2`/`C8` complex SIMD, `LINEAR`/`CUBIC`, geometry/complex helpers, `_ptr`/`_dptr` |
 | `_gather.mojo` | **sample + interpolate** the rfft volume (extraction) — linear & cubic |
 | `_gather_grad.mojo` | interpolate **+ analytical spatial gradient** (for pose grads) |
 | `_scatter.mojo` | **atomic accumulate + splat** into the rfft volume (insertion) |
@@ -196,7 +196,7 @@ bug in the interpolation, both devices get the fix — there is no second copy.
 | parallel unit | **one thread per projection (pose)** via Mojo `parallelize`, `num_physical_cores()` workers; each worker loops over that pose's pixels | **one thread per rfft output pixel** via a `DeviceContext` kernel launch (`grid_dim × block_dim`) |
 | memory | host tensors, pointer from `data_ptr()` (`_ptr`) | torch **device** tensors, read/written **in place** via raw device addresses (`_dptr`) — no host round-trip |
 | scatter safety | atomic adds (poses write overlapping voxels) | atomic adds (adjacent pixels write overlapping voxels) |
-| params on device | `FourierSliceParams` used directly | `FourierSliceParams` isn't `DevicePassable`, so the kernel takes its primitive fields as scalars and **rebuilds** it on-device |
+| params on device | `SliceParams` / `LineParams` used directly | they aren't `DevicePassable`, so the kernel takes a fixed-width `DeviceSliceParams` / `DeviceLineParams` and **rebuilds** them on-device |
 
 Why thread-per-pose on CPU but thread-per-pixel on GPU? A CPU has ~10s of fat
 cores that like coarse, cache-friendly chunks of work (a whole pose); a GPU has
@@ -343,7 +343,7 @@ a named `KernelParams`, so the hot loops never call back into Python.
 
 ```
 torch tensors ──(data_ptr, _ptr)──▶ Float32Ptr ──▶ parallelize workers ──▶ _extract_slice_3d_pixel[interp]
-KernelParams  ──(read by name)────▶ FourierSliceParams
+KernelParams  ──(read by name)────▶ SliceParams
 ```
 
 **GPU path** — **no host round-trip**; the kernel reads/writes the memory backing
@@ -395,7 +395,7 @@ Consistent across Python and Mojo:
 | directions | `(bv_rot, bp, 3)` zyx (or `(…, 2)` yx in 2D) unit vectors — poses a central *line*, which has no in-plane gauge to fix |
 | `Float32Ptr` | raw pointer into a contiguous float32 buffer (CPU or GPU); grouped into buffer structs where several travel together |
 | `C2` / `C6` / `C8` | complex `(re, im)` SIMD / value + 2 spatial gradients (2D) / value + 3 spatial gradients (3D) |
-| `KernelParams` (Python) ↔ `FourierSliceParams` (Mojo) | the scalar parameters, read by **name** across the boundary (no positional index conventions) |
+| `KernelParams` (Python) ↔ `SliceParams` / `LineParams` (Mojo) | the scalar parameters, read by **name** across the boundary (no positional index conventions) |
 | `ExtractSlice3DBuffers`, `InsertSlice3DBuffers`, `…GradBuffers` | per-kernel bundles naming exactly the buffers that kernel uses |
 | `LINEAR` / `CUBIC` | the comptime interpolation kinds |
 

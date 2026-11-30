@@ -22,7 +22,7 @@ from layout import TileTensor, row_major
 from _common import (
     C2,
     Float32Ptr,
-    FourierSliceParams,
+    LineParams,
     _cmul,
     _line_3d_k,
     _line_3d_shift_phase,
@@ -46,7 +46,7 @@ def _extract_line_3d_pixel[
     i_bv: Int,
     i_bp: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: LineParams,
 ):
     """Gather one output rfft pixel (i_bv, i_bp, x) of the central line."""
     var coord_x = Float32(x)
@@ -94,7 +94,7 @@ def _insert_line_3d_pixel[
     i_bv: Int,
     i_bp: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: LineParams,
 ):
     """Splat one input rfft pixel (i_bv, i_bp, x) of the line into the volume.
     """
@@ -145,4 +145,6 @@ def _insert_line_3d_pixel[
         wvol + i_bv * p.sidelength * p.sidelength * half,
         row_major(p.sidelength, p.sidelength, half),
     )
-    _splat_3d[interp](vol_b, wvol_b, p, k[0], k[1], k[2], vre, vim, wval)
+    _splat_3d[interp](
+        vol_b, wvol_b, p.scatter_flags(), k[0], k[1], k[2], vre, vim, wval
+    )

@@ -4,7 +4,7 @@ This is the Python entry module of a single extension module. The Fourier-space
 math is written **once** and shared by two execution strategies; the
 implementation is split into grouped files:
 
-    _common.mojo        types, constants, FourierSliceParams, geometry/complex helpers
+    _common.mojo        types, constants, params structs, geometry/complex helpers
     _gather.mojo        sample + interpolate (extraction)
     _gather_grad.mojo   interpolate + analytical spatial gradient (pose gradients)
     _scatter.mojo       atomic accumulate + splat (insertion)
@@ -31,7 +31,8 @@ implementation is split into grouped files:
 Data is exchanged through raw pointers into contiguous tensors viewed as real
 (`torch.view_as_real`: complex64 -> trailing dim 2) -- on the host for the CPU
 kernels, on the device for the GPU kernels. All shapes/scalars are read once
-into a `FourierSliceParams` value so the hot loops never call back into Python.
+into a `SliceParams` / `LineParams` value so the hot loops never call back into
+Python.
 
 Tensor layouts (C-contiguous, rfft with DC at the origin):
     volume      float32 [bv, d, h, w, 2]        (complex; h = sidelength, w = h//2+1)
@@ -66,7 +67,8 @@ from _common import (
     ExtractSlice3DPoseGradBuffers,
     ExtractLine2DPoseGradBuffers,
     ExtractLine3DPoseGradBuffers,
-    FourierSliceParams,
+    LineParams,
+    SliceParams,
     ExtractSlice3DBuffers,
     ExtractLine2DBuffers,
     ExtractLine3DBuffers,
@@ -1536,17 +1538,17 @@ def insert_central_slices_rfft_3d_weight_grad_gpu(
 
 
 # ===========================================================================
-# FourierSliceParams construction from Python args
+# SliceParams / LineParams construction from Python args
 # ===========================================================================
 
 
 @always_inline
 def _extract_slice_3d_params(
     bufs: PythonObject, params_obj: PythonObject
-) raises -> FourierSliceParams:
+) raises -> SliceParams:
     """Params for the slice extraction kernel; bufs = (rec, rot, shifts_2d, shifts_3d, proj).
     """
-    return FourierSliceParams(
+    return SliceParams(
         bp=Int(py=bufs[1].shape[1]),
         sidelength=Int(py=bufs[0].shape[2]),
         proj_sidelength=Int(py=bufs[4].shape[2]),
@@ -1573,14 +1575,14 @@ def _extract_slice_3d_params(
 @always_inline
 def _slice_3d_grad_params(
     bufs: PythonObject, params_obj: PythonObject, friedel_double: Int
-) raises -> FourierSliceParams:
+) raises -> SliceParams:
     """Params for the pose/weight gradient kernels.
 
     bufs[0] is the volume (rec / grad_rec / grad_weight_vol), bufs[1] rotations,
     bufs[2] shifts_2d (2D), bufs[3] shifts_3d, bufs[4] the projection-shaped tensor.
     params_obj is a `KernelParams` (read by field name; see `_validation.py`).
     """
-    return FourierSliceParams(
+    return SliceParams(
         bp=Int(py=bufs[1].shape[1]),
         sidelength=Int(py=bufs[0].shape[2]),
         proj_sidelength=Int(py=bufs[4].shape[2]),
@@ -1607,7 +1609,7 @@ def _slice_3d_grad_params(
 @always_inline
 def _line_2d_grad_params(
     bufs: PythonObject, params_obj: PythonObject, weight_grad: Int
-) raises -> FourierSliceParams:
+) raises -> LineParams:
     """Params for the 2D line pose/weight gradient kernels.
 
     Pose grad (weight_grad=0): bufs = (img, direction, shifts_2d, line_pixels,
@@ -1616,7 +1618,7 @@ def _line_2d_grad_params(
     friedel_double=1, no shift.
     """
     if weight_grad != 0:
-        return FourierSliceParams(
+        return LineParams(
             bp=Int(py=bufs[1].shape[1]),
             sidelength=Int(py=bufs[0].shape[1]),
             proj_sidelength=Int(py=params_obj.line_length),
@@ -1628,17 +1630,10 @@ def _line_2d_grad_params(
             interp=Int(py=params_obj.interp),
             has_weights=0,
             friedel_double=1,
-            skip_redundant=0,
-            ewald_curvature=0.0,
             has_shifts_3d=0,
             bv_shift_3d=1,
-            mag_yy=1.0,
-            mag_yx=0.0,
-            mag_xy=0.0,
-            mag_xx=1.0,
-            mag_scale=1.0,
         )
-    return FourierSliceParams(
+    return LineParams(
         bp=Int(py=bufs[1].shape[1]),
         sidelength=Int(py=bufs[0].shape[1]),
         proj_sidelength=Int(py=params_obj.line_length),
@@ -1650,25 +1645,18 @@ def _line_2d_grad_params(
         interp=Int(py=params_obj.interp),
         has_weights=0,
         friedel_double=0,
-        skip_redundant=0,
-        ewald_curvature=0.0,
         has_shifts_3d=0,
         bv_shift_3d=1,
-        mag_yy=1.0,
-        mag_yx=0.0,
-        mag_xy=0.0,
-        mag_xx=1.0,
-        mag_scale=1.0,
     )
 
 
 @always_inline
 def _extract_line_2d_params(
     bufs: PythonObject, params_obj: PythonObject
-) raises -> FourierSliceParams:
+) raises -> LineParams:
     """Params for the 2D line extraction kernel; bufs = (img, direction, shifts_2d, line).
     """
-    return FourierSliceParams(
+    return LineParams(
         bp=Int(py=bufs[1].shape[1]),
         sidelength=Int(py=bufs[0].shape[1]),
         proj_sidelength=Int(py=params_obj.line_length),
@@ -1680,25 +1668,18 @@ def _extract_line_2d_params(
         interp=Int(py=params_obj.interp),
         has_weights=0,
         friedel_double=0,
-        skip_redundant=0,
-        ewald_curvature=0.0,
         has_shifts_3d=0,
         bv_shift_3d=1,
-        mag_yy=1.0,
-        mag_yx=0.0,
-        mag_xy=0.0,
-        mag_xx=1.0,
-        mag_scale=1.0,
     )
 
 
 @always_inline
 def _insert_line_2d_params(
     bufs: PythonObject, params_obj: PythonObject
-) raises -> FourierSliceParams:
+) raises -> LineParams:
     """Params for the 2D line scatter; bufs = (lines, weights, direction, shifts_2d, vol, wvol).
     """
-    return FourierSliceParams(
+    return LineParams(
         bp=Int(py=bufs[0].shape[1]),
         sidelength=Int(py=bufs[4].shape[1]),
         proj_sidelength=Int(py=params_obj.line_length),
@@ -1710,28 +1691,21 @@ def _insert_line_2d_params(
         interp=Int(py=params_obj.interp),
         has_weights=Int(py=params_obj.has_weights),
         friedel_double=Int(py=params_obj.friedel_double),
-        skip_redundant=0,
-        ewald_curvature=0.0,
         has_shifts_3d=0,
         bv_shift_3d=1,
-        mag_yy=1.0,
-        mag_yx=0.0,
-        mag_xy=0.0,
-        mag_xx=1.0,
-        mag_scale=1.0,
     )
 
 
 @always_inline
 def _extract_line_3d_params(
     bufs: PythonObject, params_obj: PythonObject
-) raises -> FourierSliceParams:
+) raises -> LineParams:
     """Params for the line extraction kernel; bufs = (rec, direction, shifts_3d, line).
 
     Directions are `(bv_dir, bp, 3)`; `bv_rot` carries the direction broadcast
     batch `bv_dir`.
     """
-    return FourierSliceParams(
+    return LineParams(
         bp=Int(py=bufs[1].shape[1]),
         sidelength=Int(py=bufs[0].shape[2]),
         proj_sidelength=Int(py=params_obj.line_length),
@@ -1743,25 +1717,18 @@ def _extract_line_3d_params(
         interp=Int(py=params_obj.interp),
         has_weights=0,
         friedel_double=0,
-        skip_redundant=0,
-        ewald_curvature=0.0,  # unused for a 1D line
         has_shifts_3d=Int(py=params_obj.has_shifts_3d),
         bv_shift_3d=Int(py=bufs[2].shape[0]),
-        mag_yy=1.0,
-        mag_yx=0.0,
-        mag_xy=0.0,
-        mag_xx=1.0,
-        mag_scale=1.0,
     )
 
 
 @always_inline
 def _insert_line_3d_params(
     bufs: PythonObject, params_obj: PythonObject
-) raises -> FourierSliceParams:
+) raises -> LineParams:
     """Params for the line scatter kernel; bufs = (lines, weights, direction, shifts_3d, vol, wvol).
     """
-    return FourierSliceParams(
+    return LineParams(
         bp=Int(py=bufs[0].shape[1]),
         sidelength=Int(py=bufs[4].shape[2]),
         proj_sidelength=Int(py=params_obj.line_length),
@@ -1773,22 +1740,15 @@ def _insert_line_3d_params(
         interp=Int(py=params_obj.interp),
         has_weights=Int(py=params_obj.has_weights),
         friedel_double=Int(py=params_obj.friedel_double),
-        skip_redundant=0,
-        ewald_curvature=0.0,
         has_shifts_3d=Int(py=params_obj.has_shifts_3d),
         bv_shift_3d=Int(py=bufs[3].shape[0]),
-        mag_yy=1.0,
-        mag_yx=0.0,
-        mag_xy=0.0,
-        mag_xx=1.0,
-        mag_scale=1.0,
     )
 
 
 @always_inline
 def _line_3d_grad_params(
     bufs: PythonObject, params_obj: PythonObject, weight_grad: Int
-) raises -> FourierSliceParams:
+) raises -> LineParams:
     """Params for the line pose/weight gradient kernels.
 
     Pose grad (weight_grad=0): bufs = (vol, direction, shifts_3d, line_pixels,
@@ -1797,7 +1757,7 @@ def _line_3d_grad_params(
     grad_weight); friedel_double=1 (adjoint of the reconstruction weight splat).
     """
     if weight_grad != 0:
-        return FourierSliceParams(
+        return LineParams(
             bp=Int(py=bufs[1].shape[1]),
             sidelength=Int(py=bufs[0].shape[2]),
             proj_sidelength=Int(py=params_obj.line_length),
@@ -1809,17 +1769,10 @@ def _line_3d_grad_params(
             interp=Int(py=params_obj.interp),
             has_weights=0,
             friedel_double=1,
-            skip_redundant=0,
-            ewald_curvature=0.0,
             has_shifts_3d=0,
             bv_shift_3d=1,
-            mag_yy=1.0,
-            mag_yx=0.0,
-            mag_xy=0.0,
-            mag_xx=1.0,
-            mag_scale=1.0,
         )
-    return FourierSliceParams(
+    return LineParams(
         bp=Int(py=bufs[1].shape[1]),
         sidelength=Int(py=bufs[0].shape[2]),
         proj_sidelength=Int(py=params_obj.line_length),
@@ -1831,23 +1784,16 @@ def _line_3d_grad_params(
         interp=Int(py=params_obj.interp),
         has_weights=0,
         friedel_double=0,
-        skip_redundant=0,
-        ewald_curvature=0.0,
         has_shifts_3d=Int(py=params_obj.has_shifts_3d),
         bv_shift_3d=Int(py=bufs[2].shape[0]),
-        mag_yy=1.0,
-        mag_yx=0.0,
-        mag_xy=0.0,
-        mag_xx=1.0,
-        mag_scale=1.0,
     )
 
 
 @always_inline
 def _insert_slice_3d_params(
     bufs: PythonObject, params_obj: PythonObject
-) raises -> FourierSliceParams:
-    return FourierSliceParams(
+) raises -> SliceParams:
+    return SliceParams(
         bp=Int(py=bufs[0].shape[1]),
         sidelength=Int(py=bufs[5].shape[2]),
         proj_sidelength=Int(py=bufs[0].shape[2]),

@@ -28,7 +28,7 @@ from _common import (
     C2,
     CUBIC,
     Float32Ptr,
-    FourierSliceParams,
+    SliceParams,
     _cmul,
     _cubic_kernel,
     _ewald_sz,
@@ -36,6 +36,7 @@ from _common import (
     _rfft_half,
     _rotated_coord,
     _magnified_coord,
+    _slice_3d_pose_grad_offsets,
     _slice_3d_shift_phase,
     _load_c2,
     _in_nyquist_cube,
@@ -63,7 +64,7 @@ def _slice_3d_phase_factor(
     kz: Float32,
     ky: Float32,
     kx: Float32,
-    p: FourierSliceParams,
+    p: SliceParams,
 ) -> C2:
     """Combined shift phase factor exp(i*phase) for this pixel (identity if none).
     """
@@ -91,7 +92,7 @@ def _slice_3d_pose_grad_terms(
     gx: C2,
     shift_cotangent: C2,
     modulated: C2,
-    p: FourierSliceParams,
+    p: SliceParams,
 ) -> SIMD[DType.float32, 16]:
     """This pixel's rotation (3x3) and shift (2D + 3D) gradient contribution.
 
@@ -148,10 +149,9 @@ def _slice_3d_pose_grad_terms(
 @always_inline
 def _couple_shift_3d(
     shifts_3d: Float32Ptr,
-    i_bv: Int,
-    i_bp: Int,
+    s3: Int,
+    scale: Float32,
     val: C2,
-    p: FourierSliceParams,
     mut gz: C2,
     mut gy: C2,
     mut gx: C2,
@@ -161,13 +161,11 @@ def _couple_shift_3d(
     The sampled field carries `exp(i*scale3d*(k . t3d))` with `k` the rotated
     coordinate, so `d/dk_a` adds `i*scale3d*t3d_a*val` to the raw spatial grad
     `g_a`. This makes the rotation Jacobian see the 3D shift's `R`-dependence.
+    `s3` is the pose's offset into `shifts_3d`, `scale` is `-2*pi / sidelength`.
     """
-    var sb3 = 0 if p.bv_shift_3d == 1 else i_bv
-    var s3 = (sb3 * p.bp + i_bp) * 3
-    var c = p.two_pi_over_sidelength()
-    var wz = c * shifts_3d[s3]
-    var wy = c * shifts_3d[s3 + 1]
-    var wx = c * shifts_3d[s3 + 2]
+    var wz = scale * shifts_3d[s3]
+    var wy = scale * shifts_3d[s3 + 1]
+    var wx = scale * shifts_3d[s3 + 2]
     gz = C2(gz[0] - wz * val[1], gz[1] + wz * val[0])
     gy = C2(gy[0] - wy * val[1], gy[1] + wy * val[0])
     gx = C2(gx[0] - wx * val[1], gx[1] + wx * val[0])
@@ -186,7 +184,7 @@ def _extract_slice_3d_pose_grad_pixel[
     i_bp: Int,
     y: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: SliceParams,
 ) -> SIMD[DType.float32, 16]:
     """Rotation/shift grad contribution for the extraction (volume = rec).
 
@@ -213,7 +211,10 @@ def _extract_slice_3d_pose_grad_pixel[
     # 3D shift couples into the rotation grad: the sampled field carries the
     # phase exp(i*scale3d*k.t3d), so augment each spatial grad by d/dk of it.
     if p.has_shifts_3d != 0:
-        _couple_shift_3d(shifts_3d, i_bv, i_bp, val, p, gz, gy, gx)
+        var s3 = _slice_3d_pose_grad_offsets(i_bv, i_bp, p)[2]
+        _couple_shift_3d(
+            shifts_3d, s3, p.two_pi_over_sidelength(), val, gz, gy, gx
+        )
     var ph = p.proj_sidelength
     var pw = p.proj_sidelength_half()
     # tile-view load: a raw `C2(ptr[off], ptr[off + 1])` reads zeros inside Metal kernels
@@ -261,7 +262,7 @@ def _insert_slice_3d_pose_grad_pixel[
     i_bp: Int,
     y: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: SliceParams,
 ) -> SIMD[DType.float32, 16]:
     """Rotation/shift grad contribution for the insertion (volume = grad_data_rec).
 
@@ -292,7 +293,10 @@ def _insert_slice_3d_pose_grad_pixel[
     var gx = C2(vg[6], vg[7])
     # 3D shift couples into the rotation grad (same augmentation as the forward).
     if p.has_shifts_3d != 0:
-        _couple_shift_3d(shifts_3d, i_bv, i_bp, val, p, gz, gy, gx)
+        var s3 = _slice_3d_pose_grad_offsets(i_bv, i_bp, p)[2]
+        _couple_shift_3d(
+            shifts_3d, s3, p.two_pi_over_sidelength(), val, gz, gy, gx
+        )
     var ph = p.proj_sidelength
     var pw = p.proj_sidelength_half()
     var proj_b = TileTensor(
@@ -348,7 +352,9 @@ def _gather_weight_grad_3d(
     var z_eff = v.z
     var y_eff = v.y
     var x = v.x
-    var off = ((i_bv * sidelength + z_eff) * sidelength + y_eff) * sidelength_half + x
+    var off = (
+        (i_bv * sidelength + z_eff) * sidelength + y_eff
+    ) * sidelength_half + x
     var acc = gwvol[off]
     if friedel_double != 0 and _is_hermitian_plane(x, sidelength):
         var z_eff2 = sidelength - z_eff if z_eff != 0 else 0
@@ -364,7 +370,7 @@ def _gather_weight_grad_3d(
 
 @always_inline
 def _g(
-    gwvol: Float32Ptr, i_bv: Int, p: FourierSliceParams, z: Int, y: Int, x: Int
+    gwvol: Float32Ptr, i_bv: Int, p: SliceParams, z: Int, y: Int, x: Int
 ) -> Float32:
     return _gather_weight_grad_3d(
         gwvol, i_bv, p.sidelength, z, y, x, p.friedel_double
@@ -382,7 +388,7 @@ def _insert_slice_3d_weight_grad_pixel[
     i_bp: Int,
     y: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: SliceParams,
 ):
     """grad w.r.t. one input weight: gather grad_weight_rec with the splat weights.
     """

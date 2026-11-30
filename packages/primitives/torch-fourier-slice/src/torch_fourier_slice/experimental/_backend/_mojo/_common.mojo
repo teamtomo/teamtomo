@@ -79,8 +79,8 @@ def _rfft_half(sidelength: Int) -> Int:
 
 
 @fieldwise_init
-struct FourierSliceParams(Copyable, Movable):
-    """Shapes and scalar parameters for one extraction / insertion call.
+struct SliceParams(Copyable, Movable):
+    """Shapes and scalars for one central-slice extraction / insertion call.
 
     Volumes are cubic, so the real-space depth/height/width all equal
     `sidelength`; the rfft widths and the shift phase scale are *derived* from
@@ -133,16 +133,21 @@ struct FourierSliceParams(Copyable, Movable):
         return -2.0 * PI / Float32(self.sidelength)
 
     @always_inline
-    def to_device(self, total: Int) -> DeviceParams:
+    def scatter_flags(self) -> ScatterFlags:
+        """The flags the shared scatter reads."""
+        return ScatterFlags(self.has_weights, self.friedel_double)
+
+    @always_inline
+    def to_device(self, total: Int) -> DeviceSliceParams:
         """Wire form of `self` for a single GPU kernel-launch argument.
 
         `total` (the launch's thread count, used only for the in-kernel bounds
         check) travels alongside since it has nowhere else to live once a kernel
         takes one params struct instead of a flat scalar list. `interp` is
         omitted -- it becomes the kernel's comptime specialisation parameter,
-        not a runtime field (see `DeviceParams.to_params`).
+        not a runtime field (see `DeviceSliceParams.to_params`).
         """
-        return DeviceParams(
+        return DeviceSliceParams(
             Int64(total),
             Int64(self.bp),
             Int64(self.sidelength),
@@ -167,8 +172,78 @@ struct FourierSliceParams(Copyable, Movable):
 
 
 @fieldwise_init
-struct DeviceParams(Copyable, DevicePassable, Movable):
-    """`FourierSliceParams`, fixed-width for the host->device kernel-launch ABI.
+struct LineParams(Copyable, Movable):
+    """Shapes and scalars for one central-line extraction / insertion call.
+
+    The lines' counterpart of `SliceParams`, without the slice-only fields (the
+    Ewald curvature, the magnification and `skip_redundant`). The line length is
+    `proj_sidelength`; the array the lines are cut from (a cubic volume or a
+    square image) has edge `sidelength`. A 3D line uses the 3D shift fields, a
+    2D line the 2D ones.
+    """
+
+    var bp: Int  # lines per volume / image
+    var sidelength: Int  # volume / image edge
+    var proj_sidelength: Int  # line length
+    var bv_rot: Int  # broadcast batch of the directions
+    var bv_shift_2d: Int
+    var oversampling: Float32
+    var radius_cutoff_sq: Float32
+    var has_shifts_2d: Int  # 2D (yx, image) shift present
+    var interp: Int  # LINEAR / CUBIC code; read once at the boundary to pick the comptime kernel
+    var has_weights: Int  # scatter only
+    var friedel_double: Int  # scatter only
+    var has_shifts_3d: Int  # 3D (zyx, volume-frame) shift present
+    var bv_shift_3d: Int  # broadcast batch of the 3D shift
+
+    @always_inline
+    def proj_sidelength_half(self) -> Int:
+        """rfft width of the line (= proj_sidelength // 2 + 1)."""
+        return _rfft_half(self.proj_sidelength)
+
+    @always_inline
+    def two_pi_over_sidelength(self) -> Float32:
+        """Phase-ramp scale `-2*pi / sidelength` (shift of the sampled array).
+        """
+        return -2.0 * PI / Float32(self.sidelength)
+
+    @always_inline
+    def scatter_flags(self) -> ScatterFlags:
+        """The flags the shared scatter reads."""
+        return ScatterFlags(self.has_weights, self.friedel_double)
+
+    @always_inline
+    def to_device(self, total: Int) -> DeviceLineParams:
+        """Wire form of `self` (see `SliceParams.to_device`)."""
+        return DeviceLineParams(
+            Int64(total),
+            Int64(self.bp),
+            Int64(self.sidelength),
+            Int64(self.proj_sidelength),
+            Int64(self.bv_rot),
+            Int64(self.bv_shift_2d),
+            self.oversampling,
+            self.radius_cutoff_sq,
+            Int32(self.has_shifts_2d),
+            Int32(self.has_weights),
+            Int32(self.friedel_double),
+            Int32(self.has_shifts_3d),
+            Int64(self.bv_shift_3d),
+        )
+
+
+@fieldwise_init
+struct ScatterFlags(Copyable, Movable):
+    """The two flags the shared scatter (`_scatter.mojo`) reads, common to the
+    slice and line insertions."""
+
+    var has_weights: Int
+    var friedel_double: Int
+
+
+@fieldwise_init
+struct DeviceSliceParams(Copyable, DevicePassable, Movable):
+    """`SliceParams`, fixed-width for the host->device kernel-launch ABI.
 
     GPU kernel arguments must conform to `DevicePassable`, which `Int` does not
     (a kernel-launch argument must be fixed-width) and neither does `Bool`
@@ -179,8 +254,8 @@ struct DeviceParams(Copyable, DevicePassable, Movable):
     argument: real counts get `Int64` (matching `Int`'s native width, so large
     volumes/batches can't overflow), and the boolean-shaped fields get `Int32`
     (the smallest fixed-width stand-in for a flag, since `Bool` isn't eligible).
-    `FourierSliceParams.to_device` builds it and `to_params` unpacks it back on
-    the device side.
+    `SliceParams.to_device` builds it and `to_params` unpacks it back on the
+    device side.
     """
 
     comptime device_type = Self
@@ -213,12 +288,12 @@ struct DeviceParams(Copyable, DevicePassable, Movable):
 
     @staticmethod
     def get_type_name() -> String:
-        return "DeviceParams"
+        return "DeviceSliceParams"
 
     @always_inline
-    def to_params(self, interp: Int) -> FourierSliceParams:
-        """Rebuild the full `FourierSliceParams` on the device side."""
-        return FourierSliceParams(
+    def to_params(self, interp: Int) -> SliceParams:
+        """Rebuild the full `SliceParams` on the device side."""
+        return SliceParams(
             Int(self.bp),
             Int(self.sidelength),
             Int(self.proj_sidelength),
@@ -239,6 +314,56 @@ struct DeviceParams(Copyable, DevicePassable, Movable):
             self.mag_xy,
             self.mag_xx,
             self.mag_scale,
+        )
+
+
+@fieldwise_init
+struct DeviceLineParams(Copyable, DevicePassable, Movable):
+    """`LineParams`, fixed-width for the host->device kernel-launch ABI (see
+    `DeviceSliceParams`)."""
+
+    comptime device_type = Self
+
+    var total: Int64
+    var bp: Int64
+    var sidelength: Int64
+    var proj_sidelength: Int64
+    var bv_rot: Int64
+    var bv_shift_2d: Int64
+    var oversampling: Float32
+    var radius_cutoff_sq: Float32
+    var has_shifts_2d: Int32
+    var has_weights: Int32
+    var friedel_double: Int32
+    var has_shifts_3d: Int32
+    var bv_shift_3d: Int64
+
+    def _to_device_type(
+        self, mut encoder: Some[DeviceTypeEncoder], target: MutOpaquePointer[_]
+    ):
+        encoder.encode(self, target)
+
+    @staticmethod
+    def get_type_name() -> String:
+        return "DeviceLineParams"
+
+    @always_inline
+    def to_params(self, interp: Int) -> LineParams:
+        """Rebuild the full `LineParams` on the device side."""
+        return LineParams(
+            Int(self.bp),
+            Int(self.sidelength),
+            Int(self.proj_sidelength),
+            Int(self.bv_rot),
+            Int(self.bv_shift_2d),
+            self.oversampling,
+            self.radius_cutoff_sq,
+            Int(self.has_shifts_2d),
+            interp,
+            Int(self.has_weights),
+            Int(self.friedel_double),
+            Int(self.has_shifts_3d),
+            Int(self.bv_shift_3d),
         )
 
 
@@ -553,7 +678,7 @@ def _warp_pose_uniform(vp: Int) -> Bool:
 
 @always_inline
 def _slice_3d_pose_grad_offsets(
-    i_bv: Int, i_bp: Int, p: FourierSliceParams
+    i_bv: Int, i_bp: Int, p: SliceParams
 ) -> Tuple[Int, Int, Int]:
     """Base offsets into `grad_rot` (9-wide), `grad_shift` (2-wide) and
     `grad_shift_3d` (3-wide) for this pixel's pose, honouring each buffer's
@@ -570,7 +695,7 @@ def _slice_3d_pose_grad_offsets(
 
 @always_inline
 def _line_3d_pose_grad_offsets(
-    i_bv: Int, i_bp: Int, p: FourierSliceParams
+    i_bv: Int, i_bp: Int, p: LineParams
 ) -> Tuple[Int, Int]:
     """Base offsets into `grad_dir` (3-wide) and `grad_shift_3d` (3-wide) for a
     3D-line pixel's pose (see `_slice_3d_pose_grad_offsets`)."""
@@ -581,7 +706,7 @@ def _line_3d_pose_grad_offsets(
 
 @always_inline
 def _line_2d_pose_grad_offsets(
-    i_bv: Int, i_bp: Int, p: FourierSliceParams
+    i_bv: Int, i_bp: Int, p: LineParams
 ) -> Tuple[Int, Int]:
     """Base offsets into `grad_dir` (2-wide) and `grad_shift` (2-wide) for a
     2D-line pixel's pose (see `_slice_3d_pose_grad_offsets`)."""
@@ -795,7 +920,7 @@ def _input_line_scale(x: Int, n: Int) -> Float32:
 
 @always_inline
 def _magnified_coord(
-    p: FourierSliceParams, coord_y: Float32, coord_x: Float32
+    p: SliceParams, coord_y: Float32, coord_x: Float32
 ) -> Tuple[Float32, Float32]:
     """In-plane sample coordinate (y, x) of the slice pixel at (coord_y, coord_x).
 
@@ -809,7 +934,7 @@ def _magnified_coord(
 
 
 @always_inline
-def _ewald_sz(p: FourierSliceParams, sx: Float32, sy: Float32) -> Float32:
+def _ewald_sz(p: SliceParams, sx: Float32, sy: Float32) -> Float32:
     """Signed Ewald-sphere z-offset for a slice frequency (0 if curvature off).
 
     The slice bends onto the sphere by `dz = curvature * |k_xy|^2`; the signed
@@ -821,7 +946,7 @@ def _ewald_sz(p: FourierSliceParams, sx: Float32, sy: Float32) -> Float32:
 
 @always_inline
 def _slice_3d_shift_phase(
-    p: FourierSliceParams,
+    p: SliceParams,
     shifts_2d: Float32Ptr,
     shifts_3d: Float32Ptr,
     i_bv: Int,
@@ -895,7 +1020,7 @@ def _line_2d_k(
 
 @always_inline
 def _line_2d_shift_phase(
-    p: FourierSliceParams,
+    p: LineParams,
     shifts_2d: Float32Ptr,
     i_bv: Int,
     i_bp: Int,
@@ -919,7 +1044,7 @@ def _line_2d_shift_phase(
 
 @always_inline
 def _line_3d_shift_phase(
-    p: FourierSliceParams,
+    p: LineParams,
     shifts_3d: Float32Ptr,
     i_bv: Int,
     i_bp: Int,
