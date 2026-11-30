@@ -44,6 +44,8 @@ def _backproject(
     insert_fn,
 ) -> torch.Tensor:
     """Shared pipeline; ``insert_fn`` picks the single / multichannel rank form."""
+    # the kernels compute in float32; the volume comes back in the images' dtype
+    dtype = images.dtype
     pad = _pad_width(images.shape[-1], pad_factor)
     if pad > 0:
         images = F.pad(images, pad=[pad] * 4)
@@ -90,7 +92,7 @@ def _backproject(
     volume = volume / gridding_correction(box, interpolation, volume.device)
     if pad > 0:
         volume = F.pad(volume, pad=[-pad] * 6)
-    return volume
+    return volume.to(dtype)
 
 
 def backproject_2d_to_3d(

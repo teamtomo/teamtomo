@@ -1,17 +1,18 @@
 import torch
 import torch.nn.functional as F
 
+from torch_fourier_slice.volume_utils import (
+    compute_cube_face_averages,
+    compute_square_edge_averages,
+    separable_sinc2_correction,
+)
+
 from .slice_extraction import (
     extract_central_slices_rfft_2d,
     extract_central_slices_rfft_3d,
     extract_central_slices_rfft_3d_multichannel,
     transform_slice_2d,
     transform_slice_2d_multichannel,
-)
-from .volume_utils import (
-    compute_cube_face_averages,
-    compute_square_edge_averages,
-    separable_sinc2_correction,
 )
 
 

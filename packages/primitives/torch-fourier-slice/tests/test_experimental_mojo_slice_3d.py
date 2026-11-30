@@ -10,17 +10,17 @@ Nyquist band they must agree.
 import numpy as np
 import pytest
 import torch
+from _classic import (
+    extract_central_slices_rfft_3d as canonical_extract_central_slices_rfft_3d,
+)
+from _classic import (
+    insert_central_slices_rfft_3d as canonical_insert_central_slices_rfft_3d,
+)
 
 from torch_fourier_slice.experimental import (
     extract_central_slices_rfft_3d,
     insert_central_slices_rfft_3d,
     mojo_kernels_available,
-)
-from torch_fourier_slice.slice_extraction import (
-    extract_central_slices_rfft_3d as canonical_extract_central_slices_rfft_3d,
-)
-from torch_fourier_slice.slice_insertion import (
-    insert_central_slices_rfft_3d as canonical_insert_central_slices_rfft_3d,
 )
 
 

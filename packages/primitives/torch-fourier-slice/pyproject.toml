@@ -46,9 +46,6 @@ classifiers = [
 # add your package dependencies here
 dependencies = [
     "torch",
-    "numpy",
-    "einops",
-    "torch_image_interpolation",
     "torch-grid-utils>=0.7.0",
     "torch-ctf",
     # Mojo kernels for the experimental backend, wherever wheels exist; elsewhere
@@ -66,6 +63,9 @@ repository = "https://github.com/teamtomo/teamtomo"
 test = [
     "pytest",
     "pytest-cov",
+    "numpy",
+    "einops",
+    "torch_image_interpolation",       # For the classic implementation in tests/_classic
     "torch-fourier-shell-correlation",
     "matplotlib",
     "scipy",

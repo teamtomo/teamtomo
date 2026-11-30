@@ -11,9 +11,9 @@ error directly measurable.
 
 import pytest
 import torch
+from _classic import project_2d_to_1d as canonical_project_2d_to_1d
 from scipy.spatial.transform import Rotation
 
-from torch_fourier_slice import project_2d_to_1d as canonical_project_2d_to_1d
 from torch_fourier_slice.experimental import (
     backproject_2d_to_3d,
     backproject_2d_to_3d_multichannel,

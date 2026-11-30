@@ -63,17 +63,19 @@ from dataclasses import dataclass
 
 import torch
 
-from torch_fourier_slice import (
-    extract_central_slices_rfft_3d as canonical_extract,
-)
-from torch_fourier_slice import (
-    insert_central_slices_rfft_3d as canonical_insert,
-)
 from torch_fourier_slice.experimental import (
     extract_central_slices_rfft_3d as experimental_extract,
 )
 from torch_fourier_slice.experimental import (
     insert_central_slices_rfft_3d as experimental_insert,
+)
+
+# the "canonical" rows: the pure PyTorch implementation of the same API
+from torch_fourier_slice.reference import (
+    extract_central_slices_rfft_3d as canonical_extract,
+)
+from torch_fourier_slice.reference import (
+    insert_central_slices_rfft_3d as canonical_insert,
 )
 
 try:

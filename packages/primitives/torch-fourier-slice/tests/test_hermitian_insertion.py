@@ -19,12 +19,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
-from scipy.spatial.transform import Rotation
-
-from torch_fourier_slice import (
+from _classic import (
     extract_central_slices_rfft_3d,
     insert_central_slices_rfft_3d,
 )
+from scipy.spatial.transform import Rotation
+
 from torch_fourier_slice.experimental import (
     extraction,
     insertion,

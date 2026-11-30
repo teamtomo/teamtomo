@@ -1,9 +1,8 @@
-"""Experimental Mojo-backed kernels for torch-fourier-slice.
+"""The Mojo-backed implementation of torch-fourier-slice.
 
-The same Fourier-slice operators as ``torch_fourier_slice``, with the compute
-kernels written in Mojo (1.0.0, using the ``max`` package for GPU support) and
-exposed to Python via Mojo's Python interop. APIs here are experimental and
-may change without notice.
+:mod:`torch_fourier_slice` exports every function here, and this module keeps
+the old name working. The compute kernels are written in Mojo (1.0.0, using the
+``max`` package for GPU support) and exposed to Python via Mojo's Python interop.
 
 Importing this package eagerly compiles + loads every Mojo kernel module (via
 ``mojo.importer``); use :func:`mojo_kernels_available` to check whether that
@@ -13,10 +12,8 @@ Each operator follows its input tensor's device: a CPU tensor runs the
 multithreaded CPU kernel, an ``mps`` / ``cuda`` tensor runs the GPU kernel, and
 the output comes back on that device.
 
-**Real-space layer** -- real volumes and images in, real volumes and images out,
-mirroring ``torch_fourier_slice``'s own :func:`~torch_fourier_slice.project_3d_to_2d`
-/ :func:`~torch_fourier_slice.backproject_2d_to_3d`. These handle the padding,
-the FFTs and the gridding correction for you:
+**Real-space layer** -- real volumes and images in, real volumes and images out.
+These handle the padding, the FFTs and the gridding correction for you:
 
 - :func:`project_3d_to_2d` / :func:`backproject_2d_to_3d` (+ ``_multichannel``);
 - :func:`project_2d_to_1d` (+ ``_multichannel``), the 2D image -> 1D projections
@@ -24,7 +21,7 @@ the FFTs and the gridding correction for you:
 
 **Fourier layer** -- rfft in, rfft out, in **rfft layout with DC at the origin**
 (see the layout note in ``README.md`` for the one-``fftshift`` bridge to the
-canonical layout). Every operator is an extraction (gather) or its adjoint
+fftshifted layout). Every operator is an extraction (gather) or its adjoint
 insertion (scatter), each in a single- and a ``_multichannel`` rank form:
 
 - **central slices**, posed by a rotation matrix: 3D volume <-> 2D slices, via

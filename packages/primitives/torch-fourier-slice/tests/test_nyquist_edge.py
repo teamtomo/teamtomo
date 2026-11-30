@@ -20,14 +20,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
-from scipy.spatial.transform import Rotation
-
-from torch_fourier_slice import (
+from _classic import (
     extract_central_slices_rfft_2d,
     extract_central_slices_rfft_3d,
     extract_central_slices_rfft_3d_multichannel,
     insert_central_slices_rfft_3d,
 )
+from scipy.spatial.transform import Rotation
+
 from torch_fourier_slice._dft_utils import NYQUIST_TOLERANCE
 from torch_fourier_slice.experimental import (
     extraction,

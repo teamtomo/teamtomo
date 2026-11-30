@@ -120,7 +120,12 @@ def validate_reconstruction(
         reconstruction = reconstruction.unsqueeze(0)
     if reconstruction.dim() != 4:
         raise ValueError("reconstruction must be (d, h, w) or (bv, d, h, w)")
-    bv, _d, sidelength, sidelength_half = reconstruction.shape
+    bv, depth, sidelength, sidelength_half = reconstruction.shape
+    if depth != sidelength:
+        raise ValueError(
+            f"reconstruction must be a cubic volume: depth d={depth} must equal "
+            f"height h={sidelength}"
+        )
     if sidelength_half != sidelength // 2 + 1:
         raise ValueError(
             f"shape mismatch: rfft width w={sidelength_half} must equal "

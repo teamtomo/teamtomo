@@ -3,31 +3,38 @@
 import pytest
 import torch
 
-from torch_fourier_slice import project_3d_to_2d
-from torch_fourier_slice.slice_extraction import (
-    extract_central_slices_rfft_3d,
-    extract_central_slices_rfft_3d_multichannel,
+import torch_fourier_slice
+
+requires_mojo = pytest.mark.skipif(
+    not torch_fourier_slice.mojo_kernels_available(),
+    reason="mojo package not installed / kernels failed to compile",
 )
+
+# the functions run on the Mojo kernels or the torch reference
+BACKENDS = [
+    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
+    pytest.param(torch_fourier_slice.reference, id="reference"),
+]
 
 
 def _rfft_volume(n: int = 16, n_channels: int | None = None) -> torch.Tensor:
-    """A volume in the fftshifted rfft layout the extraction functions expect."""
+    """A volume in the rfft layout the extraction functions expect (DC at origin)."""
     shape = (n, n, n) if n_channels is None else (n_channels, n, n, n)
     volume = torch.rand(shape)
-    dft = torch.fft.rfftn(
+    return torch.fft.rfftn(
         torch.fft.ifftshift(volume, dim=(-3, -2, -1)), dim=(-3, -2, -1)
     )
-    return torch.fft.fftshift(dft, dim=(-3, -2))
 
 
-@pytest.mark.parametrize(
-    "extract_fn, n_channels",
-    [
-        (extract_central_slices_rfft_3d, None),
-        (extract_central_slices_rfft_3d_multichannel, 2),
-    ],
-)
-def test_extraction_does_not_modify_rotation_matrices(extract_fn, n_channels):
+def _extract_fn(backend, multichannel: bool):
+    if multichannel:
+        return backend.extract_central_slices_rfft_3d_multichannel
+    return backend.extract_central_slices_rfft_3d
+
+
+@pytest.mark.parametrize("multichannel", [False, True])
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_extraction_does_not_modify_rotation_matrices(backend, multichannel):
     """Extraction must not write into the caller's rotation matrices.
 
     It once snapped near-zero matrix elements to zero (`rot_tolerance`) in place,
@@ -40,22 +47,17 @@ def test_extraction_does_not_modify_rotation_matrices(extract_fn, n_channels):
     rotation_matrices[0, 0, 1] = 1e-12
     expected = rotation_matrices.clone()
 
-    extract_fn(
-        volume_rfft=_rfft_volume(n_channels=n_channels),
+    _extract_fn(backend, multichannel)(
+        volume_rfft=_rfft_volume(n_channels=2 if multichannel else None),
         rotation_matrices=rotation_matrices,
     )
 
     assert torch.equal(rotation_matrices, expected)
 
 
-@pytest.mark.parametrize(
-    "extract_fn, n_channels",
-    [
-        (extract_central_slices_rfft_3d, None),
-        (extract_central_slices_rfft_3d_multichannel, 2),
-    ],
-)
-def test_extraction_accepts_rotation_matrices_requiring_grad(extract_fn, n_channels):
+@pytest.mark.parametrize("multichannel", [False, True])
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_extraction_accepts_rotation_matrices_requiring_grad(backend, multichannel):
     """Rotation matrices may be optimised, so they may be autograd leaves.
 
     An in-place write that extraction once made (the old `rot_tolerance`) raised
@@ -64,8 +66,8 @@ def test_extraction_accepts_rotation_matrices_requiring_grad(extract_fn, n_chann
     rotation_matrices = torch.eye(3).expand(4, 3, 3).contiguous().clone()
     rotation_matrices.requires_grad_(True)
 
-    slices = extract_fn(
-        volume_rfft=_rfft_volume(n_channels=n_channels),
+    slices = _extract_fn(backend, multichannel)(
+        volume_rfft=_rfft_volume(n_channels=2 if multichannel else None),
         rotation_matrices=rotation_matrices,
     )
     slices.abs().sum().backward()
@@ -74,13 +76,14 @@ def test_extraction_accepts_rotation_matrices_requiring_grad(extract_fn, n_chann
     assert torch.all(torch.isfinite(rotation_matrices.grad))
 
 
-def test_project_3d_to_2d_is_differentiable_wrt_rotation_matrices():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_project_3d_to_2d_is_differentiable_wrt_rotation_matrices(backend):
     """Gradients reach the rotation matrices through the whole projection."""
     volume = torch.rand(16, 16, 16)
     rotation_matrices = torch.eye(3).expand(3, 3, 3).contiguous().clone()
     rotation_matrices.requires_grad_(True)
 
-    project_3d_to_2d(volume, rotation_matrices).sum().backward()
+    backend.project_3d_to_2d(volume, rotation_matrices).sum().backward()
 
     grad = rotation_matrices.grad
     assert grad is not None
@@ -88,12 +91,13 @@ def test_project_3d_to_2d_is_differentiable_wrt_rotation_matrices():
     assert torch.any(grad != 0)
 
 
-def test_project_3d_to_2d_is_differentiable_wrt_volume():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_project_3d_to_2d_is_differentiable_wrt_volume(backend):
     """Gradients reach the volume, so it can be optimised by reprojection."""
     volume = torch.rand(16, 16, 16, requires_grad=True)
     rotation_matrices = torch.eye(3).expand(3, 3, 3).contiguous()
 
-    project_3d_to_2d(volume, rotation_matrices).sum().backward()
+    backend.project_3d_to_2d(volume, rotation_matrices).sum().backward()
 
     assert volume.grad is not None
     assert torch.all(torch.isfinite(volume.grad))

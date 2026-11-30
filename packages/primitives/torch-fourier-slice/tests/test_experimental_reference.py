@@ -14,10 +14,10 @@ import sys
 
 import pytest
 import torch
+from _classic import project_2d_to_1d as canonical_project_2d_to_1d
+from _classic import project_3d_to_2d as canonical_project_3d_to_2d
 from scipy.spatial.transform import Rotation
 
-from torch_fourier_slice import project_2d_to_1d as canonical_project_2d_to_1d
-from torch_fourier_slice import project_3d_to_2d as canonical_project_3d_to_2d
 from torch_fourier_slice.experimental import (
     backproject,
     extraction,

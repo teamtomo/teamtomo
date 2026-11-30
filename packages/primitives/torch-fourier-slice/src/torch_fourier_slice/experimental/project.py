@@ -78,6 +78,8 @@ def _project(
     extract_fn,
 ) -> torch.Tensor:
     """Shared pipeline; ``extract_fn`` picks the single / multichannel rank form."""
+    # the kernels compute in float32; the images come back in the volume's dtype
+    dtype = volume.dtype
     sidelength = volume.shape[-1]
     pad = _pad_width(sidelength, pad_factor)
     # () or (bv,): the padding continues the volume from its edge mean, not 0
@@ -120,7 +122,7 @@ def _project(
     # the edge mean's projection through the unpadded box, a constant that a
     # magnification leaves as it is; broadcasts over (bp, d, d) or, per channel,
     # (bp, bv, d, d)
-    return images + (edge_mean * sidelength)[..., None, None]
+    return (images + (edge_mean * sidelength)[..., None, None]).to(dtype)
 
 
 def project_3d_to_2d(
@@ -281,6 +283,8 @@ def _project_2d(
     extract_fn,
 ) -> torch.Tensor:
     """Shared 2D -> 1D pipeline; ``extract_fn`` picks the single / multichannel form."""
+    # the kernels compute in float32; the lines come back in the image's dtype
+    dtype = image.dtype
     sidelength = image.shape[-1]
     pad = _pad_width(sidelength, pad_factor)
     # () or (bv,): the padding continues the image from its edge mean, not 0
@@ -309,7 +313,7 @@ def _project_2d(
     if pad > 0:
         lines = F.pad(lines, pad=[-pad] * 2)
     # add back the edge mean, projected through the unpadded box
-    return lines + (edge_mean * sidelength)[..., None]
+    return (lines + (edge_mean * sidelength)[..., None]).to(dtype)
 
 
 def project_2d_to_1d(
