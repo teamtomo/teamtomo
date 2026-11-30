@@ -796,8 +796,8 @@ def _input_line_scale(x: Int, n: Int) -> Float32:
 @always_inline
 def _magnified_coord(
     p: FourierSliceParams, coord_y: Float32, coord_x: Float32
-) -> SIMD[DType.float32, 2]:
-    """In-plane sample coordinate (lanes y, x) of the slice pixel at (coord_y, coord_x).
+) -> Tuple[Float32, Float32]:
+    """In-plane sample coordinate (y, x) of the slice pixel at (coord_y, coord_x).
 
     The anisotropic magnification's Fourier-space matrix `M` (identity if none)
     applied to the pixel's frequency, times the oversampling. The Ewald offset
@@ -805,7 +805,7 @@ def _magnified_coord(
     """
     var sy = (p.mag_yy * coord_y + p.mag_yx * coord_x) * p.oversampling
     var sx = (p.mag_xy * coord_y + p.mag_xx * coord_x) * p.oversampling
-    return SIMD[DType.float32, 2](sy, sx)
+    return (sy, sx)
 
 
 @always_inline

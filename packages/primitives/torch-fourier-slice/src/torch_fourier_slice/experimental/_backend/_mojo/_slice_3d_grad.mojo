@@ -196,9 +196,7 @@ def _extract_slice_3d_pose_grad_pixel[
     var coord_x = Float32(x)
     if coord_y * coord_y + coord_x * coord_x > p.radius_cutoff_sq:
         return SIMD[DType.float32, 16](0)
-    var s_yx = _magnified_coord(p, coord_y, coord_x)
-    var sy = s_yx[0]
-    var sx = s_yx[1]
+    var sy, sx = _magnified_coord(p, coord_y, coord_x)
     var sz = _ewald_sz(p, sx, sy)
     var rb = 0 if p.bv_rot == 1 else i_bv
     var k = _rotated_coord(rot, (rb * p.bp + i_bp) * 9, sx, sy, sz)
@@ -278,9 +276,7 @@ def _insert_slice_3d_pose_grad_pixel[
     var scale = _input_pixel_scale(y, x, p.proj_sidelength)
     if scale == 0.0:
         return SIMD[DType.float32, 16](0)
-    var s_yx = _magnified_coord(p, coord_y, coord_x)
-    var sy = s_yx[0]
-    var sx = s_yx[1]
+    var sy, sx = _magnified_coord(p, coord_y, coord_x)
     var sz = _ewald_sz(p, sx, sy)
     var rb = 0 if p.bv_rot == 1 else i_bv
     var k = _rotated_coord(rot, (rb * p.bp + i_bp) * 9, sx, sy, sz)
@@ -397,9 +393,7 @@ def _insert_slice_3d_weight_grad_pixel[
     var scale = _input_pixel_scale(y, x, p.proj_sidelength)
     if scale == 0.0:
         return
-    var s_yx = _magnified_coord(p, coord_y, coord_x)
-    var sy = s_yx[0]
-    var sx = s_yx[1]
+    var sy, sx = _magnified_coord(p, coord_y, coord_x)
     var rb = 0 if p.bv_rot == 1 else i_bv
     var k = _rotated_coord(
         rot, (rb * p.bp + i_bp) * 9, sx, sy, _ewald_sz(p, sx, sy)
