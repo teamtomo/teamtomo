@@ -326,6 +326,19 @@ def test_transform_matrix_must_be_an_invertible_2x2(matrix):
         )
 
 
+def test_transform_matrix_that_requires_grad_raises():
+    """The matrix gets no gradient, so asking for one raises rather than drops it."""
+    matrix = torch.tensor([[1.1, 0.0], [0.0, 0.95]], requires_grad=True)
+    with pytest.raises(NotImplementedError, match="transform_matrix"):
+        reference.extract_central_slices_rfft_3d(
+            _volume_rfft(), _rotations(N_POSES, seed=4), transform_matrix=matrix
+        )
+    with torch.no_grad():  # no gradient asked for: fine
+        reference.extract_central_slices_rfft_3d(
+            _volume_rfft(), _rotations(N_POSES, seed=4), transform_matrix=matrix
+        )
+
+
 @requires_mojo
 @pytest.mark.parametrize("weighted", [True, False])
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
