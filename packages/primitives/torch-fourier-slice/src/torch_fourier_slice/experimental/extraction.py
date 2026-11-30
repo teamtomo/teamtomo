@@ -6,7 +6,8 @@ Central slices: 3D volume -> 2D slices
 The rfft-level forward operator: sample 2D central slices from a 3D rfft volume
 (DC at origin), the Fourier-slice theorem's forward direction. This is the
 experimental analogue of :func:`torch_fourier_slice.extract_central_slices_rfft_3d`
-and is differentiable w.r.t. the volume, rotation_matrices, and 2D / 3D shifts.
+and is differentiable w.r.t. the volume, rotation_matrices, 2D / 3D shifts and
+transform_matrix.
 
 Two rank forms share one Mojo kernel; the Python layer only squeezes / transposes:
 
@@ -39,7 +40,10 @@ Shared parameters (both forms):
   whose value at ``r`` is the unmagnified projection's at ``A r``. Each pixel at
   frequency ``k`` samples ``(A^-1)^T k`` before the Ewald offset and the
   rotation, inside the kernel, and its value carries that change of variables'
-  ``1 / |det A|``. Not differentiable: one that requires grad raises.
+  ``1 / |det A|``. Differentiable: the pose-gradient kernel's spatial gradient,
+  taken back through the rotation, gives each pixel's part of the gradient w.r.t.
+  ``(A^-1)^T`` (with the Ewald offset's dependence on it), and the scale adds
+  its own term.
 - ``apply_ewald_curvature`` / ``ewald_voltage_kv`` / ``ewald_flip_sign`` /
   ``ewald_px_size``: bend the slice onto an Ewald sphere, as in the canonical
   layer (default: flat slice).
@@ -87,7 +91,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ._backend._common import Magnification
+from ._backend._common import magnification_params
 from ._backend._line_2d import ExtractLines2D
 from ._backend._line_3d import ExtractLines3D
 from ._backend._slice_3d import ExtractSlices3D
@@ -130,7 +134,7 @@ def _extract_slices_3d(
             ewald_flip_sign,
             ewald_px_size,
         ),
-        Magnification.from_matrix(transform_matrix),
+        magnification_params(transform_matrix, differentiable=True),
     )
 
 

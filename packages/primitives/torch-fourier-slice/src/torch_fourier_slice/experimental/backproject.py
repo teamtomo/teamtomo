@@ -156,8 +156,8 @@ def backproject_2d_to_3d(
         Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx) of
         the images, as :func:`.project_3d_to_2d` applies it: each pixel goes back
         where the unmagnified projection has it, and the ``1 / |det A|`` the
-        images' DFTs carry is undone. Not differentiable: one that requires
-        grad raises.
+        images' DFTs carry is undone. Not differentiable (unlike in
+        :func:`.project_3d_to_2d`): one that requires grad raises.
     apply_ewald_curvature : bool
         If True, bend the central slice onto an Ewald sphere. If False (default),
         use a flat central slice.

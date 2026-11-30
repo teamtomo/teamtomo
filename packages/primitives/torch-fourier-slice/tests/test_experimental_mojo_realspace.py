@@ -331,6 +331,17 @@ def test_gpu_matches_cpu(d):
     gpu_volume = backproject_2d_to_3d(gpu, rotations, transform_matrix=matrix)
     assert torch.allclose(gpu_volume.cpu(), cpu_volume, atol=1e-3)
 
+    # the magnification gradient, as a refinement of it takes it
+    weights = torch.randn(6, d, d)
+    matrix_grads = []
+    for target in ("cpu", device):
+        leaf = matrix.clone().to(target).requires_grad_(True)
+        images = project_3d_to_2d(volume.to(target), rotations, transform_matrix=leaf)
+        (images * weights.to(target)).sum().backward()
+        matrix_grads.append(leaf.grad.cpu())
+    cpu_grad, gpu_grad = matrix_grads
+    assert torch.allclose(gpu_grad, cpu_grad, atol=1e-4 * cpu_grad.abs().max())
+
     image = _blob_2d(d, sigma=3.0)
     directions = _directions_2d(6)
     cpu_lines = project_2d_to_1d(image, directions)

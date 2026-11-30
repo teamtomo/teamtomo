@@ -9,15 +9,25 @@ insertion / extraction adjoints). For one output pixel they compute:
 - (insertion only) a real weight gradient, the adjoint of the weight splat.
 
 Accumulators are per pose. `_slice_3d_pose_grad_terms` is the pure (no side effects) core:
-it returns one pixel's contribution as a `SIMD[DType.float32, 16]`
-`[rot(9), shift_2d(2), shift_3d(3)]` (padded from 14 to the next power of two --
-SIMD widths must be one -- lanes 14-15 unused) rather than adding it in directly,
-so the caller (CPU driver or GPU kernel) decides how to accumulate -- every pixel
-of a pose targets the *same* ~14 scalars (unlike the volume/projection scatter,
-whose targets are spread across the volume), which is far more contended and is
-why the GPU kernel reduces across a warp before a single atomic add per warp; see
-`_device.mojo`. `Re[a conj(b)]` for complex `(re, im)` pairs is the lane dot
-product `a[0]b[0] + a[1]b[1]`.
+it returns one pixel's contribution as a `SIMD[DType.float32, POSE_GRAD_LANES]`
+`[rot(9), shift_2d(2), shift_3d(3), mag(4), mag_scale(1)]` (padded from 19 to the
+next power of two -- SIMD widths must be one -- lanes 19-31 unused) rather than
+adding it in directly, so the caller (CPU driver or GPU kernel) decides how to
+accumulate -- every pixel of a pose targets the *same* few scalars (unlike the
+volume/projection scatter, whose targets are spread across the volume), which is
+far more contended and is why the GPU kernel reduces across a warp before a single
+atomic add per warp; see `_device.mojo`. `Re[a conj(b)]` for complex `(re, im)`
+pairs is the lane dot product `a[0]b[0] + a[1]b[1]`.
+
+The magnification lanes (only with `p.mag_grad`, slice extraction) are a pose's
+part of the gradient w.r.t. the one shared magnification: the pixel at frequency
+`c` (yx) samples `k = R s`, `s = (sz, o M c)` with `o` the oversampling and
+`sz` the Ewald offset of `(sy, sx)`, and its value carries `1 / |det A|`. So
+`dL/dM_ab = o (e_a + 2 * ewald * s_a * e_z) c_b`, where `e = R^T dL/dk` is the
+spatial gradient taken back through the rotation into the slice frame, and the
+`mag_scale` lane is `Re[cotangent conj(value)]`, which is `1 / |det A|` times the
+gradient w.r.t. that scale. The Python caller sums the poses and chains `M` and
+the scale to `A`.
 """
 
 from std.math import cos, floor, sin
@@ -45,6 +55,12 @@ from _common import (
     _rfft_voxel,
 )
 from _gather_grad import _interp_3d_with_grad
+
+comptime POSE_GRAD_LANES = 32
+"""Lanes of one pixel's slice pose-gradient contribution (19 used)."""
+
+comptime MAG_GRAD_WIDTH = 5
+"""Per-pose `grad_mag` entries: `M` (yy, yx, xy, xx), then the scale lane."""
 
 
 @always_inline
@@ -78,6 +94,8 @@ def _slice_3d_phase_factor(
 
 @always_inline
 def _slice_3d_pose_grad_terms(
+    rot: Float32Ptr,
+    rot_base: Int,
     coord_y: Float32,
     coord_x: Float32,
     sx: Float32,
@@ -93,16 +111,18 @@ def _slice_3d_pose_grad_terms(
     shift_cotangent: C2,
     modulated: C2,
     p: SliceParams,
-) -> SIMD[DType.float32, 16]:
-    """This pixel's rotation (3x3) and shift (2D + 3D) gradient contribution.
+) -> SIMD[DType.float32, POSE_GRAD_LANES]:
+    """This pixel's rotation (3x3), shift (2D + 3D) and magnification gradient.
 
     Pure -- no side effects, no accumulator pointers -- so the caller (CPU
     driver or GPU kernel) decides how to add it in. Layout: `[rot(9),
-    shift_2d(2), shift_3d(3)]`, `rot` row-major matching `grad_rot`'s storage
-    (index `i` <-> `grad_rot[rbase + i]`). Components gated by a uniform flag
-    (`p.ewald_curvature`, `p.has_shifts_2d`, `p.has_shifts_3d` -- the same for
-    every pixel in a launch) are left at their zero-initialized value rather
-    than computed.
+    shift_2d(2), shift_3d(3), mag(4), mag_scale(1)]`, `rot` row-major matching
+    `grad_rot`'s storage (index `i` <-> `grad_rot[rbase + i]`), `mag` row-major
+    (yy, yx, xy, xx) as `M`. Components gated by a uniform flag
+    (`p.ewald_curvature`, `p.has_shifts_2d`, `p.has_shifts_3d`, `p.mag_grad` --
+    the same for every pixel in a launch) are left at their zero-initialized
+    value rather than computed. `rot[rot_base:]` is this pose's rotation, which
+    the magnification lanes take the spatial gradient back through.
 
     `rot_cotangent` is the cotangent paired with the interp spatial gradient
     (already augmented for the 3D-shift coupling by the caller);
@@ -114,7 +134,7 @@ def _slice_3d_pose_grad_terms(
     var dx = _redot(rot_cotangent, gx)
     var dy = _redot(rot_cotangent, gy)
     var dz = _redot(rot_cotangent, gz)
-    var out = SIMD[DType.float32, 16](0)
+    var out = SIMD[DType.float32, POSE_GRAD_LANES](0)
     out[1] = dz * sy
     out[2] = dz * sx
     out[4] = dy * sy
@@ -142,6 +162,38 @@ def _slice_3d_pose_grad_terms(
         out[11] = _redot(shift_cotangent, p3z)
         out[12] = _redot(shift_cotangent, p3y)
         out[13] = _redot(shift_cotangent, p3x)
+
+    if p.mag_grad != 0:
+        # dL/ds = R^T dL/dk: the spatial gradient in the slice frame (zyx)
+        var ez = (
+            dz * rot[rot_base + 0]
+            + dy * rot[rot_base + 3]
+            + dx * rot[rot_base + 6]
+        )
+        var ey = (
+            dz * rot[rot_base + 1]
+            + dy * rot[rot_base + 4]
+            + dx * rot[rot_base + 7]
+        )
+        var ex = (
+            dz * rot[rot_base + 2]
+            + dy * rot[rot_base + 5]
+            + dx * rot[rot_base + 8]
+        )
+        # the Ewald offset sz = ewald * (sx^2 + sy^2) moves with (sy, sx)
+        if p.ewald_curvature != 0.0:
+            var ewald_z = 2.0 * p.ewald_curvature * ez
+            ey += ewald_z * sy
+            ex += ewald_z * sx
+        # (sy, sx) = oversampling * M (coord_y, coord_x)
+        ey *= p.oversampling
+        ex *= p.oversampling
+        out[14] = ey * coord_y
+        out[15] = ey * coord_x
+        out[16] = ex * coord_y
+        out[17] = ex * coord_x
+        # the value carries 1 / |det A|: Re[cotangent conj(value)]
+        out[18] = _redot(shift_cotangent, modulated)
 
     return out
 
@@ -185,7 +237,7 @@ def _extract_slice_3d_pose_grad_pixel[
     y: Int,
     x: Int,
     p: SliceParams,
-) -> SIMD[DType.float32, 16]:
+) -> SIMD[DType.float32, POSE_GRAD_LANES]:
     """Rotation/shift grad contribution for the extraction (volume = rec).
 
     Pure -- see `_slice_3d_pose_grad_terms`. Zero for a pixel outside the radius cutoff.
@@ -193,11 +245,12 @@ def _extract_slice_3d_pose_grad_pixel[
     var coord_y = _fourier_coord(y, p.proj_sidelength)
     var coord_x = Float32(x)
     if coord_y * coord_y + coord_x * coord_x > p.radius_cutoff_sq:
-        return SIMD[DType.float32, 16](0)
+        return SIMD[DType.float32, POSE_GRAD_LANES](0)
     var sy, sx = _magnified_coord(p, coord_y, coord_x)
     var sz = _ewald_sz(p, sx, sy)
     var rb = 0 if p.bv_rot == 1 else i_bv
-    var k = _rotated_coord(rot, (rb * p.bp + i_bp) * 9, sx, sy, sz)
+    var rot_base = (rb * p.bp + i_bp) * 9
+    var k = _rotated_coord(rot, rot_base, sx, sy, sz)
     var half = _rfft_half(p.sidelength)
     var rec_b = TileTensor(
         rec + i_bv * p.sidelength * p.sidelength * half * 2,
@@ -231,6 +284,8 @@ def _extract_slice_3d_pose_grad_pixel[
     var gpc = _cmul(gp, C2(pf[0], -pf[1]))
     var modulated = _cmul(val, pf)
     return _slice_3d_pose_grad_terms(
+        rot,
+        rot_base,
         coord_y,
         coord_x,
         sx,
@@ -263,7 +318,7 @@ def _insert_slice_3d_pose_grad_pixel[
     y: Int,
     x: Int,
     p: SliceParams,
-) -> SIMD[DType.float32, 16]:
+) -> SIMD[DType.float32, POSE_GRAD_LANES]:
     """Rotation/shift grad contribution for the insertion (volume = grad_data_rec).
 
     Pure -- see `_slice_3d_pose_grad_terms`. Zero outside the radius cutoff; each
@@ -272,15 +327,16 @@ def _insert_slice_3d_pose_grad_pixel[
     var coord_y = _fourier_coord(y, p.proj_sidelength)
     var coord_x = Float32(x)
     if coord_y * coord_y + coord_x * coord_x > p.radius_cutoff_sq:
-        return SIMD[DType.float32, 16](0)
+        return SIMD[DType.float32, POSE_GRAD_LANES](0)
     # the scatter scaled each input pixel (`_input_pixel_scale`), and so does its grad
     var scale = _input_pixel_scale(y, x, p.proj_sidelength)
     if scale == 0.0:
-        return SIMD[DType.float32, 16](0)
+        return SIMD[DType.float32, POSE_GRAD_LANES](0)
     var sy, sx = _magnified_coord(p, coord_y, coord_x)
     var sz = _ewald_sz(p, sx, sy)
     var rb = 0 if p.bv_rot == 1 else i_bv
-    var k = _rotated_coord(rot, (rb * p.bp + i_bp) * 9, sx, sy, sz)
+    var rot_base = (rb * p.bp + i_bp) * 9
+    var k = _rotated_coord(rot, rot_base, sx, sy, sz)
     var half = _rfft_half(p.sidelength)
     var grad_rec_b = TileTensor(
         grad_rec + i_bv * p.sidelength * p.sidelength * half * 2,
@@ -310,6 +366,8 @@ def _insert_slice_3d_pose_grad_pixel[
     # rotation and shift terms pair that against the gathered grad_rec field.
     var pvc = _cmul(pv, C2(pf[0], -pf[1])) * (scale * p.mag_scale)
     return _slice_3d_pose_grad_terms(
+        rot,
+        rot_base,
         coord_y,
         coord_x,
         sx,

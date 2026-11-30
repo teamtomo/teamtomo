@@ -9,7 +9,7 @@ implementation is split into grouped files:
     _gather_grad.mojo   interpolate + analytical spatial gradient (pose gradients)
     _scatter.mojo       atomic accumulate + splat (insertion)
     _slice_3d.mojo      per-pixel slice ops shared by CPU loops and GPU threads
-    _slice_3d_grad.mojo per-pixel slice rotation / shift / weight gradient ops
+    _slice_3d_grad.mojo per-pixel slice rotation / shift / magnification / weight gradient ops
     _line_3d.mojo       per-pixel 3D <-> 1D central-line ops
     _line_3d_grad.mojo  per-pixel 3D line direction / shift / weight gradient ops
     _line_2d.mojo       per-pixel 2D <-> 1D central-line ops
@@ -112,6 +112,7 @@ from _line_3d_grad import (
 )
 from _slice_3d import _extract_slice_3d_pixel, _insert_slice_3d_pixel
 from _slice_3d_grad import (
+    MAG_GRAD_WIDTH,
     _insert_slice_3d_pose_grad_pixel,
     _extract_slice_3d_pose_grad_pixel,
     _insert_slice_3d_weight_grad_pixel,
@@ -736,9 +737,11 @@ def insert_central_lines_rfft_3d_weight_grad(
 def extract_central_slices_rfft_3d_pose_grad(
     bufs: PythonObject, params_obj: PythonObject
 ) raises -> PythonObject:
-    """Slice-extraction rotation/shift gradients on the CPU.
+    """Slice-extraction rotation/shift (and magnification) gradients on the CPU.
 
-    bufs : (rec, rot, shifts_2d, grad_proj, grad_rot, grad_shift); grad_* pre-zeroed.
+    bufs : (rec, rot, shifts_2d, shifts_3d, grad_proj, grad_rot, grad_shift,
+    grad_shift_3d, grad_mag); grad_* pre-zeroed. grad_mag is (bv, bp, 5), written
+    only with `params_obj.mag_grad`.
     """
     var rec = _ptr(bufs[0])
     var rot = _ptr(bufs[1])
@@ -748,6 +751,7 @@ def extract_central_slices_rfft_3d_pose_grad(
     var grad_rot = _ptr(bufs[5])
     var grad_shift = _ptr(bufs[6])
     var grad_shift_3d = _ptr(bufs[7])
+    var grad_mag = _ptr(bufs[8])
     var p = _slice_3d_grad_params(bufs, params_obj, 0)
     var bv = Int(py=bufs[0].shape[0])
 
@@ -787,6 +791,14 @@ def extract_central_slices_rfft_3d_pose_grad(
                     _grad_add(grad_shift_3d, s3base + 0, contrib[11], True)
                     _grad_add(grad_shift_3d, s3base + 1, contrib[12], True)
                     _grad_add(grad_shift_3d, s3base + 2, contrib[13], True)
+                if p.mag_grad != 0:
+                    comptime for i in range(MAG_GRAD_WIDTH):
+                        _grad_add(
+                            grad_mag,
+                            vp * MAG_GRAD_WIDTH + i,
+                            contrib[14 + i],
+                            True,
+                        )
 
     if (
         p.interp == CUBIC
@@ -1412,17 +1424,18 @@ def extract_central_slices_rfft_3d_pose_grad_gpu(
     params_obj: PythonObject,
     addrs_obj: PythonObject,
 ) raises -> PythonObject:
-    """Slice-extraction rotation/shift gradients on the GPU (zero-copy).
+    """Slice-extraction rotation/shift (and magnification) gradients on the GPU.
 
-    `addrs_obj` holds device VAs for bufs = (rec, rot, shifts_2d, shifts_3d,
-    grad_proj, grad_rot, grad_shift, grad_shift_3d) then the foreign stream
-    address as the trailing element (0 for the own-stream path). The three
-    grad_* outputs are pre-zeroed on the device by the caller (atomic accumulate).
+    Zero-copy: `addrs_obj` holds device VAs for bufs = (rec, rot, shifts_2d,
+    shifts_3d, grad_proj, grad_rot, grad_shift, grad_shift_3d, grad_mag) then the
+    foreign stream address as the trailing element (0 for the own-stream path).
+    The grad_* outputs are pre-zeroed on the device by the caller (atomic
+    accumulate); grad_mag is (bv, bp, 5), written only with `params_obj.mag_grad`.
     """
     var p = _slice_3d_grad_params(bufs, params_obj, 0)
     var bv = Int(py=bufs[0].shape[0])
     var total = bv * p.bp * p.proj_sidelength * p.proj_sidelength_half()
-    var stream_addr = Int(py=addrs_obj[8])  # trailing element after 8 buffers
+    var stream_addr = Int(py=addrs_obj[9])  # trailing element after 9 buffers
 
     var ctx = _session_ctx(session_obj)
     var buffers = ExtractSlice3DPoseGradBuffers(
@@ -1434,6 +1447,7 @@ def extract_central_slices_rfft_3d_pose_grad_gpu(
         grad_rot=_dptr(addrs_obj[5]),
         grad_shift=_dptr(addrs_obj[6]),
         grad_shift_3d=_dptr(addrs_obj[7]),
+        grad_mag=_dptr(addrs_obj[8]),
     )
     if (
         p.interp == CUBIC
@@ -1569,6 +1583,7 @@ def _extract_slice_3d_params(
         mag_xy=Float32(py=params_obj.mag_xy),
         mag_xx=Float32(py=params_obj.mag_xx),
         mag_scale=Float32(py=params_obj.mag_scale),
+        mag_grad=0,
     )
 
 
@@ -1603,6 +1618,7 @@ def _slice_3d_grad_params(
         mag_xy=Float32(py=params_obj.mag_xy),
         mag_xx=Float32(py=params_obj.mag_xx),
         mag_scale=Float32(py=params_obj.mag_scale),
+        mag_grad=Int(py=params_obj.mag_grad),
     )
 
 
@@ -1814,4 +1830,5 @@ def _insert_slice_3d_params(
         mag_xy=Float32(py=params_obj.mag_xy),
         mag_xx=Float32(py=params_obj.mag_xx),
         mag_scale=Float32(py=params_obj.mag_scale),
+        mag_grad=0,
     )

@@ -240,7 +240,8 @@ def run_slice_3d_pose_grad(
     ewald_curvature: float = 0.0,
     shifts_3d: torch.Tensor | None = None,
     magnification: Magnification = IDENTITY_MAGNIFICATION,
-) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+    mag_grad: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
     """Gradients w.r.t. rotations and shifts_2d (rotation/shift backward kernel).
 
     ``volume`` is the field whose spatial gradient is sampled (the rfft
@@ -248,9 +249,17 @@ def run_slice_3d_pose_grad(
     ``grad_data_rec`` for the insertion); ``pixels`` is the per-pixel
     cotangent (``grad_projections`` extraction / ``projections`` insertion).
     Returns ``(grad_rotations (bv_rot, bp, 3, 3), grad_shifts_2d (bv_shift_2d,
-    bp, 2) or None, grad_shifts_3d (bv_shift_3d, bp, 3) or None)`` on the input
-    device.
+    bp, 2) or None, grad_shifts_3d (bv_shift_3d, bp, 3) or None, grad_mag)`` on
+    the input device.
+
+    ``mag_grad`` (extraction only) has the same pass accumulate each pose's part
+    of the magnification gradient, ``grad_mag (bv, bp, 5)``: the gradient
+    w.r.t. ``M`` (yy, yx, xy, xx), then ``Re[cotangent conj(value)]`` summed over
+    the pose's pixels, which is ``mag_scale`` times the gradient w.r.t. the
+    ``1 / |det A|`` scale. None without ``mag_grad``.
     """
+    if mag_grad and insert:
+        raise NotImplementedError("the insertion has no magnification gradient")
     device = pixels.device
     use_gpu = device.type != "cpu"
     tgt = device if use_gpu else torch.device("cpu")
@@ -275,6 +284,11 @@ def run_slice_3d_pose_grad(
     grad_rot = torch.zeros(bv_rot, bp, 3, 3, dtype=torch.float32, device=tgt)
     grad_shift = torch.zeros(bv_shift_2d, bp, 2, dtype=torch.float32, device=tgt)
     grad_shift_3d = torch.zeros(bv_shift_3d, bp, 3, dtype=torch.float32, device=tgt)
+    # per pose, like the rotation: one shared matrix would make every pixel of
+    # every pose contend for the same 5 cells
+    grad_mag = torch.zeros(
+        bv if mag_grad else 1, bp, 5, dtype=torch.float32, device=tgt
+    )
 
     radius = radius_cutoff(fftfreq_max, proj_sidelength)
     params = KernelParams(
@@ -288,8 +302,9 @@ def run_slice_3d_pose_grad(
         ewald_curvature=float(ewald_curvature),
         has_shifts_3d=int(has_shifts_3d),
         **magnification._asdict(),
+        mag_grad=int(mag_grad),
     )
-    bufs = (
+    bufs: tuple[torch.Tensor, ...] = (
         vol_r,
         rot,
         shifts_2d_t,
@@ -299,6 +314,8 @@ def run_slice_3d_pose_grad(
         grad_shift,
         grad_shift_3d,
     )
+    if not insert:  # the extraction kernels take grad_mag too
+        bufs = (*bufs, grad_mag)
     if insert:
         fn = (
             kernels().insert_central_slices_rfft_3d_pose_grad_gpu
@@ -320,6 +337,7 @@ def run_slice_3d_pose_grad(
         grad_rot,
         (grad_shift if has_shifts_2d else None),
         (grad_shift_3d if has_shifts_3d else None),
+        (grad_mag if mag_grad else None),
     )
 
 
@@ -380,8 +398,29 @@ def run_slice_3d_weight_grad(
     return grad_weight
 
 
+def _magnification_grad(
+    grad_mag: torch.Tensor, magnification: Magnification, mag_params: torch.Tensor
+) -> torch.Tensor:
+    """Gradient w.r.t. ``mag_params`` from the pose-gradient kernel's ``grad_mag``.
+
+    Sums the per-pose parts, in float64, and turns the scale lane
+    (``Re[cotangent conj(value)]``, the scale times its gradient) into the
+    gradient w.r.t. the scale. Autograd takes it on from ``M`` and the scale to
+    the real-space matrix (``magnification_params``).
+    """
+    grad = grad_mag.sum(dim=(0, 1)).to("cpu", torch.float64)
+    grad[4] = grad[4] / magnification.mag_scale
+    return grad.to(device=mag_params.device, dtype=mag_params.dtype)
+
+
 class ExtractSlices3D(torch.autograd.Function):
-    """Differentiable 3D->2D central-slice extraction (volume, rotations, shifts_2d)."""
+    """Differentiable 3D->2D central-slice extraction.
+
+    Differentiable w.r.t. the volume, rotations, 2D / 3D shifts and the
+    magnification ``mag_params`` (``magnification_params``' ``(5,)`` tensor, or
+    None for none). The pose and magnification gradients come from one pass of
+    the pose-gradient kernel.
+    """
 
     @staticmethod
     def forward(
@@ -394,8 +433,9 @@ class ExtractSlices3D(torch.autograd.Function):
         fftfreq_max: float | None,
         interpolation: str,
         ewald_curvature: float = 0.0,
-        magnification: Magnification = IDENTITY_MAGNIFICATION,
+        mag_params: torch.Tensor | None = None,
     ) -> torch.Tensor:
+        magnification = Magnification.from_params(mag_params)
         proj = run_extract_slices_3d(
             reconstruction,
             rotations,
@@ -419,6 +459,7 @@ class ExtractSlices3D(torch.autograd.Function):
         ctx.interpolation = interpolation
         ctx.ewald_curvature = ewald_curvature
         ctx.magnification = magnification
+        ctx.mag_params = mag_params
         ctx.input_dim = reconstruction.dim()
         return proj
 
@@ -449,8 +490,10 @@ class ExtractSlices3D(torch.autograd.Function):
         grad_rot = None
         grad_shift = None
         grad_shift_3d = None
-        if needs[1] or needs[2] or needs[3]:
-            gr, gs, gs3 = run_slice_3d_pose_grad(
+        grad_mag = None
+        need_mag = needs[8] and ctx.mag_params is not None
+        if needs[1] or needs[2] or needs[3] or need_mag:
+            gr, gs, gs3, gm = run_slice_3d_pose_grad(
                 ctx.reconstruction,
                 ctx.rotations,
                 ctx.shifts_2d,
@@ -461,6 +504,7 @@ class ExtractSlices3D(torch.autograd.Function):
                 ewald_curvature=ctx.ewald_curvature,
                 shifts_3d=ctx.shifts_3d,
                 magnification=ctx.magnification,
+                mag_grad=need_mag,
             )
             if needs[1]:
                 grad_rot = reduce_to(gr, ctx.rotations)
@@ -468,6 +512,8 @@ class ExtractSlices3D(torch.autograd.Function):
                 grad_shift = reduce_to(gs, ctx.shifts_2d)
             if needs[3] and ctx.shifts_3d is not None and gs3 is not None:
                 grad_shift_3d = reduce_to(gs3, ctx.shifts_3d)
+            if need_mag and gm is not None:
+                grad_mag = _magnification_grad(gm, ctx.magnification, ctx.mag_params)
 
         return (
             grad_rec,
@@ -478,7 +524,7 @@ class ExtractSlices3D(torch.autograd.Function):
             None,
             None,
             None,
-            None,
+            grad_mag,
         )
 
 
@@ -515,8 +561,11 @@ class InsertSlices3D(torch.autograd.Function):
         fftfreq_max: float | None,
         interpolation: str,
         ewald_curvature: float = 0.0,
-        magnification: Magnification = IDENTITY_MAGNIFICATION,
+        mag_params: torch.Tensor | None = None,
     ):
+        # not differentiable w.r.t. mag_params: the caller makes sure it needs
+        # no gradient (`magnification_params(..., differentiable=False)`)
+        magnification = Magnification.from_params(mag_params)
         if weights is None:  # unit weights: the weight volume is the density
             weights = torch.ones(
                 projections.shape, dtype=torch.float32, device=projections.device
@@ -603,7 +652,7 @@ class InsertSlices3D(torch.autograd.Function):
         }
         gr = None
         if g is not None and (needs[2] or needs[3] or needs[4]):
-            gr, gs, gs3 = run_slice_3d_pose_grad(
+            gr, gs, gs3, _ = run_slice_3d_pose_grad(
                 g,
                 ctx.rotations,
                 ctx.shifts_2d,
@@ -619,7 +668,7 @@ class InsertSlices3D(torch.autograd.Function):
             # the weight volume's rotation dependence: a real field (zero
             # imaginary part) and real pixels make the kernel's Re[a conj(b)]
             # pairing the plain product weight * spatial gradient
-            gr_weight, _, _ = run_slice_3d_pose_grad(
+            gr_weight, _, _, _ = run_slice_3d_pose_grad(
                 symmetrise_hermitian_planes(grad_weight),
                 ctx.rotations,
                 None,

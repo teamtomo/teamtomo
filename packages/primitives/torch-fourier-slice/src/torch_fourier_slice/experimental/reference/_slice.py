@@ -14,8 +14,6 @@ import math
 import torch
 
 from .._backend._common import (
-    IDENTITY_MAGNIFICATION,
-    Magnification,
     input_pixel_scale,
     radius_cutoff,
     sampling_scale,
@@ -47,13 +45,15 @@ def _slice_coordinates(
     scale: float,
     ewald_curvature: float,
     device: torch.device,
-    magnification: Magnification = IDENTITY_MAGNIFICATION,
+    mag_params: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """A central slice's own frequencies and its unrotated sample coordinate.
 
     Returns ``(coord_y, coord_x, s, inside)``: the ``(h, w)`` rfft frequencies,
     the ``(h, w, 3)`` zyx sample coordinate before rotation (times ``scale``, with the
     Ewald z-offset) and the mask of pixels inside the radius cutoff.
+    ``mag_params`` is the magnification as ``magnification_params`` gives it
+    (None for none); it stays a tensor, so ``s`` is differentiable in it.
     """
     coord_y = _fourier_coord(proj_sidelength, device)[:, None]
     coord_x = torch.arange(
@@ -64,9 +64,12 @@ def _slice_coordinates(
         radius * radius, dtype=torch.float32
     )
     # the magnification's Fourier-space matrix M, then the oversampling
-    m = magnification
-    sy = (m.mag_yy * coord_y + m.mag_yx * coord_x) * scale
-    sx = (m.mag_xy * coord_y + m.mag_xx * coord_x) * scale
+    if mag_params is None:
+        sy, sx = coord_y * scale, coord_x * scale
+    else:
+        m = mag_params.to(device, torch.float32)
+        sy = (m[0] * coord_y + m[1] * coord_x) * scale
+        sx = (m[2] * coord_y + m[3] * coord_x) * scale
     sz = ewald_curvature * (sx * sx + sy * sy)
     return coord_y, coord_x, torch.stack([sz, sy, sx], dim=-1), inside
 
@@ -114,12 +117,14 @@ def extract_slices_3d(
     fftfreq_max: float | None,
     interpolation: str,
     ewald_curvature: float = 0.0,
-    magnification: Magnification = IDENTITY_MAGNIFICATION,
+    mag_params: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Extract complex ``(bv, bp, h, w)`` central slices from rfft volumes.
 
     Same arguments as ``ExtractSlices3D.apply``: zyx ``rotations``, yx
     ``shifts_2d`` and zyx ``shifts_3d``, in the kernels' ``(bv, bp, ...)`` layout.
+    Autograd differentiates the slices w.r.t. ``mag_params`` as well, through
+    each pixel's sample coordinate and the ``1 / |det A|`` scale.
     """
     device = reconstruction.device
     reconstruction, bv, sidelength, _ = validate_reconstruction(reconstruction)
@@ -142,7 +147,7 @@ def extract_slices_3d(
         sampling_scale(sidelength, proj_sidelength),
         float(ewald_curvature),
         device,
-        magnification,
+        mag_params,
     )
     k = _rotate(rotations, s, bv)
     slices = gather(reconstruction.to(torch.complex64), k, interpolation)
@@ -157,8 +162,11 @@ def extract_slices_3d(
     )
     if phase is not None:
         slices = slices * torch.complex(torch.cos(phase), torch.sin(phase))
-    # the DFT of the image at A r carries 1 / |det A|
-    return slices * inside * magnification.mag_scale
+    slices = slices * inside
+    if mag_params is not None:
+        # the DFT of the image at A r carries 1 / |det A|
+        slices = slices * mag_params[4].to(device, torch.float32)
+    return slices
 
 
 def insert_slices_3d(
@@ -171,7 +179,7 @@ def insert_slices_3d(
     fftfreq_max: float | None,
     interpolation: str,
     ewald_curvature: float = 0.0,
-    magnification: Magnification = IDENTITY_MAGNIFICATION,
+    mag_params: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert complex central slices into Hermitian rfft volumes (+ weights).
 
@@ -216,10 +224,12 @@ def insert_slices_3d(
         sampling_scale(sidelength, h),
         float(ewald_curvature),
         device,
-        magnification,
+        mag_params,
     )
     # each input pixel's Hermitian weight and the magnification's 1 / |det A|
-    keep = inside * input_pixel_scale(h, device) * magnification.mag_scale
+    keep = inside * input_pixel_scale(h, device)
+    if mag_params is not None:
+        keep = keep * mag_params[4].to(device, torch.float32)
     k = _rotate(rotations, s, bv)
 
     values = projections.to(torch.complex64) * keep

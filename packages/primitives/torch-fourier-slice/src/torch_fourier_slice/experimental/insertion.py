@@ -23,7 +23,9 @@ applies the *conjugate* shift phase ramps and the same magnification and
 each magnified sample covers, so the weight volume stays the unmagnified sampling
 density. On the data it cancels in a reconstruction (data / weights), which keeps
 the input slices' own ``1 / |det A|``: multiply it by ``|det A|`` to recover the
-unmagnified volume, as :func:`.backproject.backproject_2d_to_3d` does.
+unmagnified volume, as :func:`.backproject.backproject_2d_to_3d` does. Unlike the
+extraction, the insertion gets no gradient w.r.t. ``transform_matrix``: one that
+requires grad raises.
 
 ``volume_shape`` is the real-space ``(d, d, d)`` shape of the volume (cubic,
 any side). The volume and the slices share a pixel size, so slice frequency
@@ -88,7 +90,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ._backend._common import Magnification
+from ._backend._common import magnification_params
 from ._backend._line_2d import InsertLines2D
 from ._backend._line_3d import InsertLines3D
 from ._backend._slice_3d import InsertSlices3D
@@ -135,7 +137,7 @@ def _insert_slices_3d(
             ewald_flip_sign,
             ewald_px_size,
         ),
-        Magnification.from_matrix(transform_matrix),
+        magnification_params(transform_matrix, differentiable=False),
     )
 
 
