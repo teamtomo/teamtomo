@@ -24,6 +24,10 @@ _MODULE: object | None = None
 _LOAD_ERROR: Exception | None = None
 
 
+class _StaleKernelCacheError(ImportError):
+    """The cached build lacks the GPU entry points a GPU on this machine needs."""
+
+
 def _load():
     import mojo.importer  # noqa: F401  (installs the .mojo import hook)
 
@@ -46,7 +50,7 @@ def _load():
     # only, so one made on a machine without a GPU (e.g. a cluster login node
     # sharing this environment) can be loaded where a GPU is present.
     if not hasattr(fourier_slice_kernels, "DeviceSession") and _gpu_present():
-        raise ImportError(
+        raise _StaleKernelCacheError(
             "the cached Mojo kernels were built on a machine without a GPU; "
             f"delete {_MOJO_DIR / '__mojocache__'} and import again to rebuild "
             "them for this GPU"
@@ -68,6 +72,8 @@ except Exception as exc:
 
 def kernels():
     """Return the loaded Mojo ``fourier_slice_kernels`` module."""
+    if isinstance(_LOAD_ERROR, _StaleKernelCacheError):
+        raise _LOAD_ERROR  # its own message has the fix, not the install hint
     if _LOAD_ERROR is not None:
         raise ImportError(
             "experimental Mojo kernels failed to load. Install the optional "
