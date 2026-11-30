@@ -227,6 +227,26 @@ def test_magnified_round_trip(magnification):
     assert torch.allclose(reconstruction, plain, atol=1e-3 * volume.max())
 
 
+@pytest.mark.parametrize("scale", [1.25, 0.8])
+def test_sparse_magnified_round_trip(scale):
+    """With few poses the round trip still matches the unmagnified one.
+
+    Many voxels are then clamped, so this checks the weights stay the unmagnified
+    sampling density: a magnification scales a slice's sample density by
+    ``|det A|`` and the insertion's ``1 / |det A|`` per sample cancels it.
+    """
+    d = 48
+    volume = _offset_blob(d, (2.0, -3.0, 1.0), sigma=3.0)
+    rotations = _rotations(20, seed=1)
+    matrix = scale * torch.eye(2)
+
+    images = project_3d_to_2d(volume, rotations, transform_matrix=matrix)
+    reconstruction = backproject_2d_to_3d(images, rotations, transform_matrix=matrix)
+    plain = backproject_2d_to_3d(project_3d_to_2d(volume, rotations), rotations)
+    error = (reconstruction - plain).norm() / plain.norm()
+    assert error < 0.04
+
+
 def test_rank_forms_agree():
     """The multichannel forms reproduce the single-volume ones, volume by volume."""
     d, bv, bp = 32, 3, 5

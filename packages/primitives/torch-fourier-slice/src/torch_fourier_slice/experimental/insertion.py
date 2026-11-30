@@ -19,7 +19,11 @@ Two rank forms share one Mojo kernel; the Python layer only squeezes / transpose
 ``rotation_matrices``/``shifts_3d``/``shifts_2d``, ``transform_matrix`` and the
 Ewald arguments follow the slice extraction in :mod:`.extraction`; the insertion
 applies the *conjugate* shift phase ramps and the same magnification and
-``1 / |det A|`` scale (the forward adjoint).
+``1 / |det A|`` scale (the forward adjoint). On the weights the scale is the area
+each magnified sample covers, so the weight volume stays the unmagnified sampling
+density. On the data it cancels in a reconstruction (data / weights), which keeps
+the input slices' own ``1 / |det A|``: multiply it by ``|det A|`` to recover the
+unmagnified volume, as :func:`.backproject.backproject_2d_to_3d` does.
 
 ``volume_shape`` is the real-space ``(d, d, d)`` shape of the volume (cubic,
 any side). The volume and the slices share a pixel size, so slice frequency

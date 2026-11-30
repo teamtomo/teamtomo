@@ -54,8 +54,8 @@ def _backproject(
     ).contiguous()
     magnification = Magnification.from_matrix(transform_matrix)
     if not magnification.is_identity:
-        # the insertion scales each sample by 1 / |det A| (the adjoint of the
-        # projection's), and the images carry that scale already: undo it
+        # the images carry 1 / |det A|; the normalisation only cancels the one the
+        # insertion applies again to data and weights, so undo the images' here
         image_rfft = image_rfft / magnification.mag_scale
 
     # the rfft layer takes the inverse (image -> volume) rotation of the active
