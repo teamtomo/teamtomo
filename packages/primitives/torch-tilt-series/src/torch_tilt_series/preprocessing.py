@@ -21,8 +21,7 @@ def preprocess_tilt_series_images(
     """Preprocess tilt-series images for reconstruction and alignment.
 
     Applies, per image: linear background plane subtraction, a bandpass
-    filter, and central-crop normalization - similar to the tilt-image
-    preprocessing used in Warp.
+    filter, and central-crop normalization.
 
     To suppress edge artifacts from filtering non-periodic image content,
     the bandpass filter is applied on a mirror-padded copy of each image

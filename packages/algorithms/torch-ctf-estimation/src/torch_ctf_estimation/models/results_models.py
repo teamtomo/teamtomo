@@ -304,10 +304,10 @@ def linear_tilt_axis_and_magnitude_deg(
 
     The tilt axis is the line of constant defocus, perpendicular to the defocus
     gradient. Its angle ``a`` follows the TeamTomo convention of torch-tilt-series
-    (``Rz(a) @ Ry(tilt)``), torch-tiltxcorr and torch-refine-tilt-axis-angle (the
-    same as Warp's ``AxisAngle``): the axis points along ``(-sin a, cos a)`` in
-    ``(x, y) = (column, row)``, so ``a = 0`` is the y axis. Tilting about that axis
-    moves the specimen along ``(cos a, sin a)``, so ``a`` is the direction of the
+    (``Rz(a) @ Ry(tilt)``), torch-tiltxcorr and torch-refine-tilt-axis-angle: the
+    axis points along ``(-sin a, cos a)`` in ``(x, y) = (column, row)``, so
+    ``a = 0`` is the y axis. Tilting about that axis moves the specimen along
+    ``(cos a, sin a)``, so ``a`` is the direction of the
     defocus gradient measured from +x towards +y, reported in [0, 180). Which side
     of the axis is further from focus is given by the gradient in
     ``defocus_model``.

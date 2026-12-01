@@ -118,27 +118,17 @@ pip install torch-cubic-spline-grids
 
 ## Related work
 
-This is a PyTorch implementation of the way
-[Warp](http://warpem.com/warp/#) models continuous deformation
-fields and locally variable optical parameters in cryo-EM images. 
-The approach is described in
-[Dimitry Tegunov's paper](https://doi.org/10.1038/s41592-019-0580-y):
-
-> Many methods in Warp are based on a continuous parametrization of 1- to
-> 3-dimensional spaces.
-> This parameterization is achieved by spline interpolation between points on a coarse,
-> uniform grid, which is computationally efficient.
-> A grid extends over the entirety of each dimension that needs to be modeled.
-> The grid resolution is defined by the number of control points in each dimension
-> and is scaled according to physical constraints
-> (for example, the number of frames or pixels) and available signal.
-> The latter provides regularization to prevent overfitting of sparse data with too many
-> parameters.
-> When a parameter described by the grid is retrieved for a point in space (and time),
-> for example for a particle (frame), B-spline interpolation is performed at that point
-> on the grid.
-> To fit a grid’s parameters, in general, a cost function associated with the
-> interpolants at specific positions on the grid is optimized. 
+This is a PyTorch implementation of the continuous deformation fields and locally
+variable optical parameters described by
+[Tegunov and Cramer (2019)](https://doi.org/10.1038/s41592-019-0580-y).
+Quantities that vary over one to three dimensions, for example across the frames
+or pixels of a movie, are parametrized by spline interpolation between control
+points on a coarse, uniform grid that spans each dimension. The number of control
+points sets the resolution of the grid; choosing it from physical constraints and
+the available signal keeps sparse data from being overfitted. The value at any
+point, for example for a particle in one frame, is interpolated from the grid, and
+the grid is fitted by optimizing a cost function of values interpolated at
+specific positions.
 
 ---
 
