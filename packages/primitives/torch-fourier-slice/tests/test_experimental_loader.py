@@ -20,6 +20,23 @@ def fresh_load(monkeypatch):
     _loader._load.cache_clear()  # the next call reloads for real
 
 
+def _fail_kernel_import(monkeypatch, error):
+    """Make the loader's `import fourier_slice_kernels` raise `error`."""
+    mojo = types.ModuleType("mojo")
+    mojo.importer = types.ModuleType("mojo.importer")
+    monkeypatch.setitem(sys.modules, "mojo", mojo)
+    monkeypatch.setitem(sys.modules, "mojo.importer", mojo.importer)
+    monkeypatch.delitem(sys.modules, "fourier_slice_kernels", raising=False)
+
+    class _Failing:
+        def find_spec(self, name, path=None, target=None):
+            if name == "fourier_slice_kernels":
+                raise error
+            return None
+
+    monkeypatch.setattr(sys, "meta_path", [_Failing(), *sys.meta_path])
+
+
 @pytest.fixture
 def cpu_only_build(monkeypatch, fresh_load):
     """Make the loader import a kernels build without GPU entry points."""
@@ -76,3 +93,31 @@ def test_other_build_errors_fall_back(monkeypatch, fresh_load):
     with pytest.raises(ImportError, match="mojo` executable") as raised:
         _loader.kernels()
     assert raised.value.__cause__ is toolchain_error
+
+
+def test_unloadable_cached_build_says_to_rebuild(monkeypatch, fresh_load):
+    """A cached build that fails to load (e.g. its Python environment is gone)
+    raises the stale-cache error instead of falling back."""
+    so = _loader._CACHE_DIR / "fourier_slice_kernels.hash-0123456789abcdef.so"
+    load_error = ImportError(
+        "dlopen: libKGENCompilerRTShared.so: cannot open shared object file",
+        name="fourier_slice_kernels",
+        path=str(so),
+    )
+    _fail_kernel_import(monkeypatch, load_error)
+
+    assert not _loader.mojo_kernels_available()
+    with pytest.raises(_loader._StaleKernelCacheError, match="__mojocache__") as raised:
+        _loader.kernels()
+    assert raised.value.__cause__ is load_error
+
+
+def test_import_error_outside_the_cache_falls_back(monkeypatch, fresh_load):
+    """An ImportError that isn't the cached build failing to load stays one."""
+    load_error = ImportError("something else", name="fourier_slice_kernels")
+    _fail_kernel_import(monkeypatch, load_error)
+
+    assert not _loader.mojo_kernels_available()
+    with pytest.raises(ImportError, match="something else") as raised:
+        _loader.kernels()
+    assert raised.value is load_error
