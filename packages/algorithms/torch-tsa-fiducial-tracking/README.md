@@ -1,5 +1,10 @@
 # torch-tsa-fiducial-tracking
 
+[![License](https://img.shields.io/pypi/l/torch-tsa-fiducial-tracking.svg?color=green)](https://github.com/teamtomo/teamtomo/blob/main/packages/algorithms/torch-tsa-fiducial-tracking/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/torch-tsa-fiducial-tracking.svg?color=green)](https://pypi.org/project/torch-tsa-fiducial-tracking)
+[![Python Version](https://img.shields.io/pypi/pyversions/torch-tsa-fiducial-tracking.svg?color=green)](https://python.org)
+[![CI](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml)
+
 Gold fiducial tracking through cryo-ET tilt series in PyTorch.
 
 `torch-tsa-fiducial-tracking` finds gold beads and tracks them through a tilt
