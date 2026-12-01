@@ -408,11 +408,10 @@ class InsertLines3D(torch.autograd.Function):
         line_sidelength = resolve_line_length(lines4.shape[2], line_length)
         if weights is None:  # unit weights: the weight volume is the density
             weights = torch.ones(lines.shape, dtype=torch.float32, device=lines.device)
-        d, h, w = rfft_shape(validate_volume_shape(volume_shape))
         data_vol, weight_vol = run_insert_lines_3d(
             lines,
             directions,
-            (d, h, w),
+            rfft_shape(validate_volume_shape(volume_shape)),
             weights=weights,
             fftfreq_max=fftfreq_max,
             interpolation=interpolation,

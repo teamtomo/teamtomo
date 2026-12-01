@@ -521,13 +521,12 @@ class InsertSlices3D(torch.autograd.Function):
             weights = torch.ones(
                 projections.shape, dtype=torch.float32, device=projections.device
             )
-        d, h, w = rfft_shape(validate_volume_shape(volume_shape))
         data_vol, weight_vol = run_insert_slices_3d_hermitian(
             projections,
             rotations,
             weights,
             shifts_2d,
-            (d, h, w),
+            rfft_shape(validate_volume_shape(volume_shape)),
             fftfreq_max,
             interpolation,
             ewald_curvature,
