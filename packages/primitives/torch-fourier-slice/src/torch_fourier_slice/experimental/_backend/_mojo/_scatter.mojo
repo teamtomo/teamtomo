@@ -12,7 +12,7 @@ from layout import Coord, TensorLayout, TileTensor
 
 from _common import (
     CUBIC,
-    FourierSliceParams,
+    ScatterFlags,
     _atomic_add_at,
     _cubic_kernel,
     _in_nyquist_cube,
@@ -91,7 +91,7 @@ def _splat_3d_one[
 ](
     vol: TileTensor[DType.float32, Lv, MutAnyOrigin],
     wvol: TileTensor[DType.float32, Lw, MutAnyOrigin],
-    p: FourierSliceParams,
+    p: ScatterFlags,
     z: Int,
     y: Int,
     x: Int,
@@ -112,7 +112,7 @@ def _splat_3d_linear[
 ](
     vol: TileTensor[DType.float32, Lv, MutAnyOrigin],
     wvol: TileTensor[DType.float32, Lw, MutAnyOrigin],
-    p: FourierSliceParams,
+    p: ScatterFlags,
     kz: Float32,
     ky: Float32,
     kx: Float32,
@@ -149,7 +149,7 @@ def _splat_3d_cubic[
 ](
     vol: TileTensor[DType.float32, Lv, MutAnyOrigin],
     wvol: TileTensor[DType.float32, Lw, MutAnyOrigin],
-    p: FourierSliceParams,
+    p: ScatterFlags,
     kz: Float32,
     ky: Float32,
     kx: Float32,
@@ -184,7 +184,7 @@ def _splat_3d[
 ](
     vol: TileTensor[DType.float32, Lv, MutAnyOrigin],
     wvol: TileTensor[DType.float32, Lw, MutAnyOrigin],
-    p: FourierSliceParams,
+    p: ScatterFlags,
     kz: Float32,
     ky: Float32,
     kx: Float32,
@@ -274,7 +274,7 @@ def _splat_2d_one[
 ](
     vol: TileTensor[DType.float32, Lv, MutAnyOrigin],
     wvol: TileTensor[DType.float32, Lw, MutAnyOrigin],
-    p: FourierSliceParams,
+    p: ScatterFlags,
     y: Int,
     x: Int,
     w: Float32,
@@ -294,7 +294,7 @@ def _splat_2d_linear[
 ](
     vol: TileTensor[DType.float32, Lv, MutAnyOrigin],
     wvol: TileTensor[DType.float32, Lw, MutAnyOrigin],
-    p: FourierSliceParams,
+    p: ScatterFlags,
     ky: Float32,
     kx: Float32,
     vre: Float32,
@@ -322,7 +322,7 @@ def _splat_2d_cubic[
 ](
     vol: TileTensor[DType.float32, Lv, MutAnyOrigin],
     wvol: TileTensor[DType.float32, Lw, MutAnyOrigin],
-    p: FourierSliceParams,
+    p: ScatterFlags,
     ky: Float32,
     kx: Float32,
     vre: Float32,
@@ -349,7 +349,7 @@ def _splat_2d[
 ](
     vol: TileTensor[DType.float32, Lv, MutAnyOrigin],
     wvol: TileTensor[DType.float32, Lw, MutAnyOrigin],
-    p: FourierSliceParams,
+    p: ScatterFlags,
     ky: Float32,
     kx: Float32,
     vre: Float32,

@@ -25,10 +25,11 @@ from _common import (
     C2,
     CUBIC,
     Float32Ptr,
-    FourierSliceParams,
+    LineParams,
     _cmul,
     _cubic_kernel,
     _line_3d_k,
+    _line_3d_pose_grad_offsets,
     _line_3d_shift_phase,
     _rfft_half,
     _load_c2_line,
@@ -47,7 +48,7 @@ def _line_3d_phase_factor(
     kz: Float32,
     ky: Float32,
     kx: Float32,
-    p: FourierSliceParams,
+    p: LineParams,
 ) -> C2:
     """3D-shift phase factor exp(i*phase) for this line pixel (identity if none).
     """
@@ -69,7 +70,7 @@ def _line_3d_pose_grad_terms(
     gx: C2,
     shift_cotangent: C2,
     modulated: C2,
-    p: FourierSliceParams,
+    p: LineParams,
 ) -> SIMD[DType.float32, 8]:
     """This line pixel's direction + 3D-shift grad contribution.
 
@@ -113,7 +114,7 @@ def _extract_line_3d_pose_grad_pixel[
     i_bv: Int,
     i_bp: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: LineParams,
 ) -> SIMD[DType.float32, 8]:
     """Direction/3D-shift grad contribution for the line extraction
     (volume = rec). Pure -- see `_line_3d_pose_grad_terms`.
@@ -135,7 +136,10 @@ def _extract_line_3d_pose_grad_pixel[
     var gy = C2(vg[4], vg[5])
     var gx = C2(vg[6], vg[7])
     if p.has_shifts_3d != 0:
-        _couple_shift_3d(shifts_3d, i_bv, i_bp, val, p, gz, gy, gx)
+        var s3 = _line_3d_pose_grad_offsets(i_bv, i_bp, p)[1]
+        _couple_shift_3d(
+            shifts_3d, s3, p.two_pi_over_sidelength(), val, gz, gy, gx
+        )
     var line_half = p.proj_sidelength_half()
     # read the cotangent through a tile view, as the forward/scatter kernels do:
     # a raw `C2(ptr[off], ptr[off + 1])` load reads zeros inside Metal kernels
@@ -164,7 +168,7 @@ def _insert_line_3d_pose_grad_pixel[
     i_bv: Int,
     i_bp: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: LineParams,
 ) -> SIMD[DType.float32, 8]:
     """Direction/3D-shift grad contribution for the line insertion (volume =
     grad_data_rec). Pure -- see `_line_3d_pose_grad_terms`.
@@ -186,7 +190,10 @@ def _insert_line_3d_pose_grad_pixel[
     var gy = C2(vg[4], vg[5])
     var gx = C2(vg[6], vg[7])
     if p.has_shifts_3d != 0:
-        _couple_shift_3d(shifts_3d, i_bv, i_bp, val, p, gz, gy, gx)
+        var s3 = _line_3d_pose_grad_offsets(i_bv, i_bp, p)[1]
+        _couple_shift_3d(
+            shifts_3d, s3, p.two_pi_over_sidelength(), val, gz, gy, gx
+        )
     var line_half = p.proj_sidelength_half()
     var lines_b = TileTensor(
         lines + i_bv * p.bp * line_half * 2, row_major(p.bp, line_half, 2)
@@ -214,7 +221,7 @@ def _insert_line_3d_weight_grad_pixel[
     i_bv: Int,
     i_bp: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: LineParams,
 ):
     """grad w.r.t. one input line weight: gather grad_weight_rec with splat weights.
     """
@@ -294,7 +301,9 @@ def _insert_line_3d_weight_grad_pixel[
             + fz
             * fy
             * fx
-            * _gather_weight_grad_3d(gwvol, i_bv, sl, z0 + 1, y0 + 1, x0 + 1, fd)
+            * _gather_weight_grad_3d(
+                gwvol, i_bv, sl, z0 + 1, y0 + 1, x0 + 1, fd
+            )
         )
     var line_half = p.proj_sidelength_half()
     grad_weight[(i_bv * p.bp + i_bp) * line_half + x] = (

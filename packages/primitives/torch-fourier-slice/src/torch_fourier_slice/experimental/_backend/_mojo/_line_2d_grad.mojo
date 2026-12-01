@@ -23,7 +23,7 @@ from _common import (
     C2,
     CUBIC,
     Float32Ptr,
-    FourierSliceParams,
+    LineParams,
     _cmul,
     _cubic_kernel,
     _line_2d_shift_phase,
@@ -46,7 +46,7 @@ def _line_2d_phase_factor(
     i_bp: Int,
     ky: Float32,
     kx: Float32,
-    p: FourierSliceParams,
+    p: LineParams,
 ) -> C2:
     """2D-shift phase factor exp(i*phase) for this line pixel (identity if none).
     """
@@ -62,7 +62,7 @@ def _couple_shift_2d(
     i_bv: Int,
     i_bp: Int,
     val: C2,
-    p: FourierSliceParams,
+    p: LineParams,
     mut gy: C2,
     mut gx: C2,
 ):
@@ -87,7 +87,7 @@ def _line_2d_pose_grad_terms(
     gx: C2,
     shift_cotangent: C2,
     modulated: C2,
-    p: FourierSliceParams,
+    p: LineParams,
 ) -> SIMD[DType.float32, 4]:
     """This line pixel's direction grad `(dy, dx)*s_x` + 2D-shift grad contribution.
 
@@ -124,7 +124,7 @@ def _extract_line_2d_pose_grad_pixel[
     i_bv: Int,
     i_bp: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: LineParams,
 ) -> SIMD[DType.float32, 4]:
     """Direction/2D-shift grad contribution for the 2D line extraction
     (image = img). Pure -- see `_line_2d_pose_grad_terms`.
@@ -171,7 +171,7 @@ def _insert_line_2d_pose_grad_pixel[
     i_bv: Int,
     i_bp: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: LineParams,
 ) -> SIMD[DType.float32, 4]:
     """Direction/2D-shift grad contribution for the 2D line insertion (image =
     grad_data_img). Pure -- see `_line_2d_pose_grad_terms`.
@@ -242,7 +242,7 @@ def _insert_line_2d_weight_grad_pixel[
     i_bv: Int,
     i_bp: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: LineParams,
 ):
     """grad w.r.t. one input line weight: gather grad_weight_img with splat weights.
     """

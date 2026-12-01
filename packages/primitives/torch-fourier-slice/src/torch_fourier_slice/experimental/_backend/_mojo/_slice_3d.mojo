@@ -12,7 +12,7 @@ from layout import TileTensor, row_major
 from _common import (
     C2,
     Float32Ptr,
-    FourierSliceParams,
+    SliceParams,
     _cmul,
     _ewald_sz,
     _fourier_coord,
@@ -41,7 +41,7 @@ def _extract_slice_3d_pixel[
     i_bp: Int,
     y: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: SliceParams,
 ):
     """Gather one output rfft pixel (i_bv, i_bp, y, x) of the central slice."""
     var coord_y = _fourier_coord(y, p.proj_sidelength)
@@ -64,7 +64,16 @@ def _extract_slice_3d_pixel[
 
     if p.has_shifts_2d != 0 or p.has_shifts_3d != 0:
         var phase = _slice_3d_shift_phase(
-            p, shifts_2d, shifts_3d, i_bv, i_bp, coord_y, coord_x, k[0], k[1], k[2]
+            p,
+            shifts_2d,
+            shifts_3d,
+            i_bv,
+            i_bp,
+            coord_y,
+            coord_x,
+            k[0],
+            k[1],
+            k[2],
         )
         val = _cmul(val, C2(cos(phase), sin(phase)))
 
@@ -92,9 +101,10 @@ def _insert_slice_3d_pixel[
     i_bp: Int,
     y: Int,
     x: Int,
-    p: FourierSliceParams,
+    p: SliceParams,
 ):
-    """Splat one input rfft pixel (i_bv, i_bp, y, x) into the volume (adjoint)."""
+    """Splat one input rfft pixel (i_bv, i_bp, y, x) into the volume (adjoint).
+    """
     var coord_y = _fourier_coord(y, p.proj_sidelength)
     var coord_x = Float32(x)
     if coord_y * coord_y + coord_x * coord_x > p.radius_cutoff_sq:
@@ -127,7 +137,16 @@ def _insert_slice_3d_pixel[
     if p.has_shifts_2d != 0 or p.has_shifts_3d != 0:
         # conjugate combined phase factor (adjoint of the forward shift)
         var phase = _slice_3d_shift_phase(
-            p, shifts_2d, shifts_3d, i_bv, i_bp, coord_y, coord_x, k[0], k[1], k[2]
+            p,
+            shifts_2d,
+            shifts_3d,
+            i_bv,
+            i_bp,
+            coord_y,
+            coord_x,
+            k[0],
+            k[1],
+            k[2],
         )
         var cr = cos(phase)
         var ci = sin(phase)
@@ -137,13 +156,16 @@ def _insert_slice_3d_pixel[
 
     var wval: Float32 = 0.0
     if p.has_weights != 0:
-        wval = scale * weights[
-            (
-                ((i_bv * p.bp + i_bp) * p.proj_sidelength + y)
-                * p.proj_sidelength_half()
-                + x
-            )
-        ]
+        wval = (
+            scale
+            * weights[
+                (
+                    ((i_bv * p.bp + i_bp) * p.proj_sidelength + y)
+                    * p.proj_sidelength_half()
+                    + x
+                )
+            ]
+        )
 
     # per-volume views: complex data [d, h, w, 2] and real weights [d, h, w]
     var half = _rfft_half(p.sidelength)
@@ -155,4 +177,6 @@ def _insert_slice_3d_pixel[
         wvol + i_bv * p.sidelength * p.sidelength * half,
         row_major(p.sidelength, p.sidelength, half),
     )
-    _splat_3d[interp](vol_b, wvol_b, p, k[0], k[1], k[2], vre, vim, wval)
+    _splat_3d[interp](
+        vol_b, wvol_b, p.scatter_flags(), k[0], k[1], k[2], vre, vim, wval
+    )

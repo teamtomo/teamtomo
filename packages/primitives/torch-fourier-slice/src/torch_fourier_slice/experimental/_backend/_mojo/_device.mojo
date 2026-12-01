@@ -1,10 +1,10 @@
 """GPU plumbing: the per-pixel kernels and their launchers.
 
-Each kernel runs one thread per rfft output pixel. `FourierSliceParams` itself
-isn't `DevicePassable` (`Int` isn't a fixed-width kernel-argument type), so
-each launcher packs it into one `DeviceParams` (see `_common.mojo`) and every
-kernel takes that as its single params argument, unpacking it back to a
-`FourierSliceParams` on entry -- the per-pixel math is shared with the CPU
+Each kernel runs one thread per rfft output pixel. `SliceParams` / `LineParams`
+aren't `DevicePassable` (`Int` isn't a fixed-width kernel-argument type), so
+each launcher packs them into one `DeviceSliceParams` / `DeviceLineParams` (see
+`_common.mojo`) and every kernel takes that as its single params argument,
+unpacking it back on entry -- the per-pixel math is shared with the CPU
 path unchanged. The kernels read and write torch device memory in place --
 the Python caller passes raw device addresses (see `fourier_slice_kernels.mojo`
 / `_backend/_device.py`), so there is no host<->device staging here.
@@ -29,12 +29,14 @@ from _common import (
     InsertSlice3DPoseGradBuffers,
     InsertLine2DPoseGradBuffers,
     InsertLine3DPoseGradBuffers,
-    DeviceParams,
+    DeviceLineParams,
+    DeviceSliceParams,
     Float32Ptr,
     ExtractSlice3DPoseGradBuffers,
     ExtractLine2DPoseGradBuffers,
     ExtractLine3DPoseGradBuffers,
-    FourierSliceParams,
+    LineParams,
+    SliceParams,
     ExtractSlice3DBuffers,
     ExtractLine2DBuffers,
     ExtractLine3DBuffers,
@@ -78,7 +80,7 @@ def _extract_slice_3d_gpu_kernel[
     shifts_2d: Float32Ptr,
     shifts_3d: Float32Ptr,
     proj: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceSliceParams,
 ):
     var idx = global_idx.x
     if idx >= Int(dp.total):
@@ -104,11 +106,11 @@ def _insert_slice_3d_gpu_kernel[
     shifts_3d: Float32Ptr,
     vol: Float32Ptr,
     wvol: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceSliceParams,
 ):
     # Atomic-scatter kernel: each thread handles `coarsen` consecutive-in-warp
     # pixels (block_base + k*block_dim + tid) rather than one, so the
-    # (cheap, shared) `FourierSliceParams`/`proj_sidelength_half` setup below
+    # (cheap, shared) `SliceParams`/`proj_sidelength_half` setup below
     # is amortised across several scatters instead of redone per pixel, and
     # the unrolled `comptime for` exposes ILP across independent atomic adds.
     var p = dp.to_params(interp)
@@ -147,7 +149,7 @@ def _extract_line_3d_gpu_kernel[
     direction: Float32Ptr,
     shifts_3d: Float32Ptr,
     line: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceLineParams,
 ):
     var idx = global_idx.x
     if idx >= Int(dp.total):
@@ -170,7 +172,7 @@ def _insert_line_3d_gpu_kernel[
     shifts_3d: Float32Ptr,
     vol: Float32Ptr,
     wvol: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceLineParams,
 ):
     var p = dp.to_params(interp)
     var total = Int(dp.total)
@@ -204,7 +206,7 @@ def _extract_line_2d_gpu_kernel[
     direction: Float32Ptr,
     shifts_2d: Float32Ptr,
     line: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceLineParams,
 ):
     var idx = global_idx.x
     if idx >= Int(dp.total):
@@ -227,7 +229,7 @@ def _insert_line_2d_gpu_kernel[
     shifts_2d: Float32Ptr,
     vol: Float32Ptr,
     wvol: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceLineParams,
 ):
     var p = dp.to_params(interp)
     var total = Int(dp.total)
@@ -263,7 +265,7 @@ def _extract_line_2d_pose_grad_kernel[
     grad_line: Float32Ptr,
     grad_dir: Float32Ptr,
     grad_shift: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceLineParams,
 ):
     # Same per-pose atomic-contention fix as _extract_slice_3d_pose_grad_kernel: reduce
     # across a warp before one atomic add per warp; clamp-and-mask instead of
@@ -301,7 +303,7 @@ def _insert_line_2d_pose_grad_kernel[
     lines: Float32Ptr,
     grad_dir: Float32Ptr,
     grad_shift: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceLineParams,
 ):
     # See _extract_line_2d_pose_grad_kernel above for the reduction rationale.
     var idx = global_idx.x
@@ -334,7 +336,7 @@ def _insert_line_2d_weight_grad_kernel[
     gwimg: Float32Ptr,
     direction: Float32Ptr,
     grad_weight: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceLineParams,
 ):
     var idx = global_idx.x
     if idx >= Int(dp.total):
@@ -357,7 +359,7 @@ def _extract_line_3d_pose_grad_kernel[
     grad_line: Float32Ptr,
     grad_dir: Float32Ptr,
     grad_shift_3d: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceLineParams,
 ):
     # Same per-pose atomic-contention fix as _extract_slice_3d_pose_grad_kernel: reduce
     # across a warp before one atomic add per warp; clamp-and-mask instead of
@@ -397,7 +399,7 @@ def _insert_line_3d_pose_grad_kernel[
     lines: Float32Ptr,
     grad_dir: Float32Ptr,
     grad_shift_3d: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceLineParams,
 ):
     # See _extract_line_3d_pose_grad_kernel above for the reduction rationale.
     var idx = global_idx.x
@@ -432,7 +434,7 @@ def _insert_line_3d_weight_grad_kernel[
     gwvol: Float32Ptr,
     direction: Float32Ptr,
     grad_weight: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceLineParams,
 ):
     var idx = global_idx.x
     if idx >= Int(dp.total):
@@ -457,7 +459,7 @@ def _extract_slice_3d_pose_grad_kernel[
     grad_rot: Float32Ptr,
     grad_shift: Float32Ptr,
     grad_shift_3d: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceSliceParams,
 ):
     # Every pixel of a pose targets the SAME ~14-scalar gradient accumulator (far
     # more contended than the volume/projection scatter's spread-out targets), so
@@ -515,7 +517,7 @@ def _insert_slice_3d_pose_grad_kernel[
     grad_rot: Float32Ptr,
     grad_shift: Float32Ptr,
     grad_shift_3d: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceSliceParams,
 ):
     # See the comment in _extract_slice_3d_pose_grad_kernel: same per-pose atomic-contention
     # fix, with the same clamp-and-mask instead of early-return for out-of-bounds
@@ -564,7 +566,7 @@ def _insert_slice_3d_weight_grad_kernel[
     gwvol: Float32Ptr,
     rot: Float32Ptr,
     grad_weight: Float32Ptr,
-    dp: DeviceParams,
+    dp: DeviceSliceParams,
 ):
     var idx = global_idx.x
     if idx >= Int(dp.total):
@@ -581,7 +583,8 @@ def _insert_slice_3d_weight_grad_kernel[
 
 
 # ---------------------------------------------------------------------------
-# Launchers (pack `p` + `total` into one `DeviceParams` kernel argument)
+# Launchers (pack `p` + `total` into one `DeviceSliceParams` / `DeviceLineParams`
+# kernel argument)
 #
 # `stream_addr` selects the GPU stream the kernel is enqueued on:
 #   != 0 : a foreign (torch) stream address (CUDA CUstream). Enqueuing on it
@@ -601,7 +604,7 @@ def _launch_extract_slice_3d[
     ctx: DeviceContext,
     buffers: ExtractSlice3DBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: SliceParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -610,7 +613,9 @@ def _launch_extract_slice_3d[
         var stream = ctx.create_external_stream(
             OpaquePointer[MutAnyOrigin](unsafe_from_address=stream_addr)
         )
-        var compiled = ctx.compile_function[_extract_slice_3d_gpu_kernel[interp]]()
+        var compiled = ctx.compile_function[
+            _extract_slice_3d_gpu_kernel[interp]
+        ]()
         stream.enqueue_function(
             compiled,
             buffers.rec,
@@ -642,7 +647,7 @@ def _launch_insert_slice_3d[
     ctx: DeviceContext,
     buffers: InsertSlice3DBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: SliceParams,
     stream_addr: Int,
 ) raises:
     comptime coarsen = _scatter_coarsen[interp]()
@@ -689,7 +694,7 @@ def _launch_extract_line_3d[
     ctx: DeviceContext,
     buffers: ExtractLine3DBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: LineParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -697,7 +702,9 @@ def _launch_extract_line_3d[
         var stream = ctx.create_external_stream(
             OpaquePointer[MutAnyOrigin](unsafe_from_address=stream_addr)
         )
-        var compiled = ctx.compile_function[_extract_line_3d_gpu_kernel[interp]]()
+        var compiled = ctx.compile_function[
+            _extract_line_3d_gpu_kernel[interp]
+        ]()
         stream.enqueue_function(
             compiled,
             buffers.rec,
@@ -727,7 +734,7 @@ def _launch_insert_line_3d[
     ctx: DeviceContext,
     buffers: InsertLine3DBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: LineParams,
     stream_addr: Int,
 ) raises:
     comptime coarsen = _scatter_coarsen[interp]()
@@ -772,7 +779,7 @@ def _launch_extract_line_2d[
     ctx: DeviceContext,
     buffers: ExtractLine2DBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: LineParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -812,7 +819,7 @@ def _launch_insert_line_2d[
     ctx: DeviceContext,
     buffers: InsertLine2DBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: LineParams,
     stream_addr: Int,
 ) raises:
     # Bicubic 2D-line splat is only 4x4 = 16 corners/pixel -- measured slower with
@@ -860,7 +867,7 @@ def _launch_extract_line_2d_pose_grad[
     ctx: DeviceContext,
     buffers: ExtractLine2DPoseGradBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: LineParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -904,7 +911,7 @@ def _launch_insert_line_2d_pose_grad[
     ctx: DeviceContext,
     buffers: InsertLine2DPoseGradBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: LineParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -948,7 +955,7 @@ def _launch_insert_line_2d_weight_grad[
     ctx: DeviceContext,
     buffers: InsertLine2DWeightGradBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: LineParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -986,7 +993,7 @@ def _launch_extract_line_3d_pose_grad[
     ctx: DeviceContext,
     buffers: ExtractLine3DPoseGradBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: LineParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -1030,7 +1037,7 @@ def _launch_insert_line_3d_pose_grad[
     ctx: DeviceContext,
     buffers: InsertLine3DPoseGradBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: LineParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -1074,7 +1081,7 @@ def _launch_insert_line_3d_weight_grad[
     ctx: DeviceContext,
     buffers: InsertLine3DWeightGradBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: LineParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -1082,7 +1089,9 @@ def _launch_insert_line_3d_weight_grad[
         var stream = ctx.create_external_stream(
             OpaquePointer[MutAnyOrigin](unsafe_from_address=stream_addr)
         )
-        var compiled = ctx.compile_function[_insert_line_3d_weight_grad_kernel[interp]]()
+        var compiled = ctx.compile_function[
+            _insert_line_3d_weight_grad_kernel[interp]
+        ]()
         stream.enqueue_function(
             compiled,
             buffers.gwvol,
@@ -1110,7 +1119,7 @@ def _launch_extract_slice_3d_pose_grad[
     ctx: DeviceContext,
     buffers: ExtractSlice3DPoseGradBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: SliceParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -1118,7 +1127,9 @@ def _launch_extract_slice_3d_pose_grad[
         var stream = ctx.create_external_stream(
             OpaquePointer[MutAnyOrigin](unsafe_from_address=stream_addr)
         )
-        var compiled = ctx.compile_function[_extract_slice_3d_pose_grad_kernel[interp]]()
+        var compiled = ctx.compile_function[
+            _extract_slice_3d_pose_grad_kernel[interp]
+        ]()
         stream.enqueue_function(
             compiled,
             buffers.rec,
@@ -1156,7 +1167,7 @@ def _launch_insert_slice_3d_pose_grad[
     ctx: DeviceContext,
     buffers: InsertSlice3DPoseGradBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: SliceParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -1204,7 +1215,7 @@ def _launch_insert_slice_3d_weight_grad[
     ctx: DeviceContext,
     buffers: InsertSlice3DWeightGradBuffers,
     total: Int,
-    p: FourierSliceParams,
+    p: SliceParams,
     stream_addr: Int,
 ) raises:
     var dp = p.to_device(total)
@@ -1212,7 +1223,9 @@ def _launch_insert_slice_3d_weight_grad[
         var stream = ctx.create_external_stream(
             OpaquePointer[MutAnyOrigin](unsafe_from_address=stream_addr)
         )
-        var compiled = ctx.compile_function[_insert_slice_3d_weight_grad_kernel[interp]]()
+        var compiled = ctx.compile_function[
+            _insert_slice_3d_weight_grad_kernel[interp]
+        ]()
         stream.enqueue_function(
             compiled,
             buffers.gwvol,
