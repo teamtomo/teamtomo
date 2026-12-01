@@ -29,8 +29,9 @@ pip install torch-image-interpolation
 ```
 
 This brings the fused Mojo kernels (CPU / GPU) on Linux and Apple Silicon
-macOS, the platforms with `mojo`/`max` wheels; elsewhere the
-pure-PyTorch backend is used.
+macOS, the platforms with `mojo`/`max` wheels; elsewhere the pure-PyTorch
+backend is used. The GPU kernels don't run on Apple GPUs (`mps`) yet, so tensors
+there use the PyTorch backend for now.
 
 # Usage
 
