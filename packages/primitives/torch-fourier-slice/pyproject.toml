@@ -148,7 +148,12 @@ pretty = true
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # torch 2.10-2.12's own rfftn on mps warns about resizing its output (fixed in
+    # 2.13); drop once the lock has torch >= 2.13
+    "ignore:An output with one or more elements was resized:UserWarning",
+]
 
 # https://coverage.readthedocs.io/
 [tool.coverage.report]
