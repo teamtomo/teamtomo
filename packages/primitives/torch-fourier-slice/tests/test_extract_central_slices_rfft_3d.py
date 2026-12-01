@@ -110,7 +110,9 @@ def test_extract_central_slices_rfft_3d(backend, device: str):
     slice_conj_half = torch.conj(x_zero_line[:, -(x_zero_line.shape[1] // 2 - 1) :])
     slice_conj_half = torch.flip(slice_conj_half, dims=[1])
 
-    assert torch.allclose(slice_half, slice_conj_half, atol=1e-6), (
+    # float32 resolution at the slice's magnitude, as in the symmetry tests below
+    atol = 1e-6 * slices.abs().max().item()
+    assert torch.allclose(slice_half, slice_conj_half, atol=atol), (
         "Extracted slices do not obey Friedel symmetry along x=0 (expected for rfft)."
     )
 
