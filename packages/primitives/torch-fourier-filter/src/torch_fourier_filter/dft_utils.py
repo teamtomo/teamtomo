@@ -334,8 +334,7 @@ def _1d_to_rotational_average_2d_dft(
     """
     # construct output tensor
     real_h, real_w = image_shape[-2:]
-    h, w = rfft_shape((real_h, real_w)) if rfft is True else (real_h, real_w)
-    result_shape = (*image_shape[:-2], h, w)
+    result_shape = rfft_shape(image_shape) if rfft is True else image_shape
     average_2d = torch.zeros(
         size=result_shape, dtype=values.dtype, device=values.device
     )
@@ -389,12 +388,7 @@ def _1d_to_rotational_average_3d_dft(
     """
     # construct output tensor
     real_d, real_h, real_w = image_shape[-3:]
-    d, h, w = (
-        rfft_shape((real_d, real_h, real_w))
-        if rfft is True
-        else (real_d, real_h, real_w)
-    )
-    result_shape = (*image_shape[:-3], d, h, w)
+    result_shape = rfft_shape(image_shape) if rfft is True else image_shape
     average_3d = torch.zeros(
         size=result_shape, dtype=values.dtype, device=values.device
     )

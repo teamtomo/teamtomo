@@ -1,9 +1,18 @@
 """FFT-related shape utilities (rFFT output shape, FFT-friendly padding sizes)."""
 
 import heapq
-from typing import Sequence
+from typing import Sequence, overload
 
 
+# Overloads keep the length of fixed-length shapes for type checkers.
+@overload
+def rfft_shape(input_shape: tuple[int]) -> tuple[int]: ...
+@overload
+def rfft_shape(input_shape: tuple[int, int]) -> tuple[int, int]: ...
+@overload
+def rfft_shape(input_shape: tuple[int, int, int]) -> tuple[int, int, int]: ...
+@overload
+def rfft_shape(input_shape: Sequence[int]) -> tuple[int, ...]: ...
 def rfft_shape(input_shape: Sequence[int]) -> tuple[int, ...]:
     """Get the output shape of an ``rfft`` on an input with ``input_shape``."""
     out = list(input_shape)
