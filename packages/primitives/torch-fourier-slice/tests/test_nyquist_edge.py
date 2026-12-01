@@ -310,9 +310,14 @@ def test_backends_agree_on_backprojection(backend, sidelength):
     canonical = torch.fft.ifftshift(canonical, dim=(-3, -2))
     canonical_weights = torch.fft.ifftshift(canonical_weights, dim=(-3, -2))
 
+    # both relative to the largest value: the Mojo CPU insertion adds in a
+    # varying order (atomics across threads), so float32 rounding varies by run
     scale = canonical.abs().max().item()
     assert torch.allclose(experimental, canonical, atol=1e-5 * scale, rtol=0)
-    assert torch.allclose(experimental_weights, canonical_weights, atol=1e-5, rtol=0)
+    weight_scale = canonical_weights.max().item()
+    assert torch.allclose(
+        experimental_weights, canonical_weights, atol=1e-5 * weight_scale, rtol=0
+    )
 
     def reconstruct(dft, weights):
         normalised = torch.where(weights > 1e-3, dft / weights, 0)
