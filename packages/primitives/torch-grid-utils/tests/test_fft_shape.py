@@ -1,3 +1,5 @@
+from typing import assert_type
+
 import pytest
 import torch
 
@@ -5,13 +7,24 @@ from torch_grid_utils import image_shape_from_dft_shape, next_fft_size, rfft_sha
 from torch_grid_utils.fftfreq_grid import rfft_shape as rfft_shape_from_fftfreq
 
 
-def test_rfft_shape_2d():
-    assert rfft_shape((8, 16)) == (8, 9)
+def test_rfft_shape_1d() -> None:
+    assert assert_type(rfft_shape((16,)), tuple[int]) == (9,)
+
+
+def test_rfft_shape_2d() -> None:
+    assert assert_type(rfft_shape((8, 16)), tuple[int, int]) == (8, 9)
     assert rfft_shape_from_fftfreq((8, 16)) == (8, 9)
 
 
-def test_rfft_shape_3d():
-    assert rfft_shape((4, 8, 16)) == (4, 8, 9)
+def test_rfft_shape_3d() -> None:
+    assert assert_type(rfft_shape((4, 8, 16)), tuple[int, int, int]) == (4, 8, 9)
+
+
+def test_rfft_shape_sequence() -> None:
+    """Shapes of unknown length (lists, ``torch.Size``, 4D+) give a tuple."""
+    assert assert_type(rfft_shape([8, 16]), tuple[int, ...]) == (8, 9)
+    assert rfft_shape(torch.Size([4, 8, 16])) == (4, 8, 9)
+    assert rfft_shape((2, 4, 8, 16)) == (2, 4, 8, 9)
 
 
 def test_next_fft_size_edge_cases():
