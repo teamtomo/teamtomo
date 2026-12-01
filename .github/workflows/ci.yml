@@ -85,16 +85,12 @@ jobs:
         run: |
           uv run python -V
           uv run pytest --version
+          # fail if uv isn't running the matrix Python
           uv run python -c "import sys; v = f'{sys.version_info.major}.{sys.version_info.minor}'; assert v == '${{ matrix.python-version }}', f'running Python {v}, not ${{ matrix.python-version }}'"
 
-      # The Mojo kernels (torch-fourier-slice, torch-image-interpolation) compile
-      # into each package's `_mojo/__mojocache__`. `mojo build` compiles for the
-      # host CPU (and GPU, if any), and the importer names the compiled module by
-      # a hash of the sources only. Key the cache on the Python and Mojo/MAX
-      # versions and the effective build target too, so a runner never loads an
-      # incompatible build. The Python version is the running interpreter's: a
-      # build links the Mojo runtime by its path in the venv
-      # (.venv/lib/pythonX.Y/...), so it only loads under the same Python.
+      # Cache the compiled Mojo kernels (each package's `_mojo/__mojocache__`), keyed
+      # on the Mojo sources, the running Python, the Mojo/MAX versions and the build
+      # target: a build only loads where all of these match.
       - name: Identify the Mojo toolchain and build target
         id: mojo
         run: |
