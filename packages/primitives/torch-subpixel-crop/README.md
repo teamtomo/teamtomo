@@ -38,6 +38,12 @@ that fall outside the image are filled with zeros. An optional `mask`
 is applied to each patch, and `return_rfft=True` returns the patches' rfft
 instead, saving a transform when the next step works in Fourier space.
 
+## Changed in 0.7.0
+
+- With `decenter=True`, the patch center now lands at index 0 for odd sidelengths
+  too (it was at index `n - 1`). Undo it with `fftshift`. Even sidelengths are
+  unchanged.
+
 ## License
 
 This project is licensed under the BSD 3-Clause License - see the LICENSE file for details.

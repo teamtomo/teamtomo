@@ -2,7 +2,8 @@
 #
 # This CI workflow runs on pushes to the main branch, pull requests, and on a schedule (weekly).
 # It tests the entire package leveraging the uv workspace to recursively run tests across all
-# known packages and across multiple Python versions (3.11, 3.12, 3.13).
+# known packages and across multiple Python versions (3.12, 3.13, 3.14). Not 3.11: the
+# workspace lock starts at 3.12 (torch-local-resolution requires it), see #216.
 # NOTE: Deployment is handled by the separate deploy.yaml workflow triggered on package
 # tags; this CI workflow only runs tests and does not publish packages.
 
@@ -58,7 +59,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.12", "3.13", "3.14"]
+    env:
+      # uv would otherwise use the repo's .python-version (3.12) in every job
+      UV_PYTHON: ${{ matrix.python-version }}
 
     steps:
       - uses: actions/checkout@v7
@@ -79,6 +83,7 @@ jobs:
         run: |
           uv run python -V
           uv run pytest --version
+          uv run python -c "import sys; v = f'{sys.version_info.major}.{sys.version_info.minor}'; assert v == '${{ matrix.python-version }}', f'running Python {v}, not ${{ matrix.python-version }}'"
 
       # NOTE: base pyproject.toml configuration already discovers all packages
       # in the workspace, so no need to specify paths here.

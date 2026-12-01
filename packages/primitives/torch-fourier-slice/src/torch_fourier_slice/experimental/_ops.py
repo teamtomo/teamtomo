@@ -26,6 +26,7 @@ from ._gpu import prepare_launch
 from ._kernels import device_session, kernels
 from ._validation import (
     KernelParams,
+    even_line_sidelength,
     interp_code,
     prep_directions,
     prep_directions_2d,
@@ -119,9 +120,10 @@ def run_scatter(
 
     ``volume_shape`` is ``(d, sidelength, sidelength_half)`` (no batch).
     ``shifts_2d`` applies the *conjugate* phase ramp (adjoint of the forward shift).
-    ``friedel_double`` also inserts the Hermitian x=0 counterpart and
-    ``skip_redundant`` skips the redundant half of the x=0 line (both for
-    reconstruction). Returns ``(volume, weight_volume)`` -- complex
+    ``friedel_double`` also inserts the Hermitian counterpart on the x = 0 and
+    x = n/2 planes and ``skip_redundant`` counts each Hermitian pair of the input
+    once (both for reconstruction, see ``_input_pixel_scale`` in ``_common.mojo``).
+    Returns ``(volume, weight_volume)`` -- complex
     ``(bv, *volume_shape)`` and real weights if ``weights`` was given else
     ``None`` -- on the input device.
     """
@@ -272,7 +274,8 @@ def run_scatter_line(
 
     ``directions`` are zyx unit vectors; ``volume_shape`` is ``(d, sidelength,
     sidelength_half)`` (no batch). ``friedel_double`` also inserts the Hermitian
-    kx=0 counterpart (for reconstruction). Returns ``(volume, weight_volume)``.
+    counterpart on the kx = 0 and n/2 planes (for reconstruction). Returns
+    ``(volume, weight_volume)``.
     """
     device = lines.device
     use_gpu = device.type != "cpu"
@@ -303,7 +306,7 @@ def run_scatter_line(
     else:
         w_in = torch.zeros(bv, bp, w, dtype=torch.float32, device=tgt)  # unused
 
-    line_sidelength = 2 * (w - 1)
+    line_sidelength = even_line_sidelength(w)
     radius = (
         line_sidelength / 2.0
         if fourier_radius_cutoff is None
@@ -438,7 +441,7 @@ def run_scatter_line_2d(
     else:
         w_in = torch.zeros(bv, bp, lw, dtype=torch.float32, device=tgt)  # unused
 
-    line_sidelength = 2 * (lw - 1)
+    line_sidelength = even_line_sidelength(lw)
     radius = (
         line_sidelength / 2.0
         if fourier_radius_cutoff is None
@@ -496,7 +499,7 @@ def run_line2d_pose_grad(
     bv_shift_2d = shifts_2d_t.shape[0]
     if line_pixels.dim() == 2:
         line_pixels = line_pixels.unsqueeze(0)
-    line_sidelength = 2 * (int(line_pixels.shape[2]) - 1)
+    line_sidelength = even_line_sidelength(line_pixels.shape[2])
 
     img_r = torch.view_as_real(
         image.to(device=tgt, dtype=torch.complex64).contiguous()
@@ -628,7 +631,7 @@ def run_line_pose_grad(
     bv_shift_3d = shifts_3d_t.shape[0]
     if line_pixels.dim() == 2:
         line_pixels = line_pixels.unsqueeze(0)
-    line_sidelength = 2 * (int(line_pixels.shape[2]) - 1)
+    line_sidelength = even_line_sidelength(line_pixels.shape[2])
 
     vol_r = torch.view_as_real(
         volume.to(device=tgt, dtype=torch.complex64).contiguous()

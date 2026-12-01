@@ -8,11 +8,16 @@ import torch
 from torch_cubic_spline_grids import CubicCatmullRomGrid3d
 
 from torch_ctf_estimation.estimate_ctf_1d import estimate_ctf_1d
+from torch_ctf_estimation.estimate_ctf_2d.estimate_ctf_2d_utils import (
+    _fold_gradient_direction,
+    _principal_defocus,
+)
 from torch_ctf_estimation.models import (
     Defocus2DResults,
     LaserParams,
     LinearDefocusModel,
 )
+from torch_ctf_estimation.utils.fitting_bounds import resolve_defocus_bounds
 
 
 def defocus_field_from_1d_fits(
@@ -22,7 +27,7 @@ def defocus_field_from_1d_fits(
     defocus_model: Literal["grid", "linear"],
     defocus_grid_resolution: tuple[int, int, int],
     initial_defocus: float,
-    image_sidelength: int,
+    image_sidelength: int | tuple[int, int],
     frequency_fit_range_angstroms: tuple[float, float],
     voltage_kev: float,
     spherical_aberration_mm: float,
@@ -41,6 +46,7 @@ def defocus_field_from_1d_fits(
     defocus_range_microns: tuple[float, float] | None = None,
     phase_shift_range_degrees: tuple[float, float] | None = None,
     fixed_phase_shift_deg: float | None = None,
+    defocus_search_window_microns: float = 1.0,
 ) -> Defocus2DResults:
     """
     Build defocus field from per-patch 1D fits; fit grid or linear to those values.
@@ -49,9 +55,11 @@ def defocus_field_from_1d_fits(
     a linear (defocus_0 + gradient) model to the (position, defocus_1d) data.
     Astigmatism and envelope come from result_1x1.
 
-    Each per-patch 1D fit starts from the mean defocus of `result_1x1`, so the
-    1D grid search is skipped and only gradient-descent refinement of defocus
-    (and optionally phase shift) runs, without envelope refinement.
+    Each patch's 1D fit runs a defocus grid search within
+    `defocus_search_window_microns` of the whole-image defocus (clipped to
+    `defocus_range_microns`) before refining. Refining from the whole-image
+    defocus alone cannot follow a tilted specimen: the Thon rings move by a full
+    period for ~0.1 µm at high resolution, so patches stay near the start.
 
     Parameters
     ----------
@@ -72,8 +80,8 @@ def defocus_field_from_1d_fits(
         Initial value (µm) of every grid node before fitting the "grid" model.
         Unused for "linear", where `defocus_0` is the mean defocus of
         `result_1x1`.
-    image_sidelength : int
-        Side length in pixels of each (square) patch.
+    image_sidelength : int or tuple[int, int]
+        Real-space `(ph, pw)` of each patch, or `N` for square `(N, N)` patches.
     frequency_fit_range_angstroms : tuple[float, float]
         `(low, high)` fit band in Å for the per-patch 1D fits.
     voltage_kev : float
@@ -85,14 +93,12 @@ def defocus_field_from_1d_fits(
     pixel_spacing_angstroms : float
         Pixel spacing in Å.
     optimize_envelope_1d : bool
-        Passed to `estimate_ctf_1d` as `optimize_envelope`. Has no effect here
-        because the per-patch fits always skip the grid search.
+        Passed to `estimate_ctf_1d` as `optimize_envelope`: whether the
+        per-patch grid search also optimizes the B-factor envelope.
     b_range_1d : tuple[float, float]
-        Passed to `estimate_ctf_1d` as `b_range` (B-factor range in Å²). Has no
-        effect here for the same reason.
+        Passed to `estimate_ctf_1d` as `b_range` (B-factor range in Å²).
     b_step_1d : float
-        Passed to `estimate_ctf_1d` as `b_step`. Has no effect here for the
-        same reason.
+        Passed to `estimate_ctf_1d` as `b_step` (B-factor grid search step).
     refine_steps_1d : int
         Number of gradient-descent refinement steps per patch.
     background_result : _Background1DResult or None
@@ -111,14 +117,17 @@ def defocus_field_from_1d_fits(
     equiphase_n_theta : int, optional
         Azimuth samples per shell for equiphase averaging. Default 64.
     defocus_range_microns : tuple[float, float] or None, optional
-        Defocus bounds in µm for the per-patch fits. None uses the default
-        bounds (0, 10). Default None.
+        Defocus bounds in µm for the per-patch fits; each patch's search window
+        is clipped to them. None uses the default bounds (0, 10). Default None.
     phase_shift_range_degrees : tuple[float, float] or None, optional
         Phase shift bounds in degrees for the per-patch fits. None uses the
         default bounds (0, 180). Default None.
     fixed_phase_shift_deg : float or None, optional
         If set, used as the initial (and equiphase) phase shift for every patch
         instead of the phase shift of `result_1x1`. Default None.
+    defocus_search_window_microns : float, optional
+        Half-width in µm of each patch's defocus grid search, centred on the
+        mean defocus of `result_1x1`. Default 1.0.
 
     Returns
     -------
@@ -136,6 +145,11 @@ def defocus_field_from_1d_fits(
     t, gh, gw, _ph, _pw = patch_power_spectra.shape
     nt, nh, nw = defocus_grid_resolution
     defocus_2d_center = float(result_1x1.defocus_model.data.mean().cpu().item())
+    lower, upper = resolve_defocus_bounds(defocus_range_microns)
+    patch_defocus_range = (
+        max(lower, defocus_2d_center - defocus_search_window_microns),
+        min(upper, defocus_2d_center + defocus_search_window_microns),
+    )
     if fixed_phase_shift_deg is not None:
         equiphase_phase_shift = fixed_phase_shift_deg
         patch_initial_phase = fixed_phase_shift_deg
@@ -159,7 +173,7 @@ def defocus_field_from_1d_fits(
                     power_spectrum=ps,
                     image_sidelength=image_sidelength,
                     frequency_fit_range_angstroms=frequency_fit_range_angstroms,
-                    defocus_range_microns=defocus_range_microns,
+                    defocus_range_microns=patch_defocus_range,
                     voltage_kev=voltage_kev,
                     spherical_aberration_mm=spherical_aberration_mm,
                     amplitude_contrast=amplitude_contrast_fraction,
@@ -168,7 +182,6 @@ def defocus_field_from_1d_fits(
                     b_range=b_range_1d,
                     b_step=b_step_1d,
                     refine_steps=refine_steps_1d,
-                    initial_defocus=defocus_2d_center,
                     background_result=background_result,
                     optimize_phase_shift=optimize_phase_shift,
                     initial_phase_shift=patch_initial_phase,
@@ -229,8 +242,9 @@ def defocus_field_from_1d_fits(
                 stacklevel=2,
             )
         else:
-            angle_rad = math.atan2(v, u)
-            angle_deg = (angle_rad * 180.0 / math.pi + 180.0) % 180.0
+            angle_deg, grad_mag = _fold_gradient_direction(
+                math.degrees(math.atan2(v, u)), grad_mag
+            )
             if math.isnan(angle_deg):
                 angle_deg = 0.0
                 warnings.warn(
@@ -244,6 +258,7 @@ def defocus_field_from_1d_fits(
             defocus_gradient_angle=angle_deg,
         )
         mean_defocus = defocus_0
+        defocus_u, defocus_v = _principal_defocus(mean_defocus, astig)
         return Defocus2DResults(
             defocus_model_type="linear",
             defocus_model=linear_model,
@@ -251,8 +266,8 @@ def defocus_field_from_1d_fits(
             astigmatism=astig,
             astigmatism_angle=result_1x1.astigmatism_angle or 0.0,
             envelope_B=envelope_B,
-            defocus_u=mean_defocus + astig / 2.0,
-            defocus_v=mean_defocus - astig / 2.0,
+            defocus_u=defocus_u,
+            defocus_v=defocus_v,
         )
     # grid: fit 3D spline to (positions, defocus_flat)
     grid_data = (
@@ -269,6 +284,7 @@ def defocus_field_from_1d_fits(
         loss.backward()
         optimiser.step()
     mean_defocus = float(grid_model.data.mean().cpu().item())
+    defocus_u, defocus_v = _principal_defocus(mean_defocus, astig)
     return Defocus2DResults(
         defocus_model_type="grid",
         defocus_model=grid_model,
@@ -276,8 +292,8 @@ def defocus_field_from_1d_fits(
         astigmatism=astig,
         astigmatism_angle=result_1x1.astigmatism_angle or 0.0,
         envelope_B=envelope_B,
-        defocus_u=mean_defocus + astig / 2.0,
-        defocus_v=mean_defocus - astig / 2.0,
+        defocus_u=defocus_u,
+        defocus_v=defocus_v,
     )
 
 

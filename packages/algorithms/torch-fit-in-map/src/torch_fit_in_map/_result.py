@@ -28,12 +28,13 @@ class AlignmentResult:
     score : float
         Alignment score; higher is better. Its scale depends on the producing
         function: `gradient_refine` (and `fit_map_in_map` with refinement)
-        returns the negated final loss, i.e. the normalised cross-correlation
+        returns the negated final loss, i.e. the normalized cross-correlation
         (at most 1.0) for `loss="ncc"` or the negative mean squared error for
-        `loss="mse"`. `exhaustive_search` and `projection_align` return the
-        peak of an FFT cross-correlation computed from zero-mean,
-        unit-variance volumes (projected first, for `projection_align`); it is
-        not divided by the voxel count and so is not bounded by 1.0.
+        `loss="mse"`. `projection_align` returns the peak 2-D normalized
+        cross-correlation averaged over its three views (at most 1.0).
+        `exhaustive_search` returns the peak of an FFT cross-correlation
+        computed from zero-mean, unit-variance volumes; it is not divided by
+        the voxel count and so is not bounded by 1.0.
     simulated_potential : torch.Tensor or None
         `(d, h, w)` simulated potential volume generated during
         `fit_map_in_structure` / `fit_structure_in_map`; `None` unless
@@ -41,6 +42,12 @@ class AlignmentResult:
     translation_angstroms : torch.Tensor or None
         `(3,)` translation in Angstroms.  Populated only when
         `pixel_size_angstroms` is supplied to the alignment function.
+    sim_box_size : int or None
+        Cubic box size, in voxels, of the potential simulated by
+        `fit_structure_in_map` before it was cropped or padded to the
+        reference map.  `apply_alignment_to_structure` reads it to put the
+        atoms where the simulation put their potential.  `None` for other
+        alignment functions.
     """
 
     rotation_matrix: torch.Tensor
@@ -48,3 +55,4 @@ class AlignmentResult:
     score: float
     simulated_potential: torch.Tensor | None = field(default=None, repr=False)
     translation_angstroms: torch.Tensor | None = field(default=None, repr=False)
+    sim_box_size: int | None = None

@@ -161,6 +161,8 @@ class ProjectionAlignmentConfig(BaseModelTeamTomo):
     fftfreq_max : float or None
         High-frequency cutoff (cycles/pixel) applied to the projections.
         Passed to `project_3d_to_2d`. Default is None.
+    rotation_batch_size : int
+        Number of candidate rotations projected per batch. Default is 64.
     pixel_size_angstroms : float or None
         If provided, `AlignmentResult.translation_angstroms` is populated.
         Default is None.
@@ -168,4 +170,5 @@ class ProjectionAlignmentConfig(BaseModelTeamTomo):
 
     angular_step_degrees: float = Field(default=15.0, gt=0.0)
     fftfreq_max: float | None = None
+    rotation_batch_size: int = Field(default=64, ge=1)
     pixel_size_angstroms: float | None = None

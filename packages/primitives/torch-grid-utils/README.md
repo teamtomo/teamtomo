@@ -45,14 +45,26 @@ patches, patch_centers = patch_grid(images, patch_shape=(128, 128), patch_step=(
 
 - **Coordinate grids:** `coordinate_grid`, `image_center`.
 - **Fourier-space grids:** `fftfreq_grid`, `fftfreq_grid_polar`, `transform_fftfreq_grid`,
-  `dft_center`, `rfft_shape`, `next_fft_size`, and `fftshift_*d`/`ifftshift_*d` that
-  also handle `rfft` arrays.
+  `fftfreq_shell_centers`, `fftfreq_to_dft_coordinates`, `dft_center`, and
+  `fftshift_*d`/`ifftshift_*d` that also handle `rfft` arrays.
+- **FFT shapes:** `rfft_shape`, `image_shape_from_dft_shape`, `next_fft_size`.
 - **Shapes:** `circle`, `rectangle`, `square`, `wedge` (2D) and `sphere`, `cuboid`,
   `cube`, `cone` (3D), each with optional soft edges.
 - **Polar grids:** `polar_grid`, `cartesian_to_polar`, `polar_to_cartesian`.
 - **Patch grids:** `patch_grid`, `patch_grid_lazy`, `patch_grid_centers`,
   `patch_grid_indices`.
 - **Unit conversion:** `fftfreq_to_spatial_frequency`, `spatial_frequency_to_fftfreq`.
+
+## Changed in 0.7.0
+
+- New FFT shape and frequency helpers used across teamtomo:
+  `image_shape_from_dft_shape` (real-space shape of a DFT; an rfft needs an
+  explicit `image_shape` or `assume_square=True`, since widths `2k` and `2k + 1`
+  give the same number of columns), `fftfreq_shell_centers` (shell centers at
+  `k / n`) and `fftfreq_to_dft_coordinates` (frequencies to array indices).
+  `fftfreq_grid` now also builds 1D grids.
+- `polar_grid` now centers at `(h // 2, w // 2)` by default, as documented and as
+  the other grids do. Odd sizes move by half a pixel; even sizes are unchanged.
 
 ## License
 
