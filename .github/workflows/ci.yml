@@ -92,13 +92,15 @@ jobs:
       # host CPU (and GPU, if any), and the importer names the compiled module by
       # a hash of the sources only. Key the cache on the Python and Mojo/MAX
       # versions and the effective build target too, so a runner never loads an
-      # incompatible build.
+      # incompatible build. The Python version is the running interpreter's: a
+      # build links the Mojo runtime by its path in the venv
+      # (.venv/lib/pythonX.Y/...), so it only loads under the same Python.
       - name: Identify the Mojo toolchain and build target
         id: mojo
         run: |
           uv run --no-sync mojo --version
           uv run --no-sync mojo build --print-effective-target | tee "$RUNNER_TEMP/mojo-target.txt"
-          versions=$(uv run --no-sync python -c "import importlib.metadata as m; print(f\"mojo{m.version('mojo')}-max{m.version('max')}\")")
+          versions=$(uv run --no-sync python -c "import sys, importlib.metadata as m; print(f\"py{sys.version_info.major}.{sys.version_info.minor}-mojo{m.version('mojo')}-max{m.version('max')}\")")
           echo "versions=$versions" >> "$GITHUB_OUTPUT"
           echo "target=$(sha256sum "$RUNNER_TEMP/mojo-target.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
@@ -107,7 +109,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: packages/**/_mojo/__mojocache__
-          key: mojo-py${{ matrix.python-version }}-${{ steps.mojo.outputs.versions }}-${{ steps.mojo.outputs.target }}-${{ hashFiles('packages/**/*.mojo') }}
+          key: mojo-kernels-${{ steps.mojo.outputs.versions }}-${{ steps.mojo.outputs.target }}-${{ hashFiles('packages/**/*.mojo') }}
 
       # Fails the job if the kernels don't build or load: otherwise every Mojo
       # test would skip and the job would pass without testing them.
