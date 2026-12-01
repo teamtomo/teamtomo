@@ -7,9 +7,11 @@ exposed to Python via Mojo's documented ``mojo.importer`` hook: importing
 
 The module is compiled + loaded **eagerly** when this module is first imported
 (i.e. when ``torch_fourier_slice.experimental`` is imported). If the ``mojo``
-package is missing or the build fails, the error is stored and raised on use;
-:func:`mojo_kernels_available` reports the status so callers can degrade
-gracefully.
+package is missing or the build fails, the error is stored and raised on use as
+an ``ImportError``: :func:`mojo_kernels_available` reports the status, and
+``torch_fourier_slice.experimental`` falls back to the torch reference. The one
+exception is a stale cache (a build without GPU support where a GPU is present),
+which raises instead, since a fallback would silently cost the GPU.
 """
 
 from __future__ import annotations
@@ -26,8 +28,12 @@ if TYPE_CHECKING:
 _MOJO_DIR = pathlib.Path(__file__).parent / "_mojo"
 
 
-class _StaleKernelCacheError(ImportError):
-    """The cached build lacks the GPU entry points a GPU on this machine needs."""
+class _StaleKernelCacheError(RuntimeError):
+    """The cached build lacks the GPU entry points a GPU on this machine needs.
+
+    Not an ``ImportError`` on purpose: ``torch_fourier_slice.experimental`` falls
+    back to the torch reference on those, and this one should be fixed instead.
+    """
 
 
 def _gpu_present() -> bool:
@@ -70,7 +76,7 @@ def _import_kernels() -> ModuleType:
     if not hasattr(fourier_slice_kernels, "DeviceSession") and _gpu_present():
         raise _StaleKernelCacheError(
             "the cached Mojo kernels were built on a machine without a GPU; "
-            f"delete {_MOJO_DIR / '__mojocache__'} and import again to rebuild "
+            f"delete {_MOJO_DIR / '__mojocache__'} and restart Python to rebuild "
             "them for this GPU"
         )
     return fourier_slice_kernels
@@ -81,8 +87,14 @@ def _load() -> ModuleType | Exception:
     """The kernels module, or the error that stopped it loading (computed once)."""
     try:
         return _import_kernels()
-    except Exception as exc:
+    except (ImportError, _StaleKernelCacheError) as exc:
         return exc
+    except Exception as exc:  # e.g. a RuntimeError from a broken mojo toolchain
+        error = ImportError(
+            f"the experimental Mojo kernels failed to build or load: {exc}"
+        )
+        error.__cause__ = exc
+        return error
 
 
 def kernels() -> ModuleType:
