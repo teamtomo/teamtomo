@@ -488,7 +488,38 @@ def dose_weight_frame_chunk(
     voltage: float = 300.0,
     in_place: bool = False,
 ) -> torch.Tensor:
-    """Dose weight one contiguous chunk of a movie's frames' Fourier transforms."""
+    """Dose weight one contiguous chunk of a movie's frames' Fourier transforms.
+
+    Use with `dose_weight_normalization_grid` to dose weight a movie a few
+    frames at a time, without holding every frame's weights in memory.
+
+    Parameters
+    ----------
+    chunk_dft : torch.Tensor
+        `(n, h, w)` Fourier transforms of `n` consecutive frames, in the layout
+        (`rfft`, `fftshift`) the grids were built for.
+    frame_start_idx : int
+        Index in the movie of the first frame in `chunk_dft`, used for its
+        cumulative dose.
+    Ne : torch.Tensor
+        `(h, w)` critical exposure grid from `dose_weight_normalization_grid`.
+    normalization : torch.Tensor
+        `(h, w)` normalization grid from `dose_weight_normalization_grid`.
+    pre_exposure : float, optional
+        Exposure before the first frame of the movie in e-/A^2. Default is 0.0.
+    dose_per_frame : float, optional
+        Dose per frame in e-/A^2. Default is 1.0.
+    voltage : float, optional
+        The acceleration voltage in kV. Affects damage correction for 100kV and
+        200kV. Default is 300.0.
+    in_place : bool, optional
+        If True, multiply `chunk_dft` in place and return it. Default is False.
+
+    Returns
+    -------
+    torch.Tensor
+        `(n, h, w)` dose weighted Fourier transforms of the chunk.
+    """
     n_chunk = chunk_dft.shape[0]
     device = chunk_dft.device
     doses = _frame_doses(
@@ -661,7 +692,7 @@ def cumulative_dose_filter_3d(
         The end exposure for dose weighting, in e-/A^2. Default is 30.0.
     voltage : float
         The acceleration voltage in kV. At 200 and 100 kV both exposures are
-        divided by 0.8 and 0.64 before filtering, as in :func:`dose_weight_2d`
+        divided by 0.8 and 0.64 before filtering, as in `dose_weight_2d`
         and RELION. Default is 300.0.
     crit_exposure_bfactor : int | float
         The B factor for dose weighting based on critical exposure. If '-1',

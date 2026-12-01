@@ -122,8 +122,8 @@ def make_laser_coords(
     then offset and scaled. ``Lx`` (longitudinal) is ``k0 cos θ + k1 sin θ`` and
     ``Ly`` (transverse) is ``k1 cos θ - k0 sin θ``.
 
-    With the ``[ky, kx]`` grid from :func:`torch_grid_utils.fftfreq_grid`, which
-    is what :func:`calc_LPP_phase` and :func:`calc_LPP_ctf_2D` pass, the laser
+    With the ``[ky, kx]`` grid from `torch_grid_utils.fftfreq_grid`, which
+    is what `calc_LPP_phase` and `calc_LPP_ctf_2D` pass, the laser
     axis (``Ly = 0``) points along ``(kx, ky) = (sin θ, cos θ)``. That is,
     ``laser_xy_angle_deg`` is measured from the +ky axis (row direction)
     towards +kx: 0 puts the laser along ky, 90 puts it along kx.
@@ -132,7 +132,7 @@ def make_laser_coords(
     ----------
     fft_freq_grid_angstrom : torch.Tensor
         FFT frequency grid in Angstroms^-1, shape (..., H, W, 2). The last dim is
-        ``[ky, kx]`` when it comes from :func:`torch_grid_utils.fftfreq_grid`.
+        ``[ky, kx]`` when it comes from `torch_grid_utils.fftfreq_grid`.
     electron_wavelength_angstrom : float
         Electron wavelength in Angstroms.
     focal_length_angstrom : float
@@ -373,7 +373,7 @@ def calc_LPP_phase(
     ----------
     fft_freq_grid : torch.Tensor
         FFT frequency grid in cycles/Å, shape (..., H, W, 2), with last dim
-        ``[ky, kx]`` as from :func:`torch_grid_utils.fftfreq_grid`.
+        ``[ky, kx]`` as from `torch_grid_utils.fftfreq_grid`.
     NA : float
         Numerical aperture of the laser.
     laser_wavelength_angstrom : float
@@ -382,7 +382,7 @@ def calc_LPP_phase(
         Focal length in Angstroms.
     laser_xy_angle_deg : float
         Laser rotation angle in the xy plane in degrees, measured from the +ky
-        axis (row direction) towards +kx. See :func:`make_laser_coords`.
+        axis (row direction) towards +kx. See `make_laser_coords`.
     laser_xz_angle_deg : float
         Laser angle in the xz plane in degrees.
     laser_long_offset_angstrom : float
@@ -614,7 +614,7 @@ def calc_LPP_ctf_2D(
         Focal length in Angstroms.
     laser_xy_angle_deg : float
         Laser rotation angle in the xy plane in degrees, measured from the +ky
-        axis (row direction) towards +kx. See :func:`make_laser_coords`.
+        axis (row direction) towards +kx. See `make_laser_coords`.
     laser_xz_angle_deg : float
         Laser angle in the xz plane in degrees.
     laser_long_offset_angstrom : float
@@ -653,7 +653,7 @@ def calc_LPP_ctf_2D(
 
     Notes
     -----
-    Same sign convention as :func:`calculate_ctf_2d`: positive electrostatic
+    Same sign convention as `calculate_ctf_2d`: positive electrostatic
     potential multiplied by the CTF at underfocus gives a dark image.
 
     Changed in 0.7.0: the real CTF used to have the opposite sign. Multiply by -1

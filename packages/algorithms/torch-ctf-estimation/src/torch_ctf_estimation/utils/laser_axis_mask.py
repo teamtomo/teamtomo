@@ -30,7 +30,7 @@ def build_laser_axis_mask(
         Angle of the first laser axis in degrees, measured from the +ky axis
         (row direction) towards +kx: 0 puts the axis along ky, 90 along kx. This
         is the convention of the LPP model in torch-ctf
-        (:func:`torch_ctf.ctf_lpp.make_laser_coords`), so the mask covers the
+        (`torch_ctf.ctf_lpp.make_laser_coords`), so the mask covers the
         same strip the modelled laser does.
     dual_laser : bool
         If True, also mask the orthogonal axis at `laser_xy_angle_deg + 90°`.

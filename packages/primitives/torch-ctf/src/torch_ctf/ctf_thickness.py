@@ -193,7 +193,7 @@ def calculate_ctf_thickness_1d(
     -------
     ctf : torch.Tensor
         Thickness-modulated 1D CTF (real-valued). The amplitude form has the same
-        sign as :func:`calculate_ctf_1d` and equals it at zero thickness.
+        sign as `calculate_ctf_1d` and equals it at zero thickness.
 
     """
     (
@@ -495,7 +495,7 @@ def calculate_ctf_thickness_lpp(
         Focal length in Angstroms.
     laser_xy_angle_deg : float
         Laser rotation in the xy plane (degrees), measured from the +ky axis
-        (row direction) towards +kx. See :func:`torch_ctf.make_laser_coords`.
+        (row direction) towards +kx. See `torch_ctf.make_laser_coords`.
     laser_xz_angle_deg : float
         Laser angle in the xz plane (degrees).
     laser_long_offset_angstrom : float
@@ -521,7 +521,7 @@ def calculate_ctf_thickness_lpp(
     -------
     ctf : torch.Tensor
         Thickness-modulated LPP CTF (real for power spectrum or no odd phase).
-        The amplitude form has the same sign as :func:`calc_LPP_ctf_2D` and
+        The amplitude form has the same sign as `calc_LPP_ctf_2D` and
         equals it at zero thickness.
 
     """

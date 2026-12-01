@@ -142,6 +142,24 @@ def check_class(cls: griffe.Class, label: str) -> list[str]:
     return problems
 
 
+def check_module(module: griffe.Module, label: str) -> list[str]:
+    """Check the public functions and classes an exported module renders."""
+    problems = []
+    for name, member in module.members.items():
+        if module.exports is not None:
+            if name not in {str(e) for e in module.exports}:
+                continue
+        elif name.startswith("_"):
+            continue
+        if member.is_alias:
+            continue
+        if member.is_class:
+            problems += check_class(member, f"{label}.{name}")
+        elif member.is_function:
+            problems += check_function(member, f"{label}.{name}")
+    return problems
+
+
 def main() -> None:
     logging.getLogger("griffe").setLevel(logging.ERROR)
     args = sys.argv[1:]
@@ -161,12 +179,16 @@ def main() -> None:
         loader.load(pkg.module)
         problems: list[str] = []
         for path, kind in export_targets(pkg) or []:
-            if kind not in ("function", "class"):
+            if kind not in ("function", "class", "module"):
                 continue
             try:
                 obj = loader.modules_collection.get_member(path)
             except KeyError:
                 problems.append(f"{path}: not found")
+                continue
+            if obj.is_module:
+                # An exported module renders its public functions and classes.
+                problems += check_module(obj, path.rsplit(".", 1)[-1])
                 continue
             label = path.rsplit(".", 1)[-1]
             problems += (

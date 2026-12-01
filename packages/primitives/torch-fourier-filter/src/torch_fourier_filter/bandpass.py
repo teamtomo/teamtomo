@@ -23,7 +23,7 @@ def bandpass_filter(
 
     Flat response at 1.0 on ``(low, high]``; quarter-cosine ramps in
     ``(low - falloff, low]`` and ``(high, high + falloff]``. For a smooth
-    analytic mask over the whole grid, see :func:`bandpass_filter_hyptan`.
+    analytic mask over the whole grid, see `bandpass_filter_hyptan`.
 
     Parameters
     ----------
@@ -172,13 +172,13 @@ def bandpass_filter_hyptan(
 
     Builds the mask from four shifted ``tanh`` terms, then divides by the
     global maximum so the peak is 1. The response is smooth everywhere (not
-    flat in the passband like :func:`bandpass_filter`); edge steepness scales
+    flat in the passband like `bandpass_filter`); edge steepness scales
     with ``falloff * (high - low)``.
 
     Parameters
     ----------
     low: float
-        Lower cutoff frequency (same normalisation as :func:`bandpass_filter`).
+        Lower cutoff frequency (same normalisation as `bandpass_filter`).
     high: float
         Higher cutoff frequency.
     falloff: float

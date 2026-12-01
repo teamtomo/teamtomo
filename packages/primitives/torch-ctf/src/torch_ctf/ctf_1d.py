@@ -56,7 +56,7 @@ def calculate_ctf_1d(
     -----
     Sign convention: positive electrostatic potential multiplied by the CTF at
     underfocus (``defocus > 0``) gives a dark image, as in a raw micrograph. The
-    CTF is ``sin(chi)``, with ``chi`` from :func:`calculate_total_phase_shift`.
+    CTF is ``sin(chi)``, with ``chi`` from `calculate_total_phase_shift`.
     This matches CTFFIND4 and cisTEM, and is the negative of RELION's CTF.
 
     Changed in 0.7.0: the CTF used to be ``-sin(chi)`` (``+amplitude_contrast``

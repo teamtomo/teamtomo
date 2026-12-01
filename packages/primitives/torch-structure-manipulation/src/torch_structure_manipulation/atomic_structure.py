@@ -273,12 +273,36 @@ class AtomicStructure:
     ) -> AtomicStructure:
         """Construct from coordinates and atomic numbers, without a DataFrame.
 
-        ``atomic_numbers`` must have shape ``(n_atoms,)``; element symbols are
-        derived from it. ``positions_zyx`` may carry batch dimensions and keeps its
-        floating dtype, which ``b_factors`` and ``occupancies`` adopt. Scalar
-        ``b_factors`` and ``occupancies`` apply to every atom. Atom names default to
-        empty strings. Tensors stay on the device of ``positions_zyx`` unless
-        ``device`` is given.
+        Element symbols are derived from `atomic_numbers`. `positions_zyx` keeps
+        its floating dtype, which `b_factors` and `occupancies` adopt.
+
+        Parameters
+        ----------
+        positions_zyx : torch.Tensor
+            Atom coordinates in Angstroms, zyx order, shape `(..., n_atoms, 3)`.
+        atomic_numbers : torch.Tensor or Sequence[int]
+            Integer atomic numbers, shape `(n_atoms,)`.
+        b_factors : torch.Tensor or float, optional
+            Atomic B-factors in Angstroms squared. A scalar applies to every
+            atom. Default is 0.0.
+        occupancies : torch.Tensor or float, optional
+            Atomic occupancies. A scalar applies to every atom. Default is 1.0.
+        atom_names : Sequence[str] or None, optional
+            Atom name for each atom (e.g. `"CA"`). Default None gives empty
+            strings.
+        device : torch.device or str or None, optional
+            Device for the tensors. Default None keeps the device of
+            `positions_zyx`.
+
+        Returns
+        -------
+        AtomicStructure
+            The structure, without bonded environments or molecule types.
+
+        Raises
+        ------
+        ValueError
+            If `atomic_numbers` is not 1D or contains an unknown atomic number.
         """
         if device is None:
             device = positions_zyx.device

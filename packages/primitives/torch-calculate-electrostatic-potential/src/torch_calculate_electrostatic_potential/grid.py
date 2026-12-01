@@ -448,7 +448,7 @@ class GridConfig:
         (e.g. RELION, cisTEM, ``torch.fft.fftshift``): along every axis the
         physical point ``center`` falls exactly on the voxel with index
         ``N // 2``. For odd ``N`` this is the same grid as
-        :meth:`from_grid_shape_and_voxel_size` with ``center_zyx`` /
+        `from_grid_shape_and_voxel_size` with ``center_zyx`` /
         ``center_yx``; for even ``N`` that constructor instead places the center
         midway between voxels ``N // 2 - 1`` and ``N // 2``.
 
