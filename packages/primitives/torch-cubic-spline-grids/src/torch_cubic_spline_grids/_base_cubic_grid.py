@@ -188,7 +188,10 @@ class CubicSplineGrid(torch.nn.Module):
         [interpolated] = einops.unpack(
             interpolated, packed_shapes=self._packed_shapes, pattern='* coords'
         )
-        if self._input_is_coordinate_like is False and self.ndim == 1:
+        # 1D coordinates passed without a coordinate dimension give one value per
+        # coordinate for a single channel, or a trailing channel dimension otherwise
+        is_bare_1d_input = self._input_is_coordinate_like is False and self.ndim == 1
+        if is_bare_1d_input and self.n_channels == 1:
             interpolated = einops.rearrange(interpolated, '... 1 -> ...')
         return interpolated
 

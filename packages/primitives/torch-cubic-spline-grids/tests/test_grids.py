@@ -75,6 +75,33 @@ def test_calling_1d_grid_with_stacked_coords(grid_cls):
     assert torch.allclose(result, torch.tensor([0]).float())
 
 
+@pytest.mark.parametrize('grid_cls', [CubicBSplineGrid1d, CubicCatmullRomGrid1d])
+@pytest.mark.parametrize('monotonicity', [None, 'increasing'])
+def test_calling_multichannel_1d_grid(grid_cls, monotonicity):
+    """Each channel of a 1d grid interpolates like its own single-channel grid."""
+    data = torch.rand(size=(2, 5))
+    grid = grid_cls(resolution=(5,), n_channels=2, monotonicity=monotonicity)
+    grid.data = data
+    per_channel = [
+        grid_cls(resolution=(5,), monotonicity=monotonicity) for _ in range(2)
+    ]
+    for single, channel_data in zip(per_channel, data):
+        single.data = channel_data
+
+    u = torch.linspace(0, 1, steps=10)
+    result = grid(u)
+    assert result.shape == (10, 2)
+    expected = torch.stack([single(u) for single in per_channel], dim=-1)
+    assert torch.allclose(result, expected)
+
+    h, w = 4, 3
+    u = torch.rand(size=(h, w))
+    expected = torch.stack([single(u) for single in per_channel], dim=-1)
+    assert torch.allclose(grid(u), expected)  # no explicit coordinate dimension
+    assert torch.allclose(grid(u[..., None]), expected)  # with one
+    assert grid(0.5).shape == (1, 2)
+
+
 def test_interpolation_matrix_device():
     """Interpolation matrix should move when Module moves to a different device."""
     grid = CubicBSplineGrid1d(resolution=3)
