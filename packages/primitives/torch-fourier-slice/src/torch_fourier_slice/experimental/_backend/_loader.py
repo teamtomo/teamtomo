@@ -5,10 +5,11 @@ exposed to Python via Mojo's documented ``mojo.importer`` hook: importing
 ``fourier_slice_kernels`` compiles it with ``mojo build --emit shared-lib``
 (cached in ``_mojo/__mojocache__/``) and loads it.
 
-The module is compiled + loaded **eagerly** when this module is first imported
-(i.e. when ``torch_fourier_slice.experimental`` is imported). If the ``mojo``
-package is missing or the build fails, the error is stored and raised on use as
-an ``ImportError``: :func:`mojo_kernels_available` reports the status, and
+The module is compiled + loaded once, on the first :func:`kernels` or
+:func:`mojo_kernels_available` call; ``torch_fourier_slice.experimental`` makes
+that call when it is imported. If the ``mojo`` package is missing or the build
+fails, the error is stored and raised on use as an ``ImportError``:
+:func:`mojo_kernels_available` reports the status, and
 ``torch_fourier_slice.experimental`` falls back to the torch reference. The one
 exception is a stale cache (a build without GPU support where a GPU is present),
 which raises instead, since a fallback would silently cost the GPU.
@@ -119,6 +120,3 @@ def device_session():
     training loops after ~1000 steps; one cached session avoids that.
     """
     return kernels().DeviceSession()
-
-
-_load()  # eager compile + load on first import of this module

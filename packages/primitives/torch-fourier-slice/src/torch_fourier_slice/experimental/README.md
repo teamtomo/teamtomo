@@ -157,7 +157,7 @@ Python side (`experimental/`):
 | `_backend/_common.py` | helpers shared by the families |
 | `_backend/_validation.py` | shape checks, `prep_*`, `interp_code`, the **`KernelParams`** carrier |
 | `_backend/_device.py` | device addresses (CUDA VA / Metal `gpuAddress`), Metal heap residency, launch prep |
-| `_backend/_loader.py` | compiles + loads the Mojo module on import; `mojo_kernels_available()` |
+| `_backend/_loader.py` | compiles + loads the Mojo module (once, on first use); `mojo_kernels_available()` |
 | `reference/` | the same API in plain torch: the fallback without Mojo, and the reference the kernels are tested against (§12) |
 
 Mojo kernels (`experimental/_backend/_mojo/`) — one extension module split into grouped

@@ -42,11 +42,10 @@ their weights.
 can't be built or loaded, every function here falls back to it.
 """
 
-# importing the loader triggers the eager compile + load of all Mojo modules
 from ._backend._loader import kernels, mojo_kernels_available
 
 try:
-    kernels()
+    kernels()  # compiles + loads the Mojo module (once), or raises if it can't
 except ImportError:  # no Mojo kernels on this system: use the torch reference
     from .reference import (
         backproject_2d_to_3d,
