@@ -152,6 +152,18 @@ nav = [
       { "Overview" = "algorithms/torch-tiltxcorr/index.md" },
       { "API reference" = "algorithms/torch-tiltxcorr/api.md" },
     ] },
+    { "torch-tsa-fiducial-tracking" = [
+      { "Overview" = "algorithms/torch-tsa-fiducial-tracking/index.md" },
+      { "API reference" = "algorithms/torch-tsa-fiducial-tracking/api.md" },
+    ] },
+    { "torch-tsa-fit-to-tracks" = [
+      { "Overview" = "algorithms/torch-tsa-fit-to-tracks/index.md" },
+      { "API reference" = "algorithms/torch-tsa-fit-to-tracks/api.md" },
+    ] },
+    { "torch-tsa-projection-matching" = [
+      { "Overview" = "algorithms/torch-tsa-projection-matching/index.md" },
+      { "API reference" = "algorithms/torch-tsa-projection-matching/api.md" },
+    ] },
   ] },
   { "I/O" = [
     "io/index.md",

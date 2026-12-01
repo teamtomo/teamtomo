@@ -112,7 +112,7 @@ Everything below is importable from `torch_fit_in_map` directly. `fit_structure_
 
 ## Preprocessing
 
-::: torch_fit_in_map._preprocess.normalise_voxel_sizes
+::: torch_fit_in_map._preprocess.normalize_voxel_sizes
     options:
       show_root_heading: true
       show_root_full_path: false
