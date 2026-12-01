@@ -119,6 +119,10 @@ def _cases_for(names: list[str], match: str, id: str, **overrides):
     return [_case(name, match, id, **overrides) for name in names]
 
 
+def _multichannel(names: list[str]) -> list[str]:
+    return [f"{name}_multichannel" for name in names]
+
+
 # a single-channel function given a batch, and a multichannel one given none
 RANK_CASES = [
     _case(
@@ -294,6 +298,18 @@ DATA_CASES = [
         lines=_real(BP, W),
     ),
     *_cases_for(
+        ["insert_central_lines_rfft_3d", "insert_central_lines_rfft_2d"],
+        "weights must match lines shape",
+        "weights-shape",
+        weights=_real(BP + 1, W),
+    ),
+    *_cases_for(
+        _multichannel(["insert_central_lines_rfft_3d", "insert_central_lines_rfft_2d"]),
+        "weights must match lines shape",
+        "weights-shape",
+        weights=_real(BP + 1, BV, W),
+    ),
+    *_cases_for(
         ["insert_central_slices_rfft_3d", "insert_central_lines_rfft_3d"],
         r"volume_shape \(8, 8, 6\) must be cubic",
         "non-cubic",
@@ -365,10 +381,6 @@ DATA_CASES = [
 SLICES = ["extract_central_slices_rfft_3d", "insert_central_slices_rfft_3d"]
 LINES_3D = ["extract_central_lines_rfft_3d", "insert_central_lines_rfft_3d"]
 LINES_2D = ["extract_central_lines_rfft_2d", "insert_central_lines_rfft_2d"]
-
-
-def _multichannel(names: list[str]) -> list[str]:
-    return [f"{name}_multichannel" for name in names]
 
 
 # the poses and shifts: each must broadcast to (b, bp, ...) with b 1 or the
@@ -504,37 +516,6 @@ POSE_CASES = [
 def test_bad_input_raises(backend, name, overrides, match):
     with pytest.raises(ValueError, match=match):
         _call(backend, name, **overrides)
-
-
-@pytest.mark.parametrize(
-    "backend",
-    [
-        pytest.param(
-            experimental,
-            marks=[
-                requires_mojo,
-                pytest.mark.xfail(
-                    strict=True,
-                    reason="the Mojo line insertion doesn't check the weights' shape",
-                ),
-            ],
-            id="mojo",
-        ),
-        pytest.param(reference, id="reference"),
-    ],
-)
-@pytest.mark.parametrize(
-    ("name", "weights"),
-    [
-        ("insert_central_lines_rfft_3d", _real(BP + 1, W)),
-        ("insert_central_lines_rfft_2d", _real(BP + 1, W)),
-        ("insert_central_lines_rfft_3d_multichannel", _real(BP + 1, BV, W)),
-        ("insert_central_lines_rfft_2d_multichannel", _real(BP + 1, BV, W)),
-    ],
-)
-def test_line_weights_shape(backend, name, weights):
-    with pytest.raises(ValueError, match="weights must match lines shape"):
-        _call(backend, name, weights=weights)
 
 
 def test_validate_reconstruction_rank():

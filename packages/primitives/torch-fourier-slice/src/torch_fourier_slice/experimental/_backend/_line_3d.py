@@ -115,8 +115,13 @@ def run_insert_lines_3d(
     tgt = device if use_gpu else torch.device("cpu")
     if lines.dim() == 2:
         lines = lines.unsqueeze(0)
+        if weights is not None and weights.dim() == 2:
+            weights = weights.unsqueeze(0)
     if lines.dim() != 3 or not lines.is_complex():
         raise ValueError("lines must be complex (bv, bp, w)")
+    # the kernel reads the weights in the lines' layout
+    if weights is not None and weights.shape != lines.shape:
+        raise ValueError("weights must match lines shape")
     bv, bp, w = lines.shape
     d, sidelength, sidelength_half = volume_shape
 
