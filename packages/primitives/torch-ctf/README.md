@@ -78,25 +78,10 @@ Also changed in 0.7.0:
 
 ## Development
 
-The easiest way to get started is to use the [github cli](https://cli.github.com)
-and [uv](https://docs.astral.sh/uv/getting-started/installation/):
+torch-ctf is developed in the [TeamTomo monorepo](https://github.com/teamtomo/teamtomo);
+see its [contributing guide](https://github.com/teamtomo/teamtomo/blob/main/CONTRIBUTING.md).
+From a clone of the monorepo, run its tests with:
 
 ```sh
-gh repo fork jdickerson95/torch-ctf --clone
-# or just
-# gh repo clone jdickerson95/torch-ctf
-cd torch-ctf
-uv sync
-```
-
-Run tests:
-
-```sh
-uv run pytest
-```
-
-Lint files:
-
-```sh
-uv run pre-commit run --all-files
+uv run pytest packages/primitives/torch-ctf
 ```

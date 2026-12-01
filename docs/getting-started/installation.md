@@ -1,6 +1,8 @@
 # Installation
 
-TeamTomo packages need Python 3.11 or newer.
+TeamTomo packages need Python 3.11 or newer; `torch-local-resolution` needs 3.12.
+Working in the repository itself needs Python 3.12, which is where the workspace
+lock starts.
 
 ## From PyPI
 
