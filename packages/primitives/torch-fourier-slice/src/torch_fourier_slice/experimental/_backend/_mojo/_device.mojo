@@ -583,7 +583,8 @@ def _insert_slice_3d_weight_grad_kernel[
 
 
 # ---------------------------------------------------------------------------
-# Launchers (pack `p` + `total` into one `DeviceSliceParams` kernel argument)
+# Launchers (pack `p` + `total` into one `DeviceSliceParams` / `DeviceLineParams`
+# kernel argument)
 #
 # `stream_addr` selects the GPU stream the kernel is enqueued on:
 #   != 0 : a foreign (torch) stream address (CUDA CUstream). Enqueuing on it
