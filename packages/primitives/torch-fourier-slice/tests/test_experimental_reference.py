@@ -480,6 +480,21 @@ def test_project_and_backproject_match_mojo(interpolation):
 
 
 @requires_mojo
+def test_backproject_multichannel_matches_mojo():
+    generator = torch.Generator().manual_seed(5)
+    images = torch.randn(
+        N_POSES, N_CHANNELS, SIDELENGTH, SIDELENGTH, generator=generator
+    )
+    rotations = _rotations(N_POSES, seed=4, batch=(N_CHANNELS,))
+    kwargs = {"shifts_2d": _shifts(N_CHANNELS, N_POSES, 2), "interpolation": "cubic"}
+    _assert_close(
+        reference.backproject_2d_to_3d_multichannel(images, rotations, **kwargs),
+        backproject.backproject_2d_to_3d_multichannel(images, rotations, **kwargs),
+        rtol=1e-5,
+    )
+
+
+@requires_mojo
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
 def test_backproject_gradients_match_mojo(interpolation):
     """``backproject_2d_to_3d`` divides by the weight volume, so its rotation

@@ -59,11 +59,6 @@ class Magnification(NamedTuple):
     def is_identity(self) -> bool:
         return self == Magnification()
 
-    def fourier_matrix(self, device: torch.device | str | None = None) -> torch.Tensor:
-        """``M`` as a float32 ``(2, 2)`` tensor (yx)."""
-        rows = ((self.mag_yy, self.mag_yx), (self.mag_xy, self.mag_xx))
-        return torch.tensor(rows, dtype=torch.float32, device=device)
-
 
 IDENTITY_MAGNIFICATION = Magnification()
 
