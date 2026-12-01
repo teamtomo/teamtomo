@@ -308,8 +308,7 @@ def _project_2d(
     lines = torch.fft.fftshift(torch.fft.irfft(lines, n=box, dim=-1), dim=-1)
     if pad > 0:
         lines = F.pad(lines, pad=[-pad] * 2)
-    # the edge mean's projection through the unpadded box; broadcasts over
-    # (bp, d) or, per channel, (bp, bv, d)
+    # add back the edge mean, projected through the unpadded box
     return lines + (edge_mean * sidelength)[..., None]
 
 
