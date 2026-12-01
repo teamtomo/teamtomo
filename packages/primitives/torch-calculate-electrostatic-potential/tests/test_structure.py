@@ -95,7 +95,8 @@ def test_atomic_numbers_structure_matches_dataframe_and_keeps_gradients():
     potential = potential_from_structure_3d(structure, _grid(3))
     potential.sum().backward()
 
-    assert torch.equal(potential.detach(), expected)
+    # not bitwise: the two paths can round differently (torch >= 2.10)
+    torch.testing.assert_close(potential.detach(), expected)
     assert positions.grad is not None
     assert positions.grad.abs().sum() > 0
     assert not torch.equal(potential[0], potential[1])
