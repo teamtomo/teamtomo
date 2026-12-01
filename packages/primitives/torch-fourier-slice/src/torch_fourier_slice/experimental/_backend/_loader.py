@@ -11,8 +11,9 @@ that call when it is imported. If the ``mojo`` package is missing or the build
 fails, the error is stored and raised on use as an ``ImportError``:
 :func:`mojo_kernels_available` reports the status, and
 ``torch_fourier_slice.experimental`` falls back to the torch reference. The one
-exception is a stale cache (a build without GPU support where a GPU is present),
-which raises instead, since a fallback would silently cost the GPU.
+exception is a stale cache (a cached build that can't be loaded here, or one
+without GPU support where a GPU is present), which raises instead, since a
+fallback would silently cost the Mojo kernels or the GPU.
 """
 
 from __future__ import annotations
@@ -27,12 +28,15 @@ if TYPE_CHECKING:
     from types import ModuleType
 
 _MOJO_DIR = pathlib.Path(__file__).parent / "_mojo"
+_CACHE_DIR = _MOJO_DIR / "__mojocache__"
 
 
 class _StaleKernelCacheError(RuntimeError):
-    """The cached build lacks the GPU entry points a GPU on this machine needs.
+    """The cached build can't serve this machine.
 
-    Not an ``ImportError`` on purpose: ``torch_fourier_slice.experimental`` falls
+    It either can't be loaded at all (built in another Python environment), or
+    lacks the GPU entry points a GPU on this machine needs. Not an
+    ``ImportError`` on purpose: ``torch_fourier_slice.experimental`` falls
     back to the torch reference on those, and this one should be fixed instead.
     """
 
@@ -68,7 +72,22 @@ def _import_kernels() -> ModuleType:
             message=".*has no __module__ attribute",
             category=DeprecationWarning,
         )
-        import fourier_slice_kernels
+        try:
+            import fourier_slice_kernels
+        except ImportError as exc:
+            # A build links the Mojo runtime by its path in the Python environment
+            # it was built in (.venv/lib/pythonX.Y/...), so a cached one fails to
+            # load once that environment is gone or another Python uses the cache.
+            if (
+                exc.path
+                and pathlib.Path(exc.path).resolve().parent == _CACHE_DIR.resolve()
+            ):
+                raise _StaleKernelCacheError(
+                    "the cached Mojo kernels can't be loaded here (built in "
+                    f"another Python environment?); delete {_CACHE_DIR} and "
+                    "restart Python to rebuild them"
+                ) from exc
+            raise
 
     # A build without a GPU target has no GPU entry points (see PyInit in
     # fourier_slice_kernels.mojo). The importer caches builds by source hash
@@ -77,8 +96,7 @@ def _import_kernels() -> ModuleType:
     if not hasattr(fourier_slice_kernels, "DeviceSession") and _gpu_present():
         raise _StaleKernelCacheError(
             "the cached Mojo kernels were built on a machine without a GPU; "
-            f"delete {_MOJO_DIR / '__mojocache__'} and restart Python to rebuild "
-            "them for this GPU"
+            f"delete {_CACHE_DIR} and restart Python to rebuild them for this GPU"
         )
     return fourier_slice_kernels
 
