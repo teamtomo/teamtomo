@@ -5,9 +5,8 @@ Two backends exist:
 * ``"torch"`` -- the pure-PyTorch reference implementation (``grid_sample`` /
   ``index_put_``); always available.
 * ``"mojo"`` -- fused Mojo kernels (CPU: multithreaded; GPU: one thread per
-  sample). Requires the optional ``mojo`` extra
-  (``pip install 'torch-image-interpolation[mojo]'``) and supports float32 /
-  complex64 data.
+  sample). Installed with the package on Linux and Apple Silicon macOS, and
+  supports float32 / complex64 data.
 
 The default, ``"auto"``, uses the Mojo kernels whenever they are installed and
 the inputs are supported, and silently falls back to torch otherwise. The
@@ -72,10 +71,14 @@ def use_backend(name: Backend) -> Iterator[None]:
 def mojo_available(device: str | torch.device = "cpu") -> bool:
     """Return True if the Mojo kernels compile and load for ``device``.
 
-    The first call for a device kind triggers the (cached) compile.
+    The first call for a device kind triggers the (cached) compile. False on
+    ``mps`` for now: the GPU kernels don't run on Metal yet.
     """
     from ._mojo_backend import kernels_available
 
-    if torch.device(device).type == "cpu":
+    device_type = torch.device(device).type
+    if device_type == "cpu":
         return kernels_available("cpu")
+    if device_type == "mps":
+        return False  # temporary: the GPU kernels don't run on Metal yet
     return kernels_available("gpu")

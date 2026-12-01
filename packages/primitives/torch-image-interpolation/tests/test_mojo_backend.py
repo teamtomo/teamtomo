@@ -18,6 +18,7 @@ from torch_image_interpolation import (
     sample_image_3d,
     use_backend,
 )
+from torch_image_interpolation._mojo_backend import kernels_available
 
 pytestmark = pytest.mark.skipif(
     not tii.mojo_available("cpu"),
@@ -32,7 +33,10 @@ _GPU = (
     if torch.backends.mps.is_available()
     else None
 )
-DEVICES = ["cpu"] + ([_GPU] if _GPU is not None and tii.mojo_available(_GPU) else [])
+# Gated on the GPU kernels loading, not on `mojo_available`: that is False on mps
+# while the kernels don't run on Metal, and these tests should keep failing there
+# until they do.
+DEVICES = ["cpu"] + ([_GPU] if _GPU is not None and kernels_available("gpu") else [])
 
 SAMPLE = {1: sample_image_1d, 2: sample_image_2d, 3: sample_image_3d}
 INSERT = {1: insert_into_image_1d, 2: insert_into_image_2d, 3: insert_into_image_3d}
@@ -247,6 +251,25 @@ def test_unsupported_dtype_falls_back_in_auto_and_raises_in_mojo():
     assert torch.equal(out, ref) and out.dtype == torch.float64
     with use_backend("mojo"), pytest.raises(RuntimeError, match="float32"):
         sample_image_2d(image, coords)
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no MPS device")
+def test_mps_falls_back_in_auto_and_raises_in_mojo():
+    """Temporary: the GPU kernels don't run on Metal yet, so auto uses torch.
+
+    3D, since torch's own 1D / 2D sampling (grid_sample's border padding) doesn't
+    run on MPS either.
+    """
+    image = torch.rand(SHAPES[3], device="mps")
+    coords = _coords(3).to("mps")
+    assert not tii.mojo_available("mps")
+    with use_backend("auto"):
+        out = sample_image_3d(image, coords)
+    with use_backend("torch"):
+        ref = sample_image_3d(image, coords)
+    assert torch.equal(out, ref)
+    with use_backend("mojo"), pytest.raises(RuntimeError, match="Metal"):
+        sample_image_3d(image, coords)
 
 
 def test_float64_weights_fall_back_to_torch():

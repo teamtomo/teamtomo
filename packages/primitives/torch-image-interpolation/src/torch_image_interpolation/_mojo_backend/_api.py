@@ -45,6 +45,10 @@ def _unsupported_reason(
         return "coordinates and image must be on the same device"
     if image.device.type not in ("cpu", "cuda", "mps"):
         return f"device {image.device.type!r} is not supported"
+    if image.device.type == "mps":
+        # temporary: the GPU entry points enqueue on `ctx.stream()`, which MAX
+        # doesn't implement on Metal yet ("Metal stream not implemented")
+        return "the Mojo GPU kernels don't run on Metal (mps) yet"
     if op == "insert":
         if not image.is_contiguous():
             return "insertion requires a contiguous image (values are added in place)"
