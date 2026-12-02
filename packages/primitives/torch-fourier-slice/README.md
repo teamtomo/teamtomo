@@ -131,8 +131,8 @@ projections = project_3d_to_2d_multichannel(volume, rotation_matrices)
 
 The Mojo kernels are now the backend of the whole package, with the same API in
 plain torch as the fallback (`torch_fourier_slice.reference`). Until 0.8.0 they
-were `torch_fourier_slice.experimental`, which stays as another name for the
-package. Most calls keep working, but several changes are **breaking**:
+were `torch_fourier_slice.experimental`. Most calls keep working, but several
+changes are **breaking**:
 
 - **The Fourier-space functions take the rfft with DC at the array origin**, as
   `torch.fft.rfftn` returns it, and return it so. They used to take and return
@@ -159,9 +159,8 @@ package. Most calls keep working, but several changes are **breaking**:
   `(c, d, d, d // 2 + 1)`, as the poses may differ between channels.
 - **The kernels compute in float32.** The Fourier-space functions return
   `complex64`. The real-space functions return the input's dtype.
-- **The submodules are gone**: `torch_fourier_slice.slice_extraction`,
-  `.slice_insertion`, `.project` and `.backproject`. Import from
-  `torch_fourier_slice`.
+- **`torch_fourier_slice.experimental`, `.slice_extraction` and
+  `.slice_insertion` are gone.** Import from `torch_fourier_slice`.
 
 New:
 

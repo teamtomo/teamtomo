@@ -37,7 +37,7 @@ def _input_pixel_scale(
     0 for the redundant half (ky < 0) of the kx = 0 column, 0.5 on the kx = 1/2
     column (even `w`) and for self-mirror pixels (ky = 0, or ky = -1/2 for even `h`)
     on both columns, 1 otherwise. See "Hermitian bookkeeping" in
-    `torch_fourier_slice/experimental/README.md`, which covers both backends.
+    `src/torch_fourier_slice/README.md`, which covers both backends.
 
     Parameters
     ----------

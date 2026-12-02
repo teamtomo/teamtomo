@@ -1,6 +1,6 @@
 """Torch reference central-slice and central-line insertion (rfft layer).
 
-Same API as :mod:`torch_fourier_slice.experimental.insertion`, computed with
+Same API as :mod:`torch_fourier_slice.insertion`, computed with
 torch ops instead of the Mojo kernels. See that module for the parameters.
 """
 
@@ -78,7 +78,7 @@ def insert_central_slices_rfft_3d(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 2D central slices into one 3D rfft volume (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.insert_central_slices_rfft_3d`.
+    See :func:`torch_fourier_slice.insert_central_slices_rfft_3d`.
     Returns ``(volume, weight_volume)``.
     """
     if image_rfft.dim() != 3:
@@ -128,7 +128,7 @@ def insert_central_slices_rfft_3d_multichannel(
     """Insert 2D central slices into a batch of 3D rfft volumes (torch reference).
 
     See
-    :func:`torch_fourier_slice.experimental.insert_central_slices_rfft_3d_multichannel`.
+    :func:`torch_fourier_slice.insert_central_slices_rfft_3d_multichannel`.
     ``image_rfft`` is ``(bp, bv, h, w)`` (pose-major). Returns
     ``(volumes, weight_volumes)``, each ``(bv, d, h, w)``.
     """
@@ -195,7 +195,7 @@ def insert_central_lines_rfft_3d(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 1D central lines into one 3D rfft volume (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.insert_central_lines_rfft_3d`.
+    See :func:`torch_fourier_slice.insert_central_lines_rfft_3d`.
     Returns the complex ``(d, d, d // 2 + 1)`` volume and the real weights of the
     same shape.
     """
@@ -234,7 +234,7 @@ def insert_central_lines_rfft_3d_multichannel(
     """Insert 1D central lines into a batch of 3D rfft volumes (torch reference).
 
     See
-    :func:`torch_fourier_slice.experimental.insert_central_lines_rfft_3d_multichannel`.
+    :func:`torch_fourier_slice.insert_central_lines_rfft_3d_multichannel`.
     ``lines`` is ``(bp, bv, w)`` (pose-major). Returns ``(volumes, weights)``,
     each ``(bv, d, d, d // 2 + 1)``.
     """
@@ -295,7 +295,7 @@ def insert_central_lines_rfft_2d(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 1D central lines into one 2D rfft image (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.insert_central_lines_rfft_2d`.
+    See :func:`torch_fourier_slice.insert_central_lines_rfft_2d`.
     Returns the complex ``(h, h // 2 + 1)`` image and the real weights of the
     same shape.
     """
@@ -333,7 +333,7 @@ def insert_central_lines_rfft_2d_multichannel(
     """Insert 1D central lines into a batch of 2D rfft images (torch reference).
 
     See
-    :func:`torch_fourier_slice.experimental.insert_central_lines_rfft_2d_multichannel`.
+    :func:`torch_fourier_slice.insert_central_lines_rfft_2d_multichannel`.
     ``lines`` is ``(bp, bv, w)`` (pose-major). Returns ``(images, weights)``,
     each ``(bv, h, h // 2 + 1)``.
     """

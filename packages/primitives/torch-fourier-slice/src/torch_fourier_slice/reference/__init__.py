@@ -9,21 +9,24 @@ can't be built or loaded. They are also the reference the kernels are tested
 against.
 """
 
-from ..experimental.reference import (
-    backproject_2d_to_3d,
-    backproject_2d_to_3d_multichannel,
+from .backproject import backproject_2d_to_3d, backproject_2d_to_3d_multichannel
+from .extraction import (
     extract_central_lines_rfft_2d,
     extract_central_lines_rfft_2d_multichannel,
     extract_central_lines_rfft_3d,
     extract_central_lines_rfft_3d_multichannel,
     extract_central_slices_rfft_3d,
     extract_central_slices_rfft_3d_multichannel,
+)
+from .insertion import (
     insert_central_lines_rfft_2d,
     insert_central_lines_rfft_2d_multichannel,
     insert_central_lines_rfft_3d,
     insert_central_lines_rfft_3d_multichannel,
     insert_central_slices_rfft_3d,
     insert_central_slices_rfft_3d_multichannel,
+)
+from .project import (
     project_2d_to_1d,
     project_2d_to_1d_multichannel,
     project_3d_to_2d,

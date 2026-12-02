@@ -27,9 +27,8 @@ def magnification_params(
         raise ValueError(f"transform_matrix must be (2, 2), got {tuple(a.shape)}")
     if not differentiable and a.requires_grad and torch.is_grad_enabled():
         raise NotImplementedError(
-            "transform_matrix gets no gradient in the experimental insertion and "
-            "backprojection (the extraction and project_3d_to_2d differentiate "
-            "it): detach it, or use the canonical torch_fourier_slice functions"
+            "transform_matrix gets no gradient in the insertion and backprojection "
+            "(the extraction and project_3d_to_2d differentiate it): detach it"
         )
     # to the CPU first, then float64 (which MPS lacks); the copies are differentiable
     a = a.to("cpu").to(torch.float64)
@@ -142,7 +141,7 @@ def zero_unused_grads(
 def hermitian_planes(n: int) -> tuple[int, ...]:
     """Rfft x indices whose plane stores its own Hermitian mirror, for edge ``n``.
 
-    See "Hermitian bookkeeping" in ``experimental/README.md``.
+    See "Hermitian bookkeeping" in ``torch_fourier_slice/README.md``.
     """
     return (0, n // 2) if n % 2 == 0 else (0,)
 

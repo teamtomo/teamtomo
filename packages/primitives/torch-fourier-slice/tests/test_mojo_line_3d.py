@@ -1,4 +1,4 @@
-"""Tests for the experimental Mojo-backed central-*line* projectors (3D <-> 1D).
+"""Tests for the Mojo-backed central-*line* projectors (3D <-> 1D).
 
 A central line is the degenerate central slice whose in-plane (y) axis is
 collapsed to the single DC row, sampled along a **direction** ``u`` (a zyx unit
@@ -12,7 +12,7 @@ density-compensated proj/backproj round trip.
 import pytest
 import torch
 
-from torch_fourier_slice.experimental import (
+from torch_fourier_slice import (
     extract_central_lines_rfft_3d,
     extract_central_lines_rfft_3d_multichannel,
     extract_central_slices_rfft_3d,
@@ -71,7 +71,7 @@ def _rand_dirs(n, seed):
 
 
 def _rfft(volume: torch.Tensor) -> torch.Tensor:
-    """rfft with DC at origin (the experimental layout), fftshifted real input."""
+    """rfft with DC at origin (this package's layout), fftshifted real input."""
     v = torch.fft.fftshift(volume, dim=(-3, -2, -1))
     return torch.fft.rfftn(v, dim=(-3, -2, -1)).contiguous()
 

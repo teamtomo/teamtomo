@@ -48,8 +48,8 @@ dependencies = [
     "torch",
     "torch-grid-utils>=0.7.0",
     "torch-ctf",
-    # Mojo kernels for the experimental backend, wherever wheels exist; elsewhere
-    # (Windows, Intel macOS) it falls back to the torch reference
+    # the Mojo kernels, wherever wheels exist; elsewhere (Windows, Intel macOS)
+    # the package falls back to the torch reference
     "max>=26.5.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "mojo==1.0.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
 ]

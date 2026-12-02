@@ -7,10 +7,11 @@ Nyquist plane, which an fftshifted rfft only stores at ``-n/2`` and a DC-at-orig
 rfft only at ``+n/2``. Sample points outside the Nyquist box ``|k_i| <= n/2`` read
 as 0.
 
-These compare the backends (torch, the experimental Mojo kernels and their torch
-reference) against ``_reference_sample``, a direct implementation of that rule, with
-random rotations and no radius cutoff so that many samples sit next to the edge,
-and check the experimental backends agree with torch everywhere, edge included.
+These compare the backends (the classic torch implementation, the Mojo kernels and
+their torch reference) against ``_reference_sample``, a direct implementation of that
+rule, with random rotations and no radius cutoff so that many samples sit next to the
+edge, and check the Mojo kernels and the reference agree with the classic one
+everywhere, edge included.
 """
 
 import itertools
@@ -28,22 +29,22 @@ from _classic import (
 )
 from scipy.spatial.transform import Rotation
 
-from torch_fourier_slice._dft_utils import NYQUIST_TOLERANCE
-from torch_fourier_slice.experimental import (
+from torch_fourier_slice import (
     extraction,
     insertion,
     mojo_kernels_available,
     reference,
 )
+from torch_fourier_slice._dft_utils import NYQUIST_TOLERANCE
 
 requires_mojo = pytest.mark.skipif(
     not mojo_kernels_available(),
     reason="mojo package not installed / kernels failed to compile",
 )
 
-# the experimental slice functions: the Mojo kernels and their torch reference,
+# the slice functions of both backends: the Mojo kernels and their torch reference,
 # each as a (extract_central_slices_rfft_3d, insert_central_slices_rfft_3d) pair
-EXPERIMENTAL_SLICES = [
+BACKEND_SLICES = [
     pytest.param(
         (
             extraction.extract_central_slices_rfft_3d,
@@ -213,11 +214,9 @@ def test_torch_lines_match_periodic_reference(sidelength):
 
 
 @pytest.mark.parametrize("sidelength", [16, 15])
-@pytest.mark.parametrize("backend", EXPERIMENTAL_SLICES)
+@pytest.mark.parametrize("backend", BACKEND_SLICES)
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
-def test_experimental_slices_match_periodic_reference(
-    backend, interpolation, sidelength
-):
+def test_backend_slices_match_periodic_reference(backend, interpolation, sidelength):
     extract, _ = backend
     dft = _random_rfft((sidelength,) * 3)
     rotations = _rotations(ndim=3)
@@ -247,9 +246,7 @@ def test_experimental_slices_match_periodic_reference(
 )
 @pytest.mark.parametrize("sidelength", [16, 15])
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
-def test_experimental_lines_match_periodic_reference(
-    extract, interpolation, sidelength
-):
+def test_backend_lines_match_periodic_reference(extract, interpolation, sidelength):
     dft = _random_rfft((sidelength,) * 2)
     rotations = _rotations(ndim=2)
     k = _line_coordinates(sidelength, rotations)
@@ -265,14 +262,14 @@ def test_experimental_lines_match_periodic_reference(
 
 
 @pytest.mark.parametrize("sidelength", [16, 15])
-@pytest.mark.parametrize("backend", EXPERIMENTAL_SLICES)
+@pytest.mark.parametrize("backend", BACKEND_SLICES)
 def test_backends_agree_on_slices(backend, sidelength):
     """Every pixel, including the slice corners and the Nyquist row."""
     extract, _ = backend
     dft = _random_rfft((sidelength,) * 3)
     rotations = _rotations(ndim=3)
 
-    experimental = extract(
+    backend_slices = extract(
         dft.contiguous(), rotations, fftfreq_max=1.0, zyx_matrices=True
     )
     canonical = extract_central_slices_rfft_3d(
@@ -280,11 +277,11 @@ def test_backends_agree_on_slices(backend, sidelength):
     )
     canonical = torch.fft.ifftshift(canonical, dim=-2)
     scale = dft.abs().max()
-    assert torch.allclose(experimental, canonical, atol=1e-5 * scale.item(), rtol=0)
+    assert torch.allclose(backend_slices, canonical, atol=1e-5 * scale.item(), rtol=0)
 
 
 @pytest.mark.parametrize("sidelength", [16, 15])
-@pytest.mark.parametrize("backend", EXPERIMENTAL_SLICES)
+@pytest.mark.parametrize("backend", BACKEND_SLICES)
 def test_backends_agree_on_backprojection(backend, sidelength):
     """Every voxel of the data and weights, self-conjugate ones included."""
     _, insert = backend
@@ -294,7 +291,7 @@ def test_backends_agree_on_backprojection(backend, sidelength):
     images_rfft = torch.fft.rfftn(images, dim=(-2, -1))
 
     # without weights, as the canonical insertion: both weigh every sample one
-    experimental, experimental_weights = insert(
+    backend_dft, backend_weights = insert(
         images_rfft,
         (sidelength,) * 3,
         rotations,
@@ -313,20 +310,20 @@ def test_backends_agree_on_backprojection(backend, sidelength):
     # both relative to the largest value: the Mojo CPU insertion adds in a
     # varying order (atomics across threads), so float32 rounding varies by run
     scale = canonical.abs().max().item()
-    assert torch.allclose(experimental, canonical, atol=1e-5 * scale, rtol=0)
+    assert torch.allclose(backend_dft, canonical, atol=1e-5 * scale, rtol=0)
     weight_scale = canonical_weights.max().item()
     assert torch.allclose(
-        experimental_weights, canonical_weights, atol=1e-5 * weight_scale, rtol=0
+        backend_weights, canonical_weights, atol=1e-5 * weight_scale, rtol=0
     )
 
     def reconstruct(dft, weights):
         normalised = torch.where(weights > 1e-3, dft / weights, 0)
         return torch.fft.irfftn(normalised, s=(sidelength,) * 3)
 
-    experimental_volume = reconstruct(experimental, experimental_weights)
+    backend_volume = reconstruct(backend_dft, backend_weights)
     canonical_volume = reconstruct(canonical, canonical_weights)
     assert torch.allclose(
-        experimental_volume,
+        backend_volume,
         canonical_volume,
         atol=1e-5 * canonical_volume.abs().max().item(),
     )

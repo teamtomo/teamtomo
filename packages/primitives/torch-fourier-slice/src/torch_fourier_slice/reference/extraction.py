@@ -1,6 +1,6 @@
 """Torch reference central-slice and central-line extraction (rfft layer).
 
-Same API as :mod:`torch_fourier_slice.experimental.extraction`, computed with
+Same API as :mod:`torch_fourier_slice.extraction`, computed with
 torch ops instead of the Mojo kernels. See that module for the parameters.
 """
 
@@ -73,7 +73,7 @@ def extract_central_slices_rfft_3d(
 ) -> torch.Tensor:
     """Extract 2D central slices from one 3D rfft volume (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.extract_central_slices_rfft_3d`.
+    See :func:`torch_fourier_slice.extract_central_slices_rfft_3d`.
     Returns complex ``(bp, h, w)`` central slices (rfft, DC at origin).
     """
     if volume_rfft.dim() != 3:
@@ -121,7 +121,7 @@ def extract_central_slices_rfft_3d_multichannel(
     """Extract 2D central slices from a batch of 3D rfft volumes (torch reference).
 
     See
-    :func:`torch_fourier_slice.experimental.extract_central_slices_rfft_3d_multichannel`.
+    :func:`torch_fourier_slice.extract_central_slices_rfft_3d_multichannel`.
     Returns complex ``(bp, bv, h, w)`` central slices (pose-major).
     """
     if volume_rfft.dim() != 4:
@@ -179,7 +179,7 @@ def extract_central_lines_rfft_3d(
 ) -> torch.Tensor:
     """Extract 1D central lines from one 3D rfft volume (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.extract_central_lines_rfft_3d`.
+    See :func:`torch_fourier_slice.extract_central_lines_rfft_3d`.
     Returns complex ``(bp, w)`` lines (rfft half-line, DC at origin).
     """
     if volume_rfft.dim() != 3:
@@ -213,7 +213,7 @@ def extract_central_lines_rfft_3d_multichannel(
     """Extract 1D central lines from a batch of 3D rfft volumes (torch reference).
 
     See
-    :func:`torch_fourier_slice.experimental.extract_central_lines_rfft_3d_multichannel`.
+    :func:`torch_fourier_slice.extract_central_lines_rfft_3d_multichannel`.
     Returns complex ``(bp, bv, w)`` lines (pose-major).
     """
     if volume_rfft.dim() != 4:
@@ -264,7 +264,7 @@ def extract_central_lines_rfft_2d(
 ) -> torch.Tensor:
     """Extract 1D central lines from one 2D rfft image (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.extract_central_lines_rfft_2d`.
+    See :func:`torch_fourier_slice.extract_central_lines_rfft_2d`.
     Returns complex ``(bp, w_out)`` half-lines.
     """
     if image_rfft.dim() != 2:
@@ -297,7 +297,7 @@ def extract_central_lines_rfft_2d_multichannel(
     """Extract 1D central lines from a batch of 2D rfft images (torch reference).
 
     See
-    :func:`torch_fourier_slice.experimental.extract_central_lines_rfft_2d_multichannel`.
+    :func:`torch_fourier_slice.extract_central_lines_rfft_2d_multichannel`.
     Returns complex ``(bp, bv, w_out)`` lines (pose-major).
     """
     if image_rfft.dim() != 3:

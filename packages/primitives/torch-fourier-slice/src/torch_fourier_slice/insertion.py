@@ -1,13 +1,12 @@
-"""Experimental Mojo-backed central-slice / central-line insertion (rfft layer).
+"""Mojo-backed central-slice / central-line insertion (rfft layer).
 
 Central slices: 2D slices -> 3D volume
 --------------------------------------
 
 The rfft-level adjoint operator: scatter 2D central slices into a 3D rfft volume
 (Hermitian, DC at origin), optionally accumulating per-pixel weights for a
-Wiener-style normalization. This is the experimental analogue of
-:func:`torch_fourier_slice.insert_central_slices_rfft_3d` and is differentiable
-w.r.t. the slices, weights, rotation_matrices, and 2D / 3D shifts.
+Wiener-style normalization. Differentiable w.r.t. the slices, weights,
+rotation_matrices, and 2D / 3D shifts.
 
 Two rank forms share one Mojo kernel; the Python layer only squeezes / transposes:
 

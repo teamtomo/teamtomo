@@ -6,14 +6,13 @@ exposed to Python via Mojo's documented ``mojo.importer`` hook: importing
 (cached in ``_mojo/__mojocache__/``) and loads it.
 
 The module is compiled + loaded once, on the first :func:`kernels` or
-:func:`mojo_kernels_available` call; ``torch_fourier_slice.experimental`` makes
-that call when it is imported. If the ``mojo`` package is missing or the build
-fails, the error is stored and raised on use as an ``ImportError``:
-:func:`mojo_kernels_available` reports the status, and
-``torch_fourier_slice.experimental`` falls back to the torch reference. The one
-exception is a stale cache (a cached build that can't be loaded here, or one
-without GPU support where a GPU is present), which raises instead, since a
-fallback would silently cost the Mojo kernels or the GPU.
+:func:`mojo_kernels_available` call; ``torch_fourier_slice`` makes that call when
+it is imported. If the ``mojo`` package is missing or the build fails, the error
+is stored and raised on use as an ``ImportError``: :func:`mojo_kernels_available`
+reports the status, and ``torch_fourier_slice`` falls back to the torch
+reference. The one exception is a stale cache (a cached build that can't be
+loaded here, or one without GPU support where a GPU is present), which raises
+instead, since a fallback would silently cost the Mojo kernels or the GPU.
 """
 
 from __future__ import annotations
@@ -36,8 +35,8 @@ class _StaleKernelCacheError(RuntimeError):
 
     It either can't be loaded at all (built in another Python environment), or
     lacks the GPU entry points a GPU on this machine needs. Not an
-    ``ImportError`` on purpose: ``torch_fourier_slice.experimental`` falls
-    back to the torch reference on those, and this one should be fixed instead.
+    ``ImportError`` on purpose: ``torch_fourier_slice`` falls back to the
+    torch reference on those, and this one should be fixed instead.
     """
 
 
@@ -56,7 +55,7 @@ def _import_kernels() -> ModuleType:
         import mojo.importer  # noqa: F401  (installs the .mojo import hook)
     except ModuleNotFoundError as exc:
         raise ImportError(
-            "the experimental Mojo kernels need the mojo and max packages, which "
+            "the Mojo kernels need the mojo and max packages, which "
             "torch-fourier-slice installs on Linux and Apple Silicon macOS"
         ) from exc
 
@@ -109,9 +108,7 @@ def _load() -> ModuleType | Exception:
     except (ImportError, _StaleKernelCacheError) as exc:
         return exc
     except Exception as exc:  # e.g. a RuntimeError from a broken mojo toolchain
-        error = ImportError(
-            f"the experimental Mojo kernels failed to build or load: {exc}"
-        )
+        error = ImportError(f"the Mojo kernels failed to build or load: {exc}")
         error.__cause__ = exc
         return error
 

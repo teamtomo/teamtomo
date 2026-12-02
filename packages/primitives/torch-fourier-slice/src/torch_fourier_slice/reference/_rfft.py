@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from ..._dft_utils import NYQUIST_TOLERANCE
 from .._backend._common import hermitian_planes
+from .._dft_utils import NYQUIST_TOLERANCE
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

@@ -112,11 +112,11 @@ jobs:
         run: |
           uv run --no-sync python - <<'EOF'
           import torch_image_interpolation as tii
-          from torch_fourier_slice import experimental
+          import torch_fourier_slice as tfs
           from torch_image_interpolation._mojo_backend import _kernels
 
-          if not experimental.mojo_kernels_available():
-              experimental.kernels()  # re-raises the build/load error
+          if not tfs.mojo_kernels_available():
+              tfs.kernels()  # re-raises the build/load error
           if not tii.mojo_available("cpu"):
               _kernels.cpu_kernels()  # re-raises the build/load error
           print("Mojo kernels loaded")

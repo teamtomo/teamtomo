@@ -24,7 +24,6 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as F
 
-from ..volume_utils import boundary_shell_average
 from ._gridding import gridding_correction
 from .extraction import (
     extract_central_lines_rfft_2d,
@@ -32,6 +31,7 @@ from .extraction import (
     extract_central_slices_rfft_3d,
     extract_central_slices_rfft_3d_multichannel,
 )
+from .volume_utils import boundary_shell_average
 
 
 def _pad_width(sidelength: int, pad_factor: float) -> int:

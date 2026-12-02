@@ -1,13 +1,13 @@
-"""Benchmark matrix comparing torch-fourier-slice's canonical and experimental backends.
+"""Benchmark matrix comparing torch-fourier-slice's Mojo and torch reference backends.
 
-Compares torch-fourier-slice canonical (pure PyTorch) vs. experimental (Mojo)
-vs., optionally, torch-projectors -- for central-slice insertion and
+Compares torch-fourier-slice's Mojo kernels vs. its torch reference (pure
+PyTorch) vs., optionally, torch-projectors -- for central-slice insertion and
 extraction, forward-only and forward+backward, on CPU and/or GPU.
 
 Assumes the Mojo kernels are available (Linux or Apple Silicon).
 ``torch-projectors`` is optional: if it isn't importable, its rows are simply
-omitted from the matrix -- torch-fourier-slice canonical vs experimental
-is always compared,
+omitted from the matrix -- torch-fourier-slice's Mojo kernels vs its reference
+are always compared,
 with or without torch-projectors installed.
 
 Output is CSV, one row per (operation, backend, device, box, bp, interp,
@@ -16,7 +16,7 @@ phase) combination:
     operation,backend,device,box,bp,interp,phase,ms
 
 - operation: ``insertion`` | ``extraction``
-- backend:   ``canonical`` | ``experimental`` | ``torch_projectors``
+- backend:   ``mojo`` | ``reference`` | ``torch_projectors``
 - phase:     ``forward`` | ``forward_backward`` -- the forward pass alone,
   and the full forward+``backward()`` round trip. Both are run and timed
   directly (not derived from each other by subtraction), so every row is a
@@ -27,12 +27,6 @@ phase) combination:
 
 Pass ``--out FILE`` to write the CSV to a file (default: stdout) and/or
 ``--table`` to also print a human-readable pivot table.
-
-torch-fourier-slice's canonical (non-experimental) API has no
-``interpolation`` choice -- extraction hardcodes (tri/bi)linear sampling via
-``torch_image_interpolation`` and insertion hardcodes trilinear splatting --
-so canonical rows only ever report ``interp=linear``; ``cubic`` configs are
-skipped for that backend.
 
 CPU thread matching
 --------------------
@@ -63,19 +57,19 @@ from dataclasses import dataclass
 
 import torch
 
-from torch_fourier_slice.experimental import (
-    extract_central_slices_rfft_3d as experimental_extract,
+from torch_fourier_slice import (
+    extract_central_slices_rfft_3d as mojo_extract,
 )
-from torch_fourier_slice.experimental import (
-    insert_central_slices_rfft_3d as experimental_insert,
+from torch_fourier_slice import (
+    insert_central_slices_rfft_3d as mojo_insert,
 )
 
-# the "canonical" rows: the pure PyTorch implementation of the same API
+# the "reference" rows: the pure PyTorch implementation of the same API
 from torch_fourier_slice.reference import (
-    extract_central_slices_rfft_3d as canonical_extract,
+    extract_central_slices_rfft_3d as reference_extract,
 )
 from torch_fourier_slice.reference import (
-    insert_central_slices_rfft_3d as canonical_insert,
+    insert_central_slices_rfft_3d as reference_insert,
 )
 
 try:
@@ -128,28 +122,27 @@ def _time(run, device: str, n_reps: int, warmup: int) -> float:
 
 # ---------------------------------------------------------------------------
 # Run-builders: one per (operation, backend). Each returns a differentiable
-# output tensor for the given (box, bp, interp, device); backends that don't
-# support an `interp` choice (canonical) just ignore it.
+# output tensor for the given (box, bp, interp, device).
 # ---------------------------------------------------------------------------
 
 
-def _insert_canonical(box: int, bp: int, interp: str, device: str) -> torch.Tensor:
+def _insert_reference(box: int, bp: int, interp: str, device: str) -> torch.Tensor:
     h, w = box, box // 2 + 1
     image_rfft = torch.randn(
         bp, h, w, dtype=torch.complex64, device=device, requires_grad=True
     )
     rot = _random_rotations(bp, device).requires_grad_(True)
-    vol, _ = canonical_insert(image_rfft, (box, box, box), rot)
+    vol, _ = reference_insert(image_rfft, (box, box, box), rot, interpolation=interp)
     return vol
 
 
-def _insert_experimental(box: int, bp: int, interp: str, device: str) -> torch.Tensor:
+def _insert_mojo(box: int, bp: int, interp: str, device: str) -> torch.Tensor:
     h, w = box, box // 2 + 1
     image_rfft = torch.randn(
         bp, h, w, dtype=torch.complex64, device=device, requires_grad=True
     )
     rot = _random_rotations(bp, device).requires_grad_(True)
-    vol, _ = experimental_insert(image_rfft, (box, box, box), rot, interpolation=interp)
+    vol, _ = mojo_insert(image_rfft, (box, box, box), rot, interpolation=interp)
     return vol
 
 
@@ -165,22 +158,22 @@ def _insert_torch_projectors(
     return vol
 
 
-def _extract_canonical(box: int, bp: int, interp: str, device: str) -> torch.Tensor:
+def _extract_reference(box: int, bp: int, interp: str, device: str) -> torch.Tensor:
     d, dh = box, box // 2 + 1
     vol = torch.randn(
         d, d, dh, dtype=torch.complex64, device=device, requires_grad=True
     )
     rot = _random_rotations(bp, device).requires_grad_(True)
-    return canonical_extract(vol, rot)
+    return reference_extract(vol, rot, interpolation=interp)
 
 
-def _extract_experimental(box: int, bp: int, interp: str, device: str) -> torch.Tensor:
+def _extract_mojo(box: int, bp: int, interp: str, device: str) -> torch.Tensor:
     d, dh = box, box // 2 + 1
     vol = torch.randn(
         d, d, dh, dtype=torch.complex64, device=device, requires_grad=True
     )
     rot = _random_rotations(bp, device).requires_grad_(True)
-    return experimental_extract(vol, rot, interpolation=interp)
+    return mojo_extract(vol, rot, interpolation=interp)
 
 
 def _extract_torch_projectors(
@@ -196,13 +189,13 @@ def _extract_torch_projectors(
 
 BACKENDS = {
     "insertion": {
-        "canonical": _insert_canonical,
-        "experimental": _insert_experimental,
+        "reference": _insert_reference,
+        "mojo": _insert_mojo,
         "torch_projectors": _insert_torch_projectors,
     },
     "extraction": {
-        "canonical": _extract_canonical,
-        "experimental": _extract_experimental,
+        "reference": _extract_reference,
+        "mojo": _extract_mojo,
         "torch_projectors": _extract_torch_projectors,
     },
 }
@@ -276,7 +269,7 @@ def _try_bench_phase(
     print(
         f"OOM, skipping: {operation} {backend} {device} {phase} "
         f"box={box} bp={bp} interp={interp} "
-        "(the canonical pure-PyTorch backend allocates far more intermediate "
+        "(the pure-PyTorch reference allocates far more intermediate "
         "memory than the fused kernels)",
         file=sys.stderr,
     )
@@ -293,8 +286,6 @@ def collect_rows(devices: list[str], reps: int, warmup: int) -> list[Row]:
             if backend == "torch_projectors" and not HAVE_TORCH_PROJECTORS:
                 continue
             for box, bp, interp in CONFIGS:
-                if backend == "canonical" and interp != "linear":
-                    continue  # canonical has no interpolation choice
                 for device in devices:
                     for phase in ("forward", "forward_backward"):
                         ms = _try_bench_phase(
@@ -420,7 +411,7 @@ def main() -> None:
     if not HAVE_TORCH_PROJECTORS:
         print(
             "torch_projectors not installed -- its rows are omitted "
-            "(torch-fourier-slice canonical vs experimental still runs).",
+            "(torch-fourier-slice's Mojo kernels vs its reference still run).",
             file=sys.stderr,
         )
 

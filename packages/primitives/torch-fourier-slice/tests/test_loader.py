@@ -1,4 +1,4 @@
-"""Tests for the experimental Mojo kernel loader's error reporting.
+"""Tests for the Mojo kernel loader's error reporting.
 
 The kernels module, the ``mojo`` package and the GPU check are faked, so these
 run on any machine, with or without Mojo or a GPU.
@@ -9,7 +9,7 @@ import types
 
 import pytest
 
-from torch_fourier_slice.experimental._backend import _loader
+from torch_fourier_slice._backend import _loader
 
 
 @pytest.fixture
@@ -58,7 +58,7 @@ def test_cpu_only_cache_on_a_gpu_machine_says_to_rebuild(monkeypatch, cpu_only_b
     assert not _loader.mojo_kernels_available()
     with pytest.raises(_loader._StaleKernelCacheError, match="__mojocache__") as raised:
         _loader.kernels()
-    # not an ImportError, so importing torch_fourier_slice.experimental raises it
+    # not an ImportError, so importing torch_fourier_slice raises it
     # instead of falling back to the torch reference
     assert not isinstance(raised.value, ImportError)
 
@@ -81,7 +81,7 @@ def test_missing_mojo_says_which_platforms_install_it(monkeypatch, fresh_load):
 
 def test_other_build_errors_fall_back(monkeypatch, fresh_load):
     """A non-ImportError (e.g. a broken mojo toolchain) becomes an ImportError,
-    which torch_fourier_slice.experimental falls back on."""
+    which torch_fourier_slice falls back on."""
     toolchain_error = RuntimeError("error: Could not find `mojo` executable")
 
     def _broken_toolchain():

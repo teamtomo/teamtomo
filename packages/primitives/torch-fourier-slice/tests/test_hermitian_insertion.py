@@ -9,8 +9,8 @@ sample is weighted to count its pair once (see `_input_pixel_scale`).
 Done right, an insertion is the exact adjoint of the matching extraction as a map
 between real arrays, with no radius cutoff and without excluding any boundary
 frequency. That is what these tests check, plus that the weights follow the data
-and that the autograd backward passes are exact transposes. They run on torch, the
-experimental Mojo kernels and the experimental torch reference.
+and that the autograd backward passes are exact transposes. They run on the classic
+torch implementation, the Mojo kernels and their torch reference.
 """
 
 import itertools
@@ -25,7 +25,7 @@ from _classic import (
 )
 from scipy.spatial.transform import Rotation
 
-from torch_fourier_slice.experimental import (
+from torch_fourier_slice import (
     extraction,
     insertion,
     mojo_kernels_available,
@@ -89,7 +89,7 @@ def _torch_slices(sidelength: int, rotations: torch.Tensor) -> _Insertion:
     return _Insertion(insert, extract, (sidelength,) * 2, shape)
 
 
-def _experimental_slices(
+def _backend_slices(
     module,
     sidelength: int,
     rotations: torch.Tensor,
@@ -145,14 +145,14 @@ _MOJO = SimpleNamespace(
 
 
 def _mojo_slices(*args, **kwargs) -> _Insertion:
-    return _experimental_slices(_MOJO, *args, **kwargs)
+    return _backend_slices(_MOJO, *args, **kwargs)
 
 
 def _reference_slices(*args, **kwargs) -> _Insertion:
-    return _experimental_slices(reference, *args, **kwargs)
+    return _backend_slices(reference, *args, **kwargs)
 
 
-def _experimental_lines(
+def _backend_lines(
     module,
     sidelength: int,
     directions: torch.Tensor,
@@ -204,11 +204,11 @@ def _experimental_lines(
 
 
 def _mojo_lines(*args, **kwargs) -> _Insertion:
-    return _experimental_lines(_MOJO, *args, **kwargs)
+    return _backend_lines(_MOJO, *args, **kwargs)
 
 
 def _reference_lines(*args, **kwargs) -> _Insertion:
-    return _experimental_lines(reference, *args, **kwargs)
+    return _backend_lines(reference, *args, **kwargs)
 
 
 CASES = [

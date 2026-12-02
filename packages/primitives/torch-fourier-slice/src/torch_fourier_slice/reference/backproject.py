@@ -1,6 +1,6 @@
 """Torch reference real-space backprojection: 2D images -> 3D volume.
 
-Same API and pipeline as :mod:`torch_fourier_slice.experimental.backproject`,
+Same API and pipeline as :mod:`torch_fourier_slice.backproject`,
 over the torch reference central-slice insertion.
 """
 
@@ -38,7 +38,7 @@ def backproject_2d_to_3d(
 ) -> torch.Tensor:
     """Reconstruct a real cubic volume from real 2D images (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.backproject_2d_to_3d`.
+    See :func:`torch_fourier_slice.backproject_2d_to_3d`.
     """
     if images.dim() != 3:
         raise ValueError(
@@ -86,7 +86,7 @@ def backproject_2d_to_3d_multichannel(
 ) -> torch.Tensor:
     """Reconstruct a batch of real cubic volumes from real 2D images (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.backproject_2d_to_3d_multichannel`.
+    See :func:`torch_fourier_slice.backproject_2d_to_3d_multichannel`.
     """
     if images.dim() != 4:
         raise ValueError("images must be (bp, bv, d, d) for multi-channel")
