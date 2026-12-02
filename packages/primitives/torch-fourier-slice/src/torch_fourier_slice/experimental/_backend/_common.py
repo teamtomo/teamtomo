@@ -31,8 +31,8 @@ def magnification_params(
             "backprojection (the extraction and project_3d_to_2d differentiate "
             "it): detach it, or use the canonical torch_fourier_slice functions"
         )
-    # on the CPU in float64 (which MPS lacks); the copy is differentiable
-    a = a.to("cpu", torch.float64)
+    # to the CPU first, then float64 (which MPS lacks); the copies are differentiable
+    a = a.to("cpu").to(torch.float64)
     det = torch.linalg.det(a)
     if float(det.detach()) == 0.0:
         raise ValueError("transform_matrix must be invertible")

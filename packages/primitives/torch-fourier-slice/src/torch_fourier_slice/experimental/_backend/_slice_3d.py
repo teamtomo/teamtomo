@@ -408,7 +408,7 @@ def _magnification_grad(
     gradient w.r.t. the scale. Autograd takes it on from ``M`` and the scale to
     the real-space matrix (``magnification_params``).
     """
-    grad = grad_mag.sum(dim=(0, 1)).to("cpu", torch.float64)
+    grad = grad_mag.sum(dim=(0, 1)).to("cpu").to(torch.float64)
     grad[4] = grad[4] / magnification.mag_scale
     return grad.to(device=mag_params.device, dtype=mag_params.dtype)
 
