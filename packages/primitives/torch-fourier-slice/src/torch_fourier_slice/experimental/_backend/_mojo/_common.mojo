@@ -111,6 +111,7 @@ struct SliceParams(Copyable, Movable):
     var mag_xy: Float32
     var mag_xx: Float32
     var mag_scale: Float32
+    var compute_mag_grad: Int  # flag for gradient w.r.t. magnification (only in slice extraction)
 
     @always_inline
     def sidelength_half(self) -> Int:
@@ -168,6 +169,7 @@ struct SliceParams(Copyable, Movable):
             self.mag_xy,
             self.mag_xx,
             self.mag_scale,
+            Int32(self.compute_mag_grad),
         )
 
 
@@ -280,6 +282,7 @@ struct DeviceSliceParams(Copyable, DevicePassable, Movable):
     var mag_xy: Float32
     var mag_xx: Float32
     var mag_scale: Float32
+    var compute_mag_grad: Int32
 
     def _to_device_type(
         self, mut encoder: Some[DeviceTypeEncoder], target: MutOpaquePointer[_]
@@ -314,6 +317,7 @@ struct DeviceSliceParams(Copyable, DevicePassable, Movable):
             self.mag_xy,
             self.mag_xx,
             self.mag_scale,
+            Int(self.compute_mag_grad),
         )
 
 
@@ -434,6 +438,7 @@ struct ExtractSlice3DPoseGradBuffers(Copyable, Movable):
     var grad_rot: Float32Ptr
     var grad_shift: Float32Ptr
     var grad_shift_3d: Float32Ptr
+    var grad_mag: Float32Ptr  # (bv, bp, 5), written only with `compute_mag_grad`
 
 
 @fieldwise_init

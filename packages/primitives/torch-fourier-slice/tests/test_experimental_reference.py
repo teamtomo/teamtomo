@@ -350,17 +350,155 @@ def test_transform_matrix_must_be_an_invertible_2x2(matrix):
         )
 
 
-def test_transform_matrix_that_requires_grad_raises():
-    """The matrix gets no gradient, so asking for one raises rather than drops it."""
+# a stretch and a shear, for the transform_matrix gradient
+MATRIX_GRADIENT_CASES = {
+    "stretch": torch.tensor([[1.04, 0.0], [0.0, 0.97]]),
+    "shear": torch.tensor([[1.0, 0.05], [0.02, 1.01]]),
+}
+BACKENDS = ["reference", pytest.param("mojo", marks=requires_mojo)]
+
+
+def _backend(backend, name):
+    return getattr(reference, name) if backend == "reference" else _mojo(name)
+
+
+def _matrix_gradient_inputs(target, sidelength):
+    """Differentiable inputs of ``target`` at ``sidelength``, a matrix included."""
+    generator = torch.Generator().manual_seed(11)
+    volume = torch.randn((sidelength,) * 3, generator=generator)
+    inputs = {
+        "rotation_matrices": _rotations(N_POSES, seed=4),
+        "shifts_2d": _shifts(N_POSES, 2),
+        "shifts_3d": _shifts(N_POSES, 3),
+    }
+    if target == "extract_central_slices_rfft_3d":
+        return {"volume_rfft": torch.fft.rfftn(volume), **inputs}
+    return {"volume": volume, **inputs}
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("matrix", MATRIX_GRADIENT_CASES)
+@pytest.mark.parametrize("sidelength", [16, 15])
+@pytest.mark.parametrize(
+    "target", ["extract_central_slices_rfft_3d", "project_3d_to_2d"]
+)
+def test_transform_matrix_gradient_matches_finite_differences(
+    target, sidelength, matrix, backend
+):
+    """The matrix gradient against central differences, entry by entry.
+
+    Tricubic, and cut at 0.4 cycles/pixel so that, for these matrices near the
+    identity, every sample stays inside the Nyquist box: a sample crossing its
+    edge reads 0 on the other side, a jump that differences see and the
+    gradient (rightly) doesn't. With the Ewald curvature on, whose offset moves
+    with the magnified coordinate.
+    """
+    function = _backend(backend, target)
+    inputs = _matrix_gradient_inputs(target, sidelength)
+    kwargs = {
+        "interpolation": "cubic",
+        "fftfreq_max": 0.4,
+        "apply_ewald_curvature": True,
+        "ewald_px_size": 0.1,
+    }
+
+    def loss(transform_matrix):
+        output = function(**inputs, transform_matrix=transform_matrix, **kwargs)
+        return _loss(output)
+
+    matrix = MATRIX_GRADIENT_CASES[matrix]
+    leaf = matrix.clone().requires_grad_(True)
+    loss(leaf).backward()
+    eps = 1e-3
+    finite_differences = torch.zeros(2, 2)
+    with torch.no_grad():
+        for i in range(2):
+            for j in range(2):
+                step = torch.zeros(2, 2)
+                step[i, j] = eps
+                difference = loss(matrix + step).double() - loss(matrix - step).double()
+                finite_differences[i, j] = difference / (2 * eps)
+    error = (leaf.grad - finite_differences).norm() / finite_differences.norm()
+    assert error < 2e-3
+
+
+@requires_mojo
+@pytest.mark.parametrize("interpolation", ["linear", "cubic"])
+@pytest.mark.parametrize("matrix", MATRIX_GRADIENT_CASES)
+@pytest.mark.parametrize("sidelength", [16, 15])
+@pytest.mark.parametrize(
+    "target", ["extract_central_slices_rfft_3d", "project_3d_to_2d"]
+)
+def test_transform_matrix_gradient_matches_mojo(
+    target, sidelength, matrix, interpolation
+):
+    """Every gradient, the matrix's included, at the default cutoff."""
+    inputs = {
+        **_matrix_gradient_inputs(target, sidelength),
+        "transform_matrix": MATRIX_GRADIENT_CASES[matrix],
+    }
+    kwargs = {
+        "interpolation": interpolation,
+        "apply_ewald_curvature": True,
+        "ewald_px_size": 0.1,
+    }
+    expected = _gradients(getattr(reference, target), inputs, kwargs)
+    actual = _gradients(_mojo(target), inputs, kwargs)
+    for name in inputs:
+        _assert_close(actual[name], expected[name], rtol=1e-4)
+
+
+@requires_mojo
+@pytest.mark.parametrize("output_shape", [None, (10, 10), (24, 24)])
+def test_transform_matrix_gradient_matches_mojo_multichannel(output_shape):
+    """Per-volume poses and resampled slices sum the poses' parts alike."""
+    inputs = {
+        "volume_rfft": _volume_rfft(N_CHANNELS),
+        "rotation_matrices": _rotations(N_POSES, seed=4, batch=(N_CHANNELS,)),
+        "transform_matrix": MATRIX_GRADIENT_CASES["shear"],
+    }
+    kwargs = {"output_shape": output_shape, "interpolation": "cubic"}
+    name = "extract_central_slices_rfft_3d_multichannel"
+    expected = _gradients(getattr(reference, name), inputs, kwargs)
+    actual = _gradients(_mojo(name), inputs, kwargs)
+    for key in inputs:
+        _assert_close(actual[key], expected[key], rtol=1e-4)
+
+
+def test_transform_matrix_gradient_only_when_asked():
+    """A matrix that requires no grad gives the same slices and other gradients."""
+    inputs = _extraction_inputs()
+    matrix = MATRIX_GRADIENT_CASES["shear"]
+    plain = _gradients(
+        reference.extract_central_slices_rfft_3d, inputs, {"transform_matrix": matrix}
+    )
+    with_matrix = _gradients(
+        reference.extract_central_slices_rfft_3d,
+        {**inputs, "transform_matrix": matrix},
+        {},
+    )
+    for name in inputs:
+        _assert_close(with_matrix[name], plain[name], rtol=1e-6)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize(
+    "target", ["insert_central_slices_rfft_3d", "backproject_2d_to_3d"]
+)
+def test_transform_matrix_that_requires_grad_raises_on_insertion(target, backend):
+    """The insertion and backprojection give the matrix no gradient, so asking
+    for one raises rather than drops it."""
+    function = _backend(backend, target)
+    rotations = _rotations(N_POSES, seed=4)
+    if target == "insert_central_slices_rfft_3d":
+        args = (_image_rfft(N_POSES), VOLUME_SHAPE, rotations)
+    else:
+        args = (torch.randn(N_POSES, SIDELENGTH, SIDELENGTH), rotations)
     matrix = torch.tensor([[1.1, 0.0], [0.0, 0.95]], requires_grad=True)
     with pytest.raises(NotImplementedError, match="transform_matrix"):
-        reference.extract_central_slices_rfft_3d(
-            _volume_rfft(), _rotations(N_POSES, seed=4), transform_matrix=matrix
-        )
+        function(*args, transform_matrix=matrix)
     with torch.no_grad():  # no gradient asked for: fine
-        reference.extract_central_slices_rfft_3d(
-            _volume_rfft(), _rotations(N_POSES, seed=4), transform_matrix=matrix
-        )
+        function(*args, transform_matrix=matrix)
 
 
 @requires_mojo

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .._backend._common import Magnification
+from .._backend._common import magnification_params
 from .._conventions import ewald_coefficient, to_zyx_matrices, to_zyx_vectors
 from ._line import extract_lines_2d, extract_lines_3d
 from ._slice import extract_slices_3d
@@ -50,7 +50,7 @@ def _extract_slices_3d(
             ewald_flip_sign,
             ewald_px_size,
         ),
-        Magnification.from_matrix(transform_matrix),
+        magnification_params(transform_matrix, differentiable=True),
     )
 
 

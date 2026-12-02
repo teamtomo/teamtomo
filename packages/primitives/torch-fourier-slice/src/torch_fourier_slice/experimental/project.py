@@ -180,8 +180,8 @@ def project_3d_to_2d(
         Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx),
         as in :func:`torch_fourier_slice.project_3d_to_2d`: the image at ``r`` is
         the projection at ``A r``. The kernel applies it to each pixel's sample
-        position, so it costs no extra interpolation. Not differentiable: one
-        that requires grad raises.
+        position, so it costs no extra interpolation. Differentiable, as in
+        :func:`.extract_central_slices_rfft_3d`, so it can be refined.
     apply_ewald_curvature : bool
         If True, bend the central slice onto an Ewald sphere. If False (default),
         use a flat central slice.

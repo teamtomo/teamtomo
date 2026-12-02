@@ -8,6 +8,38 @@ from typing import NamedTuple
 import torch
 
 
+def magnification_params(
+    transform_matrix: torch.Tensor | None, *, differentiable: bool
+) -> torch.Tensor | None:
+    """The kernels' magnification as a ``(5,)`` float64 tensor (None for none).
+
+    ``[M_yy, M_yx, M_xy, M_xx, 1 / |det A|]`` for a real-space ``(2, 2)``
+    matrix ``A`` (yx), ``M = (A^-1)^T``: the fields of :class:`Magnification`,
+    computed with torch ops, so a gradient w.r.t. them reaches ``A`` through
+    autograd. The extraction takes its gradient this way (``differentiable``);
+    elsewhere a matrix that requires grad raises, since its gradient would be
+    silently dropped.
+    """
+    if transform_matrix is None:
+        return None
+    a = torch.as_tensor(transform_matrix)
+    if a.shape != (2, 2):
+        raise ValueError(f"transform_matrix must be (2, 2), got {tuple(a.shape)}")
+    if not differentiable and a.requires_grad and torch.is_grad_enabled():
+        raise NotImplementedError(
+            "transform_matrix gets no gradient in the experimental insertion and "
+            "backprojection (the extraction and project_3d_to_2d differentiate "
+            "it): detach it, or use the canonical torch_fourier_slice functions"
+        )
+    # to the CPU first, then float64 (which MPS lacks); the copies are differentiable
+    a = a.to("cpu").to(torch.float64)
+    det = torch.linalg.det(a)
+    if float(det.detach()) == 0.0:
+        raise ValueError("transform_matrix must be invertible")
+    m = torch.linalg.inv(a).mT
+    return torch.cat([m.reshape(4), (1.0 / det.abs()).reshape(1)])
+
+
 class Magnification(NamedTuple):
     """An anisotropic magnification of the slices, as the kernels take it.
 
@@ -25,34 +57,20 @@ class Magnification(NamedTuple):
     mag_scale: float = 1.0
 
     @classmethod
-    def from_matrix(cls, transform_matrix: torch.Tensor | None) -> Magnification:
-        """The magnification for a real-space ``(2, 2)`` matrix (None for none)."""
-        if transform_matrix is None:
+    def from_params(cls, params: torch.Tensor | None) -> Magnification:
+        """The magnification of :func:`magnification_params`' tensor (None for none)."""
+        if params is None:
             return cls()
-        if (
-            isinstance(transform_matrix, torch.Tensor)
-            and transform_matrix.requires_grad
-            and torch.is_grad_enabled()
-        ):
-            # the kernels take the matrix as constants, so a gradient would be
-            # silently dropped
-            raise NotImplementedError(
-                "transform_matrix gets no gradient in the experimental layer: "
-                "detach it, or use the canonical torch_fourier_slice functions"
-            )
-        a = torch.as_tensor(transform_matrix).detach().to("cpu", torch.float64)
-        if a.shape != (2, 2):
-            raise ValueError(f"transform_matrix must be (2, 2), got {tuple(a.shape)}")
-        det = float(torch.linalg.det(a))
-        if det == 0.0:
-            raise ValueError("transform_matrix must be invertible")
-        m = torch.linalg.inv(a).T
-        return cls(
-            float(m[0, 0]),
-            float(m[0, 1]),
-            float(m[1, 0]),
-            float(m[1, 1]),
-            1.0 / abs(det),
+        return cls(*(float(v) for v in params.detach().cpu().tolist()))
+
+    @classmethod
+    def from_matrix(cls, transform_matrix: torch.Tensor | None) -> Magnification:
+        """The magnification for a real-space ``(2, 2)`` matrix (None for none).
+
+        Not differentiable: a matrix that requires grad raises.
+        """
+        return cls.from_params(
+            magnification_params(transform_matrix, differentiable=False)
         )
 
     @property

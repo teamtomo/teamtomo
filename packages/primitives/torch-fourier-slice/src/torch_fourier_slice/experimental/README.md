@@ -117,7 +117,9 @@ An anisotropic magnification `A` (real space, 2 x 2, yx), passed as
 inside the kernels: each slice pixel at frequency `k` samples `(A^-1)^T k` before
 the Ewald offset and the rotation, its value scaled by `1 / |det A|`. That costs
 no second interpolation, and the insertion and every gradient kernel apply the
-same map (the matrix itself gets no gradient).
+same map. The extraction (and so `project_3d_to_2d`) is differentiable w.r.t. the
+matrix (§11); the insertion and `backproject_2d_to_3d` are not, and raise for a
+matrix that requires grad.
 
 Interpolation: `interpolation="linear"` (trilinear, default) or `"cubic"`
 (tricubic Catmull-Rom) — selected at **compile time** per call (§6). The
@@ -178,7 +180,7 @@ files, all compiled together on first import:
 | `_gather_grad.mojo` | interpolate **+ analytical spatial gradient** (for pose grads) |
 | `_scatter.mojo` | **atomic accumulate + splat** into the rfft volume (insertion) |
 | `_slice_3d.mojo` | `_extract_slice_3d_pixel` / `_insert_slice_3d_pixel` — the **per-output-element op**, shared by CPU loops and GPU threads |
-| `_slice_3d_grad.mojo` | per-pixel rotation/shift/weight gradient ops (shared CPU/GPU) |
+| `_slice_3d_grad.mojo` | per-pixel rotation/shift/magnification/weight gradient ops (shared CPU/GPU) |
 | `_line_3d.mojo`, `_line_3d_grad.mojo` | the 3D↔1D central-line per-pixel ops and their direction/shift/weight gradients |
 | `_line_2d.mojo`, `_line_2d_grad.mojo` | the same, one dimension lower (2D image ↔ 1D line) |
 | `_device.mojo` | GPU kernels (one thread per pixel) + their launchers |
@@ -416,8 +418,9 @@ Complex volume/projection data is read/written through a per-volume 4D
 ## 11. Differentiability
 
 Every op is **fully differentiable**: the extraction w.r.t. `reconstruction`,
-`rotation_matrices` (or `directions`), `shifts`; the insertion w.r.t. `projections`,
-`weights`, `rotation_matrices` (or `directions`), `shifts`.
+`rotation_matrices` (or `directions`), `shifts` and (slices) `transform_matrix`;
+the insertion w.r.t. `projections`, `weights`, `rotation_matrices` (or
+`directions`), `shifts`.
 
 The **data** gradients use the adjoint relationship — each extraction/insertion
 pair are adjoints, so each one's data-backward is the *other* op's kernel
@@ -431,7 +434,14 @@ coordinate; the shift grad differentiates the phase ramp; the weight grad is the
 exact adjoint of the weight splat. The weight volume an insertion returns also
 depends on the pose (the weights are splatted at the rotated sample positions), so
 the pose grad adds the same kernel run on the weight-volume gradient, with the
-weights as real pixel values and no shift phase. All are validated by finite
+weights as real pixel values and no shift phase. The slice extraction's
+magnification gradient comes from the same pose-gradient pass: the pixel at
+frequency `c` samples `k = R s(M c)`, so its part of `dL/dM` is the spatial
+gradient taken back through the rotation (`R^T dL/dk`, plus the Ewald offset's
+dependence on the in-plane coordinate) times the oversampling and `c`, and the
+`1 / |det A|` scale adds `Re[cotangent conj(value)]`. Each pose sums its pixels'
+parts (warp-reduced, as the rotation's), Python sums the poses and autograd
+takes `M = (A^-1)^T` and the scale back to `A`. All are validated by finite
 differences (CPU and GPU, both interpolations).
 
 ## 12. The torch reference

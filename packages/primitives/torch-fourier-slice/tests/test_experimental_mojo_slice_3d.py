@@ -946,6 +946,47 @@ def test_gpu_pose_weight_gradients_match_cpu(d):
     assert torch.allclose(gr, cr, atol=1e-3 * cr.abs().max())
 
 
+@pytest.mark.skipif(not _gpu_usable(), reason="no usable Mojo GPU device")
+@pytest.mark.parametrize("ewald", [False, True])
+@pytest.mark.parametrize("d", [24, 23])
+def test_gpu_transform_matrix_gradient_matches_cpu(d, ewald):
+    """The GPU magnification gradient (warp-reduced per pose) matches the CPU's.
+
+    A pose's d * (d // 2 + 1) pixels aren't a whole number of warps, so warps
+    straddling two poses (the per-lane atomic path) are covered too.
+    """
+    from torch_fourier_slice.experimental import (
+        extract_central_slices_rfft_3d_multichannel,
+    )
+
+    dev = _gpu_device()
+    torch.manual_seed(0)
+    vol = torch.randn(2, d, d, d // 2 + 1, dtype=torch.complex64)
+    rot = _rand_rot(6, 1).reshape(2, 3, 3, 3)
+    sh2, sh3 = torch.randn(2, 3, 2), torch.randn(2, 3, 3)
+    target = torch.randn(3, 2, d, d // 2 + 1, dtype=torch.complex64)
+    matrix = torch.tensor([[1.0, 0.05], [0.02, 1.01]])
+
+    def grad(device):
+        a = matrix.clone().to(device).requires_grad_(True)
+        p = extract_central_slices_rfft_3d_multichannel(
+            vol.to(device),
+            rotation_matrices=rot.to(device),
+            shifts_2d=sh2.to(device),
+            shifts_3d=sh3.to(device),
+            transform_matrix=a,
+            interpolation="cubic",
+            apply_ewald_curvature=ewald,
+            ewald_px_size=0.1,
+        )
+        ((p - target.to(device)).abs() ** 2).sum().backward()
+        assert a.grad.device == a.device
+        return a.grad.cpu()
+
+    cpu, gpu = grad("cpu"), grad(dev)
+    assert torch.allclose(gpu, cpu, atol=1e-4 * cpu.abs().max())
+
+
 def test_output_shape_and_batching():
     """Multi-volume / per-volume poses and custom output_shape (pose-major out)."""
     from torch_fourier_slice.experimental import (
