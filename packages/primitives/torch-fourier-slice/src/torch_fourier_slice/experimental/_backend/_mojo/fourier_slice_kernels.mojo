@@ -741,7 +741,7 @@ def extract_central_slices_rfft_3d_pose_grad(
 
     bufs : (rec, rot, shifts_2d, shifts_3d, grad_proj, grad_rot, grad_shift,
     grad_shift_3d, grad_mag); grad_* pre-zeroed. grad_mag is (bv, bp, 5), written
-    only with `params_obj.mag_grad`.
+    only with `params_obj.compute_mag_grad`.
     """
     var rec = _ptr(bufs[0])
     var rot = _ptr(bufs[1])
@@ -791,14 +791,13 @@ def extract_central_slices_rfft_3d_pose_grad(
                     _grad_add(grad_shift_3d, s3base + 0, contrib[11], True)
                     _grad_add(grad_shift_3d, s3base + 1, contrib[12], True)
                     _grad_add(grad_shift_3d, s3base + 2, contrib[13], True)
-                if p.mag_grad != 0:
-                    comptime for i in range(MAG_GRAD_WIDTH):
-                        _grad_add(
-                            grad_mag,
-                            vp * MAG_GRAD_WIDTH + i,
-                            contrib[14 + i],
-                            True,
-                        )
+                if p.compute_mag_grad != 0:
+                    var mbase = vp * MAG_GRAD_WIDTH
+                    _grad_add(grad_mag, mbase + 0, contrib[14], True)
+                    _grad_add(grad_mag, mbase + 1, contrib[15], True)
+                    _grad_add(grad_mag, mbase + 2, contrib[16], True)
+                    _grad_add(grad_mag, mbase + 3, contrib[17], True)
+                    _grad_add(grad_mag, mbase + 4, contrib[18], True)
 
     if (
         p.interp == CUBIC
@@ -1430,7 +1429,7 @@ def extract_central_slices_rfft_3d_pose_grad_gpu(
     shifts_3d, grad_proj, grad_rot, grad_shift, grad_shift_3d, grad_mag) then the
     foreign stream address as the trailing element (0 for the own-stream path).
     The grad_* outputs are pre-zeroed on the device by the caller (atomic
-    accumulate); grad_mag is (bv, bp, 5), written only with `params_obj.mag_grad`.
+    accumulate); grad_mag is (bv, bp, 5), written only with `params_obj.compute_mag_grad`.
     """
     var p = _slice_3d_grad_params(bufs, params_obj, 0)
     var bv = Int(py=bufs[0].shape[0])
@@ -1583,7 +1582,7 @@ def _extract_slice_3d_params(
         mag_xy=Float32(py=params_obj.mag_xy),
         mag_xx=Float32(py=params_obj.mag_xx),
         mag_scale=Float32(py=params_obj.mag_scale),
-        mag_grad=0,
+        compute_mag_grad=0,
     )
 
 
@@ -1618,7 +1617,7 @@ def _slice_3d_grad_params(
         mag_xy=Float32(py=params_obj.mag_xy),
         mag_xx=Float32(py=params_obj.mag_xx),
         mag_scale=Float32(py=params_obj.mag_scale),
-        mag_grad=Int(py=params_obj.mag_grad),
+        compute_mag_grad=Int(py=params_obj.compute_mag_grad),
     )
 
 
@@ -1830,5 +1829,5 @@ def _insert_slice_3d_params(
         mag_xy=Float32(py=params_obj.mag_xy),
         mag_xx=Float32(py=params_obj.mag_xx),
         mag_scale=Float32(py=params_obj.mag_scale),
-        mag_grad=0,
+        compute_mag_grad=0,
     )

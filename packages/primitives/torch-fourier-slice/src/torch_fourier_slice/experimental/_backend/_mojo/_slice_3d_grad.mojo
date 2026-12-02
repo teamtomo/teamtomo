@@ -19,7 +19,7 @@ far more contended and is why the GPU kernel reduces across a warp before a sing
 atomic add per warp; see `_device.mojo`. `Re[a conj(b)]` for complex `(re, im)`
 pairs is the lane dot product `a[0]b[0] + a[1]b[1]`.
 
-The magnification lanes (only with `p.mag_grad`, slice extraction) are a pose's
+The magnification lanes (only with `p.compute_mag_grad`, slice extraction) are a pose's
 part of the gradient w.r.t. the one shared magnification: the pixel at frequency
 `c` (yx) samples `k = R s`, `s = (sz, o M c)` with `o` the oversampling and
 `sz` the Ewald offset of `(sy, sx)`, and its value carries `1 / |det A|`. So
@@ -119,7 +119,7 @@ def _slice_3d_pose_grad_terms(
     shift_2d(2), shift_3d(3), mag(4), mag_scale(1)]`, `rot` row-major matching
     `grad_rot`'s storage (index `i` <-> `grad_rot[rbase + i]`), `mag` row-major
     (yy, yx, xy, xx) as `M`. Components gated by a uniform flag
-    (`p.ewald_curvature`, `p.has_shifts_2d`, `p.has_shifts_3d`, `p.mag_grad` --
+    (`p.ewald_curvature`, `p.has_shifts_2d`, `p.has_shifts_3d`, `p.compute_mag_grad` --
     the same for every pixel in a launch) are left at their zero-initialized
     value rather than computed. `rot[rot_base:]` is this pose's rotation, which
     the magnification lanes take the spatial gradient back through.
@@ -163,7 +163,7 @@ def _slice_3d_pose_grad_terms(
         out[12] = _redot(shift_cotangent, p3y)
         out[13] = _redot(shift_cotangent, p3x)
 
-    if p.mag_grad != 0:
+    if p.compute_mag_grad != 0:
         # dL/ds = R^T dL/dk: the spatial gradient in the slice frame (zyx)
         var ez = (
             dz * rot[rot_base + 0]

@@ -54,7 +54,7 @@ class KernelParams(NamedTuple):
     mag_xx: float = 1.0
     mag_scale: float = 1.0
     # slice-extraction pose gradient: also accumulate the magnification gradient
-    mag_grad: int = 0
+    compute_mag_grad: int = 0
 
 
 def resolve_line_length(line_rfft_width: int, line_length: int | None = None) -> int:

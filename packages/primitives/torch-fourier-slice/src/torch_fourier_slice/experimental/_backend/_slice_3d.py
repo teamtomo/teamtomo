@@ -240,7 +240,7 @@ def run_slice_3d_pose_grad(
     ewald_curvature: float = 0.0,
     shifts_3d: torch.Tensor | None = None,
     magnification: Magnification = IDENTITY_MAGNIFICATION,
-    mag_grad: bool = False,
+    compute_mag_grad: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
     """Gradients w.r.t. rotations and shifts_2d (rotation/shift backward kernel).
 
@@ -252,13 +252,13 @@ def run_slice_3d_pose_grad(
     bp, 2) or None, grad_shifts_3d (bv_shift_3d, bp, 3) or None, grad_mag)`` on
     the input device.
 
-    ``mag_grad`` (extraction only) has the same pass accumulate each pose's part
-    of the magnification gradient, ``grad_mag (bv, bp, 5)``: the gradient
-    w.r.t. ``M`` (yy, yx, xy, xx), then ``Re[cotangent conj(value)]`` summed over
-    the pose's pixels, which is ``mag_scale`` times the gradient w.r.t. the
-    ``1 / |det A|`` scale. None without ``mag_grad``.
+    ``compute_mag_grad`` (extraction only) has the same pass accumulate each
+    pose's part of the magnification gradient, ``grad_mag (bv, bp, 5)``: the
+    gradient w.r.t. ``M`` (yy, yx, xy, xx), then ``Re[cotangent conj(value)]``
+    summed over the pose's pixels, which is ``mag_scale`` times the gradient
+    w.r.t. the ``1 / |det A|`` scale. None without ``compute_mag_grad``.
     """
-    if mag_grad and insert:
+    if compute_mag_grad and insert:
         raise NotImplementedError("the insertion has no magnification gradient")
     device = pixels.device
     use_gpu = device.type != "cpu"
@@ -287,7 +287,7 @@ def run_slice_3d_pose_grad(
     # per pose, like the rotation: one shared matrix would make every pixel of
     # every pose contend for the same 5 cells
     grad_mag = torch.zeros(
-        bv if mag_grad else 1, bp, 5, dtype=torch.float32, device=tgt
+        bv if compute_mag_grad else 1, bp, 5, dtype=torch.float32, device=tgt
     )
 
     radius = radius_cutoff(fftfreq_max, proj_sidelength)
@@ -302,7 +302,7 @@ def run_slice_3d_pose_grad(
         ewald_curvature=float(ewald_curvature),
         has_shifts_3d=int(has_shifts_3d),
         **magnification._asdict(),
-        mag_grad=int(mag_grad),
+        compute_mag_grad=int(compute_mag_grad),
     )
     bufs: tuple[torch.Tensor, ...] = (
         vol_r,
@@ -337,7 +337,7 @@ def run_slice_3d_pose_grad(
         grad_rot,
         (grad_shift if has_shifts_2d else None),
         (grad_shift_3d if has_shifts_3d else None),
-        (grad_mag if mag_grad else None),
+        (grad_mag if compute_mag_grad else None),
     )
 
 
@@ -504,7 +504,7 @@ class ExtractSlices3D(torch.autograd.Function):
                 ewald_curvature=ctx.ewald_curvature,
                 shifts_3d=ctx.shifts_3d,
                 magnification=ctx.magnification,
-                mag_grad=need_mag,
+                compute_mag_grad=need_mag,
             )
             if needs[1]:
                 grad_rot = reduce_to(gr, ctx.rotations)

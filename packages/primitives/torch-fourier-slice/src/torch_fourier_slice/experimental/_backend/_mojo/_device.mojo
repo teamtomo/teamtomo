@@ -507,11 +507,14 @@ def _extract_slice_3d_pose_grad_kernel[
         _grad_add(grad_shift_3d, s3base + 0, contrib[11], uniform)
         _grad_add(grad_shift_3d, s3base + 1, contrib[12], uniform)
         _grad_add(grad_shift_3d, s3base + 2, contrib[13], uniform)
-    if p.mag_grad != 0:
+    if p.compute_mag_grad != 0:
         # per pose (bv, bp), like the rotation: the caller sums the poses
         var mbase = vp * MAG_GRAD_WIDTH
-        comptime for i in range(MAG_GRAD_WIDTH):
-            _grad_add(grad_mag, mbase + i, contrib[14 + i], uniform)
+        _grad_add(grad_mag, mbase + 0, contrib[14], uniform)
+        _grad_add(grad_mag, mbase + 1, contrib[15], uniform)
+        _grad_add(grad_mag, mbase + 2, contrib[16], uniform)
+        _grad_add(grad_mag, mbase + 3, contrib[17], uniform)
+        _grad_add(grad_mag, mbase + 4, contrib[18], uniform)
 
 
 def _insert_slice_3d_pose_grad_kernel[
