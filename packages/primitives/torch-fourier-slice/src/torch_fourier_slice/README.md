@@ -2,7 +2,7 @@
 
 Fourier-space **extraction** (3D→2D central-slice) and **insertion** (2D→3D
 adjoint) for cryo-EM/ET, with the compute kernels written in
-[Mojo](https://www.modular.com/mojo) and called from PyTorch. Until 0.8.0 they
+[Mojo](https://www.modular.com/mojo) and called from PyTorch. Until 0.7.0 they
 were `torch_fourier_slice.experimental`, beside a torch implementation that is now
 kept as a test oracle (`tests/_classic`, "the classic functions" below).
 
@@ -141,7 +141,7 @@ projection direction. So:
 
 Everything is done in **rfft layout with DC at the origin** (real volume →
 `torch.fft.rfftn`, non-redundant half, complex stored as a trailing `2`
-dimension via `torch.view_as_real`). See §10 and the layout note at the end.
+dimension via `torch.view_as_real`). See §10 and the sampling rules at the end.
 
 The **central-line** ops apply the same theorem once more: a line through the
 origin of a central slice is a line through the origin of the 3D transform, so a
@@ -449,7 +449,7 @@ differences (CPU and GPU, both interpolations).
 slices, central lines and the real-space layer), with the same signatures,
 layouts and results (to float32 rounding). It follows the kernels step by step:
 the same slice and line coordinates, Friedel folding, periodic reads past the
-stored grid, Nyquist box and Hermitian bookkeeping (see the layout note). Slices
+stored grid, Nyquist box and Hermitian bookkeeping (see the sampling rules). Slices
 and lines share one interpolation module (`reference/_rfft.py`) for 2D images and
 3D volumes, as the kernels share `_gather.mojo` and `_scatter.mojo`. Every
 gradient comes from autograd rather than the dedicated backward kernels.
@@ -468,24 +468,11 @@ It has two jobs:
 
 ---
 
-## Layout note
+## Sampling rules
 
-This applies to the **Fourier layer** only — the real-space layer takes and
-returns real tensors, so there is no layout to match.
-
-The Fourier ops use **rfft layout with DC at the origin** (`[..., 0, 0, 0]`,
-unshifted). The classic functions took and returned it `fftshift`ed (DC
-centered). Bridge with a single `ifftshift`/`fftshift` over the
-non-redundant dims:
-
-```python
-rfft = torch.fft.ifftshift(volume_rfft, dim=(-3, -2))   # fftshifted -> DC-at-origin
-slices = extract_central_slices_rfft_3d(rfft.contiguous(), rotations)
-slices = torch.fft.fftshift(slices, dim=-2)             # back to the fftshifted layout
-```
-
-The classic functions sample the DFT by the same rules, so they agree to float
-precision everywhere, the Nyquist edge included:
+The Fourier ops take and return the **rfft with DC at the origin**
+(`[..., 0, 0, 0]`, unshifted), and sample the DFT by these rules (the parity
+tests check them against the classic functions, to float precision):
 
 - an interpolation stencil that reaches past the stored rfft reads it periodically
   (the DFT of a sampled volume repeats every `n` samples), and negative kx as the

@@ -127,13 +127,18 @@ projections = project_3d_to_2d_multichannel(volume, rotation_matrices)
 # shape is (10, 5, 30, 30)
 ```
 
-## Changed in 0.8.0
+## Changed in 0.7.0
 
 The Mojo kernels are now the backend of the whole package, with the same API in
-plain torch as the fallback (`torch_fourier_slice.reference`). Until 0.8.0 they
+plain torch as the fallback (`torch_fourier_slice.reference`). Until 0.7.0 they
 were `torch_fourier_slice.experimental`. Most calls keep working, but several
 changes are **breaking**:
 
+- **The real-space functions take the active rotation** of the volume instead of
+  the passive one (`project_3d_to_2d()`, `backproject_2d_to_3d()`, their
+  multichannel versions and `project_2d_to_1d()`). Nothing raises, so pass `R.mT`
+  to keep old results. The Fourier-space functions keep their convention. See
+  [Rotation convention](#rotation-convention).
 - **The Fourier-space functions take the rfft with DC at the array origin**, as
   `torch.fft.rfftn` returns it, and return it so. They used to take and return
   it fftshifted along the non-rfft dimensions. Nothing raises: an fftshifted
@@ -162,6 +167,24 @@ changes are **breaking**:
 - **`torch_fourier_slice.experimental`, `.slice_extraction` and
   `.slice_insertion` are gone.** Import from `torch_fourier_slice`.
 
+Other changes:
+
+- rfft inputs must be cubic (volumes) or square (slices), since the real width is
+  taken from the height. A volume with depth != height, or an rfft whose width is
+  not `h // 2 + 1`, raises `ValueError`; earlier versions assumed an even width.
+- Prepare volumes with `ifftshift` before `rfftn`, which matters for odd sizes:
+  `rfftn(ifftshift(vol))`.
+- Slices at the edges of the box are no longer dropped by float32 rounding, and
+  insertion keeps the even-size Nyquist sample.
+- Insertion is now the exact adjoint of extraction as a map between real arrays.
+  For even sizes the kx = n/2 plane of the volume gets the same Friedel mirror
+  writes as kx = 0, and the two copies of each pair on an input's kx = n/2 column
+  count half each. Input samples that are their own mirror (DC and the Nyquist
+  corners) count half, so an untilted slice gets weight 1 everywhere, where DC and
+  the Nyquist corners used to get 2. Reconstructions divided by the weights only
+  change at the outermost frequencies.
+- `project_2d_to_1d(..., fftfreq_max=...)` no longer raises.
+
 New:
 
 - Central lines of 3D volumes: `extract_central_lines_rfft_3d()` and
@@ -169,38 +192,13 @@ New:
   images: `insert_central_lines_rfft_2d()`.
 - 2D and 3D shifts (`shifts_2d`, `shifts_3d`), applied inside the kernels, and
   cubic interpolation (`interpolation="cubic"`).
-- Gradients with respect to the poses, the shifts and the insertion weights,
-  from dedicated backward kernels.
+- Gradients with respect to the poses, the shifts, the insertion weights and
+  the extraction's `transform_matrix`, from dedicated backward kernels.
 - Insertion takes per-sample `weights`.
 
 Dependencies: `mojo` and `max` are installed with the package on Linux and Apple
 Silicon macOS, the platforms with wheels. `numpy`, `einops` and
 `torch-image-interpolation` are no longer needed.
-
-## Changed in 0.7.0
-
-- **Breaking:** the real-space functions (`project_3d_to_2d()`,
-  `backproject_2d_to_3d()`, their multichannel versions, `project_2d_to_1d()` and
-  the experimental real-space functions) take the active rotation of the volume
-  instead of the passive one. Nothing raises, so pass `R.mT` to keep old results.
-  The Fourier-space functions are unchanged. See
-  [Rotation convention](#rotation-convention).
-- rfft inputs must be cubic (volumes) or square (slices), since the real width is
-  taken from the height. A volume with depth != height, or an rfft whose width is
-  not `h // 2 + 1`, raises `ValueError`; earlier versions assumed an even width.
-- Prepare volumes with `ifftshift` before `rfftn` (as in the docstrings), which
-  matters for odd sizes: `fftshift(rfftn(ifftshift(vol)), dim=(-3, -2))`.
-- Slices at the edges of the box are no longer dropped by float32 rounding, and
-  insertion keeps the even-size Nyquist sample.
-- Insertion is now the exact adjoint of extraction as a map between real arrays,
-  in both backends. For even sizes the kx = n/2 plane of the volume gets the same
-  Friedel mirror writes as kx = 0, and the two copies of each pair on an input's
-  kx = n/2 column count half each. Input samples that are their own mirror (DC and
-  the Nyquist corners) count half, so an untilted slice gets weight 1 everywhere,
-  where DC and the Nyquist corners used to get 2. Reconstructions divided by the
-  weights only change at the outermost frequencies. The experimental backend also
-  keeps the even-size Nyquist sample on the input's x = 0 line, which it dropped.
-- `project_2d_to_1d(..., fftfreq_max=...)` no longer raises.
 
 ## License
 

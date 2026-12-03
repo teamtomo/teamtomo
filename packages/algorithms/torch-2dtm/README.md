@@ -71,10 +71,10 @@ cross_correlation = torch_2dtm.match_template_dft_2d(
 # The result has shape (..., num_orientations, image_height, image_width)
 ```
 
-## Changed in 0.8.0
+## Changed in 0.7.0
 
 - `match_template_dft_2d` takes the template's rfft with DC at the array origin,
-  as `torch.fft.rfftn` returns it, following torch-fourier-slice 0.8.0. Drop the
+  as `torch.fft.rfftn` returns it, following torch-fourier-slice 0.7.0. Drop the
   `fftshift` from the template's preparation: a template prepared the old way
   gives wrong cross-correlations without an error.
 
