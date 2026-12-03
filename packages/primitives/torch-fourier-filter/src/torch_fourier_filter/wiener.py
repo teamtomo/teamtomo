@@ -287,7 +287,7 @@ def ctf_deconvolve(
 ) -> torch.Tensor:
     """CTF-deconvolve a batch of 2D images or 3D volumes.
 
-    Applies :func:`ctf_deconvolution_filter` in Fourier space. Each image or
+    Applies `ctf_deconvolution_filter` in Fourier space. Each image or
     volume is first mirror-padded on every side and cropped back afterwards.
     Without padding, the FFT treats the image as periodic, and the filter's
     low-frequency boost turns the jump between opposite edges into bright

@@ -77,7 +77,23 @@ def voxel_positions(
 
 
 def backproject(image: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
-    """Sample one image (bilinear, zero outside) at `(d, h, w, 2)` positions."""
+    """Sample one image (bilinear, zero outside) at `(d, h, w, 2)` positions.
+
+    The adjoint of `splat`.
+
+    Parameters
+    ----------
+    image : torch.Tensor
+        `(h_i, w_i)` image to backproject.
+    positions : torch.Tensor
+        `(d, h, w, 2)` yx array coordinates in `image` of every voxel, e.g. from
+        `voxel_positions`.
+
+    Returns
+    -------
+    torch.Tensor
+        `(d, h, w)` volume of the image values at the voxel positions.
+    """
     hi, wi = image.shape
     d, h, w, _ = positions.shape
     grid = torch.stack(
@@ -102,7 +118,23 @@ def splat(
 ) -> torch.Tensor:
     """Project a volume: add each voxel into the image at its position.
 
-    Bilinear splatting, the adjoint of `backproject`.
+    Bilinear splatting, the adjoint of `backproject`. Voxels that land outside
+    the image are dropped.
+
+    Parameters
+    ----------
+    volume : torch.Tensor
+        `(d, h, w)` volume to project.
+    positions : torch.Tensor
+        `(d, h, w, 2)` yx array coordinates in the image of every voxel, e.g.
+        from `voxel_positions`.
+    image_shape : tuple[int, int]
+        `(h_i, w_i)` shape of the output image.
+
+    Returns
+    -------
+    torch.Tensor
+        `(h_i, w_i)` projection of the volume.
     """
     hi, wi = image_shape
     values = volume.reshape(-1)

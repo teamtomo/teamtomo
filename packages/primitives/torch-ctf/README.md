@@ -1,10 +1,9 @@
 # torch-ctf
 
-[![License](https://img.shields.io/pypi/l/torch-ctf.svg?color=green)](https://github.com/jdickerson95/torch-ctf/raw/main/LICENSE)
+[![License](https://img.shields.io/pypi/l/torch-ctf.svg?color=green)](https://github.com/teamtomo/teamtomo/blob/main/packages/primitives/torch-ctf/LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/torch-ctf.svg?color=green)](https://pypi.org/project/torch-ctf)
 [![Python Version](https://img.shields.io/pypi/pyversions/torch-ctf.svg?color=green)](https://python.org)
-[![CI](https://github.com/jdickerson95/torch-ctf/actions/workflows/ci.yml/badge.svg)](https://github.com/jdickerson95/torch-ctf/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/jdickerson95/torch-ctf/branch/main/graph/badge.svg)](https://codecov.io/gh/jdickerson95/torch-ctf)
+[![CI](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml)
 
 CTF calculation for cryoEM in torch
 
@@ -79,25 +78,10 @@ Also changed in 0.7.0:
 
 ## Development
 
-The easiest way to get started is to use the [github cli](https://cli.github.com)
-and [uv](https://docs.astral.sh/uv/getting-started/installation/):
+torch-ctf is developed in the [TeamTomo monorepo](https://github.com/teamtomo/teamtomo);
+see its [contributing guide](https://github.com/teamtomo/teamtomo/blob/main/CONTRIBUTING.md).
+From a clone of the monorepo, run its tests with:
 
 ```sh
-gh repo fork jdickerson95/torch-ctf --clone
-# or just
-# gh repo clone jdickerson95/torch-ctf
-cd torch-ctf
-uv sync
-```
-
-Run tests:
-
-```sh
-uv run pytest
-```
-
-Lint files:
-
-```sh
-uv run pre-commit run --all-files
+uv run pytest packages/primitives/torch-ctf
 ```

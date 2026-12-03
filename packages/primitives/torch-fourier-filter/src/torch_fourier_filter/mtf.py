@@ -2,7 +2,7 @@
 
 Detector MTF curves for common cameras are bundled with the package (see
 ``data/mtf/README.md`` for provenance). They can be referenced by name, e.g.
-``read_mtf("k3_standard_300kv_fl2")``; use :func:`list_mtf_references` to see
+``read_mtf("k3_standard_300kv_fl2")``; use `list_mtf_references` to see
 the available names.
 """
 
@@ -36,7 +36,7 @@ def get_mtf_reference_path(name: str) -> Path:
     ----------
     name : str
         Name of the MTF reference (case-insensitive), e.g. ``"k2_300kV"``. See
-        :func:`list_mtf_references` for the available names.
+        `list_mtf_references` for the available names.
 
     Returns
     -------
@@ -61,15 +61,19 @@ def read_mtf(file_path: str | os.PathLike[str]) -> tuple[torch.Tensor, torch.Ten
     """
     Read the MTF from a star file or a bundled MTF reference.
 
-    Args:
-        file_path: The path to a star file with ``rlnResolutionInversePixel``
-            and ``rlnMtfValue`` columns, or the name of a bundled MTF reference
-            (case-insensitive, see :func:`list_mtf_references`). An existing
-            file path takes precedence over a reference name.
+    Parameters
+    ----------
+    file_path : str or os.PathLike
+        The path to a star file with `rlnResolutionInversePixel` and
+        `rlnMtfValue` columns, or the name of a bundled MTF reference
+        (case-insensitive, see `list_mtf_references`). An existing file path
+        takes precedence over a reference name.
 
     Returns
     -------
-        The frequencies (0 to 0.5 at Nyquist) and MTF amps (MTF(0)=1).
+    frequencies, mtf_amplitudes : tuple[torch.Tensor, torch.Tensor]
+        The frequencies in cycles per pixel (0 to 0.5 at Nyquist) and the MTF
+        amplitudes (MTF(0) = 1).
     """
     if not os.path.exists(file_path) and str(file_path).lower() in MTF_REFERENCES:
         file_path = get_mtf_reference_path(str(file_path))
@@ -91,18 +95,27 @@ def make_mtf_grid(
     """
     Make a MTF grid from the frequencies and amplitudes.
 
-    Args:
-        image_shape: The shape of the image.
-        pixel_size: The pixel size of the image.
-        mtf_frequencies: The frequencies of the MTF.
-        mtf_amplitudes: The amplitudes of the MTF.
-        rfft: If the FFT is a real FFT.
-        fftshift: If the FFT is shifted.
-        device: The device to use for the calculation.
+    Parameters
+    ----------
+    image_shape : tuple[int, int] or tuple[int, int, int]
+        `(h, w)` or `(d, h, w)` shape of the real-space image.
+    mtf_frequencies : torch.Tensor
+        1D increasing frequencies of the MTF in cycles per pixel, e.g. from
+        `read_mtf`.
+    mtf_amplitudes : torch.Tensor
+        1D MTF amplitudes at `mtf_frequencies`.
+    rfft : bool, optional
+        Whether the grid should match a real FFT. Default is True.
+    fftshift : bool, optional
+        Whether the grid should be fftshifted. Default is False.
+    device : torch.device or None, optional
+        The device to compute the grid on. Default is None.
 
     Returns
     -------
-        The MTF grid.
+    torch.Tensor
+        The MTF linearly interpolated at the frequency of each element of the
+        Fourier transform, clamped to the range of `mtf_frequencies`.
     """
     # Calculate the FFT frequency grid (normalized to physical units)
     fft_freqgrid = fftfreq_grid(

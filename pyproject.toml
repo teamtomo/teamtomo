@@ -131,7 +131,19 @@ examples = [
     "ipykernel",
     "matplotlib",
 ]
+docs = [
+    "zensical==0.1.4",
+    "mkdocstrings>=1.0.8",
+    "mkdocstrings-python>=2.0.10",
+    "nbconvert>=7.16",
+]
 
 [tool.pytest.ini_options]
 addopts = "-m 'not slow'"
+# pytest's defaults, plus the docs build output and the I/O package clones that
+# scripts/generate_docs.py makes (their tests need packages not installed here).
+norecursedirs = [
+    "*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}",
+    "external", "site",
+]
 markers = ["slow: marks tests as slow (deselect with '-m \"not slow\"')"]
