@@ -40,7 +40,7 @@ dependencies = [
     "pandas",
     "pydantic>=2.0,<3",
     "torch-so3",
-    "torch-fourier-slice",
+    "torch-fourier-slice>=0.7.0",
     "torch-fourier-rescale",
     "torch-affine-utils",
     "torch-transform-image",

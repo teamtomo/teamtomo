@@ -169,6 +169,10 @@ commands (with MRC/PDB file handling) live in
 [`torch-fit-in-map-cli`](https://github.com/rsanchezgarc/torch-fit-in-map-cli).
 They use the same `DEFAULT_POTENTIAL_SIMULATOR` path as the Python API.
 
+## Changed in 0.7.0
+
+- Requires `torch-fourier-slice>=0.7.0`.
+
 ## License
 
 BSD 3-Clause — see the [LICENSE](https://github.com/teamtomo/teamtomo/blob/main/LICENSE) file for details.
