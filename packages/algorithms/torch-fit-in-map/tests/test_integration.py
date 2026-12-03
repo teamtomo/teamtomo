@@ -40,10 +40,12 @@ if TYPE_CHECKING:
     import pandas as pd
 
 # ── download targets ──────────────────────────────────────────────────────────
-_EMD_URL = (
-    "https://ftp.ebi.ac.uk/pub/databases/emdb/structures/EMD-39549/map/emd_39549.map.gz"
+# EBI first, then the wwPDB mirror of the same file (EBI's server is sometimes down)
+_EMD_URLS = (
+    "https://ftp.ebi.ac.uk/pub/databases/emdb/structures/EMD-39549/map/emd_39549.map.gz",
+    "https://files.wwpdb.org/pub/emdb/structures/EMD-39549/map/emd_39549.map.gz",
 )
-_PDB_URL = "https://files.rcsb.org/download/8YRQ.pdb"
+_PDB_URLS = ("https://files.rcsb.org/download/8YRQ.pdb",)
 
 # Cap box size for test speed (voxels per side)
 _MAX_BOX = 64
@@ -128,24 +130,38 @@ class _GaussianCaSimulator:
 # ── fixtures ──────────────────────────────────────────────────────────────────
 
 
-def _download(url: str, tmp_path_factory) -> Path:
-    """Download ``url``, or reuse it from ``$TEAMTOMO_TEST_DATA`` (CI caches it)."""
+def _download(name: str, urls: tuple[str, ...], tmp_path_factory) -> Path:
+    """Download ``name`` from the first of ``urls`` that works, or reuse it.
+
+    Reused from ``$TEAMTOMO_TEST_DATA`` (CI caches it). The file is stored as
+    ``name`` whichever URL it came from.
+    """
     data_dir = os.environ.get("TEAMTOMO_TEST_DATA")
     directory = Path(data_dir) if data_dir else tmp_path_factory.mktemp("downloads")
-    path = directory / url.rsplit("/", 1)[-1]
-    if not path.exists():
-        directory.mkdir(parents=True, exist_ok=True)
-        # via a temporary name, so an interrupted download is never reused
-        partial = path.with_name(path.name + ".part")
-        urllib.request.urlretrieve(url, partial)
-        partial.replace(path)
+    path = directory / name
+    if path.exists():
+        return path
+    directory.mkdir(parents=True, exist_ok=True)
+    # via a temporary name, so an interrupted download is never reused
+    partial = path.with_name(name + ".part")
+    for i, url in enumerate(urls):
+        try:
+            # a timeout, so a server that hangs moves on to the next URL
+            with urllib.request.urlopen(url, timeout=30) as response:
+                with open(partial, "wb") as f:
+                    shutil.copyfileobj(response, f)
+            break
+        except OSError:  # URLError, refused or timed-out connections
+            if i == len(urls) - 1:
+                raise
+    partial.replace(path)
     return path
 
 
 @pytest.fixture(scope="module")
 def emdb_map(tmp_path_factory):
     """Download EMD-39549 once per test module, and decompress it into /tmp."""
-    gz_path = _download(_EMD_URL, tmp_path_factory)
+    gz_path = _download("emd_39549.map.gz", _EMD_URLS, tmp_path_factory)
     map_path = tmp_path_factory.mktemp("emdb") / "emd_39549.map"
     with gzip.open(gz_path, "rb") as f_in, open(map_path, "wb") as f_out:
         shutil.copyfileobj(f_in, f_out)
@@ -155,7 +171,7 @@ def emdb_map(tmp_path_factory):
 @pytest.fixture(scope="module")
 def pdb_8yrq(tmp_path_factory):
     """Download 8YRQ once per test module."""
-    return _download(_PDB_URL, tmp_path_factory)
+    return _download("8yrq.pdb", _PDB_URLS, tmp_path_factory)
 
 
 # ── tests ─────────────────────────────────────────────────────────────────────
