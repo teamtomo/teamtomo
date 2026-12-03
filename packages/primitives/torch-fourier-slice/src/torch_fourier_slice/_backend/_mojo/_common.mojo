@@ -890,7 +890,7 @@ def _rfft_pixel(y_in: Int, x_in: Int, n: Int) -> RfftPixel:
 def _is_hermitian_plane(x: Int, n: Int) -> Bool:
     """Whether rfft column `x` stores its own mirror: `x = 0` and, for even `n`, `n/2`.
 
-    See "Hermitian bookkeeping" in `experimental/README.md`.
+    See "Hermitian bookkeeping" in `torch_fourier_slice/README.md`.
     """
     return x == 0 or (n % 2 == 0 and x == n // 2)
 
@@ -901,7 +901,7 @@ def _input_pixel_scale(y: Int, x: Int, n: Int) -> Float32:
 
     0 for the redundant half (`y > n // 2`) of the `x = 0` column, 0.5 on the
     `x = n/2` column (even `n`) and for self-mirror pixels on both columns, 1
-    otherwise. See "Hermitian bookkeeping" in `experimental/README.md`.
+    otherwise. See "Hermitian bookkeeping" in `torch_fourier_slice/README.md`.
     """
     var self_mirror = y == 0 or (n % 2 == 0 and y == n // 2)
     if x == 0 and y > n // 2:
@@ -918,7 +918,7 @@ def _input_line_scale(x: Int, n: Int) -> Float32:
     """How much rfft sample `x` of a length-`n` Hermitian line counts in an insertion.
 
     0.5 for the self-mirror DC and (even `n`) Nyquist samples, 1 otherwise. See
-    "Hermitian bookkeeping" in `experimental/README.md`.
+    "Hermitian bookkeeping" in `torch_fourier_slice/README.md`.
     """
     return 0.5 if _is_hermitian_plane(x, n) else 1.0
 

@@ -1,222 +1,250 @@
+"""Experimental Mojo-backed real-space backprojection: 2D images -> 3D volume.
+
+The real-space layer over :mod:`.insertion`, and the adjoint of
+:mod:`.project`: pad, ``rfftn`` over the spatial dims, insert central slices with
+the Mojo kernel, normalise by the accumulated density, ``irfftn`` back, correct
+for the interpolation kernel, unpad.
+
+Mirrors :func:`torch_fourier_slice.backproject_2d_to_3d`, but the compute backend
+follows the input tensor's device: a CPU tensor runs the multithreaded Mojo CPU
+kernel, an ``mps`` / ``cuda`` tensor runs the Mojo GPU kernel.
+"""
+
+from __future__ import annotations
+
 import torch
 import torch.nn.functional as F
 
-from .slice_insertion import (
+from ._backend._common import Magnification
+from ._gridding import gridding_correction
+from .insertion import (
     insert_central_slices_rfft_3d,
     insert_central_slices_rfft_3d_multichannel,
 )
-from .volume_utils import separable_sinc2_correction
+from .project import _pad_width
+
+
+def _backproject(
+    images: torch.Tensor,
+    rotation_matrices: torch.Tensor,
+    shifts_3d: torch.Tensor | None,
+    shifts_2d: torch.Tensor | None,
+    weights: torch.Tensor | None,
+    pad_factor: float,
+    fftfreq_max: float | None,
+    zyx_matrices: bool,
+    zyx_shifts: bool,
+    yx_shifts: bool,
+    interpolation: str,
+    transform_matrix: torch.Tensor | None,
+    apply_ewald_curvature: bool,
+    ewald_voltage_kv: float,
+    ewald_flip_sign: bool,
+    ewald_px_size: float,
+    insert_fn,
+) -> torch.Tensor:
+    """Shared pipeline; ``insert_fn`` picks the single / multichannel rank form."""
+    # the kernels compute in float32; the volume comes back in the images' dtype
+    dtype = images.dtype
+    pad = _pad_width(images.shape[-1], pad_factor)
+    if pad > 0:
+        images = F.pad(images, pad=[pad] * 4)
+    box = images.shape[-1]
+
+    image_rfft = torch.fft.rfftn(
+        torch.fft.ifftshift(images, dim=(-2, -1)), dim=(-2, -1)
+    ).contiguous()
+    magnification = Magnification.from_matrix(transform_matrix)
+    if not magnification.is_identity:
+        # the insertion scales each sample by 1 / |det A| (the adjoint of the
+        # projection's), and the images' DFTs carry that scale already: undo it
+        image_rfft = image_rfft / magnification.mag_scale
+
+    # the rfft layer takes the inverse (image -> volume) rotation of the active
+    # rotation the real-space layer accepts; the weight volume is the sampling
+    # density (unit weights), modulated by any caller weights
+    volume_rfft, weight_volume = insert_fn(
+        image_rfft,
+        (box, box, box),
+        rotation_matrices.transpose(-1, -2),
+        shifts_3d=shifts_3d,
+        shifts_2d=shifts_2d,
+        weights=weights,
+        fftfreq_max=fftfreq_max,
+        zyx_matrices=zyx_matrices,
+        zyx_shifts=zyx_shifts,
+        yx_shifts=yx_shifts,
+        interpolation=interpolation,
+        transform_matrix=transform_matrix,
+        apply_ewald_curvature=apply_ewald_curvature,
+        ewald_voltage_kv=ewald_voltage_kv,
+        ewald_flip_sign=ewald_flip_sign,
+        ewald_px_size=ewald_px_size,
+    )
+    # clamped so sparsely sampled high frequencies are not amplified into noise
+    volume_rfft = volume_rfft / torch.clamp(weight_volume, min=1.0)
+
+    volume = torch.fft.fftshift(
+        torch.fft.irfftn(volume_rfft, dim=(-3, -2, -1), s=(box, box, box)),
+        dim=(-3, -2, -1),
+    )
+    # undo the apodization the interpolation kernel imposed during insertion
+    volume = volume / gridding_correction(box, interpolation, volume.device)
+    if pad > 0:
+        volume = F.pad(volume, pad=[-pad] * 6)
+    return volume.to(dtype)
 
 
 def backproject_2d_to_3d(
-    images: torch.Tensor,  # (b, d, d)
-    rotation_matrices: torch.Tensor,  # (b, 3, 3)
+    images: torch.Tensor,
+    rotation_matrices: torch.Tensor,
+    shifts_3d: torch.Tensor | None = None,
+    shifts_2d: torch.Tensor | None = None,
+    weights: torch.Tensor | None = None,
     pad_factor: float = 2.0,
-    fftfreq_max: float | None = None,
+    fftfreq_max: float | None = 0.5,
     zyx_matrices: bool = False,
+    zyx_shifts: bool = False,
+    yx_shifts: bool = False,
+    interpolation: str = "linear",
+    transform_matrix: torch.Tensor | None = None,
     apply_ewald_curvature: bool = False,
     ewald_voltage_kv: float = 300.0,
     ewald_flip_sign: bool = False,
     ewald_px_size: float = 1.0,
 ) -> torch.Tensor:
-    """Perform a 3D reconstruction from a set of 2D projection images.
+    """Reconstruct a real cubic volume from real 2D images (Mojo kernel).
+
+    Density-weighted backprojection: each voxel is the sampling-weighted average
+    of the slices that touch it, then corrected for the interpolation kernel.
 
     Parameters
     ----------
-    images: torch.Tensor
-        `(..., d, d)` array of 2D projection images.
-    rotation_matrices: torch.Tensor
-        `(..., 3, 3)` array of rotation matrices, one per image, in the same
-        convention as `project_3d_to_2d`: each image is a projection along z of
-        the volume rotated by its matrix (an active rotation). Rotation
-        matrices left-multiply column vectors containing xyz coordinates.
-        These are the transpose of the matrices `insert_central_slices_rfft_3d`
-        takes for the same image.
-    pad_factor: float
-        Factor determining the size after padding relative to the original size.
-        A pad_factor of 2.0 doubles the box size, 3.0 triples it, etc.
-        The default value of 2.0 should suffice in most cases. See issue #24
-        for more info.
-    fftfreq_max: float | None
-        Maximum frequency (cycles per pixel) included in the projection.
-    zyx_matrices: bool
-        Set to True if the provided matrices left multiply zyx column vectors
-        instead of xyz column vectors.
-    apply_ewald_curvature: bool
+    images : torch.Tensor
+        Real ``(bp, d, d)`` square projection images, centred on pixel
+        ``d // 2``, of any side. Their device selects the CPU/GPU backend.
+    rotation_matrices : torch.Tensor
+        Real ``(3, 3)`` or ``(bp, 3, 3)`` rotation matrices (see ``zyx_matrices``),
+        the same convention as :func:`.project_3d_to_2d`: each image is a
+        projection along z of the volume rotated by its matrix (an active
+        rotation). These are the transpose of the matrices
+        :func:`.insert_central_slices_rfft_3d` takes for the same image.
+    shifts_3d : torch.Tensor | None
+        Optional ``(..., bp, 3)`` shifts in the volume frame; the conjugate
+        phase ramp is applied (adjoint of the forward shift).
+    shifts_2d : torch.Tensor | None
+        Optional ``(..., bp, 2)`` image-plane shifts; likewise conjugated.
+    weights : torch.Tensor | None
+        Optional real per-pixel weights (e.g. CTF^2) on the *padded* rfft
+        slices, modulating each sample's contribution to the density.
+    pad_factor : float
+        Real-space padding applied before the transform; ``2.0`` (default)
+        doubles the box. Must be ``>= 1.0``.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to include; input
+        pixels beyond it are ignored. Defaults to ``0.5``; ``None`` keeps every
+        frequency, the image corners included.
+    zyx_matrices : bool
+        If True, ``rotation_matrices`` act on zyx vectors. If False (default)
+        they act on xyz vectors and are converted by flipping the last two axes.
+    zyx_shifts : bool
+        If True, ``shifts_3d`` are in zyx order. If False (default) they are xyz.
+    yx_shifts : bool
+        If True, ``shifts_2d`` are in yx order. If False (default) they are xy.
+    interpolation : str
+        ``"linear"`` (trilinear, default) or ``"cubic"`` (tricubic Catmull-Rom).
+        The gridding correction follows this choice.
+    transform_matrix : torch.Tensor | None
+        Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx) of
+        the images, as :func:`.project_3d_to_2d` applies it: each pixel goes back
+        where the unmagnified projection has it, and the ``1 / |det A|`` the
+        images' DFTs carry is undone. Not differentiable (unlike in
+        :func:`.project_3d_to_2d`): one that requires grad raises.
+    apply_ewald_curvature : bool
         If True, bend the central slice onto an Ewald sphere. If False (default),
         use a flat central slice.
-    ewald_voltage_kv: float
-        Acceleration voltage in kV. Default is 300.0 kV. Wavelength is computed
-        from this using relativistic electron wavelength formula.
-    ewald_flip_sign: bool
-        If True, flip the sign of the Ewald curvature (apply the curve in the
-        opposite direction).
-    ewald_px_size: float
-        Pixel size (e.g. Å / pixel). Used to convert between grid units
-        (cycles / pixel) and physical spatial frequencies.
+    ewald_voltage_kv : float
+        Acceleration voltage in kV (default 300.0); sets the wavelength.
+    ewald_flip_sign : bool
+        If True, flip the sign of the Ewald curvature.
+    ewald_px_size : float
+        Pixel size in Angstroms / pixel.
 
     Returns
     -------
-    reconstruction: torch.Tensor
-        `(d, d, d)` cubic volume containing the 3D reconstruction from
-        `images`.
+    volume : torch.Tensor
+        Real ``(d, d, d)`` reconstruction, on the input device.
     """
-    h, w = images.shape[-2:]
-    if h != w:
-        raise ValueError("images must be square.")
-
-    if pad_factor < 1.0:
-        raise ValueError("pad_factor must be >= 1.0")
-    if pad_factor > 1.0:
-        p = int((images.shape[-1] * (pad_factor - 1.0)) // 2)
-        images = F.pad(images, pad=[p] * 4)
-
-    # construct shapes
-    h, w = images.shape[-2:]
-    volume_shape = (w, w, w)
-
-    # calculate DFTs of images
-    images = torch.fft.ifftshift(images, dim=(-2, -1))  # volume center to array origin
-    images = torch.fft.rfftn(images, dim=(-2, -1))
-    images = torch.fft.fftshift(images, dim=(-2,))  # actual fftshift
-
-    # insert image DFTs into a 3D rfft as central slices, the slice inserter takes
-    # the inverse (image -> volume) rotation of the active rotation we accept here
-    dft, weights = insert_central_slices_rfft_3d(
-        image_rfft=images,
-        volume_shape=volume_shape,
-        rotation_matrices=rotation_matrices.transpose(-1, -2),
-        fftfreq_max=fftfreq_max,
-        zyx_matrices=zyx_matrices,
-        apply_ewald_curvature=apply_ewald_curvature,
-        ewald_voltage_kv=ewald_voltage_kv,
-        ewald_flip_sign=ewald_flip_sign,
-        ewald_px_size=ewald_px_size,
+    if images.dim() != 3:
+        raise ValueError(
+            "images must be (bp, d, d); use backproject_2d_to_3d_multichannel for "
+            "(bp, bv, d, d)"
+        )
+    return _backproject(
+        images,
+        rotation_matrices,
+        shifts_3d,
+        shifts_2d,
+        weights,
+        pad_factor,
+        fftfreq_max,
+        zyx_matrices,
+        zyx_shifts,
+        yx_shifts,
+        interpolation,
+        transform_matrix,
+        apply_ewald_curvature,
+        ewald_voltage_kv,
+        ewald_flip_sign,
+        ewald_px_size,
+        insert_central_slices_rfft_3d,
     )
-
-    # Weight are clamped to 1 to prevent division by very small weights. As
-    # small weights are mainly present at high frequencies (as there is no
-    # slice overlap) this will lead to high frequency noise.
-    weights = torch.clamp(weights, min=1.0)
-    dft /= weights
-
-    # back to real space
-    dft = torch.fft.ifftshift(dft, dim=(-3, -2))  # actual ifftshift
-    dft = torch.fft.irfftn(dft, dim=(-3, -2, -1), s=volume_shape)
-    dft = torch.fft.fftshift(dft, dim=(-3, -2, -1))  # center in real space
-
-    # correct for convolution with linear interpolation kernel. See issue #65 for info.
-    sinc2 = separable_sinc2_correction(dft.shape, device=dft.device)
-    dft = dft / sinc2
-
-    # unpad
-    if pad_factor > 1.0:
-        dft = F.pad(dft, pad=[-p] * 6)
-    return torch.real(dft)
 
 
 def backproject_2d_to_3d_multichannel(
-    images: torch.Tensor,  # (..., c, d, d)
-    rotation_matrices: torch.Tensor,  # (..., 3, 3)
+    images: torch.Tensor,
+    rotation_matrices: torch.Tensor,
+    shifts_3d: torch.Tensor | None = None,
+    shifts_2d: torch.Tensor | None = None,
+    weights: torch.Tensor | None = None,
     pad_factor: float = 2.0,
-    fftfreq_max: float | None = None,
+    fftfreq_max: float | None = 0.5,
     zyx_matrices: bool = False,
+    zyx_shifts: bool = False,
+    yx_shifts: bool = False,
+    interpolation: str = "linear",
+    transform_matrix: torch.Tensor | None = None,
     apply_ewald_curvature: bool = False,
     ewald_voltage_kv: float = 300.0,
     ewald_flip_sign: bool = False,
     ewald_px_size: float = 1.0,
 ) -> torch.Tensor:
-    """Perform a 3D reconstruction from multichannel 2D projection images.
+    """Reconstruct a batch of real cubic volumes from real 2D images.
 
-    Parameters
-    ----------
-    images: torch.Tensor
-        `(..., c, d, d)` multichannel tensors of 2D projection images.
-    rotation_matrices: torch.Tensor
-        `(..., 3, 3)` array of rotation matrices, one per multichannel image, in
-        the same convention as `project_3d_to_2d_multichannel`: each image is a
-        projection along z of the volume rotated by its matrix (an active
-        rotation). Rotation matrices left-multiply column vectors containing
-        xyz coordinates. These are the transpose of the matrices
-        `insert_central_slices_rfft_3d_multichannel` takes for the same image.
-    pad_factor: float
-        Factor determining the size after padding relative to the original size.
-        A pad_factor of 2.0 doubles the box size, 3.0 triples it, etc.
-        The default value of 2.0 should suffice in most cases. See issue #24
-        for more info.
-    fftfreq_max: float | None
-        Maximum frequency (cycles per pixel) included in the projection.
-    zyx_matrices: bool
-        Set to True if the provided matrices left multiply zyx column vectors
-        instead of xyz column vectors.
-    apply_ewald_curvature: bool
-        If True, bend the central slice onto an Ewald sphere. If False (default),
-        use a flat central slice.
-    ewald_voltage_kv: float
-        Acceleration voltage in kV. Default is 300.0 kV. Wavelength is computed
-        from this using relativistic electron wavelength formula.
-    ewald_flip_sign: bool
-        If True, flip the sign of the Ewald curvature (apply the curve in the
-        opposite direction).
-    ewald_px_size: float
-        Pixel size (e.g. Å / pixel). Used to convert between grid units
-        (cycles / pixel) and physical spatial frequencies.
+    ``images`` is ``(bp, bv, d, d)`` (pose-major). Rotations are shared across
+    volumes (``(bp, 3, 3)``) or per-volume (``(bv, bp, 3, 3)``). See
+    :func:`backproject_2d_to_3d` for the shared parameters.
 
-    Returns
-    -------
-    reconstruction: torch.Tensor
-        `(c, d, d, d)` multichannel cubic volume containing the 3D
-        reconstructions.
+    Returns real ``(bv, d, d, d)`` reconstructions on the input device.
     """
-    h, w = images.shape[-2:]
-    if h != w:
-        raise ValueError("images must be square.")
-
-    if pad_factor < 1.0:
-        raise ValueError("pad_factor must be >= 1.0")
-    if pad_factor > 1.0:
-        p = int((images.shape[-1] * (pad_factor - 1.0)) // 2)
-        images = F.pad(images, pad=[p] * 4)
-
-    # construct shapes
-    h, w = images.shape[-2:]
-    volume_shape = (w, w, w)
-
-    # calculate DFTs of images
-    images = torch.fft.ifftshift(images, dim=(-2, -1))  # volume center to array origin
-    images = torch.fft.rfftn(images, dim=(-2, -1))
-    images = torch.fft.fftshift(images, dim=(-2,))  # actual fftshift
-
-    # insert image DFTs into a 3D rfft as central slices, the slice inserter takes
-    # the inverse (image -> volume) rotation of the active rotation we accept here
-    dft, weights = insert_central_slices_rfft_3d_multichannel(
-        image_rfft=images,
-        volume_shape=volume_shape,
-        rotation_matrices=rotation_matrices.transpose(-1, -2),
-        fftfreq_max=fftfreq_max,
-        zyx_matrices=zyx_matrices,
-        apply_ewald_curvature=apply_ewald_curvature,
-        ewald_voltage_kv=ewald_voltage_kv,
-        ewald_flip_sign=ewald_flip_sign,
-        ewald_px_size=ewald_px_size,
+    if images.dim() != 4:
+        raise ValueError("images must be (bp, bv, d, d) for multi-channel")
+    return _backproject(
+        images,
+        rotation_matrices,
+        shifts_3d,
+        shifts_2d,
+        weights,
+        pad_factor,
+        fftfreq_max,
+        zyx_matrices,
+        zyx_shifts,
+        yx_shifts,
+        interpolation,
+        transform_matrix,
+        apply_ewald_curvature,
+        ewald_voltage_kv,
+        ewald_flip_sign,
+        ewald_px_size,
+        insert_central_slices_rfft_3d_multichannel,
     )
-
-    # Weight are clamped to 1 to prevent division by very small weights. As
-    # small weights are mainly present at high frequencies (as there is no
-    # slice overlap) this will lead to high frequency noise.
-    weights = torch.clamp(weights, min=1.0)
-    dft /= weights
-
-    # back to real space
-    dft = torch.fft.ifftshift(dft, dim=(-3, -2))  # actual ifftshift
-    dft = torch.fft.irfftn(dft, dim=(-3, -2, -1), s=volume_shape)
-    dft = torch.fft.fftshift(dft, dim=(-3, -2, -1))  # center in real space
-
-    # correct for convolution with linear interpolation kernel. See issue #65 for info.
-    sinc2 = separable_sinc2_correction(dft.shape, device=dft.device)
-    dft = dft / sinc2
-
-    # unpad
-    if pad_factor > 1.0:
-        dft = F.pad(dft, pad=[-p] * 6)
-    return torch.real(dft)

@@ -4986,21 +4986,20 @@ test = [
 name = "torch-fourier-slice"
 source = { editable = "packages/primitives/torch-fourier-slice" }
 dependencies = [
-    { name = "einops" },
     { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
-    { name = "numpy" },
     { name = "torch" },
     { name = "torch-ctf" },
     { name = "torch-grid-utils" },
-    { name = "torch-image-interpolation" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "einops" },
     { name = "ipython" },
     { name = "matplotlib" },
     { name = "mypy" },
+    { name = "numpy" },
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -5009,36 +5008,39 @@ dev = [
     { name = "ruff" },
     { name = "scipy" },
     { name = "torch-fourier-shell-correlation" },
+    { name = "torch-image-interpolation" },
     { name = "ttsim3d" },
     { name = "urllib3" },
 ]
 test = [
+    { name = "einops" },
     { name = "matplotlib" },
+    { name = "numpy" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "scipy" },
     { name = "torch-fourier-shell-correlation" },
+    { name = "torch-image-interpolation" },
     { name = "ttsim3d" },
     { name = "urllib3" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "einops" },
     { name = "max", marker = "(python_full_version >= '3.12' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and sys_platform == 'linux')", specifier = ">=26.5.0" },
     { name = "mojo", marker = "(python_full_version >= '3.12' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version >= '3.12' and sys_platform == 'linux')", specifier = "==1.0.0" },
-    { name = "numpy" },
     { name = "torch" },
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
-    { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "einops" },
     { name = "ipython" },
     { name = "matplotlib" },
     { name = "mypy" },
+    { name = "numpy" },
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -5047,15 +5049,19 @@ dev = [
     { name = "ruff" },
     { name = "scipy" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
+    { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
     { name = "ttsim3d" },
     { name = "urllib3" },
 ]
 test = [
+    { name = "einops" },
     { name = "matplotlib" },
+    { name = "numpy" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "scipy" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
+    { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
     { name = "ttsim3d" },
     { name = "urllib3" },
 ]

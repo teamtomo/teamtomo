@@ -76,9 +76,8 @@ def test_match_template_dft_2d_odd_sizes(image_shape, template_size):
 
     # template prepared with the documented convention
     volume = _off_centre_blob_volume(n)
-    template_dft = torch.fft.fftshift(
-        torch.fft.rfftn(torch.fft.ifftshift(volume.float(), dim=(-3, -2, -1))),
-        dim=(-3, -2),
+    template_dft = torch.fft.rfftn(
+        torch.fft.ifftshift(volume.float(), dim=(-3, -2, -1))
     )
 
     # identity rotation projects along z, i.e. sums over the first (z) axis

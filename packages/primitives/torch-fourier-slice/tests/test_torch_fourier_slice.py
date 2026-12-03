@@ -8,13 +8,11 @@ from torch_fourier_shell_correlation import fsc
 from torch_fourier_slice import (
     backproject_2d_to_3d,
     backproject_2d_to_3d_multichannel,
+    insert_central_slices_rfft_3d,
+    insert_central_slices_rfft_3d_multichannel,
     project_2d_to_1d,
     project_3d_to_2d,
     project_3d_to_2d_multichannel,
-)
-from torch_fourier_slice.slice_insertion import (
-    insert_central_slices_rfft_3d,
-    insert_central_slices_rfft_3d_multichannel,
 )
 
 DEVICES = ["cpu"]
@@ -58,15 +56,13 @@ def test_project_2d_to_1d_rotation_center(device):
     image = torch.zeros((32, 32), device=device)
     image[16, 16] = 1
 
-    # make projections
-    rotation_matrices = torch.tensor(
-        special_ortho_group.rvs(dim=2, size=100),
+    # make projections, along random directions
+    directions = torch.tensor(
+        special_ortho_group.rvs(dim=2, size=100)[:, 0],
+        dtype=torch.float32,
         device=device,
     )
-    projections = project_2d_to_1d(
-        image=image,
-        rotation_matrices=rotation_matrices,
-    )
+    projections = project_2d_to_1d(image=image, directions=directions)
 
     assert device in str(projections.device)
     # check max is always at (16), implying point (16) never moves
@@ -114,15 +110,12 @@ def test_project_2d_to_1d_rotation_center_odd_size(device):
     image = torch.zeros((31, 31), device=device)
     image[15, 15] = 1
 
-    rotation_matrices = torch.tensor(
-        special_ortho_group.rvs(dim=2, size=100),
+    directions = torch.tensor(
+        special_ortho_group.rvs(dim=2, size=100)[:, 0],
+        dtype=torch.float32,
         device=device,
     )
-    projections = project_2d_to_1d(
-        image=image,
-        rotation_matrices=rotation_matrices,
-        pad_factor=1.0,
-    )
+    projections = project_2d_to_1d(image=image, directions=directions, pad_factor=1.0)
 
     assert device in str(projections.device)
     # check max is always at (15), implying point (15) never moves
@@ -176,15 +169,19 @@ def test_3d_2d_projection_backprojection_cycle(cube, device):
         special_ortho_group.rvs(dim=3, size=1500),
         device=device,
     )
+    # every frequency: the default cutoff (0.5 cycles/pixel) leaves out the
+    # corners, which the Nyquist shell of the FSC below reaches into
     projections = project_3d_to_2d(
         volume=cube.to(device),
         rotation_matrices=rotation_matrices,
+        fftfreq_max=None,
     )
 
     # reconstruct
     volume = backproject_2d_to_3d(
         images=projections,
         rotation_matrices=rotation_matrices,
+        fftfreq_max=None,
     )
 
     assert device in str(projections.device)
@@ -200,26 +197,11 @@ def test_3d_2d_projection_backprojection_cycle(cube, device):
     "device",
     DEVICES,
 )
-def test_3d_2d_projection_backprojection_cycle_leading_dims(cube, device):
-    # make projections
-    size = cube.shape[-1]
+def test_rotation_matrices_take_no_leading_dims(cube, device):
+    # the poses are (b, 3, 3): one batch dimension, no arbitrary leading ones
     rotation_matrices = torch.rand((4, 5, 3, 3), device=device)
-    projections = project_3d_to_2d(
-        volume=cube.to(device),
-        rotation_matrices=rotation_matrices,
-    )
-
-    assert device in str(projections.device)
-    assert projections.shape == (4, 5, size, size)
-
-    # reconstruct
-    volume = backproject_2d_to_3d(
-        images=projections,
-        rotation_matrices=rotation_matrices,
-    )
-
-    assert device in str(volume.device)
-    assert volume.shape == (size,) * 3
+    with pytest.raises(ValueError, match="rotations batch"):
+        project_3d_to_2d(volume=cube.to(device), rotation_matrices=rotation_matrices)
 
 
 @pytest.mark.parametrize(
@@ -327,11 +309,10 @@ def test_backprojection_friedel_symmetry_x0_plane(cube, device):
         rotation_matrices=rotation_matrices,
     )
 
-    # Process projections to DFT format for insertion
+    # Process projections to DFT format for insertion (rfft, DC at the origin)
     images = projections
     images = torch.fft.fftshift(images, dim=(-2, -1))  # volume center to array origin
     images = torch.fft.rfftn(images, dim=(-2, -1))
-    images = torch.fft.fftshift(images, dim=(-2,))  # actual fftshift
 
     # Insert directly into 3D DFT using low-level API
     volume_shape = (cube.shape[-1], cube.shape[-1], cube.shape[-1])
@@ -361,7 +342,7 @@ def test_backprojection_friedel_symmetry_x0_plane(cube, device):
             y_range = range(d // 2 + 1)
 
         for y in y_range:
-            # Skip the DC component at center
+            # Skip the Nyquist corner, its own Friedel mate
             if z == d // 2 and y == d // 2:
                 continue
 
@@ -390,7 +371,7 @@ def test_backprojection_friedel_symmetry_x0_plane(cube, device):
 def test_insert_central_slices_rfft_3d_identity_fills_central_plane(
     sidelength, multichannel
 ):
-    """At the identity, every sample of the slice lands on the z = n // 2 plane.
+    """At the identity, every sample of the slice lands on the z = 0 plane.
 
     Covers the edge samples which float32 places just outside the array for some odd
     sizes (7, 51, 105, ...), and, for even sizes, the -Nyquist sample on the x = 0
@@ -399,23 +380,21 @@ def test_insert_central_slices_rfft_3d_identity_fills_central_plane(
     n = sidelength
     image = torch.randn((n, n), generator=torch.Generator().manual_seed(n))
     image_rfft = torch.fft.rfftn(torch.fft.ifftshift(image), dim=(-2, -1))
-    image_rfft = torch.fft.fftshift(image_rfft, dim=(-2,))
 
+    # every frequency: the default cutoff (0.5) leaves out the slice's corners
     if multichannel:
         dft, weights = insert_central_slices_rfft_3d_multichannel(
-            image_rfft[None, None], (n, n, n), torch.eye(3)[None]
+            image_rfft[None, None], (n, n, n), torch.eye(3)[None], fftfreq_max=None
         )
-        dft = dft[0]
+        dft, weights = dft[0], weights[0]
     else:
         dft, weights = insert_central_slices_rfft_3d(
-            image_rfft[None], (n, n, n), torch.eye(3)[None]
+            image_rfft[None], (n, n, n), torch.eye(3)[None], fftfreq_max=None
         )
 
-    assert torch.all(weights[n // 2] > 0)
+    assert torch.all(weights[0] > 0)
     atol = 1e-5 * image_rfft.abs().max().item()
-    torch.testing.assert_close(
-        dft[n // 2] / weights[n // 2], image_rfft, rtol=1e-4, atol=atol
-    )
+    torch.testing.assert_close(dft[0] / weights[0], image_rfft, rtol=1e-4, atol=atol)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -542,8 +521,11 @@ def test_project_3d_to_2d_multichannel_with_transform_matrix(device):
 def test_project_3d_to_2d_with_transform_matrix_batched(device):
     """Test project_3d_to_2d with transform matrix and batched rotations."""
     volume = torch.randn((20, 20, 20), device=device)
-    # Multiple batch dimensions
-    rotation_matrices = torch.rand((2, 3, 3, 3), device=device)
+    rotation_matrices = torch.tensor(
+        special_ortho_group.rvs(dim=3, size=6, random_state=0),
+        dtype=torch.float32,
+        device=device,
+    )
 
     # Anisotropic transform matrix
     transform_matrix = torch.tensor(
@@ -556,8 +538,8 @@ def test_project_3d_to_2d_with_transform_matrix_batched(device):
         transform_matrix=transform_matrix,
     )
 
-    # Check output shape matches batch dimensions
-    assert projections.shape == (2, 3, 20, 20)
+    # Check output shape matches the batch dimension
+    assert projections.shape == (6, 20, 20)
     assert device in str(projections.device)
 
 
@@ -876,10 +858,12 @@ def test_projection_backprojection_cycle_with_ewald(device):
         device=device,
     )
 
-    # Project with Ewald curvature
+    # Project with Ewald curvature, every frequency (the FSC's Nyquist shell
+    # reaches past the default cutoff)
     projections = project_3d_to_2d(
         volume=volume,
         rotation_matrices=rotation_matrices,
+        fftfreq_max=None,
         apply_ewald_curvature=True,
         ewald_voltage_kv=300.0,
         ewald_px_size=1.0,
@@ -889,6 +873,7 @@ def test_projection_backprojection_cycle_with_ewald(device):
     reconstruction = backproject_2d_to_3d(
         images=projections,
         rotation_matrices=rotation_matrices,
+        fftfreq_max=None,
         apply_ewald_curvature=True,
         ewald_voltage_kv=300.0,
         ewald_px_size=1.0,

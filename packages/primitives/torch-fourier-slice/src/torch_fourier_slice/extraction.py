@@ -1,13 +1,11 @@
-"""Experimental Mojo-backed central-slice / central-line extraction (rfft layer).
+"""Mojo-backed central-slice / central-line extraction (rfft layer).
 
 Central slices: 3D volume -> 2D slices
 --------------------------------------
 
 The rfft-level forward operator: sample 2D central slices from a 3D rfft volume
-(DC at origin), the Fourier-slice theorem's forward direction. This is the
-experimental analogue of :func:`torch_fourier_slice.extract_central_slices_rfft_3d`
-and is differentiable w.r.t. the volume, rotation_matrices, 2D / 3D shifts and
-transform_matrix.
+(DC at origin), the Fourier-slice theorem's forward direction. Differentiable
+w.r.t. the volume, rotation_matrices, 2D / 3D shifts and transform_matrix.
 
 Two rank forms share one Mojo kernel; the Python layer only squeezes / transposes:
 

@@ -1,7 +1,7 @@
-"""Input checks of the experimental API, on both backends.
+"""Input checks of the API, on both backends.
 
-Every bad call runs on the Mojo backend (:mod:`torch_fourier_slice.experimental`)
-and on the torch reference (:mod:`torch_fourier_slice.experimental.reference`),
+Every bad call runs on the Mojo backend (:mod:`torch_fourier_slice`) and on the
+torch reference (:mod:`torch_fourier_slice.reference`),
 which must reject it with the same ``ValueError``. Each bad call is a valid call
 (:func:`_valid_kwargs`, checked to run by :func:`test_valid_call_runs`) with one
 argument replaced.
@@ -10,17 +10,17 @@ argument replaced.
 import pytest
 import torch
 
-from torch_fourier_slice import experimental
-from torch_fourier_slice.experimental import reference
-from torch_fourier_slice.experimental._backend import _validation
+import torch_fourier_slice
+from torch_fourier_slice import reference
+from torch_fourier_slice._backend import _validation
 
 requires_mojo = pytest.mark.skipif(
-    not experimental.mojo_kernels_available(),
+    not torch_fourier_slice.mojo_kernels_available(),
     reason="mojo package not installed / kernels failed to compile",
 )
 
 BACKENDS = [
-    pytest.param(experimental, marks=requires_mojo, id="mojo"),
+    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
     pytest.param(reference, id="reference"),
 ]
 
@@ -533,7 +533,7 @@ def test_validate_image_2d_rank():
 @requires_mojo
 def test_mojo_insert_slices_real_input():
     """The Mojo scatter's own check (the Hermitian insertion rejects it first)."""
-    from torch_fourier_slice.experimental._backend._slice_3d import (
+    from torch_fourier_slice._backend._slice_3d import (
         run_insert_slices_3d,
     )
 

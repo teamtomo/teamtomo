@@ -1,4 +1,4 @@
-"""Tests for the experimental real-space projection / backprojection layer.
+"""Tests for the real-space projection / backprojection layer.
 
 These cover the wrapper around the rfft kernels: padding, the FFTs, and the
 gridding correction that undoes the interpolation kernel's apodization.
@@ -11,10 +11,10 @@ error directly measurable.
 
 import pytest
 import torch
+from _classic import project_2d_to_1d as canonical_project_2d_to_1d
 from scipy.spatial.transform import Rotation
 
-from torch_fourier_slice import project_2d_to_1d as canonical_project_2d_to_1d
-from torch_fourier_slice.experimental import (
+from torch_fourier_slice import (
     backproject_2d_to_3d,
     backproject_2d_to_3d_multichannel,
     mojo_kernels_available,
@@ -23,7 +23,7 @@ from torch_fourier_slice.experimental import (
     project_3d_to_2d,
     project_3d_to_2d_multichannel,
 )
-from torch_fourier_slice.experimental._gridding import (
+from torch_fourier_slice._gridding import (
     _kernel_transform,
     gridding_correction,
 )

@@ -130,13 +130,15 @@ def projection_align(
     for start in range(0, candidates.shape[0], config.rotation_batch_size):
         R = candidates[start : start + config.rotation_batch_size]  # (B, 3, 3)
         # Viewing the aligned mobile from S_j means projecting the mobile
-        # actively rotated by S_j @ R^T: (B, V, 3, 3) -> (B, V, d, d)
+        # actively rotated by S_j @ R^T: (B, V, 3, 3) -> (B, V, d, d), projected
+        # as one batch of B * V poses
+        mob_rotations = views @ R.transpose(-1, -2).unsqueeze(1)
         mob_projs = project_3d_to_2d(
             mob_float,
-            views @ R.transpose(-1, -2).unsqueeze(1),
+            mob_rotations.flatten(end_dim=1),
             fftfreq_max=config.fftfreq_max,
             zyx_matrices=True,
-        )
+        ).unflatten(0, mob_rotations.shape[:2])
         cc_2d = _cross_correlate_2d(
             ref_projs, _normalize_projections(mob_projs)
         )  # (B, V, d, d)

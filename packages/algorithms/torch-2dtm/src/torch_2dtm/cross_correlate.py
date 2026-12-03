@@ -35,13 +35,10 @@ def match_template_dft_2d(
     same size as the input image prior to FFT calculation.
 
     The template volume should be prepared with its centre (index `d // 2`) moved
-    to the array origin before the transform, and the result fftshifted along the
-    two non-rfft dimensions::
+    to the array origin before the transform, and the result left as
+    ``torch.fft.rfftn`` returns it (DC at the array origin, not fftshifted)::
 
-        template_dft = torch.fft.fftshift(
-            torch.fft.rfftn(torch.fft.ifftshift(volume, dim=(-3, -2, -1))),
-            dim=(-3, -2),
-        )
+        template_dft = torch.fft.rfftn(torch.fft.ifftshift(volume, dim=(-3, -2, -1)))
 
     With this convention the cross-correlation peak for a template whose
     projection is found at `image[y:y + h, x:x + w]` is at index `(y, x)`.
@@ -52,15 +49,15 @@ def match_template_dft_2d(
         `(h_im, w_im // 2 + 1)` fourier transform (rfft) of the real space image.
         Any filters etc are assumed to have already been applied to this image.
     template_dft : torch.Tensor
-        `(d, d, d // 2 + 1)` fftshifted fourier transform (rfft) of the real valued
-        cubic template volume to take Fourier slices from. See above for the
-        expected preparation.
+        `(d, d, d // 2 + 1)` fourier transform (rfft, DC at the origin) of the real
+        valued cubic template volume to take Fourier slices from. See above for
+        the expected preparation.
     rotation_matrices : torch.Tensor
         `(b, 3, 3)` batched rotation matrices to rotate slices sampled from the
         template fourier transform.
     filters : torch.Tensor
-        `(..., d, d // 2 + 1)` filters applied to FFT slices which are fftshifted
-        results of a rfft.
+        `(..., d, d // 2 + 1)` filters applied to the Fourier slices, rffts with DC
+        at the origin.
     image_shape : tuple[int, int]
         `(h_im, w_im)` real space shape of the image, needed because the rfft of
         widths `2k` and `2k + 1` have the same number of columns. A `ValueError` is
@@ -82,12 +79,12 @@ def match_template_dft_2d(
         image_dft.shape, rfft=True, image_shape=image_shape
     )
 
-    # Extract central slice(s) from the template volume
+    # Extract central slice(s) from the template volume, every frequency
     fourier_slices = extract_central_slices_rfft_3d(
         volume_rfft=template_dft,
         rotation_matrices=rotation_matrices,
+        fftfreq_max=None,
     )  # (b, h, w)
-    fourier_slices = torch.fft.ifftshift(fourier_slices, dim=(-2,))
     fourier_slices[..., 0, 0] = 0 + 0j  # zero out the DC component (mean zero)
     fourier_slices *= -1  # flip contrast
 

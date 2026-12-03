@@ -1,7 +1,7 @@
 """GPU interop helpers: raw device addresses + Metal heap residency.
 
-Shared verbatim with ``torch_fourier_slice.experimental._gpu`` (that package
-depends on this one, so the helpers live here rather than being imported).
+The same helpers as ``torch_fourier_slice._backend._device``, copied rather
+than imported: neither package depends on the other.
 
 The Mojo GPU kernels run directly on the memory backing a torch GPU tensor --
 no host round-trip. To make that work the Python side has to hand Mojo a raw

@@ -1,11 +1,10 @@
-# `torch_fourier_slice.experimental` — Mojo kernels
+# `torch_fourier_slice` — the Mojo kernels
 
 Fourier-space **extraction** (3D→2D central-slice) and **insertion** (2D→3D
 adjoint) for cryo-EM/ET, with the compute kernels written in
-[Mojo](https://www.modular.com/mojo) and called from PyTorch. These are the same
-operators as the rest of `torch_fourier_slice`, moved into Mojo.
-
-**Experimental — APIs may change without notice.**
+[Mojo](https://www.modular.com/mojo) and called from PyTorch. Until 0.7.0 they
+were `torch_fourier_slice.experimental`, beside a torch implementation that is now
+kept as a test oracle (`tests/_classic`, "the classic functions" below).
 
 This README is written for a **PyTorch/Python programmer with some interest in
 HPC** who has not written GPU kernels before. It explains what the backend does,
@@ -48,13 +47,13 @@ kernel; the output comes back on the input's device.
 
 There are two layers. Reach for the **real-space** one unless you have a reason
 not to — it handles padding, the FFTs and the gridding correction (§7) for you.
-Like the canonical `project_3d_to_2d`, it subtracts the volume's edge mean before
+Like the classic `project_3d_to_2d`, it subtracts the volume's edge mean before
 padding and adds that constant's projection back afterwards, so a non-zero
 background doesn't ring against the padding:
 
 ```python
 import torch
-from torch_fourier_slice.experimental import (
+from torch_fourier_slice import (
     project_3d_to_2d, backproject_2d_to_3d, mojo_kernels_available,
 )
 
@@ -78,7 +77,7 @@ rfft in, rfft out, DC at the origin. Use it when you are already working in
 Fourier space and don't want a round trip per call:
 
 ```python
-from torch_fourier_slice.experimental import extract_central_slices_rfft_3d
+from torch_fourier_slice import extract_central_slices_rfft_3d
 
 volume_rfft = torch.fft.rfftn(torch.fft.ifftshift(volume, dim=(-3, -2, -1)),
                               dim=(-3, -2, -1))
@@ -92,24 +91,24 @@ slice sits at `k * n / m` in a side-`n` volume: a volume padded to twice the
 slices' side is sampled twofold oversampled. Extraction takes the size of what it
 cuts as `output_shape` (`output_length` for lines; the array's side by default).
 Insertion takes the real-space shape of what it builds as `volume_shape`
-(`image_shape` for 2D lines), as `torch_fourier_slice.insert_central_slices_rfft_3d`
-does, and always returns `(data, weights)`. Without `weights` every input sample
+(`image_shape` for 2D lines), as the classic `insert_central_slices_rfft_3d` did,
+and always returns `(data, weights)`. Without `weights` every input sample
 weighs one, so the weights are the sampling density:
 
 ```python
-from torch_fourier_slice.experimental import insert_central_slices_rfft_3d
+from torch_fourier_slice import insert_central_slices_rfft_3d
 
 volume_rfft, density = insert_central_slices_rfft_3d(slices, (d, d, d), rotations.mT)
 ```
 
-Sides can be even or odd, as in the canonical layer; the real-space functions
+Sides can be even or odd, as in the classic functions; the real-space functions
 take arrays centred on index `n // 2` either way. A line of length `2m` and one of
 `2m + 1` have the same rfft width, so a line insertion takes the lines' length as
 `line_length` (even by default, as `torch.fft.irfft` assumes).
 
 Every function's frequency cutoff `fftfreq_max` (cycles/pixel of the slice or
 line) defaults to `0.5`, the Nyquist circle. `None` keeps every frequency, a
-slice's corners included, as the canonical functions do by default. A line has
+slice's corners included, as the classic functions did by default. A line has
 no corners, so `None` and `0.5` give the same lines.
 
 An anisotropic magnification `A` (real space, 2 x 2, yx), passed as
@@ -142,7 +141,7 @@ projection direction. So:
 
 Everything is done in **rfft layout with DC at the origin** (real volume →
 `torch.fft.rfftn`, non-redundant half, complex stored as a trailing `2`
-dimension via `torch.view_as_real`). See §10 and the layout note at the end.
+dimension via `torch.view_as_real`). See §10 and the sampling rules at the end.
 
 The **central-line** ops apply the same theorem once more: a line through the
 origin of a central slice is a line through the origin of the 3D transform, so a
@@ -155,7 +154,7 @@ blind to. Same gather/scatter kernels, one dimension lower.
 
 ## 4. Repository map
 
-Python side (`experimental/`):
+Python side (`src/torch_fourier_slice/`):
 
 | file | role |
 |------|------|
@@ -170,7 +169,7 @@ Python side (`experimental/`):
 | `_backend/_loader.py` | compiles + loads the Mojo module (once, on first use); `mojo_kernels_available()` |
 | `reference/` | the same API in plain torch: the fallback without Mojo, and the reference the kernels are tested against (§12) |
 
-Mojo kernels (`experimental/_backend/_mojo/`) — one extension module split into grouped
+Mojo kernels (`_backend/_mojo/`) — one extension module split into grouped
 files, all compiled together on first import:
 
 | file | contents |
@@ -333,7 +332,7 @@ A100 without a release-engineering department, the trade is very favorable.
 
 ```bash
 pip install torch-fourier-slice    # brings mojo + max where wheels exist
-python -c "from torch_fourier_slice.experimental import mojo_kernels_available as a; print(a())"
+python -c "from torch_fourier_slice import mojo_kernels_available as a; print(a())"
 ```
 
 > Editing a **non-entry** `.mojo` helper may not invalidate `__mojocache__` (the
@@ -446,11 +445,11 @@ differences (CPU and GPU, both interpolations).
 
 ## 12. The torch reference
 
-`reference/` implements the whole experimental API in plain torch (central
+`reference/` implements the whole API in plain torch (central
 slices, central lines and the real-space layer), with the same signatures,
 layouts and results (to float32 rounding). It follows the kernels step by step:
 the same slice and line coordinates, Friedel folding, periodic reads past the
-stored grid, Nyquist box and Hermitian bookkeeping (see the layout note). Slices
+stored grid, Nyquist box and Hermitian bookkeeping (see the sampling rules). Slices
 and lines share one interpolation module (`reference/_rfft.py`) for 2D images and
 3D volumes, as the kernels share `_gather.mojo` and `_scatter.mojo`. Every
 gradient comes from autograd rather than the dedicated backward kernels.
@@ -458,9 +457,8 @@ gradient comes from autograd rather than the dedicated backward kernels.
 It has two jobs:
 
 - **Fallback.** If the Mojo kernels can't be built or loaded,
-  `torch_fourier_slice.experimental` exports the reference functions in their
-  place, so code keeps working, only slower.
-- **Reference.** `tests/test_experimental_reference.py` checks that each reference
+  `torch_fourier_slice` exports the reference functions in their place, so code keeps working, only slower.
+- **Reference.** `tests/test_reference.py` checks that each reference
   function has the Mojo function's signature and gives the same values and
   gradients. It also checks the reference's pose and shift gradients against
   finite differences, which needs no Mojo. CI runs all of these with the Mojo
@@ -470,25 +468,11 @@ It has two jobs:
 
 ---
 
-## Layout note
+## Sampling rules
 
-This applies to the **Fourier layer** only — the real-space layer takes and
-returns real tensors, so there is no layout to match.
-
-The Fourier ops use **rfft layout with DC at the origin** (`[..., 0, 0, 0]`,
-unshifted). This is the same operation as
-`torch_fourier_slice.extract_central_slices_rfft_3d`, which uses an `fftshift`ed
-layout (DC centered). Bridge with a single `ifftshift`/`fftshift` over the
-non-redundant dims:
-
-```python
-rfft = torch.fft.ifftshift(volume_rfft, dim=(-3, -2))   # teamtomo -> DC-at-origin
-slices = extract_central_slices_rfft_3d(rfft.contiguous(), rotations)
-slices = torch.fft.fftshift(slices, dim=-2)             # back to teamtomo layout
-```
-
-The two backends sample the DFT by the same rules, so they agree to float precision
-everywhere, the Nyquist edge included:
+The Fourier ops take and return the **rfft with DC at the origin**
+(`[..., 0, 0, 0]`, unshifted), and sample the DFT by these rules (the parity
+tests check them against the classic functions, to float precision):
 
 - an interpolation stencil that reaches past the stored rfft reads it periodically
   (the DFT of a sampled volume repeats every `n` samples), and negative kx as the

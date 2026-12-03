@@ -1,6 +1,6 @@
 """Torch reference real-space projection: 3D volume -> 2D images, 2D -> 1D.
 
-Same API and pipeline as :mod:`torch_fourier_slice.experimental.project`, over
+Same API and pipeline as :mod:`torch_fourier_slice.project`, over
 the torch reference central-slice and central-line extraction.
 """
 
@@ -39,7 +39,7 @@ def project_3d_to_2d(
 ) -> torch.Tensor:
     """Project a real cubic volume to real 2D images (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.project_3d_to_2d`.
+    See :func:`torch_fourier_slice.project_3d_to_2d`.
     """
     if volume.dim() != 3:
         raise ValueError(
@@ -85,7 +85,7 @@ def project_3d_to_2d_multichannel(
 ) -> torch.Tensor:
     """Project a batch of real cubic volumes to real 2D images (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.project_3d_to_2d_multichannel`.
+    See :func:`torch_fourier_slice.project_3d_to_2d_multichannel`.
     """
     if volume.dim() != 4:
         raise ValueError("volume must be (bv, d, d, d) for multi-channel")
@@ -121,7 +121,7 @@ def project_2d_to_1d(
 ) -> torch.Tensor:
     """Project a real square image onto lines (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.project_2d_to_1d`.
+    See :func:`torch_fourier_slice.project_2d_to_1d`.
     """
     if image.dim() != 2:
         raise ValueError(
@@ -152,7 +152,7 @@ def project_2d_to_1d_multichannel(
 ) -> torch.Tensor:
     """Project a batch of real square images onto lines (torch reference).
 
-    See :func:`torch_fourier_slice.experimental.project_2d_to_1d_multichannel`.
+    See :func:`torch_fourier_slice.project_2d_to_1d_multichannel`.
     """
     if image.dim() != 3:
         raise ValueError("image must be (bv, d, d) for multi-channel")

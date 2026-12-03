@@ -1,15 +1,12 @@
-"""Torch reference implementation of the experimental Mojo operators.
+"""The torch_fourier_slice API in plain torch.
 
-The same functions as :mod:`torch_fourier_slice.experimental`, with the same
-signatures and results, computed with plain torch ops instead of the Mojo
-kernels. Gradients come from autograd rather than the dedicated backward kernels.
+The same functions as :mod:`torch_fourier_slice`, with the same signatures and
+results, computed with torch ops instead of the Mojo kernels. Gradients come from
+autograd rather than the dedicated backward kernels.
 
-:mod:`torch_fourier_slice.experimental` falls back to these functions when the
-Mojo kernels can't be built or loaded. They also serve as the reference the Mojo
-kernels are tested against.
-
-This covers the whole experimental API: the central slices and central lines
-(rfft layer) and the real-space projection and backprojection.
+:mod:`torch_fourier_slice` falls back to these functions when the Mojo kernels
+can't be built or loaded. They are also the reference the kernels are tested
+against.
 """
 
 from .backproject import backproject_2d_to_3d, backproject_2d_to_3d_multichannel

@@ -1,4 +1,4 @@
-"""Tests for the experimental Mojo-backed central-slice kernels.
+"""Tests for the Mojo-backed central-slice kernels.
 
 The Mojo kernels work in rfft layout with DC at the origin. We validate them
 against the package's own ``extract_central_slices_rfft_3d`` /
@@ -10,17 +10,17 @@ Nyquist band they must agree.
 import numpy as np
 import pytest
 import torch
+from _classic import (
+    extract_central_slices_rfft_3d as canonical_extract_central_slices_rfft_3d,
+)
+from _classic import (
+    insert_central_slices_rfft_3d as canonical_insert_central_slices_rfft_3d,
+)
 
-from torch_fourier_slice.experimental import (
+from torch_fourier_slice import (
     extract_central_slices_rfft_3d,
     insert_central_slices_rfft_3d,
     mojo_kernels_available,
-)
-from torch_fourier_slice.slice_extraction import (
-    extract_central_slices_rfft_3d as canonical_extract_central_slices_rfft_3d,
-)
-from torch_fourier_slice.slice_insertion import (
-    insert_central_slices_rfft_3d as canonical_insert_central_slices_rfft_3d,
 )
 
 
@@ -49,8 +49,8 @@ pytestmark = pytest.mark.skipif(
 def _rfft_layouts(volume: torch.Tensor):
     """Return (rfft, rfft_shifted) for a real cubic volume.
 
-    rfft         : rfft with DC at origin (unshifted)  -- experimental layout
-    rfft_shifted : fftshifted on z/y (DC centered)     -- teamtomo layout
+    rfft         : rfft with DC at origin (unshifted)  -- this package's layout
+    rfft_shifted : fftshifted on z/y (DC centered)     -- the classic layout
     """
     v = torch.fft.fftshift(volume, dim=(-3, -2, -1))
     full = torch.fft.rfftn(v, dim=(-3, -2, -1))
@@ -363,7 +363,7 @@ def test_backprojection_gradient_and_weights():
 
 def test_rfft_layer_rank_single_and_multichannel():
     """rfft-layer extract/insert: single (squeeze) vs multichannel (transpose)."""
-    from torch_fourier_slice.experimental import (
+    from torch_fourier_slice import (
         extract_central_slices_rfft_3d,
         extract_central_slices_rfft_3d_multichannel,
         insert_central_slices_rfft_3d,
@@ -955,7 +955,7 @@ def test_gpu_transform_matrix_gradient_matches_cpu(d, ewald):
     A pose's d * (d // 2 + 1) pixels aren't a whole number of warps, so warps
     straddling two poses (the per-lane atomic path) are covered too.
     """
-    from torch_fourier_slice.experimental import (
+    from torch_fourier_slice import (
         extract_central_slices_rfft_3d_multichannel,
     )
 
@@ -989,7 +989,7 @@ def test_gpu_transform_matrix_gradient_matches_cpu(d, ewald):
 
 def test_output_shape_and_batching():
     """Multi-volume / per-volume poses and custom output_shape (pose-major out)."""
-    from torch_fourier_slice.experimental import (
+    from torch_fourier_slice import (
         extract_central_slices_rfft_3d_multichannel,
     )
 

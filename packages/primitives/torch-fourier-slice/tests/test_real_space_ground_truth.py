@@ -123,7 +123,9 @@ def test_project_2d_to_1d_matches_real_space(sidelength, pad_factor, min_cc):
     rotations = np.stack(
         [Rotation.from_euler("z", a, degrees=True).as_matrix()[:2, :2] for a in angles]
     )
-    lines = project_2d_to_1d(_tensor(image), _tensor(rotations), pad_factor=pad_factor)
+    # the line runs along the first row of the active rotation
+    directions = _tensor(rotations[:, 0])
+    lines = project_2d_to_1d(_tensor(image), directions, pad_factor=pad_factor)
     for line, rotation in zip(lines, rotations, strict=True):
         assert _cc(line, _project(image, rotation)) > min_cc
 
@@ -190,10 +192,10 @@ def test_project_3d_to_2d_float32_right_angles_match_real_space(
     if multichannel:
         channels = np.stack([volume, volume[::-1]])
         projection = project_3d_to_2d_multichannel(
-            _tensor(channels), _tensor(rotation)
-        )[0]
+            _tensor(channels), _tensor(rotation[None])
+        )[0, 0]
     else:
-        projection = project_3d_to_2d(_tensor(volume), _tensor(rotation))
+        projection = project_3d_to_2d(_tensor(volume), _tensor(rotation[None]))[0]
     assert _cc(projection, _project(volume, rotation.astype(np.float64))) > 0.998
 
 
@@ -213,7 +215,7 @@ def test_project_3d_to_2d_right_angle_about_y_separates_blobs(sidelength, float3
     else:
         rotation = Rotation.from_euler("y", 90, degrees=True).as_matrix()
 
-    projection = project_3d_to_2d(_tensor(volume), _tensor(rotation)).numpy()
+    projection = project_3d_to_2d(_tensor(volume), _tensor(rotation[None]))[0].numpy()
 
     profile = projection.sum(axis=0)
     x = np.arange(sidelength) - center
@@ -240,19 +242,22 @@ def test_project_2d_to_1d_fftfreq_max_is_low_pass(sidelength):
         )
     )
 
+    # the line runs along the first row of the active rotation
+    directions = rotations[:, 0]
+
     # without padding, the projection limited to fftfreq_max is the full projection
     # with every frequency above fftfreq_max removed
-    lines = project_2d_to_1d(_tensor(image), rotations, pad_factor=1.0)
+    lines = project_2d_to_1d(_tensor(image), directions, pad_factor=1.0)
     lines_rfft = torch.fft.rfft(torch.fft.ifftshift(lines, dim=-1), dim=-1)
     lines_rfft[..., torch.fft.rfftfreq(sidelength) > fftfreq_max] = 0
     expected = torch.fft.fftshift(torch.fft.irfft(lines_rfft, n=sidelength), dim=-1)
 
     low_passed = project_2d_to_1d(
-        _tensor(image), rotations, pad_factor=1.0, fftfreq_max=fftfreq_max
+        _tensor(image), directions, pad_factor=1.0, fftfreq_max=fftfreq_max
     )
     torch.testing.assert_close(low_passed, expected, rtol=1e-4, atol=1e-4)
 
     # with padding (the default) it runs and is close to the real-space projection
-    low_passed = project_2d_to_1d(_tensor(image), rotations, fftfreq_max=fftfreq_max)
+    low_passed = project_2d_to_1d(_tensor(image), directions, fftfreq_max=fftfreq_max)
     for line, rotation in zip(low_passed, rotations, strict=True):
         assert _cc(line, _project(image, rotation.numpy())) > 0.99

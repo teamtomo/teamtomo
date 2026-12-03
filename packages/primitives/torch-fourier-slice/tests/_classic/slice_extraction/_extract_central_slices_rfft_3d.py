@@ -10,8 +10,8 @@ from .._grids import _apply_ewald_curvature, _central_slice_fftfreq_grid
 # How close (cycles / pixel) a rotated sample must be to the x = 0 plane for the
 # sign of the rotation, not of its own x, to decide whether it is conjugated. These
 # functions flip a sample past the plane and clamp it onto x = 0, so any sample
-# inside this band loses its offset from the plane: keep it tiny. The experimental
-# backend folds each interpolation tap instead and needs no such threshold.
+# inside this band loses its offset from the plane: keep it tiny. The current
+# backends fold each interpolation tap instead and need no such threshold.
 _X_PLANE_TOLERANCE = 1e-8
 
 

@@ -1,4 +1,4 @@
-"""Tests for the experimental Mojo-backed 2D->1D central-line projectors.
+"""Tests for the Mojo-backed 2D->1D central-line projectors.
 
 A 2D central line samples an image's rfft along a direction ``u = (u_y, u_x)`` on
 the circle: ``line[s] = F(s*u)``, the 1D FT of the image's projection onto the u
@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 import torch
 
-from torch_fourier_slice.experimental import (
+from torch_fourier_slice import (
     extract_central_lines_rfft_2d,
     extract_central_lines_rfft_2d_multichannel,
     extract_central_lines_rfft_3d,

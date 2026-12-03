@@ -1,10 +1,10 @@
 """The torch reference backend against the Mojo kernels.
 
-``torch_fourier_slice.experimental.reference`` implements the experimental API in
-plain torch, and ``torch_fourier_slice.experimental`` falls back to it without the
-Mojo kernels. These pin that the two have the same signatures, give the same
-values and the same gradients, and that the fallback happens, for the central
-slices, the central lines and the real-space layer.
+``torch_fourier_slice.reference`` implements the API in plain torch, and
+``torch_fourier_slice`` falls back to it without the Mojo kernels. These pin that
+the two have the same signatures, give the same values and the same gradients,
+and that the fallback happens, for the central slices, the central lines and the
+real-space layer.
 """
 
 import inspect
@@ -14,11 +14,11 @@ import sys
 
 import pytest
 import torch
+from _classic import project_2d_to_1d as canonical_project_2d_to_1d
+from _classic import project_3d_to_2d as canonical_project_3d_to_2d
 from scipy.spatial.transform import Rotation
 
-from torch_fourier_slice import project_2d_to_1d as canonical_project_2d_to_1d
-from torch_fourier_slice import project_3d_to_2d as canonical_project_3d_to_2d
-from torch_fourier_slice.experimental import (
+from torch_fourier_slice import (
     backproject,
     extraction,
     insertion,
@@ -112,11 +112,11 @@ def test_falls_back_to_reference_without_mojo():
     code = (
         "import sys\n"
         "sys.modules['mojo'] = None\n"  # make `import mojo.importer` fail
-        "from torch_fourier_slice import experimental\n"
-        "assert not experimental.mojo_kernels_available()\n"
-        "from torch_fourier_slice.experimental import reference\n"
+        "import torch_fourier_slice as tfs\n"
+        "assert not tfs.mojo_kernels_available()\n"
+        "from torch_fourier_slice import reference\n"
         "for name in reference.__all__:\n"
-        "    assert getattr(experimental, name) is getattr(reference, name)\n"
+        "    assert getattr(tfs, name) is getattr(reference, name)\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
 
