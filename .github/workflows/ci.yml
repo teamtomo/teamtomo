@@ -85,8 +85,9 @@ jobs:
           uv run pytest --version
           uv run python -c "import sys; v = f'{sys.version_info.major}.{sys.version_info.minor}'; assert v == '${{ matrix.python-version }}', f'running Python {v}, not ${{ matrix.python-version }}'"
 
-      # files the tests download (torch-fit-in-map's EMDB map), so a flaky server
-      # doesn't fail CI. Saved only when the job passes, i.e. every download worked.
+      # Cache the data files that some tests download from the internet (e.g. an
+      # EMDB map for torch-fit-in-map), so an unreachable server doesn't fail CI.
+      # Saved only when the job passes, i.e. every download worked.
       - name: Cache test downloads
         uses: actions/cache@v6
         with:
