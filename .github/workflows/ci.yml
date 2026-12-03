@@ -85,20 +85,14 @@ jobs:
           uv run pytest --version
           uv run python -c "import sys; v = f'{sys.version_info.major}.{sys.version_info.minor}'; assert v == '${{ matrix.python-version }}', f'running Python {v}, not ${{ matrix.python-version }}'"
 
-      # files the tests download (e.g. torch-fit-in-map's EMDB map), so a flaky
-      # server doesn't fail CI. Each job restores the latest cache and saves a
-      # new one only if it downloaded something.
-      - name: Restore test downloads
-        uses: actions/cache/restore@v6
+      # files the tests download (torch-fit-in-map's EMDB map), so a flaky server
+      # doesn't fail CI; saved only when the job passes, so never incomplete
+      - name: Cache test downloads
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/test-data
-          key: test-data-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.python-version }}
+          key: test-data-${{ hashFiles('packages/**/tests/**/*.py') }}
           restore-keys: test-data-
-
-      - name: List restored test downloads
-        run: |
-          mkdir -p "$RUNNER_TEMP/test-data"
-          ls -A "$RUNNER_TEMP/test-data" | grep -v '\.part$' > "$RUNNER_TEMP/test-data.before" || true
 
       # NOTE: base pyproject.toml configuration already discovers all packages
       # in the workspace, so no need to specify paths here.
@@ -106,19 +100,3 @@ jobs:
         env:
           TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
         run: uv run pytest --cov=packages/ --cov-report=xml
-
-      - name: Check for new test downloads
-        id: new-test-data
-        if: always()
-        run: |
-          ls -A "$RUNNER_TEMP/test-data" | grep -v '\.part$' > "$RUNNER_TEMP/test-data.after" || true
-          if ! cmp -s "$RUNNER_TEMP/test-data.before" "$RUNNER_TEMP/test-data.after"; then
-            echo "new=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Save test downloads
-        if: always() && steps.new-test-data.outputs.new == 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/test-data
-          key: test-data-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.python-version }}
