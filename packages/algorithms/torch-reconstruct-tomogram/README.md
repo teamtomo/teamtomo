@@ -36,6 +36,7 @@ See the [`examples/`](examples/) folder for scripts showing how to load a tilt s
 
 ## Changed in 0.7.0
 
+- Requires `torch-fourier-slice>=0.7.0`.
 - `reconstruct_subvolume` returns `(s, s, s)` for odd `sidelength` (it returned
   `s + 1`), and `reconstruct_tomogram` no longer places odd-sized patches one voxel
   off.
