@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import gzip
 import math
+import os
 import shutil
 import urllib.request
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import mmdf
@@ -35,8 +37,6 @@ from torch_fit_in_map import (
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pandas as pd
 
 # ── download targets ──────────────────────────────────────────────────────────
@@ -128,13 +128,25 @@ class _GaussianCaSimulator:
 # ── fixtures ──────────────────────────────────────────────────────────────────
 
 
+def _download(url: str, tmp_path_factory) -> Path:
+    """Download ``url``, or reuse it from ``$TEAMTOMO_TEST_DATA`` (CI caches it)."""
+    data_dir = os.environ.get("TEAMTOMO_TEST_DATA")
+    directory = Path(data_dir) if data_dir else tmp_path_factory.mktemp("downloads")
+    path = directory / url.rsplit("/", 1)[-1]
+    if not path.exists():
+        directory.mkdir(parents=True, exist_ok=True)
+        # via a temporary name, so an interrupted download is never reused
+        partial = path.with_name(path.name + ".part")
+        urllib.request.urlretrieve(url, partial)
+        partial.replace(path)
+    return path
+
+
 @pytest.fixture(scope="module")
 def emdb_map(tmp_path_factory):
-    """Download EMD-39549 once per test module into /tmp."""
-    tmp = tmp_path_factory.mktemp("emdb")
-    gz_path = tmp / "emd_39549.map.gz"
-    map_path = tmp / "emd_39549.map"
-    urllib.request.urlretrieve(_EMD_URL, gz_path)
+    """Download EMD-39549 once per test module, and decompress it into /tmp."""
+    gz_path = _download(_EMD_URL, tmp_path_factory)
+    map_path = tmp_path_factory.mktemp("emdb") / "emd_39549.map"
     with gzip.open(gz_path, "rb") as f_in, open(map_path, "wb") as f_out:
         shutil.copyfileobj(f_in, f_out)
     return map_path
@@ -142,11 +154,8 @@ def emdb_map(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def pdb_8yrq(tmp_path_factory):
-    """Download 8YRQ once per test module into /tmp."""
-    tmp = tmp_path_factory.mktemp("pdb")
-    pdb_path = tmp / "8yrq.pdb"
-    urllib.request.urlretrieve(_PDB_URL, pdb_path)
-    return pdb_path
+    """Download 8YRQ once per test module."""
+    return _download(_PDB_URL, tmp_path_factory)
 
 
 # ── tests ─────────────────────────────────────────────────────────────────────

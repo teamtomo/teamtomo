@@ -85,7 +85,19 @@ jobs:
           uv run pytest --version
           uv run python -c "import sys; v = f'{sys.version_info.major}.{sys.version_info.minor}'; assert v == '${{ matrix.python-version }}', f'running Python {v}, not ${{ matrix.python-version }}'"
 
+      # Cache the data files that some tests download (e.g. an EMDB map for
+      # torch-fit-in-map), so an unreachable server doesn't fail CI.
+      # Saved only when the job passes, i.e. every download worked.
+      - name: Cache test downloads
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/test-data
+          key: test-data-${{ hashFiles('packages/**/tests/**/*.py') }}
+          restore-keys: test-data-
+
       # NOTE: base pyproject.toml configuration already discovers all packages
       # in the workspace, so no need to specify paths here.
       - name: Run all tests
+        env:
+          TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
         run: uv run pytest --cov=packages/ --cov-report=xml
