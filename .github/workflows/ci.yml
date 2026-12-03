@@ -130,7 +130,19 @@ jobs:
           path: packages/**/_mojo/__mojocache__
           key: ${{ steps.mojo-cache.outputs.cache-primary-key }}
 
+      # Cache the data files that some tests download (e.g. an EMDB map for
+      # torch-fit-in-map), so an unreachable server doesn't fail CI.
+      # Saved only when the job passes, i.e. every download worked.
+      - name: Cache test downloads
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/test-data
+          key: test-data-${{ hashFiles('packages/**/tests/**/*.py') }}
+          restore-keys: test-data-
+
       # Automatically detects all packages in the workspace. -rs lists each skip
       # reason, so the log shows only the GPU tests skip (no GPU on CI).
       - name: Run all tests
+        env:
+          TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
         run: uv run pytest -rs --cov=packages/ --cov-report=xml
