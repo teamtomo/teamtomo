@@ -238,20 +238,36 @@ def _warp_local_shifts_2d(
         grid = CubicBSplineGrid2d.from_interpolants_at_control_points(nodes).to(device)
         grid.requires_grad_(False)  # loaded data; call .requires_grad_(True) to refine
         grids.append(grid)
+    return WarpLocalShifts2d(grids, width=width, height=height)
 
-    def local_shifts_2d(projected_yx: torch.Tensor) -> torch.Tensor:
-        # projected_yx: (n_points, n_tilts, 2) in Angstroms relative to the image centre
-        u = ((projected_yx[..., 1] + width / 2) / width).clamp(0, 1)  # x -> [0, 1]
-        v = ((projected_yx[..., 0] + height / 2) / height).clamp(0, 1)  # y -> [0, 1]
+
+class WarpLocalShifts2d(torch.nn.Module):
+    """Warp's per-tilt local deformation grids as a `local_shifts_2d` model.
+
+    Holds one `CubicBSplineGrid2d` per tilt in `grids`, over an image of
+    `width` x `height` Angstroms. Being a module, it is moved with its
+    `TiltSeries` by `TiltSeries.to`.
+    """
+
+    def __init__(self, grids: list[CubicBSplineGrid2d], width: float, height: float):
+        super().__init__()
+        self.grids = torch.nn.ModuleList(grids)
+        self.width = width
+        self.height = height
+
+    def forward(self, projected_yx: torch.Tensor) -> torch.Tensor:
+        """Shifts at `(n_points, n_tilts, 2)` yx positions, of the same shape.
+
+        Positions are in Angstroms relative to the image center.
+        """
+        u = ((projected_yx[..., 1] + self.width / 2) / self.width).clamp(0, 1)
+        v = ((projected_yx[..., 0] + self.height / 2) / self.height).clamp(0, 1)
         shifts = torch.empty_like(projected_yx)
-        for t, grid in enumerate(grids):
+        for t, grid in enumerate(self.grids):
             movement_xy = grid(torch.stack([v[:, t], u[:, t]], dim=-1))  # (n_points, 2)
             shifts[:, t, 0] = -movement_xy[:, 1]
             shifts[:, t, 1] = -movement_xy[:, 0]
         return shifts
-
-    local_shifts_2d.grids = grids  # type: ignore[attr-defined]  # one CubicBSplineGrid2d per tilt
-    return local_shifts_2d
 
 
 def load_tilt_series_images(
