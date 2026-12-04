@@ -178,6 +178,32 @@ def test_from_warp_xml_applies_local_grids_by_default(tmp_path):
     assert torch.allclose(custom.project_points(point), unshifted)
 
 
+def test_from_warp_xml_local_grids_are_a_module(tmp_path):
+    pytest.importorskip("warpxmlfile")
+    path = tmp_path / "TS_1.xml"
+    path.write_text(_warp_xml(grid_x_value="1.5"))
+
+    local_shifts_2d = from_warp_xml(path).local_shifts_2d
+    assert isinstance(local_shifts_2d, torch.nn.Module)
+    assert len(local_shifts_2d.grids) == 3  # one grid per tilt
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+def test_from_warp_xml_local_grids_follow_the_tilt_series_to_device(tmp_path):
+    pytest.importorskip("warpxmlfile")
+    path = tmp_path / "TS_1.xml"
+    path.write_text(_warp_xml(grid_x_value="1.5"))
+
+    point = torch.tensor([[10.0, 20.0, 30.0]])
+    expected = from_warp_xml(path).project_points(point)
+    moved = from_warp_xml(path).to("cuda")
+    loaded = from_warp_xml(path, device="cuda")
+    for tilt_series in (moved, loaded):
+        projected = tilt_series.project_points(point)
+        assert projected.device.type == "cuda"
+        assert torch.allclose(projected.cpu(), expected, atol=1e-4)
+
+
 def test_from_warp_xml_non_square_grid_orientation(tmp_path):
     """A 3-wide x 2-high grid on a non-square image: at each node the shift is
     exactly minus that node's value, so swapping x/y or width/height fails."""

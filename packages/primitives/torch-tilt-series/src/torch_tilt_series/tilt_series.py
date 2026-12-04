@@ -1,5 +1,6 @@
 """Tilt series geometry and point projection for cryo-ET."""
 
+import copy
 from collections.abc import Callable
 from pathlib import Path
 
@@ -10,6 +11,9 @@ import torch.nn.functional as F
 from torch_affine_utils import homogenise_coordinates
 from torch_affine_utils.transforms_3d import Rx, Ry, Rz, T
 
+# A local shift model: called with positions, returns shifts of the same shape.
+# A `torch.nn.Module` is moved with its TiltSeries by `TiltSeries.to`; a plain
+# function is used as is.
 LocalShiftFn = Callable[[torch.Tensor], torch.Tensor]
 
 
@@ -21,6 +25,15 @@ def _writable(data):
 
 def _as_tensor(data, device: torch.device | str) -> torch.Tensor:
     return torch.as_tensor(_writable(data), device=device).float()
+
+
+def _on_device(
+    local_shifts: LocalShiftFn | None, device: torch.device | str
+) -> LocalShiftFn | None:
+    """A copy of a module local shift model on the device; others as given."""
+    if isinstance(local_shifts, torch.nn.Module):
+        return copy.deepcopy(local_shifts).to(device)
+    return local_shifts
 
 
 class TiltSeries:
@@ -245,8 +258,14 @@ class TiltSeries:
         """
         return self.scope2detector @ self.sample2scope
 
-    def to(self, device: torch.device | str) -> None:
-        """Move all tensors of the tilt series to the device."""
+    def to(self, device: torch.device | str) -> "TiltSeries":
+        """Move the tilt series to the device, in place, and return it.
+
+        Moves all tensors and the local_shifts and local_shifts_2d models that
+        are `torch.nn.Module`s. A model is moved as a copy, so one shared with
+        another TiltSeries (see `copy`) stays on its device there; create
+        optimizers over a model's parameters after moving it.
+        """
         self.device = device
         self.tilt_angles = self.tilt_angles.to(device)
         self.tilt_axis_angle = self.tilt_axis_angle.to(device)
@@ -254,6 +273,9 @@ class TiltSeries:
         self.x_tilts = self.x_tilts.to(device)
         self.sample2levelled = self.sample2levelled.to(device)
         self.levelled2tomo = self.levelled2tomo.to(device)
+        self.local_shifts = _on_device(self.local_shifts, device)
+        self.local_shifts_2d = _on_device(self.local_shifts_2d, device)
+        return self
 
     def project_points(
         self,

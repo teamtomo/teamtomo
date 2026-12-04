@@ -417,6 +417,31 @@ def test_device_move():
     assert "cuda" in str(ts.levelled2tomo.device)
 
 
+def test_to_returns_the_tilt_series():
+    ts = make_tilt_series()
+    assert ts.to("cpu") is ts
+
+
+def test_to_moves_module_local_shifts_as_a_copy():
+    model = torch.nn.Linear(2, 2)
+    ts = make_tilt_series()
+    ts.local_shifts_2d = model
+    moved = ts.copy().to("cpu")
+    # the copy gets its own model; the series it was shared with keeps this one
+    assert ts.local_shifts_2d is model
+    assert moved.local_shifts_2d is not model
+    assert torch.equal(moved.local_shifts_2d.weight, model.weight)
+
+
+def test_to_keeps_function_local_shifts():
+    def shift_fn(points_sample):
+        return torch.zeros_like(points_sample)
+
+    ts = make_tilt_series()
+    ts.local_shifts = shift_fn
+    assert ts.to("cpu").local_shifts is shift_fn
+
+
 def test_from_aretomo_output(tmp_path):
     pytest.importorskip("alnfile")
 
