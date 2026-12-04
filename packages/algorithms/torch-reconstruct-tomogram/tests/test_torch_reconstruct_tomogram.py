@@ -201,8 +201,11 @@ def test_reconstruct_tomogram_batch_size(device, tmp_path):
     )
     assert recon_no_batch.shape == (16, 16, 16)
     assert recon_with_batch.shape == (16, 16, 16)
+    # to float32 precision at the volume's scale: the insertion adds its samples
+    # with atomics (the Mojo kernels, and torch's index_add_ on CUDA), so their
+    # order, and the rounding, vary between calls even without batching
     diff = torch.abs(recon_no_batch - recon_with_batch.to(recon_no_batch.device)).max()
-    assert diff == 0.0
+    assert diff <= 1e-6 * recon_no_batch.abs().max()
 
 
 def test_reconstruct_subvolume_rotation_includes_tomo2sample(tmp_path, monkeypatch):

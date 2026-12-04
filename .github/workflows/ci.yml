@@ -56,6 +56,7 @@ jobs:
   test:
     name: Test All Packages | Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -83,7 +84,51 @@ jobs:
         run: |
           uv run python -V
           uv run pytest --version
+          # fail if uv isn't running the matrix Python
           uv run python -c "import sys; v = f'{sys.version_info.major}.{sys.version_info.minor}'; assert v == '${{ matrix.python-version }}', f'running Python {v}, not ${{ matrix.python-version }}'"
+
+      # Cache the compiled Mojo kernels (each package's `_mojo/__mojocache__`), keyed
+      # on the Mojo sources, the running Python, the Mojo/MAX versions and the build
+      # target: a build only loads where all of these match.
+      - name: Identify the Mojo toolchain and build target
+        id: mojo
+        run: |
+          uv run --no-sync mojo --version
+          uv run --no-sync mojo build --print-effective-target | tee "$RUNNER_TEMP/mojo-target.txt"
+          versions=$(uv run --no-sync python -c "import sys, importlib.metadata as m; print(f\"py{sys.version_info.major}.{sys.version_info.minor}-mojo{m.version('mojo')}-max{m.version('max')}\")")
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
+          echo "target=$(sha256sum "$RUNNER_TEMP/mojo-target.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled Mojo kernels
+        id: mojo-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: packages/**/_mojo/__mojocache__
+          key: mojo-kernels-${{ steps.mojo.outputs.versions }}-${{ steps.mojo.outputs.target }}-${{ hashFiles('packages/**/*.mojo') }}
+
+      # Fails the job if the kernels don't build or load: otherwise every Mojo
+      # test would skip and the job would pass without testing them.
+      - name: Build and load the Mojo kernels
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import torch_image_interpolation as tii
+          import torch_fourier_slice as tfs
+          from torch_image_interpolation._mojo_backend import _kernels
+
+          if not tfs.mojo_kernels_available():
+              tfs.kernels()  # re-raises the build/load error
+          if not tii.mojo_available("cpu"):
+              _kernels.cpu_kernels()  # re-raises the build/load error
+          print("Mojo kernels loaded")
+          EOF
+
+      # Saved before the tests run, so a test failure doesn't discard the build.
+      - name: Save compiled Mojo kernels
+        if: steps.mojo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: packages/**/_mojo/__mojocache__
+          key: ${{ steps.mojo-cache.outputs.cache-primary-key }}
 
       # Cache the data files that some tests download (e.g. an EMDB map for
       # torch-fit-in-map), so an unreachable server doesn't fail CI.
@@ -95,9 +140,9 @@ jobs:
           key: test-data-${{ hashFiles('packages/**/tests/**/*.py') }}
           restore-keys: test-data-
 
-      # NOTE: base pyproject.toml configuration already discovers all packages
-      # in the workspace, so no need to specify paths here.
+      # Automatically detects all packages in the workspace. -rs lists each skip
+      # reason, so the log shows only the GPU tests skip (no GPU on CI).
       - name: Run all tests
         env:
           TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
-        run: uv run pytest --cov=packages/ --cov-report=xml
+        run: uv run pytest -rs --cov=packages/ --cov-report=xml

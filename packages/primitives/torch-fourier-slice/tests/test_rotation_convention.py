@@ -10,29 +10,28 @@ Round-trip tests pass under either convention, so these compare against
 the wrong convention gives a correlation of ~0.6 here, the right one ~1.0.
 """
 
+import _classic
 import numpy as np
 import pytest
 import torch
 from scipy.ndimage import affine_transform
 from scipy.spatial.transform import Rotation
 
-from torch_fourier_slice import (
-    backproject_2d_to_3d,
-    backproject_2d_to_3d_multichannel,
-    experimental,
-    extract_central_slices_rfft_3d,
-    project_2d_to_1d,
-    project_3d_to_2d,
-    project_3d_to_2d_multichannel,
-)
+import torch_fourier_slice
 
 SIDELENGTH = 32
 CENTER = SIDELENGTH // 2
 
 requires_mojo = pytest.mark.skipif(
-    not experimental.mojo_kernels_available(),
+    not torch_fourier_slice.mojo_kernels_available(),
     reason="mojo package not installed / kernels failed to compile",
 )
+
+# the functions run on the Mojo kernels or the torch reference
+BACKENDS = [
+    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
+    pytest.param(torch_fourier_slice.reference, id="reference"),
+]
 
 
 def _gaussian_blobs(ndim: int, n_blobs: int, seed: int = 0) -> np.ndarray:
@@ -83,95 +82,77 @@ def rotations() -> np.ndarray:
 
 
 @pytest.mark.parametrize("zyx_matrices", [False, True])
-def test_project_3d_to_2d_rotates_volume_actively(volume, rotations, zyx_matrices):
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_project_3d_to_2d_rotates_volume_actively(
+    backend, volume, rotations, zyx_matrices
+):
     matrices = _xyz_to_zyx(rotations) if zyx_matrices else rotations
-    projections = project_3d_to_2d(
+    projections = backend.project_3d_to_2d(
         _tensor(volume), _tensor(matrices), zyx_matrices=zyx_matrices
     )
     for projection, rotation in zip(projections, rotations, strict=True):
         assert _cc(projection, _rotate(volume, rotation).sum(axis=0)) > 0.99
 
 
-def test_project_3d_to_2d_multichannel_rotates_volume_actively(volume, rotations):
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_project_3d_to_2d_multichannel_rotates_volume_actively(
+    backend, volume, rotations
+):
     channels = np.stack([volume, volume[::-1]])
-    projections = project_3d_to_2d_multichannel(_tensor(channels), _tensor(rotations))
+    projections = backend.project_3d_to_2d_multichannel(
+        _tensor(channels), _tensor(rotations)
+    )
     for projection, rotation in zip(projections, rotations, strict=True):
         for channel, channel_volume in zip(projection, channels, strict=True):
             expected = _rotate(channel_volume, rotation).sum(axis=0)
             assert _cc(channel, expected) > 0.99
 
 
-def test_project_2d_to_1d_rotates_image_actively():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_project_3d_to_2d_matches_classic(backend, volume, rotations):
+    projections = backend.project_3d_to_2d(_tensor(volume), _tensor(rotations))
+    classic = _classic.project_3d_to_2d(_tensor(volume), _tensor(rotations))
+    for a, b in zip(projections, classic, strict=True):
+        assert _cc(a, b) > 0.9999
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_project_2d_to_1d_rotates_image_actively(backend):
     image = _gaussian_blobs(ndim=2, n_blobs=8)
     angles = (25, 70, 130, 200)
     rotations = np.stack(
         [Rotation.from_euler("z", a, degrees=True).as_matrix()[:2, :2] for a in angles]
     )
-    lines = project_2d_to_1d(_tensor(image), _tensor(rotations))
+    # the line runs along the first row of the active rotation
+    lines = backend.project_2d_to_1d(_tensor(image), _tensor(rotations[:, 0]))
     for line, rotation in zip(lines, rotations, strict=True):
         assert _cc(line, _rotate(image, rotation).sum(axis=0)) > 0.99
 
 
 @pytest.mark.parametrize("multichannel", [False, True])
-def test_backproject_2d_to_3d_takes_the_rotation_of_the_volume(volume, multichannel):
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_backproject_2d_to_3d_takes_the_rotation_of_the_volume(
+    backend, volume, multichannel
+):
     # images of the volume actively rotated by each matrix, made in real space
     rotations = Rotation.random(50, random_state=2).as_matrix()
     images = _tensor(np.stack([_rotate(volume, r).sum(axis=0) for r in rotations]))
     if multichannel:
-        reconstruction = backproject_2d_to_3d_multichannel(
+        reconstruction = backend.backproject_2d_to_3d_multichannel(
             images[:, None], _tensor(rotations)
         )[0]
     else:
-        reconstruction = backproject_2d_to_3d(images, _tensor(rotations))
+        reconstruction = backend.backproject_2d_to_3d(images, _tensor(rotations))
     assert _cc(reconstruction, volume) > 0.98
 
 
-def test_extract_central_slices_rfft_3d_takes_the_passive_rotation(volume, rotations):
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_extract_central_slices_rfft_3d_takes_the_passive_rotation(
+    backend, volume, rotations
+):
+    # rfft with DC at the origin: the volume's centre voxel to the array origin
     dft = torch.fft.rfftn(torch.fft.ifftshift(_tensor(volume)), dim=(-3, -2, -1))
-    dft = torch.fft.fftshift(dft, dim=(-3, -2))
-    slices = extract_central_slices_rfft_3d(dft, _tensor(rotations))
-    slices = torch.fft.ifftshift(slices, dim=(-2,))
-    images = torch.fft.irfftn(slices, dim=(-2, -1), s=(SIDELENGTH, SIDELENGTH))
-    images = torch.fft.fftshift(images, dim=(-2, -1))
-    for image, rotation in zip(images, rotations, strict=True):
-        assert _cc(image, _rotate(volume, rotation.T).sum(axis=0)) > 0.98
-
-
-@requires_mojo
-def test_experimental_project_3d_to_2d_rotates_volume_actively(volume, rotations):
-    projections = experimental.project_3d_to_2d(
-        _tensor(volume), _tensor(_xyz_to_zyx(rotations))
-    )
-    for projection, rotation in zip(projections, rotations, strict=True):
-        assert _cc(projection, _rotate(volume, rotation).sum(axis=0)) > 0.99
-
-
-@requires_mojo
-def test_experimental_project_3d_to_2d_matches_torch_backend(volume, rotations):
-    mojo = experimental.project_3d_to_2d(
-        _tensor(volume), _tensor(_xyz_to_zyx(rotations))
-    )
-    torch_backend = project_3d_to_2d(_tensor(volume), _tensor(rotations))
-    for a, b in zip(mojo, torch_backend, strict=True):
-        assert _cc(a, b) > 0.9999
-
-
-@requires_mojo
-def test_experimental_backproject_2d_to_3d_takes_the_rotation_of_the_volume(volume):
-    rotations = Rotation.random(50, random_state=2).as_matrix()
-    images = _tensor(np.stack([_rotate(volume, r).sum(axis=0) for r in rotations]))
-    reconstruction = experimental.backproject_2d_to_3d(
-        images, _tensor(_xyz_to_zyx(rotations))
-    )
-    assert _cc(reconstruction, volume) > 0.98
-
-
-@requires_mojo
-def test_experimental_extract_takes_the_passive_rotation(volume, rotations):
-    dft = torch.fft.rfftn(torch.fft.fftshift(_tensor(volume)), dim=(-3, -2, -1))
-    slices = experimental.extract_central_slices_rfft_3d(
-        dft.contiguous(), _tensor(_xyz_to_zyx(rotations))
-    )
+    slices = backend.extract_central_slices_rfft_3d(dft, _tensor(rotations))
     images = torch.fft.irfftn(slices, dim=(-2, -1), s=(SIDELENGTH, SIDELENGTH))
     images = torch.fft.fftshift(images, dim=(-2, -1))
     for image, rotation in zip(images, rotations, strict=True):

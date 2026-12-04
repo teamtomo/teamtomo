@@ -51,7 +51,7 @@ classifiers = [
 dependencies = [
     "torch",
     "einops",
-    "torch-fourier-slice",
+    "torch-fourier-slice>=0.7.0",
     "torch-grid-utils>=0.7.0",
     "setuptools",          # needed for torch compilation? lol
 ]

@@ -1,44 +1,58 @@
 import pytest
 import torch
 
-from torch_fourier_slice import (
-    extract_central_slices_rfft_3d,
-    extract_central_slices_rfft_3d_multichannel,
-    transform_slice_2d,
+import torch_fourier_slice
+
+requires_mojo = pytest.mark.skipif(
+    not torch_fourier_slice.mojo_kernels_available(),
+    reason="mojo package not installed / kernels failed to compile",
 )
+
+# the functions run on the Mojo kernels or the torch reference
+BACKENDS = [
+    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
+    pytest.param(torch_fourier_slice.reference, id="reference"),
+]
 
 
 @pytest.mark.parametrize("volume_rfft_shape", [(16, 16, 10), (16, 16, 8)])
-def test_extract_central_slices_rfft_3d_rejects_non_cubic_volume(volume_rfft_shape):
-    """The real width of a non-cubic rfft volume is ambiguous: raise."""
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_extract_central_slices_rfft_3d_rejects_non_cubic_volume(
+    backend, volume_rfft_shape
+):
+    """The rfft width must be h // 2 + 1, as for a cube: raise otherwise."""
     volume_rfft = torch.zeros(volume_rfft_shape, dtype=torch.complex64)
-    with pytest.raises(ValueError, match="square/cubic"):
-        extract_central_slices_rfft_3d(
-            volume_rfft=volume_rfft, rotation_matrices=torch.eye(3)
+    with pytest.raises(ValueError, match="rfft width"):
+        backend.extract_central_slices_rfft_3d(
+            volume_rfft=volume_rfft, rotation_matrices=torch.eye(3)[None]
         )
 
 
 @pytest.mark.parametrize("volume_rfft_shape", [(15, 16, 9), (17, 16, 9)])
-def test_extract_central_slices_rfft_3d_rejects_depth_not_height(volume_rfft_shape):
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_extract_central_slices_rfft_3d_rejects_depth_not_height(
+    backend, volume_rfft_shape
+):
     """A volume with d != h is not cubic, even when (h, w_rfft) is square."""
     volume_rfft = torch.zeros(volume_rfft_shape, dtype=torch.complex64)
     with pytest.raises(ValueError, match="cubic volume"):
-        extract_central_slices_rfft_3d(
-            volume_rfft=volume_rfft, rotation_matrices=torch.eye(3)
+        backend.extract_central_slices_rfft_3d(
+            volume_rfft=volume_rfft, rotation_matrices=torch.eye(3)[None]
         )
     with pytest.raises(ValueError, match="cubic volume"):
-        extract_central_slices_rfft_3d_multichannel(
-            volume_rfft=volume_rfft.unsqueeze(0), rotation_matrices=torch.eye(3)
+        backend.extract_central_slices_rfft_3d_multichannel(
+            volume_rfft=volume_rfft.unsqueeze(0), rotation_matrices=torch.eye(3)[None]
         )
 
 
-@pytest.mark.parametrize("rfft_shape", [(16, 10), (17, 8)])
-def test_transform_slice_2d_rejects_non_square_slice(rfft_shape):
-    dfts = torch.zeros(rfft_shape, dtype=torch.complex64)
-    with pytest.raises(ValueError, match="square/cubic"):
-        transform_slice_2d(
-            projection_image_dfts=dfts,
-            rfft_shape=rfft_shape,
-            stack_shape=(),
-            transform_matrix=torch.eye(2),
+@pytest.mark.parametrize("volume_rfft_shape", [(15, 16, 9), (17, 16, 9)])
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_extract_central_lines_rfft_3d_rejects_depth_not_height(
+    backend, volume_rfft_shape
+):
+    """The central lines read the same volumes as the slices."""
+    volume_rfft = torch.zeros(volume_rfft_shape, dtype=torch.complex64)
+    with pytest.raises(ValueError, match="cubic volume"):
+        backend.extract_central_lines_rfft_3d(
+            volume_rfft, torch.tensor([[0.0, 0.0, 1.0]])
         )

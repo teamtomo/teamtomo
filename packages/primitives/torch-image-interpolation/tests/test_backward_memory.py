@@ -8,12 +8,16 @@ from torch_image_interpolation import (
     sample_image_1d,
     sample_image_2d,
     sample_image_3d,
+    use_backend,
 )
 
 
 @pytest.fixture
 def grid_sample_batch_sizes(monkeypatch):
-    """Record the batch size of every `grid_sample` input during the test."""
+    """Record the batch size of every `grid_sample` input during the test.
+
+    Pins the torch backend: the Mojo kernels don't go through `grid_sample`.
+    """
     seen = []
     real = F.grid_sample
 
@@ -22,7 +26,8 @@ def grid_sample_batch_sizes(monkeypatch):
         return real(input, grid, **kwargs)
 
     monkeypatch.setattr(F, "grid_sample", spy)
-    return seen
+    with use_backend("torch"):
+        yield seen
 
 
 @pytest.mark.parametrize("n_samples", [1, 64, 4096])
