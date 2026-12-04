@@ -293,9 +293,9 @@ class TiltSeries:
           tilt-independent, applied once, before projection (e.g. for local
           sample deformation/warping)
         - if `self.local_shifts_2d` is set, it is called with the projected
-          points (n_points, n_tilts, 2 or 4), in Angstroms, after
-          projection: per-tilt, applied once per tilt (e.g. for per-tilt
-          image alignment refinement)
+          yx points (n_points, n_tilts, 2), in Angstroms, after
+          projection, and its shifts are added to yx: per-tilt, applied
+          once per tilt (e.g. for per-tilt image alignment refinement)
         - output_zyxw, if True, skips dropping the z row: returns
           (n_points, n_tilts, 4) zyxw instead of (n_points,
           n_tilts, 2) yx. z here is scope-space depth (Rz leaves it
@@ -324,5 +324,9 @@ class TiltSeries:
             projected, "nparticles ntilts c 1 -> nparticles ntilts c"
         )
         if self.local_shifts_2d is not None:
-            projected = projected + self.local_shifts_2d(projected)
+            if output_zyxw:  # shift yx only: pad the shifts with zeros for z and w
+                shifts_yx = self.local_shifts_2d(projected[..., 1:3])
+                projected = projected + F.pad(shifts_yx, (1, 1))
+            else:
+                projected = projected + self.local_shifts_2d(projected)
         return projected  # (points, tilts, yx) or (points, tilts, zyxw)

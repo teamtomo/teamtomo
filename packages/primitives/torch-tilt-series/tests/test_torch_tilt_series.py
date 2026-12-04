@@ -393,6 +393,20 @@ def test_project_points_local_shifts_2d_applied_per_tilt():
     assert torch.allclose(shifted, unshifted + shift, atol=1e-5)
 
 
+def test_project_points_local_shifts_2d_shift_yx_of_zyxw_output():
+    ts = make_tilt_series()
+    point = torch.tensor([[0.0, 7.0, -4.0]])
+    unshifted = ts.project_points(point, output_zyxw=True)
+
+    def shift_fn(projected_yx):
+        return 0.1 * projected_yx
+
+    ts.local_shifts_2d = shift_fn
+    zyxw = ts.project_points(point, output_zyxw=True)
+    assert torch.allclose(zyxw[..., [1, 2]], ts.project_points(point), atol=1e-6)
+    assert torch.equal(zyxw[..., [0, 3]], unshifted[..., [0, 3]])
+
+
 def test_pixel_spacing_setter():
     ts = make_tilt_series()
     with pytest.raises(ValueError, match="pixel_spacing is not set"):
