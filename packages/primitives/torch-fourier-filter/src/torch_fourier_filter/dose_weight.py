@@ -13,11 +13,20 @@ Memory Usage Comparison:
 
 For large movies that don't fit in memory, use `memory_efficient=True` in
 `dose_weight_movie()` or call `dose_weight_movie_memory_efficient_2d()` directly.
+
+`dose_weight_movie(..., frame_bfactors=B, frame_log_scales=C)` weights the frames
+with per-frame B-factors and log scales instead of Grant and Grigorieff's model (see
+:mod:`torch_fourier_filter.frame_weights`).
 """
 
 import einops
 import torch
 from torch_grid_utils.fftfreq_grid import fftfreq_grid
+
+from torch_fourier_filter.frame_weights import (
+    frame_weights_chunk,
+    frame_weights_normalization_grid,
+)
 
 
 def critical_exposure(
@@ -519,6 +528,8 @@ def dose_weight_movie(
     device: torch.device | None = None,
     memory_efficient: bool = False,
     chunk_size: int = 10,
+    frame_bfactors: torch.Tensor | None = None,
+    frame_log_scales: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """
     Apply per-frame dose weighting to a movie in Fourier space.
@@ -564,6 +575,12 @@ def dose_weight_movie(
     chunk_size : int, optional
         The number of frames to process in each chunk for memory-efficient mode.
         Default is 100.
+    frame_bfactors, frame_log_scales : torch.Tensor, optional
+        ``(n_frames,)`` per-frame B-factors (A^2) and log scales, used instead of
+        Grant and Grigorieff's model (see :mod:`torch_fourier_filter.frame_weights`).
+        Give both or neither. With them, `pre_exposure`, `dose_per_frame`,
+        `voltage`, `crit_exposure_bfactor` and `a`, `b`, `c` are not used. Default
+        is None (Grant and Grigorieff).
 
     Returns
     -------
@@ -582,6 +599,34 @@ def dose_weight_movie(
 
     # Move movie_dft to specified device if needed
     movie_dft = movie_dft.to(device)
+
+    if (frame_bfactors is None) != (frame_log_scales is None):
+        raise ValueError("give both frame_bfactors and frame_log_scales, or neither")
+    if frame_bfactors is not None and frame_log_scales is not None:
+        n_frames = movie_dft.shape[0]
+        bfactors = torch.as_tensor(frame_bfactors).reshape(-1)
+        log_scales = torch.as_tensor(frame_log_scales).reshape(-1)
+        if bfactors.numel() != n_frames:
+            raise ValueError(
+                f"{bfactors.numel()} frame B-factors for a movie of {n_frames} frames"
+            )
+        k, log_norm = frame_weights_normalization_grid(
+            bfactors, log_scales, image_shape, pixel_size, rfft, fftshift, device
+        )
+        if not memory_efficient:
+            return frame_weights_chunk(movie_dft, bfactors, log_scales, k, log_norm)
+        result = torch.empty_like(movie_dft)
+        for start_idx in range(0, n_frames, chunk_size):
+            end_idx = min(start_idx + chunk_size, n_frames)
+            result[start_idx:end_idx] = frame_weights_chunk(
+                movie_dft[start_idx:end_idx],
+                bfactors[start_idx:end_idx],
+                log_scales[start_idx:end_idx],
+                k,
+                log_norm,
+            )
+        return result
+
     # Calculate doses for each frame (dose AFTER each frame)
     doses = _frame_doses(
         movie_dft.shape[0], pre_exposure, dose_per_frame, device=device
