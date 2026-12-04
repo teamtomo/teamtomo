@@ -7,6 +7,7 @@ from typing import Any, cast
 
 import einops
 import torch
+import torch.nn.functional as F
 import torch.utils.checkpoint as checkpoint
 import tqdm
 from torch_fourier_rescale import fourier_rescale_2d
@@ -39,6 +40,10 @@ class _PrecomputedPatchState:
     pixel_spacing: float  # possibly Fourier-cropped
     ph: int  # possibly Fourier-cropped
     pw: int  # possibly Fourier-cropped
+    # Optional loss mask, per kept patch: pixel weights on the (cropped) patch grid
+    # and each patch's overall weight (its mean mask value at full resolution).
+    loss_weights: torch.Tensor | None = None  # (n_patches, ph, pw)
+    patch_weights: torch.Tensor | None = None  # (n_patches,)
 
 
 _PRECOMPUTE_CHUNK_SIZE = 8  # num patches processed per extract/mask/crop/rfft chunk
@@ -53,6 +58,8 @@ def _prepare_patch_state(
     grid_type: str,
     initial_deformation_field: DeformationField | None,
     device: torch.device,
+    loss_mask: torch.Tensor | None = None,
+    min_patch_weight: float = 0.5,
 ) -> _PrecomputedPatchState:
     """Extract, mask, Fourier-crop, and cache all patches once, in small chunks.
 
@@ -85,6 +92,12 @@ def _prepare_patch_state(
         Initial deformation field to start from. If None, initializes to zero.
     device : torch.device
         Device to perform computation on.
+    loss_mask : torch.Tensor | None
+        Optional (H, W) weights in [0, 1] (see :func:`estimate_local_motion`). The
+        window of each patch is cut out with the same patch grid as the movie and
+        averaged down to the (possibly Fourier-cropped) patch grid.
+    min_patch_weight : float
+        Patches whose mean ``loss_mask`` value is below this are dropped.
 
     Returns
     -------
@@ -151,6 +164,27 @@ def _prepare_patch_state(
     cached_fft = torch.cat(fft_chunks, dim=0)  # (n_patches, t, ph_eff, pw_eff//2+1)
     all_centers_norm = torch.cat(centers_chunks, dim=1)  # (t, n_patches, 3)
 
+    loss_weights = None
+    patch_weights = None
+    if loss_mask is not None:
+        loss_weights, patch_weights = _prepare_loss_weights(
+            loss_mask=loss_mask,
+            image_shape=(h, w),
+            patch_sampling=patch_sampling,
+            cropped_shape=(ph_eff, pw_eff),
+            device=device,
+        )
+        keep = torch.nonzero(patch_weights >= min_patch_weight).flatten()
+        if keep.numel() == 0:
+            raise ValueError(
+                f"No patch has a mean loss-mask weight >= {min_patch_weight}; "
+                "check the loss mask or lower min_patch_weight."
+            )
+        cached_fft = cached_fft[keep.to(cached_fft.device)]
+        all_centers_norm = all_centers_norm[:, keep.to(all_centers_norm.device)]
+        loss_weights = loss_weights[keep]
+        patch_weights = patch_weights[keep]
+
     # Fourier filters, rebuilt at the (possibly cropped) resolution/spacing.
     _, b_factor_envelope, bandpass_filter = prepare_patch_filters(
         shape=(ph_eff, pw_eff),
@@ -174,7 +208,58 @@ def _prepare_patch_state(
         pixel_spacing=pixel_spacing_eff,
         ph=ph_eff,
         pw=pw_eff,
+        loss_weights=loss_weights,
+        patch_weights=patch_weights,
     )
+
+
+def _prepare_loss_weights(
+    loss_mask: torch.Tensor,
+    image_shape: tuple[int, int],
+    patch_sampling: PatchSamplingConfig,
+    cropped_shape: tuple[int, int],
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Cut the loss mask into the movie's patches and average it to the patch grid.
+
+    Parameters
+    ----------
+    loss_mask : torch.Tensor
+        (H, W) weights in [0, 1], same frame as the movie.
+    image_shape : tuple[int, int]
+        (H, W) of the movie.
+    patch_sampling : PatchSamplingConfig
+        The movie's patch sampling, so the windows match its patches one to one.
+    cropped_shape : tuple[int, int]
+        (ph, pw) of the (possibly Fourier-cropped) patches the loss is computed on.
+    device : torch.device
+        Device for the returned tensors.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        Pixel weights (n_patches, ph, pw) and each patch's mean weight (n_patches,),
+        in the patch order of :meth:`PatchSamplingConfig.get_patch_iterator`.
+    """
+    if tuple(loss_mask.shape) != tuple(image_shape):
+        raise ValueError(
+            f"loss_mask shape {tuple(loss_mask.shape)} does not match the movie's "
+            f"frame shape {tuple(image_shape)}"
+        )
+    mask = loss_mask.detach().to(dtype=torch.float32).clamp(0.0, 1.0)
+    # Two identical "frames" give the patch iterator a valid time axis; the spatial
+    # patch grid depends only on (H, W), so the windows line up with the movie's.
+    mask_iterator = patch_sampling.get_patch_iterator(
+        image=mask.expand(2, *image_shape), device=mask.device
+    )
+    pixel_chunks, mean_chunks = [], []
+    for mask_chunk, _ in mask_iterator.get_iterator(
+        batch_size=_PRECOMPUTE_CHUNK_SIZE, randomized=False
+    ):
+        win = mask_chunk[:, :1].to(device)  # (b, 1, ph, pw)
+        mean_chunks.append(win.mean(dim=(-3, -2, -1)))
+        pixel_chunks.append(F.interpolate(win, size=cropped_shape, mode="area")[:, 0])
+    return torch.cat(pixel_chunks, dim=0), torch.cat(mean_chunks, dim=0)
 
 
 def estimate_local_motion(
@@ -187,6 +272,8 @@ def estimate_local_motion(
     optimization: OptimizationConfig | None = None,
     device: torch.device | None = None,
     trajectory_kwargs: dict | None = None,
+    loss_mask: torch.Tensor | None = None,
+    min_patch_weight: float = 0.5,
 ) -> tuple[DeformationField, OptimizationTracker]:
     """Estimate local motion using a gradient-based deformation field optimization.
 
@@ -217,6 +304,19 @@ def estimate_local_motion(
     trajectory_kwargs: dict | None
         Additional keyword arguments for the trajectory tracking. If None, uses
         defaults.
+    loss_mask: torch.Tensor | None
+        Optional (H, W) per-pixel weights in [0, 1], in the frame of ``image``,
+        that restrict the alignment loss to part of the field of view (e.g. the
+        illuminated area of a DeCo-LACE beam, with the beam edge and the fill outside
+        it set to 0; a soft edge is fine). The movie itself is not modified. Each
+        patch's loss becomes a weighted NCC/CC/MSE over its pixels, and the patch
+        counts in proportion to its mean weight; patches whose mean weight is below
+        ``min_patch_weight`` are dropped. The mask is static (camera frame): keep a
+        margin wider than the motion between zero-weight features and the region
+        you trust. If None (default), every pixel counts equally.
+    min_patch_weight: float
+        Patches whose mean ``loss_mask`` weight is below this value are dropped.
+        Default is 0.5. Ignored if ``loss_mask`` is None.
 
     Returns
     -------
@@ -255,6 +355,8 @@ def estimate_local_motion(
         grid_type=grid_type,
         initial_deformation_field=initial_deformation_field,
         device=device,
+        loss_mask=loss_mask,
+        min_patch_weight=min_patch_weight,
     )
     new_deformation_field = state.new_deformation_field
     deformation_field = state.base_deformation_field
@@ -285,11 +387,15 @@ def estimate_local_motion(
         fft_batch: torch.Tensor,
         patch_batch_centers: torch.Tensor,
         base_shifts_batch: torch.Tensor,
+        loss_weights_batch: torch.Tensor | None = None,
+        patch_weights_batch: torch.Tensor | None = None,
     ) -> torch.Tensor:
         return _process_patch_batch(
             fft_batch=fft_batch,
             patch_batch_centers=patch_batch_centers,
             base_shifts_batch=base_shifts_batch,
+            loss_weights=loss_weights_batch,
+            patch_weights=patch_weights_batch,
             b_factor_envelope=state.b_factor_envelope,
             bandpass=state.bandpass_filter,
             new_deformation_field=new_deformation_field,
@@ -314,6 +420,8 @@ def estimate_local_motion(
                 lbfgs_patch_subsample=lbfgs_patch_subsample,
                 use_checkpointing=use_checkpointing,
                 device=device,
+                loss_weights=state.loss_weights,
+                patch_weights=state.patch_weights,
             )
         else:
             avg_loss = _run_standard_step(
@@ -322,6 +430,8 @@ def estimate_local_motion(
                 centers_norm=state.centers_norm,
                 base_shifts_cache=state.base_shifts_cache,
                 process_batch_fn=process_batch,
+                loss_weights=state.loss_weights,
+                patch_weights=state.patch_weights,
             )
 
         pbar.set_postfix({"avg_batch_loss": f"{avg_loss:.6f}"})
@@ -358,6 +468,8 @@ def _process_patch_batch(
     pw: int,
     loss_type: str,
     t: int,
+    loss_weights: torch.Tensor | None = None,
+    patch_weights: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Shift-predict, filter, assemble reference, and compute loss for a batch.
 
@@ -387,6 +499,10 @@ def _process_patch_batch(
         Loss function name ("mse", "ncc", or "cc").
     t : int
         Number of frames (used to scale the reference mean).
+    loss_weights : torch.Tensor | None
+        (b, ph, pw) per-pixel loss weights of the batch's patches, or None.
+    patch_weights : torch.Tensor | None
+        (b,) overall weight of each patch, or None.
 
     Returns
     -------
@@ -419,7 +535,14 @@ def _process_patch_batch(
         reference_patches = shifted_patches
 
     return _compute_loss(
-        shifted_patches, reference_patches, ph, pw, loss_type=loss_type, t=t
+        shifted_patches,
+        reference_patches,
+        ph,
+        pw,
+        loss_type=loss_type,
+        t=t,
+        loss_weights=loss_weights,
+        patch_weights=patch_weights,
     )
 
 
@@ -429,7 +552,17 @@ def _iterate_cached_batches(
     base_shifts_cache: torch.Tensor,
     batch_size: int,
     randomized: bool = True,
-) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+    loss_weights: torch.Tensor | None = None,
+    patch_weights: torch.Tensor | None = None,
+) -> Iterator[
+    tuple[
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor | None,
+        torch.Tensor | None,
+    ]
+]:
     """Yield mini-batches from precomputed, cached per-patch tensors.
 
     Parameters
@@ -445,12 +578,17 @@ def _iterate_cached_batches(
         Number of patches per mini-batch.
     randomized : bool
         Whether to shuffle patch order. Default is True.
+    loss_weights : torch.Tensor | None
+        (n_patches, ph, pw) per-pixel loss weights, or None.
+    patch_weights : torch.Tensor | None
+        (n_patches,) per-patch weights, or None.
 
     Yields
     ------
-    tuple[torch.Tensor, torch.Tensor, torch.Tensor]
-        (fft_batch, centers_batch, base_shifts_batch) with shapes (b, t, ph, pw//2+1),
-        (t, b, 3), and (t, b, 2) respectively.
+    tuple
+        (fft_batch, centers_batch, base_shifts_batch, loss_weights_batch,
+        patch_weights_batch) with shapes (b, t, ph, pw//2+1), (t, b, 3), (t, b, 2),
+        (b, ph, pw) and (b,); the last two are None without a loss mask.
     """
     n_patches = cached_fft.shape[0]
     indices = list(range(n_patches))
@@ -458,7 +596,13 @@ def _iterate_cached_batches(
         random.shuffle(indices)
     for i in range(0, n_patches, batch_size):
         idx = indices[i : i + batch_size]
-        yield cached_fft[idx], centers_norm[:, idx], base_shifts_cache[:, idx]
+        yield (
+            cached_fft[idx],
+            centers_norm[:, idx],
+            base_shifts_cache[:, idx],
+            None if loss_weights is None else loss_weights[idx],
+            None if patch_weights is None else patch_weights[idx],
+        )
 
 
 def _run_lbfgs_step(
@@ -470,6 +614,8 @@ def _run_lbfgs_step(
     lbfgs_patch_subsample: int | None,
     use_checkpointing: bool,
     device: torch.device,
+    loss_weights: torch.Tensor | None = None,
+    patch_weights: torch.Tensor | None = None,
 ) -> float:
     """Execute one LBFGS step over all (or a subset of) patches.
 
@@ -493,6 +639,11 @@ def _run_lbfgs_step(
     device : torch.device
         Device used to construct the zero-loss fallback tensor.
 
+    loss_weights : torch.Tensor | None
+        (n_patches, ph, pw) per-pixel loss weights, or None for no loss mask.
+    patch_weights : torch.Tensor | None
+        (n_patches,) per-patch weights, or None.
+
     Returns
     -------
     float
@@ -504,23 +655,23 @@ def _run_lbfgs_step(
         weighted_loss_sum = None
         n_batches = 0
         iterator = _iterate_cached_batches(
-            cached_fft, centers_norm, base_shifts_cache, batch_size=1, randomized=True
+            cached_fft,
+            centers_norm,
+            base_shifts_cache,
+            batch_size=1,
+            randomized=True,
+            loss_weights=loss_weights,
+            patch_weights=patch_weights,
         )
-        for idx, (fft_batch, centers_batch, base_shifts_batch) in enumerate(iterator):
+        for idx, batch in enumerate(iterator):
             if lbfgs_patch_subsample is not None and idx >= lbfgs_patch_subsample:
                 break
             if use_checkpointing:
                 batch_loss = checkpoint.checkpoint(
-                    process_batch_fn,
-                    fft_batch,
-                    centers_batch,
-                    base_shifts_batch,
-                    use_reentrant=False,
+                    process_batch_fn, *batch, use_reentrant=False
                 )
             else:
-                batch_loss = process_batch_fn(
-                    fft_batch, centers_batch, base_shifts_batch
-                )
+                batch_loss = process_batch_fn(*batch)
 
             weighted_loss_sum = (
                 batch_loss
@@ -550,6 +701,8 @@ def _run_standard_step(
     centers_norm: torch.Tensor,
     base_shifts_cache: torch.Tensor,
     process_batch_fn: Callable,
+    loss_weights: torch.Tensor | None = None,
+    patch_weights: torch.Tensor | None = None,
 ) -> float:
     """Execute one gradient-accumulation step for Adam/SGD/RMSprop.
 
@@ -566,6 +719,11 @@ def _run_standard_step(
     process_batch_fn : Callable
         Partially-applied ``_process_patch_batch`` with all frozen args bound.
 
+    loss_weights : torch.Tensor | None
+        (n_patches, ph, pw) per-pixel loss weights, or None for no loss mask.
+    patch_weights : torch.Tensor | None
+        (n_patches,) per-patch weights, or None.
+
     Returns
     -------
     float
@@ -576,11 +734,13 @@ def _run_standard_step(
         centers_norm,
         base_shifts_cache,
         batch_size=8,  # TODO: expose
+        loss_weights=loss_weights,
+        patch_weights=patch_weights,
     )
     total_loss = 0.0
     n_batches = 0
-    for fft_batch, centers_batch, base_shifts_batch in patch_iter:
-        loss = process_batch_fn(fft_batch, centers_batch, base_shifts_batch)
+    for batch in patch_iter:
+        loss = process_batch_fn(*batch)
         loss.backward()
         total_loss += loss.item()
         n_batches += 1
@@ -694,6 +854,8 @@ def _compute_loss(
     pw: int,
     loss_type: str = "mse",
     t: int | None = None,
+    loss_weights: torch.Tensor | None = None,
+    patch_weights: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Compute the loss for a batch of shifted patches and reference patches.
 
@@ -716,7 +878,24 @@ def _compute_loss(
         valid when ``reference_patches`` constructed via
         ``(sum(shifted_patches, dim=1) - shifted_patches) / (t - 1)``. If ``t`` is None,
         falls back to irfft-ing ``reference_patches`` directly.
+    loss_weights : torch.Tensor | None
+        (b, ph, pw) per-pixel weights. If given, the loss is computed in real space as
+        a weighted MSE / CC / NCC (weighted means and variances for NCC), so pixels
+        with zero weight do not count.
+    patch_weights : torch.Tensor | None
+        (b,) per-patch weights multiplying each patch's loss (default: all 1).
     """
+    if loss_weights is not None:
+        return _compute_weighted_loss(
+            shifted_patches,
+            reference_patches,
+            ph,
+            pw,
+            loss_type=loss_type,
+            t=t,
+            loss_weights=loss_weights,
+            patch_weights=patch_weights,
+        )
     if loss_type == "mse":
         return torch.mean((shifted_patches - reference_patches).abs() ** 2) / (ph * pw)
     elif loss_type in ("ncc", "cc"):
@@ -754,3 +933,74 @@ def _compute_loss(
             cc = (shifted_real * reference_real).sum(dim=(-2, -1))
             # Optionally: mean over batch and time; negate to make it a loss
             return -cc.mean()
+
+
+def _compute_weighted_loss(
+    shifted_patches: torch.Tensor,
+    reference_patches: torch.Tensor,
+    ph: int,
+    pw: int,
+    loss_type: str,
+    t: int | None,
+    loss_weights: torch.Tensor,
+    patch_weights: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Weighted MSE / CC / NCC of shifted patches against their references.
+
+    With all weights equal to 1, "ncc" and "cc" equal the unweighted losses of
+    :func:`_compute_loss`; "mse" is the per-pixel mean squared difference in real
+    space (the unweighted "mse" works in Fourier space and has a different scale).
+
+    Parameters
+    ----------
+    shifted_patches : torch.Tensor
+        (b, t, ph, pw//2 + 1) rFFT of the shifted, filtered patches.
+    reference_patches : torch.Tensor
+        (b, t, ph, pw//2 + 1) rFFT of the references (used only if ``t`` is None or 1).
+    ph : int
+        Patch height in pixels.
+    pw : int
+        Patch width in pixels.
+    loss_type : str
+        "mse", "cc" or "ncc".
+    t : int | None
+        Number of frames; the reference is the leave-one-out mean when t > 1.
+    loss_weights : torch.Tensor
+        (b, ph, pw) per-pixel weights.
+    patch_weights : torch.Tensor | None
+        (b,) per-patch weights (default: all 1).
+
+    Returns
+    -------
+    torch.Tensor
+        Scalar loss.
+    """
+    x = torch.fft.irfftn(shifted_patches, s=(ph, pw), dim=(-2, -1))  # (b, t, ph, pw)
+    if t is not None and t > 1:
+        y = (x.sum(dim=1, keepdim=True) - x) / (t - 1)
+    else:
+        y = torch.fft.irfftn(reference_patches, s=(ph, pw), dim=(-2, -1))
+    w = loss_weights[:, None].to(x.dtype)  # (b, 1, ph, pw)
+    w_sum = w.sum(dim=(-2, -1)).clamp_min(1e-8)  # (b, 1)
+    if loss_type == "mse":
+        per = (w * (x - y).square()).sum(dim=(-2, -1)) / w_sum  # (b, t)
+        sign = 1.0
+    elif loss_type == "cc":
+        per = (w * x * y).sum(dim=(-2, -1))
+        sign = -1.0
+    elif loss_type == "ncc":
+        eps = 1e-8
+        x_c = x - ((w * x).sum(dim=(-2, -1)) / w_sum)[..., None, None]
+        y_c = y - ((w * y).sum(dim=(-2, -1)) / w_sum)[..., None, None]
+        numerator = (w * x_c * y_c).sum(dim=(-2, -1))
+        denom = torch.sqrt(
+            ((w * x_c.square()).sum(dim=(-2, -1)) + eps)
+            * ((w * y_c.square()).sum(dim=(-2, -1)) + eps)
+        )
+        per = numerator / denom
+        sign = -1.0
+    else:
+        raise ValueError(f"Unsupported loss_type: {loss_type!r}")
+    if patch_weights is not None:
+        per = per * patch_weights[:, None].to(per.dtype)
+    return sign * per.mean()
