@@ -50,7 +50,7 @@ class TiltSeries:
     Coordinate spaces:
     - sample space: canonical 3D space representing the sample before stage
       rotation (`x_tilts` is defined here). Volume deformations (e.g. local
-      warping) are modelled relative to this space -> see `self.local_shifts`.
+      warping) are modeled relative to this space -> see `self.local_shifts`.
     - levelled sample space: sample space plus a fixed, data-derived
       correction (e.g. a leveling rotation), via `sample2levelled`.
     - tomogram space: arbitrary 3D reconstruction/visualization volume; may

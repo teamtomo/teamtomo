@@ -131,7 +131,7 @@ def from_warp_xml(
 
     Reads the global alignment: `Angles`, `AxisAngle`, `AxisOffsetX/Y`
     (Angstroms), `UseTilt` and the root attributes `LevelAngleX/Y` (Warp's
-    sample levelling, 0 when absent): `LevelAngleY` is added to every tilt
+    sample leveling, 0 when absent): `LevelAngleY` is added to every tilt
     angle and `LevelAngleX` becomes `x_tilts` with the sign flipped, the same
     convention the etomo loader uses for IMOD's x-axis tilt. The alignment is
     in Angstroms and is used as is; `pixel_spacing` only describes the images
@@ -139,13 +139,13 @@ def from_warp_xml(
     raw-frame pixel) - pass it explicitly when `image_path` is a binned tilt
     stack. Warp's tomogram z axis points the opposite way to this package's
     sample z axis, so `levelled2tomo` is set to a z flip: points given in Warp
-    tomogram coordinates (Angstroms, relative to the tomogram centre) project
-    to Warp image coordinates (Angstroms, relative to the image centre).
+    tomogram coordinates (Angstroms, relative to the tomogram center) project
+    to Warp image coordinates (Angstroms, relative to the image center).
 
     Warp's per-tilt local deformation grids (`GridMovementX/Y`, cubic
     B-splines through the node values) are applied by default: each tilt
     becomes a `CubicBSplineGrid2d` passing through its nodes, evaluated at the
-    projected position (normalised by `ImageDimensionsAngstrom`) and
+    projected position (normalized by `ImageDimensionsAngstrom`) and
     subtracted, as Warp does. The position is clamped to the image, whereas
     Warp evaluates the spline's last cell beyond the edge, so points that
     project outside the image differ by 1-2 Angstrom.
