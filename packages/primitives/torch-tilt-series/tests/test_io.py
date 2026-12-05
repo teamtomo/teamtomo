@@ -164,7 +164,7 @@ def test_from_warp_xml_applies_local_grids_by_default(tmp_path):
     plain = from_warp_xml(path, apply_local_shifts=False)
     assert plain.local_shifts_2d is None
 
-    point = torch.zeros(1, 3)  # the tomogram centre projects to the image centre
+    point = torch.zeros(1, 3)  # the tomogram center projects to the image center
     shifted = tilt_series.project_points(point)
     unshifted = plain.project_points(point)
     # Warp subtracts the movement: x moves by -1.5 A, y is unchanged; (y, x) output
@@ -226,7 +226,7 @@ def test_from_warp_xml_non_square_grid_orientation(tmp_path):
     tilt_series = from_warp_xml(path)
     kept_tilts = [0, 2]  # UseTilt drops tilt 1
 
-    # every node position, (y, x) in Angstroms relative to the image centre
+    # every node position, (y, x) in Angstroms relative to the image center
     nodes = [(x, y) for y in range(grid_h) for x in range(grid_w)]
     yx = torch.tensor(
         [
