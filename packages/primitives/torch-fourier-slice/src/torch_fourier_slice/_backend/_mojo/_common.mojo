@@ -728,8 +728,15 @@ def _grad_add(ptr: Float32Ptr, offset: Int, v: Float32, warp_uniform: Bool):
     (`warp_uniform`), reduce `v` across the warp first and have a single lane
     issue one atomic add. Falls back to a plain per-lane atomic add when the
     warp isn't uniform (a pose-boundary warp) or on CPU (`warp_uniform` is
-    ignored there -- CPU has no warps and its accumulator contention is
-    already negligible, one thread per pose).
+    ignored there -- CPU has no warps).
+
+    On CPU the caller must not add per pixel: the poses' cells are adjacent in
+    memory (8 to 36 bytes per pose, several poses to a cache line) and each
+    worker takes its own poses, so per-pixel adds make the workers fight over
+    the same cache lines (false sharing: 8 poses of 256 x 129 pixels took 14x
+    as long, on 12 cores). The CPU entry points sum a pose's pixels in a local
+    value and add that once per pose. The add is still atomic: poses broadcast
+    over the volume batch (`bv_rot == 1`, ...) share a cell across workers.
     """
     comptime if is_nvidia_gpu() or is_amd_gpu() or is_apple_gpu():
         if warp_uniform:

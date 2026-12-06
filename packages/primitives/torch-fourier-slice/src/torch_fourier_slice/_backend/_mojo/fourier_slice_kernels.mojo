@@ -113,6 +113,7 @@ from _line_3d_grad import (
 from _slice_3d import _extract_slice_3d_pixel, _insert_slice_3d_pixel
 from _slice_3d_grad import (
     MAG_GRAD_WIDTH,
+    POSE_GRAD_LANES,
     _insert_slice_3d_pose_grad_pixel,
     _extract_slice_3d_pose_grad_pixel,
     _insert_slice_3d_weight_grad_pixel,
@@ -528,15 +529,17 @@ def extract_central_lines_rfft_2d_pose_grad(
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         var dbase, sbase = _line_2d_pose_grad_offsets(i_bv, i_bp, p)
+        # the pose's sum, added once (see `_grad_add`)
+        var pose_sum = SIMD[DType.float32, 4](0)
         for x in range(lsh):
-            var contrib = _extract_line_2d_pose_grad_pixel[interp](
+            pose_sum += _extract_line_2d_pose_grad_pixel[interp](
                 img, direction, shifts_2d, grad_line, i_bv, i_bp, x, p
             )
-            _grad_add(grad_dir, dbase + 0, contrib[0], True)
-            _grad_add(grad_dir, dbase + 1, contrib[1], True)
-            if p.has_shifts_2d != 0:
-                _grad_add(grad_shift, sbase + 0, contrib[2], True)
-                _grad_add(grad_shift, sbase + 1, contrib[3], True)
+        _grad_add(grad_dir, dbase + 0, pose_sum[0], True)
+        _grad_add(grad_dir, dbase + 1, pose_sum[1], True)
+        if p.has_shifts_2d != 0:
+            _grad_add(grad_shift, sbase + 0, pose_sum[2], True)
+            _grad_add(grad_shift, sbase + 1, pose_sum[3], True)
 
     if p.interp == CUBIC:
         parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
@@ -568,15 +571,17 @@ def insert_central_lines_rfft_2d_pose_grad(
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         var dbase, sbase = _line_2d_pose_grad_offsets(i_bv, i_bp, p)
+        # the pose's sum, added once (see `_grad_add`)
+        var pose_sum = SIMD[DType.float32, 4](0)
         for x in range(lsh):
-            var contrib = _insert_line_2d_pose_grad_pixel[interp](
+            pose_sum += _insert_line_2d_pose_grad_pixel[interp](
                 grad_img, direction, shifts_2d, lines, i_bv, i_bp, x, p
             )
-            _grad_add(grad_dir, dbase + 0, contrib[0], True)
-            _grad_add(grad_dir, dbase + 1, contrib[1], True)
-            if p.has_shifts_2d != 0:
-                _grad_add(grad_shift, sbase + 0, contrib[2], True)
-                _grad_add(grad_shift, sbase + 1, contrib[3], True)
+        _grad_add(grad_dir, dbase + 0, pose_sum[0], True)
+        _grad_add(grad_dir, dbase + 1, pose_sum[1], True)
+        if p.has_shifts_2d != 0:
+            _grad_add(grad_shift, sbase + 0, pose_sum[2], True)
+            _grad_add(grad_shift, sbase + 1, pose_sum[3], True)
 
     if p.interp == CUBIC:
         parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
@@ -643,17 +648,19 @@ def extract_central_lines_rfft_3d_pose_grad(
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         var dbase, s3base = _line_3d_pose_grad_offsets(i_bv, i_bp, p)
+        # the pose's sum, added once (see `_grad_add`)
+        var pose_sum = SIMD[DType.float32, 8](0)
         for x in range(lsh):
-            var contrib = _extract_line_3d_pose_grad_pixel[interp](
+            pose_sum += _extract_line_3d_pose_grad_pixel[interp](
                 rec, direction, shifts_3d, grad_line, i_bv, i_bp, x, p
             )
-            _grad_add(grad_dir, dbase + 0, contrib[0], True)
-            _grad_add(grad_dir, dbase + 1, contrib[1], True)
-            _grad_add(grad_dir, dbase + 2, contrib[2], True)
-            if p.has_shifts_3d != 0:
-                _grad_add(grad_shift_3d, s3base + 0, contrib[3], True)
-                _grad_add(grad_shift_3d, s3base + 1, contrib[4], True)
-                _grad_add(grad_shift_3d, s3base + 2, contrib[5], True)
+        _grad_add(grad_dir, dbase + 0, pose_sum[0], True)
+        _grad_add(grad_dir, dbase + 1, pose_sum[1], True)
+        _grad_add(grad_dir, dbase + 2, pose_sum[2], True)
+        if p.has_shifts_3d != 0:
+            _grad_add(grad_shift_3d, s3base + 0, pose_sum[3], True)
+            _grad_add(grad_shift_3d, s3base + 1, pose_sum[4], True)
+            _grad_add(grad_shift_3d, s3base + 2, pose_sum[5], True)
 
     if p.interp == CUBIC:
         parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
@@ -685,17 +692,19 @@ def insert_central_lines_rfft_3d_pose_grad(
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         var dbase, s3base = _line_3d_pose_grad_offsets(i_bv, i_bp, p)
+        # the pose's sum, added once (see `_grad_add`)
+        var pose_sum = SIMD[DType.float32, 8](0)
         for x in range(lsh):
-            var contrib = _insert_line_3d_pose_grad_pixel[interp](
+            pose_sum += _insert_line_3d_pose_grad_pixel[interp](
                 grad_rec, direction, shifts_3d, lines, i_bv, i_bp, x, p
             )
-            _grad_add(grad_dir, dbase + 0, contrib[0], True)
-            _grad_add(grad_dir, dbase + 1, contrib[1], True)
-            _grad_add(grad_dir, dbase + 2, contrib[2], True)
-            if p.has_shifts_3d != 0:
-                _grad_add(grad_shift_3d, s3base + 0, contrib[3], True)
-                _grad_add(grad_shift_3d, s3base + 1, contrib[4], True)
-                _grad_add(grad_shift_3d, s3base + 2, contrib[5], True)
+        _grad_add(grad_dir, dbase + 0, pose_sum[0], True)
+        _grad_add(grad_dir, dbase + 1, pose_sum[1], True)
+        _grad_add(grad_dir, dbase + 2, pose_sum[2], True)
+        if p.has_shifts_3d != 0:
+            _grad_add(grad_shift_3d, s3base + 0, pose_sum[3], True)
+            _grad_add(grad_shift_3d, s3base + 1, pose_sum[4], True)
+            _grad_add(grad_shift_3d, s3base + 2, pose_sum[5], True)
 
     if p.interp == CUBIC:
         parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
@@ -734,6 +743,41 @@ def insert_central_lines_rfft_3d_weight_grad(
     return PythonObject(0)
 
 
+@always_inline
+def _add_slice_3d_pose_grad(
+    grad_rot: Float32Ptr,
+    grad_shift: Float32Ptr,
+    grad_shift_3d: Float32Ptr,
+    i_bv: Int,
+    i_bp: Int,
+    pose_sum: SIMD[DType.float32, POSE_GRAD_LANES],
+    p: SliceParams,
+):
+    """Add a pose's summed rotation / shift gradient into its accumulator cells.
+
+    `pose_sum` is the sum over the pose's pixels of `_slice_3d_pose_grad_terms`'
+    lanes; the lanes gated by a flag of the call are skipped as they are zero.
+    """
+    var rbase, sbase, s3base = _slice_3d_pose_grad_offsets(i_bv, i_bp, p)
+    _grad_add(grad_rot, rbase + 1, pose_sum[1], True)
+    _grad_add(grad_rot, rbase + 2, pose_sum[2], True)
+    _grad_add(grad_rot, rbase + 4, pose_sum[4], True)
+    _grad_add(grad_rot, rbase + 5, pose_sum[5], True)
+    _grad_add(grad_rot, rbase + 7, pose_sum[7], True)
+    _grad_add(grad_rot, rbase + 8, pose_sum[8], True)
+    if p.ewald_curvature != 0.0:
+        _grad_add(grad_rot, rbase + 0, pose_sum[0], True)
+        _grad_add(grad_rot, rbase + 3, pose_sum[3], True)
+        _grad_add(grad_rot, rbase + 6, pose_sum[6], True)
+    if p.has_shifts_2d != 0:
+        _grad_add(grad_shift, sbase + 0, pose_sum[9], True)
+        _grad_add(grad_shift, sbase + 1, pose_sum[10], True)
+    if p.has_shifts_3d != 0:
+        _grad_add(grad_shift_3d, s3base + 0, pose_sum[11], True)
+        _grad_add(grad_shift_3d, s3base + 1, pose_sum[12], True)
+        _grad_add(grad_shift_3d, s3base + 2, pose_sum[13], True)
+
+
 def extract_central_slices_rfft_3d_pose_grad(
     bufs: PythonObject, params_obj: PythonObject
 ) raises -> PythonObject:
@@ -759,10 +803,11 @@ def extract_central_slices_rfft_3d_pose_grad(
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
-        var rbase, sbase, s3base = _slice_3d_pose_grad_offsets(i_bv, i_bp, p)
+        # the pose's sum, added once (see `_grad_add`)
+        var pose_sum = SIMD[DType.float32, POSE_GRAD_LANES](0)
         for y in range(p.proj_sidelength):
             for x in range(p.proj_sidelength_half()):
-                var contrib = _extract_slice_3d_pose_grad_pixel[interp](
+                pose_sum += _extract_slice_3d_pose_grad_pixel[interp](
                     rec,
                     rot,
                     shifts_2d,
@@ -774,30 +819,16 @@ def extract_central_slices_rfft_3d_pose_grad(
                     x,
                     p,
                 )
-                _grad_add(grad_rot, rbase + 1, contrib[1], True)
-                _grad_add(grad_rot, rbase + 2, contrib[2], True)
-                _grad_add(grad_rot, rbase + 4, contrib[4], True)
-                _grad_add(grad_rot, rbase + 5, contrib[5], True)
-                _grad_add(grad_rot, rbase + 7, contrib[7], True)
-                _grad_add(grad_rot, rbase + 8, contrib[8], True)
-                if p.ewald_curvature != 0.0:
-                    _grad_add(grad_rot, rbase + 0, contrib[0], True)
-                    _grad_add(grad_rot, rbase + 3, contrib[3], True)
-                    _grad_add(grad_rot, rbase + 6, contrib[6], True)
-                if p.has_shifts_2d != 0:
-                    _grad_add(grad_shift, sbase + 0, contrib[9], True)
-                    _grad_add(grad_shift, sbase + 1, contrib[10], True)
-                if p.has_shifts_3d != 0:
-                    _grad_add(grad_shift_3d, s3base + 0, contrib[11], True)
-                    _grad_add(grad_shift_3d, s3base + 1, contrib[12], True)
-                    _grad_add(grad_shift_3d, s3base + 2, contrib[13], True)
-                if p.compute_mag_grad != 0:
-                    var mbase = vp * MAG_GRAD_WIDTH
-                    _grad_add(grad_mag, mbase + 0, contrib[14], True)
-                    _grad_add(grad_mag, mbase + 1, contrib[15], True)
-                    _grad_add(grad_mag, mbase + 2, contrib[16], True)
-                    _grad_add(grad_mag, mbase + 3, contrib[17], True)
-                    _grad_add(grad_mag, mbase + 4, contrib[18], True)
+        _add_slice_3d_pose_grad(
+            grad_rot, grad_shift, grad_shift_3d, i_bv, i_bp, pose_sum, p
+        )
+        if p.compute_mag_grad != 0:
+            var mbase = vp * MAG_GRAD_WIDTH
+            _grad_add(grad_mag, mbase + 0, pose_sum[14], True)
+            _grad_add(grad_mag, mbase + 1, pose_sum[15], True)
+            _grad_add(grad_mag, mbase + 2, pose_sum[16], True)
+            _grad_add(grad_mag, mbase + 3, pose_sum[17], True)
+            _grad_add(grad_mag, mbase + 4, pose_sum[18], True)
 
     if (
         p.interp == CUBIC
@@ -830,10 +861,11 @@ def insert_central_slices_rfft_3d_pose_grad(
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
-        var rbase, sbase, s3base = _slice_3d_pose_grad_offsets(i_bv, i_bp, p)
+        # the pose's sum, added once (see `_grad_add`)
+        var pose_sum = SIMD[DType.float32, POSE_GRAD_LANES](0)
         for y in range(p.proj_sidelength):
             for x in range(p.proj_sidelength_half()):
-                var contrib = _insert_slice_3d_pose_grad_pixel[interp](
+                pose_sum += _insert_slice_3d_pose_grad_pixel[interp](
                     grad_rec,
                     rot,
                     shifts_2d,
@@ -845,23 +877,9 @@ def insert_central_slices_rfft_3d_pose_grad(
                     x,
                     p,
                 )
-                _grad_add(grad_rot, rbase + 1, contrib[1], True)
-                _grad_add(grad_rot, rbase + 2, contrib[2], True)
-                _grad_add(grad_rot, rbase + 4, contrib[4], True)
-                _grad_add(grad_rot, rbase + 5, contrib[5], True)
-                _grad_add(grad_rot, rbase + 7, contrib[7], True)
-                _grad_add(grad_rot, rbase + 8, contrib[8], True)
-                if p.ewald_curvature != 0.0:
-                    _grad_add(grad_rot, rbase + 0, contrib[0], True)
-                    _grad_add(grad_rot, rbase + 3, contrib[3], True)
-                    _grad_add(grad_rot, rbase + 6, contrib[6], True)
-                if p.has_shifts_2d != 0:
-                    _grad_add(grad_shift, sbase + 0, contrib[9], True)
-                    _grad_add(grad_shift, sbase + 1, contrib[10], True)
-                if p.has_shifts_3d != 0:
-                    _grad_add(grad_shift_3d, s3base + 0, contrib[11], True)
-                    _grad_add(grad_shift_3d, s3base + 1, contrib[12], True)
-                    _grad_add(grad_shift_3d, s3base + 2, contrib[13], True)
+        _add_slice_3d_pose_grad(
+            grad_rot, grad_shift, grad_shift_3d, i_bv, i_bp, pose_sum, p
+        )
 
     if (
         p.interp == CUBIC
