@@ -10,6 +10,7 @@ exception type. Where ``"auto"`` gets there by falling back to torch,
 
 import pytest
 import torch
+from torch.autograd import forward_ad
 
 import torch_image_interpolation as tii
 from torch_image_interpolation import (
@@ -739,3 +740,112 @@ def test_insert_under_inference_mode():
         )
     assert torch.isclose(weights.sum(), torch.tensor(float(coords.shape[0])))
     assert torch.isclose(image.sum(), weights.sum())
+
+
+# ---------------------------------------------------------------------------
+# torch.func transforms and forward-mode AD: left to the torch path
+# ---------------------------------------------------------------------------
+
+
+# torch's first `make_dual` loads its jvp decompositions through torch.jit.script,
+# which torch >= 2.10 deprecates: not ours to fix, and an error under this
+# package's `filterwarnings = error`
+_ignore_jit_deprecation = pytest.mark.filterwarnings(
+    "ignore:.torch.jit.script. is deprecated:DeprecationWarning"
+)
+
+
+def _func_grad_sample_image():
+    image, coords = _image(2), _coords(2)
+    return torch.func.grad(lambda i: sample_image_2d(i, coords).sum())(image)
+
+
+def _func_grad_sample_coordinates():
+    image, coords = _image(2), _coords(2)
+    return torch.func.grad(lambda c: sample_image_2d(image, c).sum())(coords)
+
+
+def _func_grad_insert_values():
+    target, coords = _image(2), _coords(2)
+
+    def loss(values):
+        image, _ = insert_into_image_2d(values, coords, torch.zeros(SHAPES[2]))
+        return (image * target).sum()
+
+    return torch.func.grad(loss)(torch.ones(coords.shape[0]))
+
+
+def _vmap_sample_over_coordinates():
+    image, coords = _image(2), _coords(2)
+    batch = torch.stack([coords, coords + 0.25])
+    return torch.func.vmap(lambda c: sample_image_2d(image, c))(batch)
+
+
+def _vmap_with_unbatched_sample():
+    image, coords = _image(2), _coords(2)
+    return torch.func.vmap(lambda s: sample_image_2d(image, coords) * s)(torch.ones(3))
+
+
+def _func_jvp_sample():
+    image, coords = _image(2), _coords(2)
+    return torch.func.jvp(
+        lambda i: sample_image_2d(i, coords), (image,), (torch.ones_like(image),)
+    )
+
+
+@_ignore_jit_deprecation
+@pytest.mark.parametrize(
+    "fn",
+    [
+        _func_grad_sample_image,  # Mojo: "must override the setup_context ..."
+        _func_grad_sample_coordinates,
+        _func_grad_insert_values,
+        _vmap_sample_over_coordinates,  # Mojo: "Cannot access data pointer ..."
+        _vmap_with_unbatched_sample,
+        _func_jvp_sample,
+    ],
+)
+def test_torch_func_transforms_fall_back(fn):
+    _assert_falls_back(fn, match="torch.func transform")
+
+
+def _forward_ad_sample():
+    image, coords = _image(2), _coords(2)
+    with forward_ad.dual_level():
+        dual = forward_ad.make_dual(image, torch.ones_like(image))
+        return forward_ad.unpack_dual(sample_image_2d(dual, coords)).tangent
+
+
+def _forward_ad_insert(tangent_on):
+    coords = _coords(2)
+    values = torch.ones(coords.shape[0])
+    with forward_ad.dual_level():
+        if tangent_on == "values":
+            values = forward_ad.make_dual(values, torch.ones_like(values))
+        else:
+            coords = forward_ad.make_dual(coords, torch.ones_like(coords))
+        image, _ = insert_into_image_2d(values, coords, torch.zeros(SHAPES[2]))
+        return forward_ad.unpack_dual(image).tangent
+
+
+@_ignore_jit_deprecation
+@pytest.mark.parametrize(
+    "fn",
+    [
+        _forward_ad_sample,  # torch: NotImplementedError (grid_sampler)
+        lambda: _forward_ad_insert("values"),
+        lambda: _forward_ad_insert("coordinates"),
+    ],
+)
+def test_forward_mode_tangents_fall_back(fn):
+    """Mojo used to return the primal with tangent None."""
+    ref = _assert_falls_back(fn, match="forward-mode AD tangent")
+    assert ref[0] == "raised" or ref[1] is not None
+
+
+def test_dual_level_without_tangents_stays_on_mojo():
+    image, coords = _image(2), _coords(2)
+    with forward_ad.dual_level(), use_backend("mojo"):
+        out = sample_image_2d(image, coords)
+    with use_backend("torch"):
+        _assert_same(sample_image_2d(image, coords), out)

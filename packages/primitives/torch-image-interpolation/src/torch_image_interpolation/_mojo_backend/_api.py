@@ -12,6 +12,7 @@ of a launch is a string of ~1us dispatcher calls and every one of them shows.
 from __future__ import annotations
 
 import torch
+from torch.autograd import forward_ad
 
 from torch_image_interpolation.backend import get_backend
 
@@ -32,6 +33,25 @@ _SUPPORTED_DTYPES = (torch.float32, torch.complex64)
 # found Double") and mis-scales narrow integer or bool ones. Insertion casts
 # its coordinates with `.float()` on the torch path too, so any dtype is fine.
 _SAMPLE_COORDINATE_DTYPES = (torch.float32, torch.int64, torch.int32)
+
+# True while any torch.func / functorch transform (grad, vmap, jvp, ...) is
+# running -- the test `torch.autograd.Function.apply` itself uses to switch to
+# its functorch code path.
+_functorch_transforms_active = getattr(
+    torch._C, "_are_functorch_transforms_active", lambda: False
+)
+
+
+def _has_tangent(*tensors: torch.Tensor | None) -> bool:
+    """Whether any tensor is a forward-mode AD dual tensor (carries a tangent)."""
+    # `_current_level` is -1 outside `forward_ad.dual_level()`: one attribute
+    # read on the common path; without the attribute, unpack every time
+    if getattr(forward_ad, "_current_level", 0) < 0:
+        return False
+    return any(
+        t is not None and forward_ad.unpack_dual(t).tangent is not None for t in tensors
+    )
+
 
 _NEAREST, _LINEAR, _CUBIC = 0, 1, 2
 # Kernel interpolation code of each name, per operation and rank: exactly the
@@ -66,6 +86,14 @@ def _unsupported_reason(
         )
     if image.dtype not in _SUPPORTED_DTYPES:
         return f"image dtype {image.dtype} is not supported (float32 / complex64 only)"
+    # Autograd modes the kernels' `autograd.Function`s do not implement. Inside
+    # a torch.func transform the tensors are wrappers without a data pointer
+    # and `Function.apply` requires a functorch-aware Function; a forward-mode
+    # tangent would be dropped without a word. torch handles (or rejects) both.
+    if _functorch_transforms_active():
+        return "a torch.func transform (grad, vmap, jvp, ...) is active"
+    if _has_tangent(image, coordinates, values, weights):
+        return "an input carries a forward-mode AD tangent"
     # A lazy conjugate / negative view shares its base's memory and only carries
     # a flag: the kernels would read (and, inserting, write) the base's values.
     # Inputs that are only read are materialised before the launch (see
