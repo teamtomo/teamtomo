@@ -71,10 +71,19 @@ def _round_half_even(x: Float32) -> Float32:
     path of this package on every coordinate with an exact .5 fraction (they
     are common with grid-derived coordinates).
     """
-    var r = floor(x + 0.5)
-    if r - x == 0.5 and Int(r) % 2 != 0:
-        r -= 1.0
-    return r
+    # From the fractional part, which is exact -- not `floor(x + 0.5)`: for odd
+    # integers x >= 2**23 the sum x + 0.5 is not representable and itself
+    # rounds (to even) up to x + 1, one voxel off.
+    var f = floor(x)
+    var frac = x - f
+    if frac > 0.5:
+        return f + 1.0
+    if frac == 0.5:
+        # a tie: up iff `f` is odd (f < 2**23 here, so f / 2 is exact)
+        var half = f * 0.5
+        if half != floor(half):
+            return f + 1.0
+    return f
 
 
 @always_inline

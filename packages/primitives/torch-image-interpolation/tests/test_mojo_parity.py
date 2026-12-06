@@ -623,3 +623,53 @@ def test_insert_backward_nonfinite_coordinates(device, ndim, bad):
         if mode != "nearest":
             assert torch.count_nonzero(g_coords[mask]) == 0
             assert torch.allclose(ref_coords, g_coords, rtol=1e-3, atol=1e-3)
+
+
+# ---------------------------------------------------------------------------
+# nearest: round half to even, exactly, over the whole float32 range
+# ---------------------------------------------------------------------------
+
+
+def _rounding_probes(size):
+    """Coordinates around every kind of rounding boundary below `size`."""
+    probes = []
+    for k in (0, 1, 2, 3, 6, 7, 2**20, 2**22 - 2, 2**22 - 1, 2**23 - 6, 2**23 - 5):
+        centre = torch.tensor(k + 0.5)  # a tie: to k if k is even, else to k + 1
+        probes += [centre, torch.nextafter(centre, centre - 1)]
+        probes += [torch.nextafter(centre, centre + 1), torch.tensor(float(k))]
+    # float32 holds only integers from 2**23 on; `floor(x + 0.5)` used to send
+    # the odd ones to x + 1
+    probes += [torch.tensor(float(2**23 + i)) for i in range(6)]
+    coords = torch.stack(probes)
+    assert coords.max() <= size - 1
+    return coords
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_nearest_rounds_half_to_even_like_torch_round(device):
+    size = 2**23 + 8  # 32 MB: the smallest image with odd integer indices >= 2**23
+    coords = _rounding_probes(size).to(device)
+    expected = torch.round(coords).long()
+
+    # sampling: an image holding its own indices (exact up to 2**24); no torch
+    # reference, grid_sample's normalised coordinates are off by voxels out here
+    image = torch.arange(size, dtype=torch.float32, device=device)
+    with use_backend("mojo"):
+        samples = sample_image_1d(image, coords, interpolation="nearest")
+    assert torch.equal(samples.long(), expected)
+
+    # insertion: the torch path rounds with torch.round and indexes exactly
+    results = {}
+    for backend in ("torch", "mojo"):
+        with use_backend(backend):
+            _, weights = insert_into_image_1d(
+                torch.ones_like(coords),
+                coords,
+                torch.zeros(size, device=device),
+                interpolation="nearest",
+            )
+        results[backend] = weights
+    assert torch.equal(results["torch"], results["mojo"])
+    assert torch.equal(
+        results["mojo"].nonzero().flatten(), torch.unique(expected, sorted=True)
+    )
