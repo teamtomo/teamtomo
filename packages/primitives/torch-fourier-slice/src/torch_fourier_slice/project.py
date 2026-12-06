@@ -1,22 +1,21 @@
-"""Experimental Mojo-backed real-space projection: 3D volume -> 2D images, 2D -> 1D.
+"""Real-space projection: 3D volume -> 2D images, 2D image -> 1D lines.
 
 The real-space layer over :mod:`.extraction`: subtract the edge mean, pad,
 correct for the interpolation kernel, ``rfftn`` over the spatial dims, extract
-central slices (or lines) with the Mojo kernel, ``irfftn`` back, unpad, add the
+central slices (or lines), ``irfftn`` back, unpad, add the
 edge mean's projection back. Callers work entirely in real space; the rfft
 layout is an implementation detail.
 
-The edge mean is the canonical layer's step: the mean of the voxels within 4 of
+The edge mean is the mean of the voxels within 4 of
 the box faces (fewer in a box under 10) is subtracted before the zero padding,
 so a volume with a non-zero background doesn't meet the padding at a step, which
 would ring. It comes back afterwards as the projection of that constant through
 the box, ``mean * d``, exact for projections along an axis (and unchanged by a
 magnification).
 
-Mirrors :func:`torch_fourier_slice.project_3d_to_2d` and
-:func:`torch_fourier_slice.project_2d_to_1d`, but the compute backend follows
-the input tensor's device: a CPU tensor runs the multithreaded Mojo CPU kernel,
-an ``mps`` / ``cuda`` tensor runs the Mojo GPU kernel.
+The backend is chosen per call (see :mod:`.backend`). The Mojo kernels follow
+the input tensor's device: a CPU tensor runs the multithreaded CPU kernel, an
+``mps`` / ``cuda`` tensor the GPU kernel on that device.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ from .volume_utils import boundary_shell_average
 
 
 def _pad_width(sidelength: int, pad_factor: float) -> int:
-    """Per-side padding for ``pad_factor``, matching the canonical layer."""
+    """Per-side padding for ``pad_factor``."""
     if pad_factor < 1.0:
         raise ValueError("pad_factor must be >= 1.0")
     if pad_factor == 1.0:
@@ -46,7 +45,7 @@ def _pad_width(sidelength: int, pad_factor: float) -> int:
 def _edge_mean(x: torch.Tensor, ndim: int) -> torch.Tensor:
     """Mean within 4 pixels of the box faces, ``()`` or per channel ``(bv,)``.
 
-    The canonical layer's shell; a box too small for it (side under 10) takes
+    A box too small for that shell (side under 10) takes
     the widest shell that leaves an interior, and one under 4 every pixel.
     """
     shape = tuple(x.shape[-ndim:])
@@ -143,7 +142,7 @@ def project_3d_to_2d(
     ewald_flip_sign: bool = False,
     ewald_px_size: float = 1.0,
 ) -> torch.Tensor:
-    """Project a real cubic volume to real 2D images (Mojo kernel).
+    """Project a real cubic volume to real 2D images.
 
     Parameters
     ----------
@@ -158,10 +157,10 @@ def project_3d_to_2d(
         the matrices :func:`.extract_central_slices_rfft_3d` takes for the same
         image.
     shifts_3d : torch.Tensor | None
-        Optional ``(..., bp, 3)`` shifts in the volume frame, applied before
+        Optional ``(bp, 3)`` shifts in the volume frame, applied before
         the rotation.
     shifts_2d : torch.Tensor | None
-        Optional ``(..., bp, 2)`` shifts in the image plane, applied after.
+        Optional ``(bp, 2)`` shifts in the image plane, applied after.
     pad_factor : float
         Real-space padding applied before the transform; ``2.0`` (default)
         doubles the box. Must be ``>= 1.0``.
@@ -243,7 +242,7 @@ def project_3d_to_2d_multichannel(
     ewald_flip_sign: bool = False,
     ewald_px_size: float = 1.0,
 ) -> torch.Tensor:
-    """Project a batch of real cubic volumes to real 2D images (Mojo kernel).
+    """Project a batch of real cubic volumes to real 2D images.
 
     ``volume`` is ``(bv, d, d, d)``. Rotations are shared across volumes
     (``(bp, 3, 3)``) or per-volume (``(bv, bp, 3, 3)``). See
@@ -329,7 +328,7 @@ def project_2d_to_1d(
     yx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> torch.Tensor:
-    """Project a real square image onto lines (Mojo kernel).
+    """Project a real square image onto lines.
 
     Each line is the image's projection onto a direction ``u``: its pixel ``s``
     (counted from the centre pixel ``d // 2``) sums the image along the line
@@ -346,11 +345,10 @@ def project_2d_to_1d(
         Real ``(2,)`` or ``(bp, 2)`` unit vectors ``u``, xy unless
         ``yx_directions``. A direction poses a line in real and Fourier space
         alike, so these are the directions :func:`.extract_central_lines_rfft_2d`
-        takes for the same lines. For the active rotation ``R`` (xy) that
-        :func:`torch_fourier_slice.project_2d_to_1d` takes, ``u`` is the first
-        row of ``R``.
+        takes for the same lines. For the 2D rotation matrix ``R`` (xy) that
+        ``project_2d_to_1d`` took before 0.7.0, ``u`` is the first row of ``R``.
     shifts_2d : torch.Tensor | None
-        Optional ``(..., bp, 2)`` shifts of the image, applied before projecting.
+        Optional ``(bp, 2)`` shifts of the image, applied before projecting.
     pad_factor : float
         Real-space padding applied before the transform; ``2.0`` (default)
         doubles the box. Must be ``>= 1.0``.
@@ -398,7 +396,7 @@ def project_2d_to_1d_multichannel(
     yx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> torch.Tensor:
-    """Project a batch of real square images onto lines (Mojo kernel).
+    """Project a batch of real square images onto lines.
 
     ``image`` is ``(bv, d, d)``. Directions are shared across images
     (``(bp, 2)``) or per-image (``(bv, bp, 2)``). See :func:`project_2d_to_1d`

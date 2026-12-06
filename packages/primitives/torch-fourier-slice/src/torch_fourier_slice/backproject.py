@@ -1,13 +1,13 @@
-"""Experimental Mojo-backed real-space backprojection: 2D images -> 3D volume.
+"""Real-space backprojection: 2D images -> 3D volume.
 
 The real-space layer over :mod:`.insertion`, and the adjoint of
-:mod:`.project`: pad, ``rfftn`` over the spatial dims, insert central slices with
-the Mojo kernel, normalise by the accumulated density, ``irfftn`` back, correct
+:mod:`.project`: pad, ``rfftn`` over the spatial dims, insert central slices,
+normalise by the accumulated density, ``irfftn`` back, correct
 for the interpolation kernel, unpad.
 
-Mirrors :func:`torch_fourier_slice.backproject_2d_to_3d`, but the compute backend
-follows the input tensor's device: a CPU tensor runs the multithreaded Mojo CPU
-kernel, an ``mps`` / ``cuda`` tensor runs the Mojo GPU kernel.
+The backend is chosen per call (see :mod:`.backend`). The Mojo kernels follow
+the input tensor's device: a CPU tensor runs the multithreaded CPU kernel, an
+``mps`` / ``cuda`` tensor the GPU kernel on that device.
 """
 
 from __future__ import annotations
@@ -114,7 +114,7 @@ def backproject_2d_to_3d(
     ewald_flip_sign: bool = False,
     ewald_px_size: float = 1.0,
 ) -> torch.Tensor:
-    """Reconstruct a real cubic volume from real 2D images (Mojo kernel).
+    """Reconstruct a real cubic volume from real 2D images.
 
     Density-weighted backprojection: each voxel is the sampling-weighted average
     of the slices that touch it, then corrected for the interpolation kernel.
@@ -131,10 +131,10 @@ def backproject_2d_to_3d(
         rotation). These are the transpose of the matrices
         :func:`.insert_central_slices_rfft_3d` takes for the same image.
     shifts_3d : torch.Tensor | None
-        Optional ``(..., bp, 3)`` shifts in the volume frame; the conjugate
+        Optional ``(bp, 3)`` shifts in the volume frame; the conjugate
         phase ramp is applied (adjoint of the forward shift).
     shifts_2d : torch.Tensor | None
-        Optional ``(..., bp, 2)`` image-plane shifts; likewise conjugated.
+        Optional ``(bp, 2)`` image-plane shifts; likewise conjugated.
     weights : torch.Tensor | None
         Optional real per-pixel weights (e.g. CTF^2) on the *padded* rfft
         slices, modulating each sample's contribution to the density.
