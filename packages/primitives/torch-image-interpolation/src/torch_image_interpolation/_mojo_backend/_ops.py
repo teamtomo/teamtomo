@@ -81,8 +81,9 @@ def _params(
         int(has_grad_weights),
         int(zero_grad_image),
         # the CPU kernels use at most torch's intra-op thread count, so that
-        # torch.set_num_threads() governs them like any torch operator
-        torch.get_num_threads() if image.device.type == "cpu" else 1,
+        # torch.set_num_threads() governs them like any torch operator (the
+        # GPU kernels ignore it)
+        torch.get_num_threads(),
     )
 
 
