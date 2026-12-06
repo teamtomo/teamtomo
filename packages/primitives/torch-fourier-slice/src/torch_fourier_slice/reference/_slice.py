@@ -20,10 +20,12 @@ from .._backend._common import (
 )
 from .._backend._validation import (
     interp_code,
+    output_sidelength,
     prep_rotations,
     prep_shifts_2d,
     prep_shifts_3d,
     validate_reconstruction,
+    validate_slices,
     validate_volume_shape,
 )
 from ._rfft import finish_arrays, gather, new_arrays, pose_chunks, scatter_add_
@@ -181,12 +183,7 @@ def extract_slices_3d(
     shifts_2d_t, has_shifts_2d = prep_shifts_2d(shifts_2d, bv, bp, device)
     shifts_3d_t, has_shifts_3d = prep_shifts_3d(shifts_3d, bv, bp, device)
 
-    if output_shape is None:
-        proj_sidelength = sidelength
-    else:
-        if len(output_shape) != 2 or output_shape[0] != output_shape[1]:
-            raise ValueError(f"output_shape {output_shape} must be square")
-        proj_sidelength = int(output_shape[0])
+    proj_sidelength = output_sidelength(output_shape, sidelength)
     radius = radius_cutoff(fftfreq_max, proj_sidelength)
 
     coord_y, coord_x, s, inside = _slice_coordinates(
@@ -257,23 +254,17 @@ def insert_slices_3d(
     Only the pixels that count (inside the cutoff, with a non-zero scale) are
     inserted, a chunk of poses at a time.
     """
-    if projections.dim() == 3:
-        projections = projections.unsqueeze(0)
-        if weights is not None and weights.dim() == 3:
-            weights = weights.unsqueeze(0)
-    if projections.dim() != 4 or not projections.is_complex():
-        raise ValueError("projections must be complex (bv, bp, h, w)")
+    projections, weights = validate_slices(projections, weights)
     bv, bp, h, w = projections.shape
-    if w != h // 2 + 1:
-        raise ValueError("projections must be square rfft images (w == h // 2 + 1)")
-    if weights is not None and weights.shape != projections.shape:
-        raise ValueError("weights must match projections shape")
     interp_code(interpolation)
 
     device = projections.device
     rotations, bv_rot, bp_rot = prep_rotations(rotations, bv, device)
     if bp_rot != bp:
-        raise ValueError("rotations pose count must match slices")
+        raise ValueError(
+            f"rotation_matrices gives {bp_rot} poses for {bp} slices: image_rfft "
+            "and rotation_matrices must hold one entry per pose"
+        )
     shifts_2d_t, has_shifts_2d = prep_shifts_2d(shifts_2d, bv, bp, device)
     shifts_3d_t, has_shifts_3d = prep_shifts_3d(shifts_3d, bv, bp, device)
     sidelength = validate_volume_shape(volume_shape)[0]

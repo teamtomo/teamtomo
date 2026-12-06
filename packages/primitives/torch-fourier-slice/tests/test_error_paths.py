@@ -7,11 +7,7 @@ which must reject it with the same ``ValueError``. Each bad call is a valid call
 argument replaced.
 
 The messages name the public argument, what was expected and what was passed.
-Most checks are shared code; where the reference has its own copy of one, with
-its own wording, the case gives both (:class:`_PerBackend`).
 """
-
-from typing import NamedTuple
 
 import pytest
 import torch
@@ -117,18 +113,11 @@ def test_valid_call_runs(backend, name):
     _call(backend, name)
 
 
-class _PerBackend(NamedTuple):
-    """The message of a check the torch reference has its own copy of."""
-
-    mojo: str
-    reference: str
-
-
-def _case(name: str, match: str | _PerBackend, id: str, **overrides):
+def _case(name: str, match: str, id: str, **overrides):
     return pytest.param(name, overrides, match, id=f"{name}-{id}")
 
 
-def _cases_for(names: list[str], match: str | _PerBackend, id: str, **overrides):
+def _cases_for(names: list[str], match: str, id: str, **overrides):
     return [_case(name, match, id, **overrides) for name in names]
 
 
@@ -248,10 +237,7 @@ RANK_CASES = [
     ),
 ]
 
-_COMPLEX_SLICES = _PerBackend(
-    r"image_rfft must be a complex tensor .* got dtype torch.float32",
-    "projections must be complex",
-)
+_COMPLEX_SLICES = r"image_rfft must be a complex tensor .* got dtype torch.float32"
 
 # the volumes, images and lines themselves, and the shapes to insert into
 DATA_CASES = [
@@ -294,32 +280,23 @@ DATA_CASES = [
     ),
     _case(
         "insert_central_slices_rfft_3d",
-        _PerBackend(
-            r"image_rfft must hold the rfft of square images, .* got h=8, w=6 "
-            r"where h // 2 \+ 1 = 5",
-            "projections must be square rfft images",
-        ),
+        r"image_rfft must hold the rfft of square images, .* got h=8, w=6 "
+        r"where h // 2 \+ 1 = 5",
         "rfft-width",
         image_rfft=_complex(BP, N, W + 1),
     ),
     # the shapes are quoted as passed, also by the (pose-major) multichannel form
     _case(
         "insert_central_slices_rfft_3d",
-        _PerBackend(
-            r"weights must have the shape of image_rfft, \(3, 8, 5\); "
-            r"got \(4, 8, 5\)",
-            "weights must match projections shape",
-        ),
+        r"weights must have the shape of image_rfft, \(3, 8, 5\); "
+        r"got \(4, 8, 5\)",
         "weights-shape",
         weights=_real(BP + 1, N, W),
     ),
     _case(
         "insert_central_slices_rfft_3d_multichannel",
-        _PerBackend(
-            r"weights must have the shape of image_rfft, \(3, 2, 8, 5\); "
-            r"got \(4, 2, 8, 5\)",
-            "weights must match projections shape",
-        ),
+        r"weights must have the shape of image_rfft, \(3, 2, 8, 5\); "
+        r"got \(4, 2, 8, 5\)",
         "weights-shape",
         weights=_real(BP + 1, BV, N, W),
     ),
@@ -331,19 +308,13 @@ DATA_CASES = [
     ),
     *_cases_for(
         ["insert_central_lines_rfft_3d", "insert_central_lines_rfft_2d"],
-        _PerBackend(
-            r"weights must have the shape of lines, \(3, 5\); got \(4, 5\)",
-            "weights must match lines shape",
-        ),
+        r"weights must have the shape of lines, \(3, 5\); got \(4, 5\)",
         "weights-shape",
         weights=_real(BP + 1, W),
     ),
     *_cases_for(
         _multichannel(["insert_central_lines_rfft_3d", "insert_central_lines_rfft_2d"]),
-        _PerBackend(
-            r"weights must have the shape of lines, \(3, 2, 5\); got \(4, 2, 5\)",
-            "weights must match lines shape",
-        ),
+        r"weights must have the shape of lines, \(3, 2, 5\); got \(4, 2, 5\)",
         "weights-shape",
         weights=_real(BP + 1, BV, W),
     ),
@@ -441,9 +412,8 @@ DATA_CASES = [
     ),
 ]
 
-# checks the torch reference has its own copy of, which lacks these cases (there
-# they are a ZeroDivisionError, a TypeError or a RuntimeError)
-MOJO_ONLY_CASES = [
+# the size of the output: a positive side, square for slices
+OUTPUT_CASES = [
     _case(
         "extract_central_slices_rfft_3d",
         r"output_shape side length \(0\) must be positive",
@@ -512,10 +482,7 @@ POSE_CASES = [
     ),
     _case(
         "insert_central_slices_rfft_3d",
-        _PerBackend(
-            "rotation_matrices gives 4 poses for 3 slices",
-            "rotations pose count must match slices",
-        ),
+        "rotation_matrices gives 4 poses for 3 slices",
         "rotations-count",
         rotation_matrices=_rotations(BP + 1),
     ),
@@ -561,19 +528,13 @@ POSE_CASES = [
     ),
     _case(
         "insert_central_lines_rfft_3d",
-        _PerBackend(
-            "directions gives 4 poses for 3 lines",
-            "directions pose count must match lines",
-        ),
+        "directions gives 4 poses for 3 lines",
         "directions-count",
         directions=_directions(BP + 1, 3),
     ),
     _case(
         "insert_central_lines_rfft_2d",
-        _PerBackend(
-            "directions gives 4 poses for 3 lines",
-            "directions pose count must match lines",
-        ),
+        "directions gives 4 poses for 3 lines",
         "directions-count",
         directions=_directions(BP + 1, 2),
     ),
@@ -632,20 +593,12 @@ POSE_CASES = [
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
-    ("name", "overrides", "match"), RANK_CASES + DATA_CASES + POSE_CASES
+    ("name", "overrides", "match"),
+    RANK_CASES + DATA_CASES + OUTPUT_CASES + POSE_CASES,
 )
 def test_bad_input_raises(backend, name, overrides, match):
-    if isinstance(match, _PerBackend):
-        match = match.reference if backend is reference else match.mojo
     with pytest.raises(ValueError, match=match):
         _call(backend, name, **overrides)
-
-
-@requires_mojo
-@pytest.mark.parametrize(("name", "overrides", "match"), MOJO_ONLY_CASES)
-def test_bad_input_raises_on_mojo(name, overrides, match):
-    with pytest.raises(ValueError, match=match):
-        _call(torch_fourier_slice, name, **overrides)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
