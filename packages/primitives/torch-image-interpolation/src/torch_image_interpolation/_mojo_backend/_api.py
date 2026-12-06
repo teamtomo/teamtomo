@@ -23,13 +23,28 @@ from ._autograd import (
     SampleFunction,
 )
 from ._kernels import kernels_available, load_error
-from ._ops import INTERP_CODES
 
 _SUPPORTED_DTYPES = (torch.float32, torch.complex64)
+
+_NEAREST, _LINEAR, _CUBIC = 0, 1, 2
+# Kernel interpolation code of each name, per operation and rank: exactly the
+# names the torch path documents for that function. The kernels are generic
+# over rank and kind, but any other name must reach the torch path so that it
+# behaves there as it always did (most raise; a few undocumented aliases, like
+# "bilinear" for a 3D sample, happen to work).
+_INTERP_CODES: dict[tuple[str, int], dict[str, int]] = {
+    ("sample", 1): {"nearest": _NEAREST, "linear": _LINEAR, "cubic": _CUBIC},
+    ("sample", 2): {"nearest": _NEAREST, "bilinear": _LINEAR, "bicubic": _CUBIC},
+    ("sample", 3): {"nearest": _NEAREST, "trilinear": _LINEAR},
+    ("insert", 1): {"nearest": _NEAREST, "linear": _LINEAR},
+    ("insert", 2): {"nearest": _NEAREST, "bilinear": _LINEAR},
+    ("insert", 3): {"nearest": _NEAREST, "trilinear": _LINEAR},
+}
 
 
 def _unsupported_reason(
     op: str,
+    ndim: int,
     image: torch.Tensor,
     coordinates: torch.Tensor,
     interpolation: str,
@@ -37,8 +52,11 @@ def _unsupported_reason(
     weights: torch.Tensor | None,
 ) -> str | None:
     """Why the Mojo kernels cannot serve this call, or None if they can."""
-    if interpolation not in INTERP_CODES:
-        return f"interpolation {interpolation!r} is not supported"
+    if interpolation not in _INTERP_CODES[op, ndim]:
+        return (
+            f"interpolation {interpolation!r} is not supported for a {ndim}D {op} "
+            f"(one of {tuple(_INTERP_CODES[op, ndim])})"
+        )
     if image.dtype not in _SUPPORTED_DTYPES:
         return f"image dtype {image.dtype} is not supported (float32 / complex64 only)"
     if coordinates.device != image.device:
@@ -73,8 +91,10 @@ def should_use_mojo(
     interpolation: str,
     values: torch.Tensor | None = None,
     weights: torch.Tensor | None = None,
+    *,
+    ndim: int,
 ) -> bool:
-    """Decide whether this call runs on the Mojo kernels.
+    """Decide whether this ``ndim``-D ``op`` (``"sample"`` / ``"insert"``) runs on Mojo.
 
     Honours :func:`~torch_image_interpolation.backend.get_backend`: ``"torch"``
     never, ``"auto"`` when supported and available, ``"mojo"`` always -- raising
@@ -83,7 +103,9 @@ def should_use_mojo(
     backend = get_backend()
     if backend == "torch":
         return False
-    reason = _unsupported_reason(op, image, coordinates, interpolation, values, weights)
+    reason = _unsupported_reason(
+        op, ndim, image, coordinates, interpolation, values, weights
+    )
     if reason is None:
         return True
     if backend == "mojo":
@@ -132,7 +154,7 @@ def sample_image(
     out_shape = (
         (*batch_shape, image.shape[0]) if image.ndim == ndim + 1 else batch_shape
     )
-    code = INTERP_CODES[interpolation]
+    code = _INTERP_CODES["sample", ndim][interpolation]
     if torch.is_grad_enabled() and (image.requires_grad or coords.requires_grad):
         return SampleFunction.apply(image, coords, ndim, code, out_shape)
     return _ops.sample_forward(image, coords, ndim, code, out_shape)
@@ -160,7 +182,7 @@ def insert_into_image(
     c = image.shape[0] if is_multichannel else 1
     values_r = values.reshape(-1, c).contiguous()  # (n, c), image dtype
     coords, _ = _flatten_coordinates(coordinates, ndim)
-    code = INTERP_CODES[interpolation]
+    code = _INTERP_CODES["insert", ndim][interpolation]
 
     tracked = torch.is_grad_enabled() and any(
         t.requires_grad for t in (image, values, coordinates, weights)

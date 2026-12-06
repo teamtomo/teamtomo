@@ -43,7 +43,7 @@ def sample_image_3d(
             f"image should have shape (d, h, w) or (c, d, h, w), got {image.shape}"
         )
 
-    if _mojo.should_use_mojo("sample", image, coordinates, interpolation):
+    if _mojo.should_use_mojo("sample", image, coordinates, interpolation, ndim=3):
         return _mojo.sample_image(
             image, coordinates, ndim=3, interpolation=interpolation
         )
@@ -162,9 +162,19 @@ def insert_into_image_3d(
         raise ValueError("Coordinates must be 3D with shape (..., 3).")
     if image.dtype != values.dtype:
         raise ValueError("Image and values must have the same dtype.")
+    if interpolation not in ("nearest", "trilinear"):
+        raise ValueError(
+            f"interpolation must be 'nearest' or 'trilinear', got {interpolation!r}"
+        )
 
     if _mojo.should_use_mojo(
-        "insert", image, coordinates, interpolation, values=values, weights=weights
+        "insert",
+        image,
+        coordinates,
+        interpolation,
+        values=values,
+        weights=weights,
+        ndim=3,
     ):
         return _mojo.insert_into_image(
             values, coordinates, image, weights, ndim=3, interpolation=interpolation

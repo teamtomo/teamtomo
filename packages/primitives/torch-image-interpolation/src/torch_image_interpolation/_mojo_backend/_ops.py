@@ -26,15 +26,6 @@ import torch
 from ._gpu import device_index, prepare_launch
 from ._kernels import cpu_kernels, device_session, gpu_kernels
 
-INTERP_CODES = {
-    "nearest": 0,
-    "linear": 1,
-    "bilinear": 1,
-    "trilinear": 1,
-    "cubic": 2,
-    "bicubic": 2,
-}
-
 
 class KernelParams(NamedTuple):
     """Scalar parameters of one kernel launch (read by NAME on the Mojo side)."""

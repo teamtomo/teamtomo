@@ -43,7 +43,7 @@ def sample_image_2d(
             f"image should have shape (h, w) or (c, h, w), got {image.shape}"
         )
 
-    if _mojo.should_use_mojo("sample", image, coordinates, interpolation):
+    if _mojo.should_use_mojo("sample", image, coordinates, interpolation, ndim=2):
         return _mojo.sample_image(
             image, coordinates, ndim=2, interpolation=interpolation
         )
@@ -157,9 +157,19 @@ def insert_into_image_2d(
         raise ValueError("Coordinates must be 2D with shape (..., 2).")
     if image.dtype != values.dtype:
         raise ValueError("Image and values must have the same dtype.")
+    if interpolation not in ("nearest", "bilinear"):
+        raise ValueError(
+            f"interpolation must be 'nearest' or 'bilinear', got {interpolation!r}"
+        )
 
     if _mojo.should_use_mojo(
-        "insert", image, coordinates, interpolation, values=values, weights=weights
+        "insert",
+        image,
+        coordinates,
+        interpolation,
+        values=values,
+        weights=weights,
+        ndim=2,
     ):
         return _mojo.insert_into_image(
             values, coordinates, image, weights, ndim=2, interpolation=interpolation
