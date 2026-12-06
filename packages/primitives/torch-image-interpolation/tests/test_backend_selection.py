@@ -20,6 +20,12 @@ requires_mojo = pytest.mark.skipif(
 )
 
 
+@pytest.fixture(autouse=True)
+def auto_backend(monkeypatch):
+    """Start from the default backend, whatever the environment variable says."""
+    monkeypatch.setattr(backend, "_default", "auto")
+
+
 @pytest.fixture
 def fresh_kernels(monkeypatch):
     """Let the kernels load again under the test's fakes; restored afterwards."""
@@ -56,9 +62,8 @@ def test_use_backend_restores_and_nests():
     assert tii.get_backend() == "auto"
 
 
-def test_set_backend_is_process_wide(monkeypatch):
-    monkeypatch.setattr(backend, "_default", "auto")  # restored after the test
-    tii.set_backend("torch")
+def test_set_backend_is_process_wide():
+    tii.set_backend("torch")  # the `auto_backend` fixture restores the default
     seen = []
     thread = threading.Thread(target=lambda: seen.append(tii.get_backend()))
     thread.start()
@@ -225,6 +230,7 @@ def test_forked_after_use_falls_back_to_torch_with_a_warning(tmp_path):
             )
 
         if __name__ == "__main__":
+            tii.set_backend("auto")  # whatever the environment variable says
             assert tii.mojo_available("cpu")  # loads the kernels in the parent
             with multiprocessing.get_context("fork").Pool(1) as pool:
                 ((available, equal, messages),) = pool.map_async(work, [0]).get(120)
