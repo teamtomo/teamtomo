@@ -66,8 +66,11 @@ The default, `auto`, uses the Mojo kernels whenever they can serve a call and
 the PyTorch backend otherwise. That is the case:
 
 * for inputs the kernels don't take: other dtypes, tensors on `mps` (the GPU
-  kernels don't run on Apple GPUs yet), inputs of `torch.func` transforms, and
-  anything the PyTorch backend would reject, which it then rejects as before;
+  kernels don't run on Apple GPUs yet), inputs of `torch.func` transforms or
+  forward-mode autodiff, lazily conjugated images, and anything the PyTorch
+  backend would reject, which it then rejects as before;
+* on a GPU while `torch.use_deterministic_algorithms(True)` is set, for
+  insertion and for the image gradient of a sample;
 * where `mojo` isn't installed, silently;
 * when the kernels fail to build or load. A `MojoFallbackWarning` says why, once
   per process;
@@ -101,11 +104,19 @@ coordinate that is exactly an integer is one-sided on the Mojo backend, where
 the PyTorch backend gives zero for linear insertion. Nearest-neighbour sampling
 of a coordinate exactly halfway between two pixels may pick the other one.
 
-The kernels provide first derivatives. For higher-order derivatives use the
-PyTorch backend.
+The kernels provide first derivatives, and raise when asked for a second one.
+For higher-order derivatives use the PyTorch backend.
+
+The CPU kernels use at most `torch.get_num_threads()` threads, and fewer for
+small inputs: up to about 8,000 samples run on the calling thread.
 
 Insertion on a GPU with the Mojo backend sums in a different order from run to
-run, so its results are reproducible to float32 rounding, not bit for bit.
+run, so its results are reproducible to float32 rounding, not bit for bit. On the
+CPU they are reproducible bit for bit.
+
+Insertion raises a `ValueError` for an interpolation mode it doesn't have (e.g.
+`"bilinear"` for a 3D image) on both backends. It used to return the image
+unchanged.
 
 # Usage
 
