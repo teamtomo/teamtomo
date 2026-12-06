@@ -180,7 +180,7 @@ def test_insert_into_image_2d_type_consistency(dtype):
     values = torch.rand(size=(3, 4, 5), dtype=dtype)
     weights = torch.zeros_like(image, dtype=torch.float64)
 
-    for mode in ["bilinear", "nearest"]:
+    for mode in ["trilinear", "nearest"]:
         image, weights = insert_into_image_3d(
             values,
             image=image,
