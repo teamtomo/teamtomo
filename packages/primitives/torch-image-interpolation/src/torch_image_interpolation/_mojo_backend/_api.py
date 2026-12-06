@@ -252,6 +252,12 @@ def insert_into_image(
     )
     if not tracked:
         _ops.insert_forward(values_r, coords, image, weights, ndim, code)
+        # The kernel wrote through raw pointers, which autograd cannot see: tell
+        # it, as the torch path's index_put_ does. Otherwise a graph that saved
+        # `image` (or `weights`) before this call would backpropagate through
+        # the modified values without the usual "modified by an inplace
+        # operation" error.
+        torch.autograd.graph.increment_version((image, weights))
         return image, weights
     if not (image._is_view() or weights._is_view()):
         image, weights = InsertFunction.apply(
