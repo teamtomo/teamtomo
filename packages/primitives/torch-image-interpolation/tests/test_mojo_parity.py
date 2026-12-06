@@ -21,10 +21,16 @@ from torch_image_interpolation import (
     sample_image_3d,
     use_backend,
 )
+from torch_image_interpolation._mojo_backend import kernels_available
 
 pytestmark = pytest.mark.skipif(
     not tii.mojo_available("cpu"),
     reason="mojo package not installed / kernels failed to compile",
+)
+
+# CPU kernels, plus the CUDA ones where they are present and compile
+DEVICES = ["cpu"] + (
+    ["cuda"] if torch.cuda.is_available() and kernels_available("gpu") else []
 )
 
 SAMPLE = {1: sample_image_1d, 2: sample_image_2d, 3: sample_image_3d}
@@ -275,3 +281,132 @@ def test_sample_coordinates_on_another_device_fall_back():
         lambda: sample_image_2d(image, _coords(2)), match="same device"
     )
     assert ref[0] == "raised"
+
+
+# ---------------------------------------------------------------------------
+# lazy conjugate / negative views: memory holds the base's values, not the
+# tensor's -- the kernels used to read (and write) it as it is
+# ---------------------------------------------------------------------------
+
+
+def _lazy(kind, t):
+    """`t`'s values as a contiguous lazy view: conjugated or negated base + flag."""
+    lazy = t.conj().clone().conj() if kind == "conj" else torch._neg_view(-t)
+    assert lazy.is_contiguous() and (lazy.is_conj() or lazy.is_neg())
+    assert torch.equal(lazy, t)
+    return lazy
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize(
+    "kind, dtype", [("conj", torch.complex64), ("neg", torch.float32)]
+)
+def test_insert_lazy_values_match_torch(device, ndim, kind, dtype):
+    """`insert(values.conj(), ...)` used to insert the un-conjugated values."""
+    coords = _coords(ndim).to(device)
+    values = _lazy(kind, _image(1, dtype)[: coords.shape[0]].to(device))
+    for mode in INSERT_MODES[ndim]:
+
+        def fn(mode=mode):
+            image = torch.zeros(SHAPES[ndim], dtype=dtype, device=device)
+            return INSERT[ndim](values, coords, image, interpolation=mode)
+
+        ref = _assert_auto_matches_torch(fn)
+        assert ref[0] == "ok" and ref[1][0].abs().sum() > 0
+        with use_backend("mojo"):  # served by the kernels, not by a fallback
+            _assert_same(ref[1], fn())
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("ndim", [2, 3])
+def test_lazy_negative_coordinates_match_torch(device, ndim):
+    image = _image(ndim).to(device)
+    coords = _lazy("neg", _coords(ndim).to(device))
+    values = torch.ones(coords.shape[0], device=device)
+
+    def sample():
+        return SAMPLE[ndim](image, coords, interpolation="nearest")
+
+    def insert():
+        return INSERT[ndim](values, coords, torch.zeros_like(image))
+
+    for fn in (sample, insert):
+        ref = _assert_auto_matches_torch(fn)
+        assert ref[0] == "ok"
+        with use_backend("mojo"):
+            _assert_same(ref[1], fn())
+
+
+@pytest.mark.parametrize(
+    "kind, dtype", [("conj", torch.complex64), ("neg", torch.float32)]
+)
+def test_insert_into_lazy_image_falls_back(kind, dtype):
+    """In-place insertion through a lazy view: torch writes through the flag."""
+    coords = _coords(2)
+    values = _image(1, dtype)[: coords.shape[0]]
+
+    def fn():
+        image = _lazy(kind, _image(2, dtype, seed=3))
+        return insert_into_image_2d(values, coords, image)
+
+    ref = _assert_falls_back(fn, match="lazy conjugate / negative view")
+    assert ref[0] == "ok"
+
+
+def test_insert_with_lazy_weights_falls_back():
+    coords = _coords(2)
+
+    def fn():
+        weights = _lazy("neg", torch.ones(SHAPES[2]))
+        return insert_into_image_2d(
+            torch.ones(coords.shape[0]), coords, torch.zeros(SHAPES[2]), weights
+        )
+
+    ref = _assert_falls_back(fn, match="lazy negative view")
+    assert ref[0] == "ok"
+
+
+def test_sample_conjugated_image_raises_like_torch():
+    """torch cannot sample an unresolved conjugate; Mojo returned un-conjugated
+    samples."""
+    image = _lazy("conj", _image(2, torch.complex64))
+    ref = _assert_falls_back(
+        lambda: sample_image_2d(image, _coords(2)), match="lazy conjugate"
+    )
+    assert ref == ("raised", RuntimeError)
+
+
+def test_sample_lazy_negative_image_matches_torch():
+    image = _lazy("neg", _image(2))
+    ref = _assert_falls_back(
+        lambda: sample_image_2d(image, _coords(2)), match="negative view"
+    )
+    assert ref[0] == "ok"
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_conjugated_cotangent_matches_torch(device):
+    """A loss through `out.conj()` hands backward a lazily conjugated gradient."""
+    coords = _coords(2).to(device)
+    target = _image(1, torch.complex64, seed=5)[: coords.shape[0]].to(device)
+    weight = _image(2, torch.complex64, seed=6).to(device)
+
+    def sample_grad():
+        image = _image(2, torch.complex64).to(device).requires_grad_(True)
+        out = sample_image_2d(image, coords)
+        (out.conj() * target).sum().real.backward()
+        return image.grad
+
+    def insert_grad():
+        values = target.clone().requires_grad_(True)
+        image = torch.zeros(SHAPES[2], dtype=torch.complex64, device=device)
+        out, _ = insert_into_image_2d(values, coords, image)
+        (out.conj() * weight).sum().real.backward()
+        return values.grad
+
+    for fn in (sample_grad, insert_grad):
+        ref = _assert_auto_matches_torch(fn)
+        assert ref[0] == "ok" and ref[1].imag.abs().sum() > 0
+        with use_backend("mojo"):
+            _assert_same(ref[1], fn())

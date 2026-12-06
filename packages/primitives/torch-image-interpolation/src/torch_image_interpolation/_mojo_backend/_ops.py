@@ -81,12 +81,29 @@ def _params(
     )
 
 
+def materialized(t: torch.Tensor) -> torch.Tensor:
+    """``t`` as contiguous memory holding its actual values (no copy if it does).
+
+    A lazy conjugate / negative view (``x.conj()``, ``torch.imag(x.conj())``,
+    the cotangent of a ``.conj()`` in a loss) shares its base's memory and
+    carries a flag that every torch operator honours -- but a kernel reading
+    the raw buffer sees the un-conjugated / un-negated base. ``contiguous()``
+    alone does not help: it returns a contiguous view as it is, flag included.
+    """
+    if t.is_conj():
+        t = t.resolve_conj()
+    if t.is_neg():
+        t = t.resolve_neg()
+    return t.contiguous()
+
+
 def _launch(name: str, bufs: tuple[torch.Tensor, ...], params: KernelParams) -> None:
     """Run kernel ``name`` on ``bufs``.
 
     The callers guarantee that every buffer is contiguous, float32 or
-    complex64, and on ``bufs[0]``'s device (the kernels only ever see raw
-    addresses), so nothing is re-checked here.
+    complex64, holds its actual values (see :func:`materialized`), has the
+    shape the ``params`` imply, and is on ``bufs[0]``'s device: the kernels
+    only ever see raw addresses, so nothing is re-checked here.
     """
     device = bufs[0].device
     if device.type == "cpu":
@@ -163,7 +180,7 @@ def sample_backward(
     grad_coords = alloc(coords) if need_grad_coords else _dummy(dev)
     _launch(
         "sample_backward",
-        (image, coords, grad_samples.contiguous(), grad_image, grad_coords),
+        (image, coords, materialized(grad_samples), grad_image, grad_coords),
         params,
     )
     return (
@@ -218,10 +235,10 @@ def insert_backward(
     dev = grad_image.device
     grad_values = torch.empty_like(values) if need_grad_values else _dummy(dev)
     grad_coords = torch.empty_like(coords) if need_grad_coords else _dummy(dev)
-    gw = grad_weights.contiguous() if grad_weights is not None else _dummy(dev)
+    gw = materialized(grad_weights) if grad_weights is not None else _dummy(dev)
     _launch(
         "insert_backward",
-        (values, coords, grad_image.contiguous(), gw, grad_values, grad_coords),
+        (values, coords, materialized(grad_image), gw, grad_values, grad_coords),
         params,
     )
     return (
