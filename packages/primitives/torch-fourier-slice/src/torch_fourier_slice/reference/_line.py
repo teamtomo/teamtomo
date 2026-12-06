@@ -22,6 +22,7 @@ import torch
 from .._backend._common import input_line_scale, radius_cutoff, sampling_scale
 from .._backend._validation import (
     interp_code,
+    output_line_length,
     prep_directions_2d,
     prep_directions_3d,
     prep_shifts_2d,
@@ -29,17 +30,11 @@ from .._backend._validation import (
     resolve_line_length,
     validate_image_2d,
     validate_image_shape,
+    validate_lines,
     validate_reconstruction,
     validate_volume_shape,
 )
 from ._rfft import finish_arrays, gather, new_arrays, pose_chunks, scatter_add_
-
-
-def _output_length(output_length: int | None, sidelength: int) -> int:
-    """Real-space length of the extracted lines (the array's side by default)."""
-    if output_length is None:
-        return sidelength
-    return int(output_length)
 
 
 def _line_frequencies(
@@ -69,21 +64,6 @@ def _phase_factor(
     phase = ramp * (-2.0 * math.pi / sidelength)
     sin = -torch.sin(phase) if conjugate else torch.sin(phase)
     return torch.complex(torch.cos(phase), sin)
-
-
-def _validate_lines(
-    lines: torch.Tensor, weights: torch.Tensor | None
-) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """Lines and weights as ``(bv, bp, w)``, as ``run_insert_lines_3d`` takes them."""
-    if lines.dim() == 2:
-        lines = lines.unsqueeze(0)
-        if weights is not None and weights.dim() == 2:
-            weights = weights.unsqueeze(0)
-    if lines.dim() != 3 or not lines.is_complex():
-        raise ValueError("lines must be complex (bv, bp, w)")
-    if weights is not None and weights.shape != lines.shape:
-        raise ValueError("weights must match lines shape")
-    return lines, weights
 
 
 def _extract(
@@ -187,7 +167,7 @@ def extract_lines_3d(
     interp_code(interpolation)
     directions, _, bp = prep_directions_3d(directions, bv, device)
     shifts_3d_t, has_shifts_3d = prep_shifts_3d(shifts_3d, bv, bp, device)
-    line_sidelength = _output_length(output_length, sidelength)
+    line_sidelength = output_line_length(output_length, sidelength)
 
     return _extract(
         reconstruction,
@@ -216,12 +196,15 @@ def insert_lines_3d(
     ``(bv, d, d, d // 2 + 1)`` data volume and the matching weight volume (of
     unit weights if ``weights`` is ``None``).
     """
-    lines, weights = _validate_lines(lines, weights)
+    lines, weights = validate_lines(lines, weights)
     bv, bp, w = lines.shape
     interp_code(interpolation)
     directions, _, bp_dir = prep_directions_3d(directions, bv, lines.device)
     if bp_dir != bp:
-        raise ValueError("directions pose count must match lines")
+        raise ValueError(
+            f"directions gives {bp_dir} poses for {bp} lines: lines and directions "
+            "must hold one entry per pose"
+        )
     shifts_3d_t, has_shifts_3d = prep_shifts_3d(shifts_3d, bv, bp, lines.device)
     line_sidelength = resolve_line_length(w, line_length)
     sidelength = validate_volume_shape(volume_shape)[0]
@@ -256,7 +239,7 @@ def extract_lines_2d(
     interp_code(interpolation)
     directions, _, bp = prep_directions_2d(directions, bv, device)
     shifts_2d_t, has_shifts_2d = prep_shifts_2d(shifts_2d, bv, bp, device)
-    line_sidelength = _output_length(output_length, sidelength)
+    line_sidelength = output_line_length(output_length, sidelength)
 
     return _extract(
         image_rfft,
@@ -285,12 +268,15 @@ def insert_lines_2d(
     ``(bv, h, h // 2 + 1)`` data image and the matching weight image (of unit
     weights if ``weights`` is ``None``).
     """
-    lines, weights = _validate_lines(lines, weights)
+    lines, weights = validate_lines(lines, weights)
     bv, bp, w = lines.shape
     interp_code(interpolation)
     directions, _, bp_dir = prep_directions_2d(directions, bv, lines.device)
     if bp_dir != bp:
-        raise ValueError("directions pose count must match lines")
+        raise ValueError(
+            f"directions gives {bp_dir} poses for {bp} lines: lines and directions "
+            "must hold one entry per pose"
+        )
     shifts_2d_t, has_shifts_2d = prep_shifts_2d(shifts_2d, bv, bp, lines.device)
     line_sidelength = resolve_line_length(w, line_length)
     sidelength = validate_image_shape(image_shape)[0]
