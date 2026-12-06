@@ -263,11 +263,15 @@ def gather(array: torch.Tensor, k: torch.Tensor, interpolation: str) -> torch.Te
     # last, where the imaginary part takes the conjugation sign
     for axis in range(ndim - 1):
         weight = _tap_axis(weights[..., axis, :, :], axis, ndim)
+        taps = values.unbind(axis - ndim - 1)
+        tap_weights = weight.unbind(axis - ndim - 1)
         if interpolation == "linear":
-            lower, upper = values.unbind(axis - ndim - 1)
-            values = torch.lerp(lower, upper, weight.select(axis - ndim - 1, 1))
+            values = torch.lerp(taps[0], taps[1], tap_weights[1])
         else:
-            values = (values * weight).sum(dim=axis - ndim - 1)
+            # a sum of products without the product over every tap in memory
+            values = taps[0] * tap_weights[0]
+            for tap, tap_weight in zip(taps[1:], tap_weights[1:], strict=True):
+                values = torch.addcmul(values, tap, tap_weight)
     weight = weights[..., -1, :, :]
     out = (values * torch.stack([weight, weight * sign])).sum(dim=-2)
     out = out * _in_nyquist_box(k, sidelength)
