@@ -8,6 +8,7 @@ exception type. Where ``"auto"`` gets there by falling back to torch,
 ``use_backend("mojo")`` must raise a ``RuntimeError`` naming the reason.
 """
 
+import contextlib
 import itertools
 
 import pytest
@@ -1015,3 +1016,111 @@ def test_second_order_through_the_insertion_output_matches_torch(device):
 
     for ref, out in zip(second_order("torch"), second_order("mojo"), strict=True):
         assert torch.allclose(ref, out, rtol=1e-4, atol=1e-4)
+
+
+# ---------------------------------------------------------------------------
+# torch.use_deterministic_algorithms: GPU scatters (atomic adds) are not
+# ---------------------------------------------------------------------------
+
+_MOJO_CUDA = pytest.mark.skipif("cuda" not in DEVICES, reason="needs Mojo on CUDA")
+_N_SCATTER = 200_000  # enough collisions per voxel for the add order to matter
+
+
+@contextlib.contextmanager
+def _deterministic_algorithms(warn_only=False):
+    enabled = torch.are_deterministic_algorithms_enabled()
+    was_warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+    torch.use_deterministic_algorithms(True, warn_only=warn_only)
+    try:
+        yield
+    finally:
+        torch.use_deterministic_algorithms(enabled, warn_only=was_warn_only)
+
+
+def _scatter_inputs(device):
+    g = torch.Generator().manual_seed(0)
+    coords = torch.rand(_N_SCATTER, 3, generator=g) * (torch.tensor(SHAPES[3]) - 1)
+    values = torch.randn(_N_SCATTER, generator=g)
+    return coords.to(device), values.to(device)
+
+
+def _bitwise_repeatable(fn, repeats=5):
+    first = fn()
+    return all(torch.equal(first, fn()) for _ in range(repeats - 1))
+
+
+def test_cpu_scatter_is_bitwise_repeatable():
+    """The claim the dispatch relies on: the partitioned CPU scatter adds in a
+    fixed order, so it needs no fallback under the deterministic flag."""
+    coords, values = _scatter_inputs("cpu")
+
+    def insert(mode):
+        image = torch.zeros(SHAPES[3])
+        return insert_into_image_3d(values, coords, image, interpolation=mode)[0]
+
+    def image_gradient():
+        image = _image(3).requires_grad_(True)
+        (sample_image_3d(image, coords) * values).sum().backward()
+        return image.grad
+
+    with use_backend("mojo"), _deterministic_algorithms():
+        assert _bitwise_repeatable(lambda: insert("nearest"))
+        assert _bitwise_repeatable(lambda: insert("trilinear"))
+        assert _bitwise_repeatable(image_gradient)
+
+
+@_MOJO_CUDA
+def test_deterministic_flag_sends_gpu_insertion_to_torch():
+    """Mojo's GPU insertion differs in the low bits from run to run and used to
+    ignore the flag; torch's index_put_ honours it."""
+    coords, values = _scatter_inputs("cuda")
+
+    def fn():
+        image = torch.zeros(SHAPES[3], device="cuda")
+        return insert_into_image_3d(values, coords, image)[0]
+
+    with _deterministic_algorithms():
+        _assert_falls_back(fn, match="GPU insertion is not deterministic")
+        with use_backend("auto"):
+            assert _bitwise_repeatable(fn)
+    with use_backend("mojo"):  # flag off: Mojo again
+        fn()
+
+
+@_MOJO_CUDA
+def test_deterministic_flag_sends_gpu_image_gradient_to_torch():
+    coords, values = _scatter_inputs("cuda")
+
+    def forward():
+        image = _image(3).cuda().requires_grad_(True)
+        return (sample_image_3d(image, coords) * values).sum()
+
+    with _deterministic_algorithms():
+        with use_backend("mojo"), pytest.raises(RuntimeError, match="not determinis"):
+            forward()
+        # torch has no deterministic grid_sample backward on CUDA: it raises,
+        # and so does "auto" now, with the same error
+        for backend in ("torch", "auto"):
+            with use_backend(backend):
+                loss = forward()
+            with pytest.raises(RuntimeError, match="grid_sampler_3d_backward_cuda"):
+                loss.backward()
+        # nothing scatters without an image gradient: still Mojo
+        with use_backend("mojo"):
+            sample_image_3d(_image(3).cuda(), coords)
+            crd = coords.clone().requires_grad_(True)
+            sample_image_3d(_image(3).cuda(), crd).sum().backward()
+            assert crd.grad is not None
+
+
+@_MOJO_CUDA
+@pytest.mark.parametrize("warn_only", [False, True])
+def test_deterministic_flag_set_between_forward_and_backward(warn_only):
+    coords, values = _scatter_inputs("cuda")
+    image = _image(3).cuda().requires_grad_(True)
+    with use_backend("mojo"):
+        loss = (sample_image_3d(image, coords) * values).sum()
+    expected = pytest.warns if warn_only else pytest.raises
+    error = UserWarning if warn_only else RuntimeError
+    with _deterministic_algorithms(warn_only), expected(error, match="determinis"):
+        loss.backward()

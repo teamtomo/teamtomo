@@ -19,6 +19,7 @@ on the Mojo side.
 from __future__ import annotations
 
 import functools
+import warnings
 from typing import NamedTuple
 
 import torch
@@ -124,6 +125,28 @@ def _dummy(device: torch.device) -> torch.Tensor:
     return torch.zeros(1, dtype=torch.float32, device=device)
 
 
+def _check_deterministic(what: str) -> None:
+    """Raise (or warn) like a torch op without a deterministic implementation.
+
+    The GPU scatter kernels accumulate with atomic adds in thread order, so
+    their low bits change from run to run. The dispatch (``_api``) keeps them
+    off the Mojo path while ``torch.use_deterministic_algorithms`` is on; this
+    covers the flag being switched on between a forward and its backward.
+    """
+    if not torch.are_deterministic_algorithms_enabled():
+        return
+    message = (
+        f"the Mojo GPU kernel for {what} does not have a deterministic "
+        "implementation, but you set 'torch.use_deterministic_algorithms(True)'. "
+        "Run the forward pass under torch_image_interpolation.use_backend('torch'), "
+        "or turn the flag off for this operation."
+    )
+    if torch.is_deterministic_algorithms_warn_only_enabled():
+        warnings.warn(message, UserWarning, stacklevel=2)
+    else:
+        raise RuntimeError(message)
+
+
 # ---------------------------------------------------------------------------
 # sampling
 # ---------------------------------------------------------------------------
@@ -160,6 +183,8 @@ def sample_backward(
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
     """Adjoint of :func:`sample_forward`; returns ``(grad_image, grad_coords)``."""
     dev = image.device
+    if need_grad_image and dev.type != "cpu":
+        _check_deterministic("the image gradient of a sample")
     # GPU: the kernel zeroes grad_image itself and every thread writes its own
     # grad_coords slot, so both buffers can start uninitialised -- a torch fill
     # would cost a queue round trip before the launch. CPU: the partitioned
