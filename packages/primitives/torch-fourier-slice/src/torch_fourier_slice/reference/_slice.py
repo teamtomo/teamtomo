@@ -95,16 +95,27 @@ def _select_pixels(x: torch.Tensor, keep: torch.Tensor | None) -> torch.Tensor:
     return torch.gather(x, -1, keep.expand(*x.shape[:-1], -1))
 
 
-def _restore_pixels(
-    x: torch.Tensor, keep: torch.Tensor | None, n_pixels: int
-) -> torch.Tensor:
-    """``x (..., n_kept)`` back at its pixels in ``(..., n_pixels)``, 0 elsewhere."""
+def _restore_index(keep: torch.Tensor | None, n_pixels: int) -> torch.Tensor | None:
+    """For :func:`_restore_pixels`: each pixel's position among the kept ones.
+
+    The pixels that are not kept get ``n_kept``, one past the last.
+    """
     if keep is None:
-        return x
+        return None
     n_kept = keep.shape[0]
-    # each pixel's position among the kept ones; the rest read an appended zero
     source = torch.full((n_pixels,), n_kept, dtype=keep.dtype, device=keep.device)
     source[keep] = torch.arange(n_kept, dtype=keep.dtype, device=keep.device)
+    return source
+
+
+def _restore_pixels(x: torch.Tensor, source: torch.Tensor | None) -> torch.Tensor:
+    """``x (..., n_kept)`` back at its pixels in ``(..., n_pixels)``, 0 elsewhere.
+
+    ``source`` is the :func:`_restore_index` of the kept pixels; the others read
+    a zero appended to ``x``.
+    """
+    if source is None:
+        return x
     zero = x.new_zeros((*x.shape[:-1], 1))
     return torch.gather(
         torch.cat([x, zero], dim=-1), -1, source.expand(*x.shape[:-1], -1)
@@ -188,6 +199,7 @@ def extract_slices_3d(
     )
     shape = inside.shape
     keep = _kept_pixels(inside)
+    source = _restore_index(keep, shape[0] * shape[1])
     coord_y = _select_pixels(coord_y.reshape(-1), keep)
     coord_x = _select_pixels(coord_x.reshape(-1), keep)
     s = s.reshape(-1, 3)
@@ -212,12 +224,11 @@ def extract_slices_3d(
         )
         if phase is not None:
             values = values * torch.complex(torch.cos(phase), torch.sin(phase))
-        chunks.append(values)
+        if mag_params is not None:
+            # the DFT of the image at A r carries 1 / |det A|
+            values = values * mag_params[4].to(device, torch.float32)
+        chunks.append(_restore_pixels(values, source))
     slices = chunks[0] if len(chunks) == 1 else torch.cat(chunks, dim=1)
-    if mag_params is not None:
-        # the DFT of the image at A r carries 1 / |det A|
-        slices = slices * mag_params[4].to(device, torch.float32)
-    slices = _restore_pixels(slices, keep, shape[0] * shape[1])
     return slices.reshape(bv, bp, *shape)
 
 
