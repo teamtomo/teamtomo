@@ -5,11 +5,19 @@ The sampling the Mojo kernels share between slices and lines
 ``_common.mojo``), for a 2D image ``(n, n // 2 + 1)`` or a 3D volume
 ``(n, n, n // 2 + 1)``, written as differentiable tensor ops. A sample coordinate
 ``k (..., ndim)`` is in voxels, ordered like the array's axes (zyx or yx).
+
+The stencil is separable, and so is the bookkeeping here: everything that
+depends on one axis only (the wrapped index of each tap, its weight, whether
+the x tap is read as a conjugate) is computed per axis, on arrays the size of
+the samples. Only three steps touch every tap of every sample: one integer add
+that combines the per-axis indices into a flat index, one ``index_select``
+(``index_add_`` for an insertion) on the real view of the array, and the first
+contraction with the weights. Callers bound the size of these with
+:func:`pose_chunks`.
 """
 
 from __future__ import annotations
 
-import itertools
 import math
 from typing import TYPE_CHECKING
 
@@ -21,7 +29,34 @@ from .._dft_utils import NYQUIST_TOLERANCE
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-Index = tuple[torch.Tensor, ...]
+_OFFSETS = {"linear": (0, 1), "cubic": (-1, 0, 1, 2)}
+
+# Stencil taps (samples x taps per sample x arrays) computed at once. The
+# intermediates are a few arrays of this many elements: small enough on the CPU
+# to stay in the cache, large enough on a GPU to amortise the launches.
+_TAPS_PER_CHUNK_CPU = 1 << 22
+_TAPS_PER_CHUNK_GPU = 1 << 24
+
+
+def pose_chunks(
+    n_poses: int,
+    samples_per_pose: int,
+    batch_size: int,
+    ndim: int,
+    interpolation: str,
+    device: torch.device,
+) -> Iterator[slice]:
+    """Slices of the pose axis whose stencil taps fit the per-chunk budget.
+
+    Bounds the peak memory of :func:`gather` / :func:`scatter_add_` and, on the
+    CPU, keeps their intermediates in the cache. At least one pose per chunk.
+    """
+    taps = len(_OFFSETS[interpolation]) ** ndim
+    budget = _TAPS_PER_CHUNK_CPU if device.type == "cpu" else _TAPS_PER_CHUNK_GPU
+    per_pose = max(1, samples_per_pose * taps * batch_size)
+    step = max(1, budget // per_pose)
+    for start in range(0, n_poses, step):
+        yield slice(start, min(start + step, n_poses))
 
 
 def _cubic_kernel(s: torch.Tensor) -> torch.Tensor:
@@ -31,31 +66,6 @@ def _cubic_kernel(s: torch.Tensor) -> torch.Tensor:
     near = (a + 2.0) * s**3 - (a + 3.0) * s**2 + 1.0
     far = a * s**3 - 5.0 * a * s**2 + 8.0 * a * s - 4.0 * a
     return torch.where(s <= 1.0, near, torch.where(s <= 2.0, far, 0.0))
-
-
-def _stencil(
-    k: torch.Tensor, interpolation: str
-) -> Iterator[tuple[Index, torch.Tensor]]:
-    """Integer frequencies around each sample ``k (..., ndim)`` and their weights.
-
-    Linear: the ``2**ndim`` surrounding points. Cubic: the ``4**ndim`` block from
-    ``floor(k) - 1`` to ``floor(k) + 2``. The weights are differentiable in ``k``.
-    """
-    k_floor = torch.floor(k)
-    base = k_floor.long()
-    frac = k - k_floor
-    offsets: tuple[int, ...]
-    if interpolation == "cubic":
-        offsets = (-1, 0, 1, 2)
-        weights = [_cubic_kernel(frac - o) for o in offsets]
-    else:
-        offsets = (0, 1)
-        weights = [1.0 - frac, frac]
-    taps = list(zip(offsets, weights, strict=True))
-    for corner in itertools.product(taps, repeat=k.shape[-1]):
-        index = tuple(base[..., axis] + o for axis, (o, _) in enumerate(corner))
-        weight = math.prod(w[..., axis] for axis, (_, w) in enumerate(corner))
-        yield index, weight
 
 
 def _wrap_frequency(i: torch.Tensor, sidelength: int) -> torch.Tensor:
@@ -68,34 +78,48 @@ def _wrap_frequency(i: torch.Tensor, sidelength: int) -> torch.Tensor:
     return torch.remainder(i - lo, sidelength) + lo
 
 
-def _rfft_index(index: Index, sidelength: int) -> tuple[Index, torch.Tensor]:
-    """Where the DFT value at integer frequency ``index`` is stored.
+def _tap_indices(
+    base: torch.Tensor, sidelength: int, offsets: tuple[int, ...]
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Where the DFT value of every stencil tap is stored.
 
-    As ``_rfft_voxel`` in ``_common.mojo``: a negative ``x`` (the last axis) folds
-    onto the stored half by Hermitian symmetry, then each frequency wraps
+    ``base (..., ndim)`` is the integer ``floor(k)``; the taps of a sample are
+    the frequencies ``base + o`` for every combination of per-axis ``offsets``.
+    As ``_rfft_voxel`` in ``_common.mojo``: a negative ``x`` (the last axis)
+    folds onto the stored half by Hermitian symmetry, then each frequency wraps
     periodically into the stored range, folding again if ``x`` wrapped negative.
-    Every frequency maps to a stored point. Returns the array indices and whether
-    the stored value is the conjugate of the requested one.
+    Every frequency maps to a stored point.
+
+    Returns the flat index ``(..., [t,] t, t)`` into an ``(n, [n,] n // 2 + 1)``
+    array (one trailing tap axis per array axis, in the array's order) and
+    ``conj (..., t)``: whether the stored value is the conjugate of the requested
+    one, which depends on the x tap alone. The taps of a sample are adjacent in
+    memory, and so is what they read and write.
     """
-    conj = index[-1] < 0
-    index = tuple(torch.where(conj, -i, i) for i in index)
-    *rest, x = index
-    x = _wrap_frequency(x, sidelength)
-    refold = x < 0
-    rest = [torch.where(refold, -i, i) for i in rest]
-    x = torch.where(refold, -x, x)
-    conj = conj ^ refold
-    rest = [_wrap_frequency(i, sidelength) for i in rest]
-    rest = [torch.where(i < 0, i + sidelength, i) for i in rest]
-    return (*rest, x), conj
+    ndim = base.shape[-1]
+    offset = torch.tensor(offsets, dtype=base.dtype, device=base.device)
 
+    x = base[..., -1:] + offset  # (..., t)
+    conj = x < 0
+    x = _wrap_frequency(x.abs(), sidelength)
+    conj = conj ^ (x < 0)
+    index = x.abs()
 
-def _flat_index(index: Index, sidelength: int) -> torch.Tensor:
-    """Index into a flattened ``(n, ..., n, n // 2 + 1)`` rfft array."""
-    flat = index[0]
-    for i in index[1:-1]:
-        flat = flat * sidelength + i
-    return flat * (sidelength // 2 + 1) + index[-1]
+    # a conjugated tap is stored at the mirrored (-z, -y), so the other axes
+    # depend on the x tap through `conj` alone: (..., t, t_x) each
+    stride = sidelength // 2 + 1
+    selected = []
+    for axis in range(ndim - 2, -1, -1):
+        i = (base[..., axis, None] + offset).unsqueeze(-1)  # (..., t, 1)
+        plain = torch.remainder(i, sidelength) * stride
+        mirrored = torch.remainder(-i, sidelength) * stride
+        selected.append(torch.where(conj.unsqueeze(-2), mirrored, plain))
+        stride *= sidelength
+    # outermost axis first; the last add is the only one over every tap
+    for position, select in enumerate(reversed(selected)):
+        select = select.reshape(select.shape[:-2] + (1,) * position + select.shape[-2:])
+        index = index.unsqueeze(-2) + select
+    return index, conj
 
 
 def _in_nyquist_box(k: torch.Tensor, sidelength: int) -> torch.Tensor:
@@ -107,23 +131,165 @@ def _in_nyquist_box(k: torch.Tensor, sidelength: int) -> torch.Tensor:
     return (k.abs() <= sidelength / 2 + NYQUIST_TOLERANCE).all(dim=-1)
 
 
+def _stencil(
+    k: torch.Tensor, array_size: int, sidelength: int, interpolation: str
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Tap indices, conjugation signs and the fractional position of ``k``.
+
+    ``k`` is ``(b, ..., ndim)`` and ``array_size`` the number of elements the
+    indices must reach (every array of the batch together). Returns ``index (b,
+    ..., [t,] t, t)`` and ``sign (b, ..., t, 1)`` (``-1`` where the x tap is read
+    as a conjugate) as :func:`_tap_indices` gives them, and ``frac (b, ...,
+    ndim)``, differentiable in ``k``.
+    """
+    k_floor = torch.floor(k)
+    frac = k - k_floor
+    # the indices fit 32 bits unless the arrays are huge, which halves their traffic
+    base = k_floor.to(torch.int32 if array_size < 2**31 else torch.int64)
+    index, conj = _tap_indices(base, sidelength, _OFFSETS[interpolation])
+    sign = torch.where(conj, -1.0, 1.0).to(k.dtype).unsqueeze(-1)
+    return index, sign, frac
+
+
+def _axis_weights(frac: torch.Tensor, interpolation: str) -> torch.Tensor:
+    """Weight of each tap along each axis ``(..., ndim, t)``, differentiable."""
+    if interpolation == "cubic":
+        offset = torch.tensor(_OFFSETS["cubic"], dtype=frac.dtype, device=frac.device)
+        return _cubic_kernel(frac.unsqueeze(-1) - offset)
+    return torch.stack([1.0 - frac, frac], dim=-1)
+
+
+def _batch_index(index: torch.Tensor, batch_size: int, size: int) -> torch.Tensor:
+    """``index (b, ...)`` into each array of ``size``, into the flattened batch.
+
+    Flat ``(batch_size * ...,)``; an ``index (1, ...)`` is shared by the arrays.
+    """
+    if batch_size > 1:
+        offset = torch.arange(batch_size, dtype=index.dtype, device=index.device)
+        index = index + (offset * size).view(-1, *([1] * (index.dim() - 1)))
+    return index.reshape(-1)
+
+
+def _add_rows_(array: torch.Tensor, index: torch.Tensor, rows: torch.Tensor) -> None:
+    """``array[index[i]] += rows[i]`` along dim 0, in place, repeats accumulated.
+
+    The CPU's ``index_put_`` accumulates several times faster than its
+    ``index_add_``, which the other devices do best with.
+    """
+    if array.device.type == "cpu":
+        array.index_put_((index,), rows, accumulate=True)
+    else:
+        array.index_add_(0, index, rows)
+
+
 def gather(array: torch.Tensor, k: torch.Tensor, interpolation: str) -> torch.Tensor:
     """Interpolate the rfft arrays ``(b, n, ..., n // 2 + 1)`` at ``k (b, ..., ndim)``.
 
-    The stencil reads the DFT periodically (``_rfft_index``); samples outside the
-    Nyquist box read as 0.
+    ``k`` may also be ``(1, ..., ndim)``: samples shared by the arrays, whose
+    stencil is then computed once. The stencil reads the DFT periodically
+    (``_tap_indices``); samples outside the Nyquist box read as 0. Returns
+    ``(b, ...)`` complex samples.
     """
     batch_size, sidelength = array.shape[0], array.shape[-2]
-    flat = array.reshape(batch_size, -1)
-    batch = torch.arange(batch_size, device=array.device)
-    batch = batch.view(-1, *([1] * (k.dim() - 2)))
-    out = torch.zeros(k.shape[:-1], dtype=array.dtype, device=array.device)
-    for index, weight in _stencil(k, interpolation):
-        index, conj = _rfft_index(index, sidelength)
-        value = flat[batch, _flat_index(index, sidelength)]
-        value = torch.where(conj, value.conj(), value)
-        out = out + value * weight
-    return out * _in_nyquist_box(k, sidelength)
+    ndim = k.shape[-1]
+    size = math.prod(array.shape[1:])
+    flat = torch.view_as_real(array.resolve_conj()).reshape(batch_size * size, 2)
+
+    index, sign, frac = _stencil(k, batch_size * size, sidelength, interpolation)
+    # rows of the flattened batch: the layout every device selects fastest
+    values = flat.index_select(0, _batch_index(index, batch_size, size))
+    # (b, ..., [t,] t, t, 2): the taps of a sample, real and imaginary parts
+    values = values.view(batch_size, *index.shape[1:], 2)
+
+    # contract the tap axes with their weights, outermost (largest) first; x
+    # last, where the imaginary part takes the conjugation sign
+    taps = (1,) * ndim
+    if interpolation == "linear":
+        for axis in range(ndim - 1):
+            lower, upper = values.unbind(-ndim - 1 + axis)
+            values = torch.lerp(
+                lower, upper, frac[..., axis].reshape(*frac.shape[:-1], *taps[axis:])
+            )
+        frac_x = frac[..., -1, None, None]
+        weight_x = torch.cat([1.0 - frac_x, frac_x], dim=-2)
+    else:
+        weights = _axis_weights(frac, interpolation)  # (b, ..., ndim, t)
+        for axis in range(ndim - 1):
+            weight = weights[..., axis, :].reshape(*frac.shape[:-1], -1, *taps[axis:])
+            values = (values * weight).sum(dim=-ndim - 1 + axis)
+        weight_x = weights[..., -1, :, None]
+    weight_x = torch.cat([weight_x, weight_x * sign], dim=-1)  # (b, ..., t, 2)
+    out = (values * weight_x).sum(dim=-2)
+    out = out * _in_nyquist_box(k, sidelength).unsqueeze(-1)
+    return torch.view_as_complex(out)
+
+
+def scatter_add_(
+    data: torch.Tensor,
+    weight_array: torch.Tensor | None,
+    values: torch.Tensor,
+    weights: torch.Tensor | None,
+    k: torch.Tensor,
+    sidelength: int,
+    interpolation: str,
+) -> None:
+    """Add the adjoint of :func:`gather` of ``values`` at ``k`` to ``data``.
+
+    ``data (b, size, 2)`` is the real view of the flattened ``(b, n, ..., n // 2 +
+    1)`` arrays and ``weight_array (b_w, size)`` the real array the ``weights``
+    are splatted into alike (both ``None`` for none). ``values`` is complex
+    ``(b, ...)``, ``k (b, ..., ndim)`` or ``(1, ..., ndim)`` (shared by the
+    arrays) and ``weights (b_w, ...)``, where ``b_w`` may be 1 if ``k`` is
+    shared. Samples outside the Nyquist box are dropped. Both arrays are updated
+    in place.
+    """
+    batch_size, size = data.shape[0], data.shape[1]
+    ndim = k.shape[-1]
+    in_box = _in_nyquist_box(k, sidelength)
+    values = torch.view_as_real(values.resolve_conj()) * in_box.unsqueeze(-1)
+
+    index, sign, frac = _stencil(k, batch_size * size, sidelength, interpolation)
+    tap_weights = _axis_weights(frac, interpolation)  # (b, ..., ndim, t)
+
+    # spread over the tap axes: x first (with the conjugation sign on the
+    # imaginary part), then the full axes, the outermost (largest) last
+    weight_x = tap_weights[..., -1, :, None]
+    values = values.unsqueeze(-2) * torch.cat([weight_x, weight_x * sign], dim=-1)
+    if weights is not None:
+        weights = (weights * in_box).unsqueeze(-1) * tap_weights[..., -1, :]
+    taps = (1,) * ndim
+    for axis in range(ndim - 2, -1, -1):
+        weight = tap_weights[..., axis, :].reshape(*frac.shape[:-1], -1, *taps[axis:])
+        values = values.unsqueeze(-ndim - 1 + axis) * weight
+        if weights is not None:
+            weights = weights.unsqueeze(-ndim + axis) * weight.squeeze(-1)
+
+    _add_rows_(
+        data.view(-1, 2), _batch_index(index, batch_size, size), values.reshape(-1, 2)
+    )
+    if weights is not None:
+        index = _batch_index(index, weights.shape[0], size)
+        _add_rows_(weight_array.view(-1), index, weights.reshape(-1))
+
+
+def symmetrise_(data: torch.Tensor, weight_array: torch.Tensor | None) -> None:
+    """The reconstruction's Hermitian double-insert, in place.
+
+    Every write to the kx = 0 or kx = n/2 plane of ``data (b, n, ..., n // 2 + 1)``
+    also adds its conjugate at the mirrored ``(-z, -y)`` point, which for a
+    self-mirror point is the point itself (``_accumulate_3d`` / ``_accumulate_2d``
+    with ``friedel_double``); the real ``weight_array`` likewise. Applied to the
+    accumulated planes, which is the same sum.
+    """
+    sidelength = data.shape[-2]
+    dims = tuple(range(1, data.dim() - 1))
+    shifts = (1,) * len(dims)
+    for x in hermitian_planes(sidelength):
+        plane = data[..., x]
+        data[..., x] = plane + plane.flip(dims).roll(shifts, dims).conj()
+        if weight_array is not None:
+            plane = weight_array[..., x]
+            weight_array[..., x] = plane + plane.flip(dims).roll(shifts, dims)
 
 
 def scatter(
@@ -137,50 +303,22 @@ def scatter(
 
     Returns the ``(b, n, ..., n // 2 + 1)`` data and weight arrays (``None``
     without ``weights``). The adjoint of :func:`gather` (samples outside the
-    Nyquist box are dropped), plus the reconstruction's Hermitian double-insert: a
-    write to the kx = 0 or kx = n/2 plane also adds its conjugate at the mirrored
-    ``(-z, -y)`` point, which for a self-mirror point is the point itself
-    (``_accumulate_3d`` / ``_accumulate_2d`` with ``friedel_double``).
+    Nyquist box are dropped), plus the reconstruction's Hermitian double-insert
+    (:func:`symmetrise_`).
     """
     batch_size, ndim = values.shape[0], k.shape[-1]
-    in_box = _in_nyquist_box(k, sidelength)
-    values = values * in_box
-    if weights is not None:
-        weights = weights * in_box
     shape = (batch_size, *(sidelength,) * (ndim - 1), sidelength // 2 + 1)
     size = math.prod(shape[1:])
-    offset = torch.arange(batch_size, device=values.device) * size
-    offset = offset.view(-1, *([1] * (k.dim() - 2)))
-    data = torch.zeros(batch_size * size, dtype=values.dtype, device=values.device)
+    device = values.device
+    data = torch.zeros(batch_size, size, 2, dtype=values.real.dtype, device=device)
     weight_array = None
     if weights is not None:
         weight_array = torch.zeros(
-            batch_size * size, dtype=weights.dtype, device=weights.device
+            weights.shape[0], size, dtype=weights.dtype, device=device
         )
-
-    def add(index, value, weight):
-        flat = (offset + _flat_index(index, sidelength)).reshape(-1)
-        data.index_add_(0, flat, value.reshape(-1))
-        if weight_array is not None:
-            weight_array.index_add_(0, flat, weight.reshape(-1))
-
-    planes = torch.tensor(hermitian_planes(sidelength), device=values.device)
-    for index, tap_weight in _stencil(k, interpolation):
-        index, conj = _rfft_index(index, sidelength)
-        value = torch.where(conj, values.conj(), values) * tap_weight
-        weight = weights * tap_weight if weights is not None else None
-        add(index, value, weight)
-
-        *rest, x = index
-        mirror = (*((sidelength - i) % sidelength for i in rest), x)
-        mirrored = torch.isin(x, planes)
-        add(
-            mirror,
-            value.conj() * mirrored,
-            weight * mirrored if weight is not None else None,
-        )
-
-    data = data.reshape(shape)
+    scatter_add_(data, weight_array, values, weights, k, sidelength, interpolation)
+    data = torch.view_as_complex(data).view(shape)
     if weight_array is not None:
-        weight_array = weight_array.reshape(shape)
+        weight_array = weight_array.view(-1, *shape[1:])
+    symmetrise_(data, weight_array)
     return data, weight_array
