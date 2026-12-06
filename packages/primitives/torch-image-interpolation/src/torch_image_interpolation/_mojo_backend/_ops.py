@@ -45,6 +45,7 @@ class KernelParams(NamedTuple):
     need_grad_values: int
     has_grad_weights: int
     zero_grad_image: int
+    threads: int
 
 
 def _params(
@@ -79,6 +80,9 @@ def _params(
         int(need_grad_values),
         int(has_grad_weights),
         int(zero_grad_image),
+        # the CPU kernels use at most torch's intra-op thread count, so that
+        # torch.set_num_threads() governs them like any torch operator
+        torch.get_num_threads() if image.device.type == "cpu" else 1,
     )
 
 

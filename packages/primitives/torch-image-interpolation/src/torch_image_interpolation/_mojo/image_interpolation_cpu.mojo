@@ -6,7 +6,9 @@ each entry point reads its scalar parameters once (`_read_params`), picks the
 `(ndim, interp)` specialisation, and runs the samples in parallel chunks with
 `parallelize`. Gather kernels run in independent chunks of samples; scatter
 kernels partition the samples by slab first so that no two concurrent work items
-write the same memory (see "Atomic-free parallel scatter" below).
+write the same memory (see "Atomic-free parallel scatter" below). How many
+workers a launch gets -- often one, on the calling thread -- is decided by
+`_n_workers`.
 
 Every entry point takes `(bufs, params)`: `bufs` is a tuple of contiguous
 float32 CPU tensors (see each docstring for the order) and `params` a
@@ -44,16 +46,63 @@ from _interp import (
 # Samples per parallel work item. Small enough to balance 18+ cores on
 # moderate `n`, large enough that the per-item dispatch cost is negligible.
 comptime CHUNK = 1024
-# Below this many samples the thread-pool hand-off costs more than it saves.
-comptime SERIAL_MAX = 2048
+# Fewest samples a worker is given. A launch with fewer than twice this many
+# runs on the calling thread and never touches the thread pool: waking the
+# pool costs tens of microseconds and its workers then spin for a while, so a
+# process issuing many small launches kept every core busy for nothing (12
+# processes on 12 cores, each sampling 3000 points per call, ran ~50x slower
+# than they do serially). Measured on a 32-core EPYC 9354, with the pool
+# already awake: at this many samples per worker two workers are 60% (1D
+# nearest, ~3 ns / sample) to 85% (3D trilinear, ~13 ns / sample) efficient,
+# and 100k samples still get 12 workers.
+comptime MIN_SAMPLES_PER_WORKER = 8192
+
+# The partitioned scatter (below) trades the serial loop's random writes for
+# local ones, at the price of bucketing the samples and reading them out of
+# order. That only pays when the random writes miss the cache. For a target
+# (image + weights) of at most this many bytes they don't, and the serial loop
+# (~10 ns / sample) beat 2-8 partitioned workers by 1.3-2x at every `n`
+# measured (512**2 ... 1448**2, 64**3 ... 128**3); from 32 MB up the serial
+# loop costs 40-100 ns / sample and two workers already halve it.
+comptime CACHED_TARGET_BYTES = 16 * 1024 * 1024
+# So into a cached target the scatter stays serial unless it can use at least
+# this many workers on this many samples each -- where it measured on par
+# with the serial loop on 12 threads and up to ~3x faster on 32.
+comptime CACHED_SCATTER_MIN_WORKERS = 8
+comptime CACHED_SCATTER_SAMPLES_PER_WORKER = 65536
+
+
+@always_inline
+def _n_workers(p: InterpParams) -> Int:
+    """Workers for this launch: 1 means "serially, on the calling thread".
+
+    Never more than torch's intra-op thread count (`p.threads`, i.e.
+    `torch.get_num_threads()`: the user's `torch.set_num_threads(1)` means one
+    thread here too) nor than the physical cores, and no more than the samples
+    can keep busy (`MIN_SAMPLES_PER_WORKER` each).
+    """
+    var workers = min(p.threads, num_physical_cores())
+    workers = min(workers, p.n // MIN_SAMPLES_PER_WORKER)
+    return max(workers, 1)
+
+
+@always_inline
+def _n_scatter_workers(p: InterpParams, target_floats: Int) -> Int:
+    """`_n_workers` for a scatter into a target of `target_floats` float32s."""
+    var workers = _n_workers(p)
+    if target_floats * 4 <= CACHED_TARGET_BYTES:
+        workers = min(workers, p.n // CACHED_SCATTER_SAMPLES_PER_WORKER)
+        if workers < CACHED_SCATTER_MIN_WORKERS:
+            return 1
+    return workers
 
 
 @always_inline
 def _run_chunked[
     body: def (Int) capturing
-](n: Int):
-    """Run `body(s)` for every sample `s` in `[0, n)`, in parallel chunks."""
-    if n <= SERIAL_MAX:
+](n: Int, workers: Int):
+    """Run `body(s)` for every sample `s` in `[0, n)`, on `workers` threads."""
+    if workers <= 1:
         for s in range(n):
             body(s)
         return
@@ -66,7 +115,7 @@ def _run_chunked[
         for s in range(s0, s1):
             body(s)
 
-    parallelize[worker](n_chunks, num_physical_cores())
+    parallelize[worker](n_chunks, workers)
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +257,7 @@ def _sample_forward_cpu[
     def body(s: Int):
         _sample_one[ndim, interp](img, coords, dst, s, p)
 
-    _run_chunked[body](p.n)
+    _run_chunked[body](p.n, _n_workers(p))
 
 
 def sample_forward(bufs: PythonObject, params_obj: PythonObject) raises -> PythonObject:
@@ -262,16 +311,17 @@ def _sample_backward_cpu[
             img, coords, gout, gimg, gcoords, s, p
         )
 
-    if p.n <= SERIAL_MAX:
+    if p.need_grad_image == 0:
+        # grad_coords only: a gather, every sample owns its output slot
+        _run_chunked[body](p.n, _n_workers(p))
+        return
+    var workers = _n_scatter_workers(p, p.c * p.inner * p.spatial_size())
+    if workers <= 1:
         for s in range(p.n):
             body(s)
         return
-    if p.need_grad_image == 0:
-        _run_chunked[body](p.n)  # grad_coords only: every sample owns its slot
-        return
     # samples outside the image are not visited: their grad_coords stay at the
     # caller's zero initialisation
-    var workers = num_physical_cores()
     var part = _partition[ndim, interp](coords, p, workers)
     _run_partitioned[body](part, workers)
 
@@ -328,11 +378,13 @@ def _insert_forward_cpu[
     def body(s: Int):
         _insert_one[ndim, interp, atomic=False](values, coords, img, wimg, s, p)
 
-    if p.n <= SERIAL_MAX:
+    var workers = _n_scatter_workers(
+        p, (p.c * p.inner + p.has_weights) * p.spatial_size()
+    )
+    if workers <= 1:
         for s in range(p.n):
             body(s)
         return
-    var workers = num_physical_cores()
     var part = _partition[ndim, interp](coords, p, workers)
     _run_partitioned[body](part, workers)
 
@@ -395,7 +447,7 @@ def _insert_backward_cpu[
             values, coords, gimg, gwimg, gvalues, gcoords, s, p
         )
 
-    _run_chunked[body](p.n)
+    _run_chunked[body](p.n, _n_workers(p))
 
 
 def insert_backward(

@@ -293,8 +293,10 @@ def test_backend_setting_roundtrip():
 
 
 # ---------------------------------------------------------------------------
-# large n: the CPU scatter kernels switch to slab-partitioned, atomic-free
-# execution above a few thousand samples -- cover it explicitly
+# large n: enough samples for the CPU gather kernels to run on several threads.
+# (The scatter kernels stay serial for images this small; their slab-partitioned
+# multi-threaded path needs a cache-exceeding target and is covered in
+# test_mojo_parity.py, `test_partitioned_*`.)
 # ---------------------------------------------------------------------------
 
 N_PARTITIONED = (300, 250)  # 75k samples
