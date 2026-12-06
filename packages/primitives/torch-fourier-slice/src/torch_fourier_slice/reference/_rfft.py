@@ -10,8 +10,8 @@ The stencil is separable, and so is the bookkeeping here: everything that
 depends on one axis only (the wrapped index of each tap, its weight, whether
 the x tap is read as a conjugate) is computed per axis, on arrays the size of
 the samples. Only three steps touch every tap of every sample: one integer add
-that combines the per-axis indices into a flat index, one ``index_select``
-(``index_add_`` for an insertion) on the real view of the array, and the first
+that combines the per-axis indices into a flat index, one row selection (or
+accumulation, for an insertion) on the real view of the array, and the first
 contraction with the weights. Callers bound the size of these with
 :func:`pose_chunks`.
 """
@@ -36,6 +36,7 @@ _OFFSETS = {"linear": (0, 1), "cubic": (-1, 0, 1, 2)}
 # to stay in the cache, large enough on a GPU to amortise the launches.
 _TAPS_PER_CHUNK_CPU = 1 << 22
 _TAPS_PER_CHUNK_GPU = 1 << 24
+_SAMPLES_PER_BLOCK = 1024
 
 
 def pose_chunks(
@@ -83,42 +84,41 @@ def _tap_indices(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Where the DFT value of every stencil tap is stored.
 
-    ``base (..., ndim)`` is the integer ``floor(k)``; the taps of a sample are
+    ``base (..., n, ndim)`` is the integer ``floor(k)``; the taps of a sample are
     the frequencies ``base + o`` for every combination of per-axis ``offsets``.
     As ``_rfft_voxel`` in ``_common.mojo``: a negative ``x`` (the last axis)
     folds onto the stored half by Hermitian symmetry, then each frequency wraps
     periodically into the stored range, folding again if ``x`` wrapped negative.
     Every frequency maps to a stored point.
 
-    Returns the flat index ``(..., [t,] t, t)`` into an ``(n, [n,] n // 2 + 1)``
-    array (one trailing tap axis per array axis, in the array's order) and
-    ``conj (..., t)``: whether the stored value is the conjugate of the requested
-    one, which depends on the x tap alone. The taps of a sample are adjacent in
-    memory, and so is what they read and write.
+    Returns the flat index ``(..., [t,] t, t, n)`` into an ``(n, [n,] n // 2 + 1)``
+    array (one tap axis per array axis, in the array's order, before the last
+    sample axis) and ``conj (..., t, n)``: whether the stored value is the
+    conjugate of the requested one, which depends on the x tap alone.
     """
     ndim = base.shape[-1]
-    offset = torch.tensor(offsets, dtype=base.dtype, device=base.device)
+    offset = torch.tensor(offsets, dtype=base.dtype, device=base.device)[:, None]
 
-    x = base[..., -1:] + offset  # (..., t)
+    x = base[..., None, :, -1] + offset  # (..., t, n)
     conj = x < 0
     x = _wrap_frequency(x.abs(), sidelength)
     conj = conj ^ (x < 0)
     index = x.abs()
 
     # a conjugated tap is stored at the mirrored (-z, -y), so the other axes
-    # depend on the x tap through `conj` alone: (..., t, t_x) each
+    # depend on the x tap through `conj` alone: (..., t, t_x, n) each
     stride = sidelength // 2 + 1
     selected = []
     for axis in range(ndim - 2, -1, -1):
-        i = (base[..., axis, None] + offset).unsqueeze(-1)  # (..., t, 1)
+        i = (base[..., None, :, axis] + offset).unsqueeze(-2)  # (..., t, 1, n)
         plain = torch.remainder(i, sidelength) * stride
         mirrored = torch.remainder(-i, sidelength) * stride
-        selected.append(torch.where(conj.unsqueeze(-2), mirrored, plain))
+        selected.append(torch.where(conj.unsqueeze(-3), mirrored, plain))
         stride *= sidelength
     # outermost axis first; the last add is the only one over every tap
     for position, select in enumerate(reversed(selected)):
-        select = select.reshape(select.shape[:-2] + (1,) * position + select.shape[-2:])
-        index = index.unsqueeze(-2) + select
+        select = select.reshape(select.shape[:-3] + (1,) * position + select.shape[-3:])
+        index = index.unsqueeze(-3) + select
     return index, conj
 
 
@@ -134,29 +134,31 @@ def _in_nyquist_box(k: torch.Tensor, sidelength: int) -> torch.Tensor:
 def _stencil(
     k: torch.Tensor, array_size: int, sidelength: int, interpolation: str
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Tap indices, conjugation signs and the fractional position of ``k``.
+    """Tap indices, per-axis tap weights and conjugation signs of ``k``.
 
-    ``k`` is ``(b, ..., ndim)`` and ``array_size`` the number of elements the
+    ``k`` is ``(b, ..., n, ndim)`` and ``array_size`` the number of elements the
     indices must reach (every array of the batch together). Returns ``index (b,
-    ..., [t,] t, t)`` and ``sign (b, ..., t, 1)`` (``-1`` where the x tap is read
-    as a conjugate) as :func:`_tap_indices` gives them, and ``frac (b, ...,
-    ndim)``, differentiable in ``k``.
+    ..., [t,] t, t, n)`` as :func:`_tap_indices` gives it, ``weights (b, ...,
+    ndim, t, n)``, differentiable in ``k``, and ``sign (b, ..., t, n)``: ``-1``
+    where the x tap is read as a conjugate.
+
+    The tap axes come before the last sample axis, so that every elementwise
+    step runs along that (long) axis and the taps of a row of samples, which are
+    neighbours in the array, stay close in the index.
     """
     k_floor = torch.floor(k)
-    frac = k - k_floor
     # the indices fit 32 bits unless the arrays are huge, which halves their traffic
     base = k_floor.to(torch.int32 if array_size < 2**31 else torch.int64)
     index, conj = _tap_indices(base, sidelength, _OFFSETS[interpolation])
-    sign = torch.where(conj, -1.0, 1.0).to(k.dtype).unsqueeze(-1)
-    return index, sign, frac
+    sign = torch.where(conj, -1.0, 1.0).to(k.dtype)
 
-
-def _axis_weights(frac: torch.Tensor, interpolation: str) -> torch.Tensor:
-    """Weight of each tap along each axis ``(..., ndim, t)``, differentiable."""
+    frac = (k - k_floor).transpose(-1, -2).unsqueeze(-2)  # (b, ..., ndim, 1, n)
     if interpolation == "cubic":
-        offset = torch.tensor(_OFFSETS["cubic"], dtype=frac.dtype, device=frac.device)
-        return _cubic_kernel(frac.unsqueeze(-1) - offset)
-    return torch.stack([1.0 - frac, frac], dim=-1)
+        offset = torch.tensor(_OFFSETS["cubic"], dtype=k.dtype, device=k.device)
+        weights = _cubic_kernel(frac - offset[:, None])
+    else:
+        weights = torch.cat([1.0 - frac, frac], dim=-2)
+    return index, weights, sign
 
 
 def _batch_index(index: torch.Tensor, batch_size: int, size: int) -> torch.Tensor:
@@ -170,16 +172,55 @@ def _batch_index(index: torch.Tensor, batch_size: int, size: int) -> torch.Tenso
     return index.reshape(-1)
 
 
+def _select_rows(array: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
+    """``array[index]`` along dim 0.
+
+    ``index_select`` is the fastest everywhere, but on the CPU its gradient
+    (``index_add_`` of rows) is some 20x slower than that of an advanced index
+    (``index_put_``), which is used there when a gradient may be asked for.
+    """
+    if array.device.type == "cpu" and array.requires_grad and torch.is_grad_enabled():
+        return array[index.long()]
+    return array.index_select(0, index)
+
+
 def _add_rows_(array: torch.Tensor, index: torch.Tensor, rows: torch.Tensor) -> None:
     """``array[index[i]] += rows[i]`` along dim 0, in place, repeats accumulated.
 
-    The CPU's ``index_put_`` accumulates several times faster than its
-    ``index_add_``, which the other devices do best with.
+    The device split of :func:`_select_rows`.
     """
     if array.device.type == "cpu":
-        array.index_put_((index,), rows, accumulate=True)
+        array.index_put_((index.long(),), rows, accumulate=True)
     else:
         array.index_add_(0, index, rows)
+
+
+def _blocked(x: torch.Tensor, trailing: int = 0) -> torch.Tensor:
+    """``x (b, ..., *trailing)`` as blocks of samples ``(b, blocks, m, *trailing)``.
+
+    The samples are flattened and zero-padded to a whole number of blocks of
+    ``_SAMPLES_PER_BLOCK``. With the tap axes before the last sample axis, the
+    taps of a block are then adjacent, and what they read or write (a patch of
+    the array, as neighbouring samples are neighbours there) stays in the cache.
+    """
+    tail = x.shape[x.dim() - trailing :]
+    x = x.reshape(x.shape[0], -1, *tail)
+    n_samples = x.shape[1]
+    if n_samples <= _SAMPLES_PER_BLOCK:
+        return x.unsqueeze(1)
+    pad = -n_samples % _SAMPLES_PER_BLOCK
+    if pad:
+        x = torch.cat([x, x.new_zeros(x.shape[0], pad, *tail)], dim=1)
+    return x.reshape(x.shape[0], -1, _SAMPLES_PER_BLOCK, *tail)
+
+
+def _tap_axis(x: torch.Tensor, axis: int, ndim: int) -> torch.Tensor:
+    """``x (..., [t,] n)`` shaped to broadcast along the tap axis of ``axis``.
+
+    Against an array whose tap axes ``axis..ndim - 1`` are still there, before
+    the last (sample) axis.
+    """
+    return x.reshape(*x.shape[:-1], *([1] * (ndim - 1 - axis)), x.shape[-1])
 
 
 def gather(array: torch.Tensor, k: torch.Tensor, interpolation: str) -> torch.Tensor:
@@ -192,36 +233,30 @@ def gather(array: torch.Tensor, k: torch.Tensor, interpolation: str) -> torch.Te
     """
     batch_size, sidelength = array.shape[0], array.shape[-2]
     ndim = k.shape[-1]
+    shape = k.shape[1:-1]
     size = math.prod(array.shape[1:])
     flat = torch.view_as_real(array.resolve_conj()).reshape(batch_size * size, 2)
+    k = _blocked(k, trailing=1)
 
-    index, sign, frac = _stencil(k, batch_size * size, sidelength, interpolation)
-    # rows of the flattened batch: the layout every device selects fastest
-    values = flat.index_select(0, _batch_index(index, batch_size, size))
-    # (b, ..., [t,] t, t, 2): the taps of a sample, real and imaginary parts
-    values = values.view(batch_size, *index.shape[1:], 2)
+    index, weights, sign = _stencil(k, batch_size * size, sidelength, interpolation)
+    values = _select_rows(flat, _batch_index(index, batch_size, size))
+    # (2, b, ..., [t,] t, t, n): real and imaginary parts of every tap
+    values = values.view(batch_size, *index.shape[1:], 2).movedim(-1, 0)
 
     # contract the tap axes with their weights, outermost (largest) first; x
     # last, where the imaginary part takes the conjugation sign
-    taps = (1,) * ndim
-    if interpolation == "linear":
-        for axis in range(ndim - 1):
-            lower, upper = values.unbind(-ndim - 1 + axis)
-            values = torch.lerp(
-                lower, upper, frac[..., axis].reshape(*frac.shape[:-1], *taps[axis:])
-            )
-        frac_x = frac[..., -1, None, None]
-        weight_x = torch.cat([1.0 - frac_x, frac_x], dim=-2)
-    else:
-        weights = _axis_weights(frac, interpolation)  # (b, ..., ndim, t)
-        for axis in range(ndim - 1):
-            weight = weights[..., axis, :].reshape(*frac.shape[:-1], -1, *taps[axis:])
-            values = (values * weight).sum(dim=-ndim - 1 + axis)
-        weight_x = weights[..., -1, :, None]
-    weight_x = torch.cat([weight_x, weight_x * sign], dim=-1)  # (b, ..., t, 2)
-    out = (values * weight_x).sum(dim=-2)
-    out = out * _in_nyquist_box(k, sidelength).unsqueeze(-1)
-    return torch.view_as_complex(out)
+    for axis in range(ndim - 1):
+        weight = _tap_axis(weights[..., axis, :, :], axis, ndim)
+        if interpolation == "linear":
+            lower, upper = values.unbind(axis - ndim - 1)
+            values = torch.lerp(lower, upper, weight.select(axis - ndim - 1, 1))
+        else:
+            values = (values * weight).sum(dim=axis - ndim - 1)
+    weight = weights[..., -1, :, :]
+    out = (values * torch.stack([weight, weight * sign])).sum(dim=-2)
+    out = out * _in_nyquist_box(k, sidelength)
+    out = out.reshape(2, batch_size, -1)[:, :, : math.prod(shape)]
+    return torch.complex(out[0], out[1]).reshape(batch_size, *shape)
 
 
 def scatter_add_(
@@ -246,27 +281,28 @@ def scatter_add_(
     batch_size, size = data.shape[0], data.shape[1]
     ndim = k.shape[-1]
     in_box = _in_nyquist_box(k, sidelength)
-    values = torch.view_as_real(values.resolve_conj()) * in_box.unsqueeze(-1)
-
-    index, sign, frac = _stencil(k, batch_size * size, sidelength, interpolation)
-    tap_weights = _axis_weights(frac, interpolation)  # (b, ..., ndim, t)
+    values = _blocked(torch.view_as_real(values.resolve_conj() * in_box), trailing=1)
+    if weights is not None:
+        weights = _blocked(weights * in_box)
+    k = _blocked(k, trailing=1)
+    index, tap_weights, sign = _stencil(k, batch_size * size, sidelength, interpolation)
 
     # spread over the tap axes: x first (with the conjugation sign on the
     # imaginary part), then the full axes, the outermost (largest) last
-    weight_x = tap_weights[..., -1, :, None]
-    values = values.unsqueeze(-2) * torch.cat([weight_x, weight_x * sign], dim=-1)
+    weight = tap_weights[..., -1, :, :]
+    values = values.movedim(-1, 0).unsqueeze(-2) * torch.stack([weight, weight * sign])
     if weights is not None:
-        weights = (weights * in_box).unsqueeze(-1) * tap_weights[..., -1, :]
-    taps = (1,) * ndim
+        weights = weights.unsqueeze(-2) * weight
     for axis in range(ndim - 2, -1, -1):
-        weight = tap_weights[..., axis, :].reshape(*frac.shape[:-1], -1, *taps[axis:])
-        values = values.unsqueeze(-ndim - 1 + axis) * weight
+        if axis == 0:  # the last, largest product gives the rows to add
+            values = torch.complex(values[0], values[1])
+        weight = _tap_axis(tap_weights[..., axis, :, :], axis, ndim)
+        values = values.unsqueeze(axis - ndim - 1) * weight
         if weights is not None:
-            weights = weights.unsqueeze(-ndim + axis) * weight.squeeze(-1)
+            weights = weights.unsqueeze(axis - ndim - 1) * weight
 
-    _add_rows_(
-        data.view(-1, 2), _batch_index(index, batch_size, size), values.reshape(-1, 2)
-    )
+    rows = torch.view_as_real(values).reshape(-1, 2)
+    _add_rows_(data.view(-1, 2), _batch_index(index, batch_size, size), rows)
     if weights is not None:
         index = _batch_index(index, weights.shape[0], size)
         _add_rows_(weight_array.view(-1), index, weights.reshape(-1))

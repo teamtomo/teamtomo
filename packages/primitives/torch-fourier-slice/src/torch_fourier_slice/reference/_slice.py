@@ -89,7 +89,10 @@ def _kept_pixels(mask: torch.Tensor) -> torch.Tensor | None:
 
 def _select_pixels(x: torch.Tensor, keep: torch.Tensor | None) -> torch.Tensor:
     """The kept pixels of ``x (..., n_pixels)``, as ``(..., n_kept)``."""
-    return x if keep is None else x.index_select(-1, keep)
+    if keep is None:
+        return x
+    # `gather` rather than `index_select`, which is slow along a last dim on the CPU
+    return torch.gather(x, -1, keep.expand(*x.shape[:-1], -1))
 
 
 def _restore_pixels(
@@ -103,7 +106,9 @@ def _restore_pixels(
     source = torch.full((n_pixels,), n_kept, dtype=keep.dtype, device=keep.device)
     source[keep] = torch.arange(n_kept, dtype=keep.dtype, device=keep.device)
     zero = x.new_zeros((*x.shape[:-1], 1))
-    return torch.cat([x, zero], dim=-1).index_select(-1, source)
+    return torch.gather(
+        torch.cat([x, zero], dim=-1), -1, source.expand(*x.shape[:-1], -1)
+    )
 
 
 def _rotate(rotations: torch.Tensor, s: torch.Tensor) -> torch.Tensor:
