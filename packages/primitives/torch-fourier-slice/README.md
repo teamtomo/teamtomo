@@ -48,8 +48,11 @@ can't be used. That happens:
 * for inputs of `torch.func` transforms and forward-mode autodiff, which the
   kernels don't support.
 
-The kernels provide first derivatives. For higher-order derivatives use the torch
-backend.
+The kernels provide first derivatives, and raise when asked for a second one.
+For higher-order derivatives use the torch backend.
+
+The CPU kernels use at most `torch.get_num_threads()` threads, and fewer for
+small inputs, which run on the calling thread.
 
 ```python
 import torch_fourier_slice as tfs

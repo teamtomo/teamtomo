@@ -22,6 +22,8 @@ git_describe_command = "git describe --dirty --tags --long --match 'torch-fourie
 [tool.hatch.build.targets.wheel]
 only-include = ["src"]
 sources = ["src"]
+# Mojo sources ship and compile on first use; never ship a local build cache.
+exclude = ["**/__mojocache__"]
 
 # https://peps.python.org/pep-0621/
 [project]
