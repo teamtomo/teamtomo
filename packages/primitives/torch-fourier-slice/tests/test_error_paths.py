@@ -376,6 +376,73 @@ DATA_CASES = [
         "pad-factor",
         pad_factor=0.5,
     ),
+    *_cases_for(
+        ["insert_central_slices_rfft_3d", "insert_central_lines_rfft_3d"],
+        "volume_shape must be a sequence of 3 equal ints, got 8",
+        "volume-shape-int",
+        volume_shape=N,
+    ),
+    _case(
+        "insert_central_lines_rfft_2d",
+        "image_shape must be a sequence of 2 equal ints, got 8",
+        "image-shape-int",
+        image_shape=N,
+    ),
+    # the kernels compare squared radii: a negative cutoff once acted as its
+    # absolute value, and NaN as no cutoff
+    *_cases_for(
+        FUNCTIONS,
+        "fftfreq_max must be a non-negative frequency",
+        "negative-cutoff",
+        fftfreq_max=-0.25,
+    ),
+    *_cases_for(
+        FUNCTIONS,
+        "fftfreq_max must be a non-negative frequency",
+        "nan-cutoff",
+        fftfreq_max=float("nan"),
+    ),
+]
+
+# checks the torch reference has its own copy of, which lacks these cases (there
+# they are a ZeroDivisionError, a TypeError or a RuntimeError)
+MOJO_ONLY_CASES = [
+    _case(
+        "extract_central_slices_rfft_3d",
+        r"output_shape side length \(0\) must be positive",
+        "output-shape-empty",
+        output_shape=(0, 0),
+    ),
+    _case(
+        "extract_central_slices_rfft_3d",
+        r"output_shape side length \(-8\) must be positive",
+        "output-shape-negative",
+        output_shape=(-N, -N),
+    ),
+    _case(
+        "extract_central_slices_rfft_3d",
+        "output_shape must be a sequence of 2 equal ints, got 8",
+        "output-shape-int",
+        output_shape=N,
+    ),
+    _case(
+        "extract_central_slices_rfft_3d",
+        r"output_shape \(8, 8, 8\) must be square",
+        "output-shape-3d",
+        output_shape=(N, N, N),
+    ),
+    *_cases_for(
+        ["extract_central_lines_rfft_3d", "extract_central_lines_rfft_2d"],
+        "output_length must be a positive int or None, got 0",
+        "output-length-zero",
+        output_length=0,
+    ),
+    *_cases_for(
+        ["extract_central_lines_rfft_3d", "extract_central_lines_rfft_2d"],
+        "output_length must be a positive int or None, got -8",
+        "output-length-negative",
+        output_length=-N,
+    ),
 ]
 
 SLICES = ["extract_central_slices_rfft_3d", "insert_central_slices_rfft_3d"]
@@ -516,6 +583,20 @@ POSE_CASES = [
 def test_bad_input_raises(backend, name, overrides, match):
     with pytest.raises(ValueError, match=match):
         _call(backend, name, **overrides)
+
+
+@requires_mojo
+@pytest.mark.parametrize(("name", "overrides", "match"), MOJO_ONLY_CASES)
+def test_bad_input_raises_on_mojo(name, overrides, match):
+    with pytest.raises(ValueError, match=match):
+        _call(torch_fourier_slice, name, **overrides)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("name", FUNCTIONS)
+def test_zero_cutoff_runs(backend, name):
+    """``fftfreq_max=0`` is a cutoff (it keeps the DC sample), not an error."""
+    _call(backend, name, fftfreq_max=0.0)
 
 
 def test_validate_reconstruction_rank():

@@ -27,6 +27,7 @@ from ._validation import (
     KernelParams,
     complex_buffer,
     interp_code,
+    output_line_length,
     prep_directions_2d,
     prep_shifts_2d,
     real_buffer,
@@ -57,7 +58,7 @@ def run_extract_lines_2d(
     dir_t, _bv_dir, bp = prep_directions_2d(directions, bv, tgt)
     shifts_2d_t, has_shifts_2d = prep_shifts_2d(shifts_2d, bv, bp, tgt)
 
-    line_sidelength = h if output_length is None else int(output_length)
+    line_sidelength = output_line_length(output_length, h)
     line_half = line_sidelength // 2 + 1
 
     radius = radius_cutoff(fftfreq_max, line_sidelength)

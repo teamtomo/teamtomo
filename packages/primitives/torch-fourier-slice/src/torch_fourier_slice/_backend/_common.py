@@ -115,11 +115,19 @@ def radius_cutoff(fftfreq_max: float | None, proj_sidelength: int) -> float:
     ``fftfreq_max`` is in cycles/pixel of the projection, so the cutoff is
     ``fftfreq_max * proj_sidelength``. ``None`` keeps every frequency: an
     infinite radius, which keeps a slice's corners (up to ``sqrt(2) / 2``
-    cycles/pixel) as the canonical layer does.
+    cycles/pixel) as the canonical layer does. A negative (or NaN) cutoff is an
+    error: the kernels compare squared radii, which would read it as its
+    absolute value (as no cutoff at all, for NaN).
     """
     if fftfreq_max is None:
         return math.inf
-    return float(fftfreq_max) * proj_sidelength
+    cutoff = float(fftfreq_max)
+    if not cutoff >= 0.0:
+        raise ValueError(
+            "fftfreq_max must be a non-negative frequency in cycles/pixel (0.5 is "
+            f"Nyquist), or None for no cutoff; got {fftfreq_max!r}"
+        )
+    return cutoff * proj_sidelength
 
 
 def sampling_scale(sidelength: int, proj_sidelength: int) -> float:

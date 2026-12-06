@@ -100,7 +100,12 @@ def resolve_line_length(line_rfft_width: int, line_length: int | None = None) ->
 
 def _square_side(shape: Sequence[int], ndim: int, name: str) -> int:
     """The side of a real-space ``shape`` with ``ndim`` equal sides."""
-    sides = tuple(int(s) for s in shape)
+    try:
+        sides = tuple(int(s) for s in shape)
+    except TypeError:
+        raise ValueError(
+            f"{name} must be a sequence of {ndim} equal ints, got {shape!r}"
+        ) from None
     if len(sides) != ndim or len(set(sides)) != 1:
         cube = "cubic" if ndim == 3 else "square"
         raise ValueError(f"{name} {tuple(shape)} must be {cube} ({ndim} equal sides)")
@@ -126,6 +131,35 @@ def validate_image_shape(image_shape: Sequence[int]) -> tuple[int, int]:
     """
     side = _square_side(image_shape, 2, "image_shape")
     return (side, side)
+
+
+def output_sidelength(output_shape: Sequence[int] | None, default: int) -> int:
+    """The side of the slices to extract: of ``output_shape``, or ``default``.
+
+    ``output_shape`` is the real-space ``(h, h)`` of the slices (``None`` for
+    the volume's own side): square, of a positive side.
+    """
+    if output_shape is None:
+        return default
+    return _square_side(output_shape, 2, "output_shape")
+
+
+def output_line_length(output_length: int | None, default: int) -> int:
+    """The real-space length of the lines to extract: ``output_length`` or ``default``.
+
+    ``None`` gives ``default`` (the side of the array the lines are cut from).
+    """
+    if output_length is None:
+        return default
+    try:
+        length = int(output_length)
+    except (TypeError, ValueError):
+        length = 0
+    if length <= 0:
+        raise ValueError(
+            f"output_length must be a positive int or None, got {output_length!r}"
+        )
+    return length
 
 
 def validate_reconstruction(
