@@ -401,14 +401,9 @@ DATA_CASES = [
         "non-square",
         image=_real(BV, N, N - 2),
     ),
-    # a non-square image's rfft is a non-square rfft slice: the message says so
     _case(
         "backproject_2d_to_3d",
-        _PerBackend(
-            r"image_rfft must hold the rfft of square images.*"
-            r"For backproject_2d_to_3d: the images must be square",
-            "projections must be square rfft images",
-        ),
+        r"images must be square, got shape \(3, 8, 6\)",
         "non-square",
         images=_real(BP, N, N - 2),
     ),

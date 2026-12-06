@@ -26,8 +26,8 @@ It runs in three places from that single source:
                          └────────────┬──────────────┘
              ┌────────────────────────┼─
              ▼                        ▼            
-   CPU: one thread/pose      GPU (CUDA/AMD/Apple Silicon): one thread
-   `parallelize` over poses  per rfft pixel        
+   CPU: threads share the    GPU (CUDA/AMD/Apple Silicon): one thread
+   poses (`parallelize`)     per rfft pixel        
              │                        │            
    reads host memory         reads torch DEVICE memory in place (zero-copy)
 ```
@@ -205,7 +205,7 @@ bug in the interpolation, both devices get the fix — there is no second copy.
 
 | | CPU (`fourier_slice_kernels.mojo`) | GPU (`_device.mojo`) |
 |---|---|---|
-| parallel unit | **one thread per projection (pose)** via Mojo `parallelize`, `num_physical_cores()` workers; each worker loops over that pose's pixels | **one thread per rfft output pixel** via a `DeviceContext` kernel launch (`grid_dim × block_dim`) |
+| parallel unit | **a projection (pose)**: Mojo `parallelize` shares the poses among workers, each looping over a pose's pixels. A slice extraction with fewer poses than workers shares rows instead. At most `torch.get_num_threads()` workers, and fewer for little work (`_cpu_workers`): a small call runs on the calling thread | **one thread per rfft output pixel** via a `DeviceContext` kernel launch (`grid_dim × block_dim`) |
 | memory | host tensors, pointer from `data_ptr()` (`_ptr`) | torch **device** tensors, read/written **in place** via raw device addresses (`_dptr`) — no host round-trip |
 | scatter safety | atomic adds (poses write overlapping voxels) | atomic adds (adjacent pixels write overlapping voxels) |
 | params on device | `SliceParams` / `LineParams` used directly | they aren't `DevicePassable`, so the kernel takes a fixed-width `DeviceSliceParams` / `DeviceLineParams` and **rebuilds** them on-device |
