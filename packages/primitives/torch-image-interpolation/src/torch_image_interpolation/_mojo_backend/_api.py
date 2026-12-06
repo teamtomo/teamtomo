@@ -59,24 +59,65 @@ def _unsupported_reason(
         )
     if image.dtype not in _SUPPORTED_DTYPES:
         return f"image dtype {image.dtype} is not supported (float32 / complex64 only)"
-    if coordinates.device != image.device:
+    device = image.device
+    if coordinates.device != device:
         return "coordinates and image must be on the same device"
-    if image.device.type not in ("cpu", "cuda", "mps"):
-        return f"device {image.device.type!r} is not supported"
-    if image.device.type == "mps":
+    if device.type not in ("cpu", "cuda", "mps"):
+        return f"device {device.type!r} is not supported"
+    if device.type == "mps":
         # temporary: the GPU entry points enqueue on `ctx.stream()`, which MAX
         # doesn't implement on Metal yet ("Metal stream not implemented")
         return "the Mojo GPU kernels don't run on Metal (mps) yet"
+
+    # Shapes. The kernels index raw memory with extents derived from the image
+    # and the coordinate count, and re-check nothing: every buffer they are
+    # handed must have exactly the shape those imply. Anything else goes to the
+    # torch path, which raises (or broadcasts) as it always did.
+    image_shape = image.shape
+    if len(image_shape) != ndim and len(image_shape) != ndim + 1:
+        return (
+            f"image must have {ndim} or {ndim + 1} dimensions, "
+            f"got shape {tuple(image_shape)}"
+        )
+    coordinates_shape = coordinates.shape
+    if ndim == 1:
+        batch_shape = coordinates_shape
+    elif len(coordinates_shape) == 0 or coordinates_shape[-1] != ndim:
+        return (
+            f"coordinates must have shape (..., {ndim}), got {tuple(coordinates_shape)}"
+        )
+    else:
+        batch_shape = coordinates_shape[:-1]
+
     if op == "insert":
+        if values is None:
+            return "insertion requires values"
+        if values.device != device:
+            return "values and image must be on the same device"
+        if values.dtype != image.dtype:
+            return "values dtype must match the image dtype"
+        if len(image_shape) == ndim + 1:
+            values_shape = (*batch_shape, image_shape[0])
+        else:
+            values_shape = batch_shape
+        if values.shape != values_shape:
+            return (
+                f"values must have shape {tuple(values_shape)} for these "
+                f"coordinates and image, got {tuple(values.shape)}"
+            )
         if not image.is_contiguous():
             return "insertion requires a contiguous image (values are added in place)"
-        if values is not None and values.dtype != image.dtype:
-            return "values dtype must match the image dtype"
-        if weights is not None and (
-            weights.dtype != torch.float32 or not weights.is_contiguous()
-        ):
-            return "weights must be a contiguous float32 tensor"
-    if image.device.type == "cpu":
+        if weights is not None:
+            if weights.device != device:
+                return "weights and image must be on the same device"
+            if weights.shape != image_shape[-ndim:]:
+                return (
+                    f"weights must have the image's spatial shape "
+                    f"{tuple(image_shape[-ndim:])}, got {tuple(weights.shape)}"
+                )
+            if weights.dtype != torch.float32 or not weights.is_contiguous():
+                return "weights must be a contiguous float32 tensor"
+    if device.type == "cpu":
         if not kernels_available("cpu"):
             return f"the Mojo cpu kernels are not available ({load_error('cpu')!r})"
     elif not kernels_available("gpu"):
