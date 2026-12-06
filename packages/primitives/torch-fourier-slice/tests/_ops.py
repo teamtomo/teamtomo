@@ -7,6 +7,8 @@ differentiable) and its other arguments, :func:`run_op` calls it.
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import pytest
 import torch
 
@@ -145,6 +147,47 @@ def gradients(backend, name: str, tensors: dict, static: dict, loss_fn) -> dict:
     }
     loss_fn(run_op(backend, name, leaves, static)).backward()
     return {key: leaf.grad for key, leaf in leaves.items()}
+
+
+class KernelCall(NamedTuple):
+    """One call of a Mojo kernel entry point, as the Python ops made it."""
+
+    name: str
+    bufs: tuple[torch.Tensor, ...]
+    params: tuple  # the call's KernelParams
+
+
+def record_kernel_calls(monkeypatch) -> list[KernelCall]:
+    """Record every kernel call the backend makes for the rest of the test.
+
+    Wraps the kernel module the three families' ops call (CPU entry points take
+    ``(bufs, params)``, GPU ones ``(session, bufs, params, addrs)``); the calls
+    still run.
+    """
+    from torch_fourier_slice._backend import _line_2d, _line_3d, _slice_3d
+
+    calls: list[KernelCall] = []
+
+    class Recording:
+        def __init__(self, module):
+            self._module = module
+
+        def __getattr__(self, name: str):
+            function = getattr(self._module, name)
+
+            def call(*args):
+                bufs, params = args[1:3] if name.endswith("_gpu") else args[:2]
+                calls.append(KernelCall(name, bufs, params))
+                return function(*args)
+
+            return call
+
+    for backend_module in (_slice_3d, _line_3d, _line_2d):
+        recording = Recording(backend_module.kernels())
+        monkeypatch.setattr(
+            backend_module, "kernels", lambda recording=recording: recording
+        )
+    return calls
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor, rtol: float) -> None:

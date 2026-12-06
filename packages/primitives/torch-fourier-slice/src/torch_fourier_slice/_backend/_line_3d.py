@@ -77,6 +77,7 @@ def run_extract_lines_3d(
         interp=interp_code(interpolation),
         ewald_curvature=0.0,
         has_shifts_3d=int(has_shifts_3d),
+        num_threads=torch.get_num_threads(),
         line_length=line_sidelength,
     )
     line_r = torch.zeros(bv, bp, line_half, 2, dtype=torch.float32, device=tgt)
@@ -153,6 +154,7 @@ def run_insert_lines_3d(
         interp=interp_code(interpolation),
         ewald_curvature=0.0,
         has_shifts_3d=int(has_shifts_3d),
+        num_threads=torch.get_num_threads(),
         line_length=line_sidelength,
     )
     bufs = (lines_r, w_in, dir_t, shifts_3d_t, vol_r, wvol)
@@ -216,6 +218,7 @@ def run_line_3d_pose_grad(
         interp=interp_code(interpolation),
         ewald_curvature=0.0,
         has_shifts_3d=int(has_shifts_3d),
+        num_threads=torch.get_num_threads(),
         line_length=line_sidelength,
     )
     bufs = (vol_r, dir_t, shifts_3d_t, pix_r, grad_dir, grad_shift_3d)
@@ -274,6 +277,7 @@ def run_line_3d_weight_grad(
         interp=interp_code(interpolation),
         ewald_curvature=0.0,
         has_shifts_3d=0,
+        num_threads=torch.get_num_threads(),
         line_length=line_sidelength,
     )
     bufs = (gwvol, dir_t, grad_weight)
