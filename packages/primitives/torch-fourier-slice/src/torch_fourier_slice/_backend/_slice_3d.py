@@ -33,6 +33,7 @@ from ._validation import (
     prep_shifts_3d,
     real_buffer,
     validate_reconstruction,
+    validate_slices,
     validate_volume_shape,
 )
 
@@ -135,7 +136,10 @@ def run_insert_slices_3d(
 
     rot, _bv_rot, bp_rot = prep_rotations(rotations, bv, tgt)
     if bp_rot != bp:
-        raise ValueError("rotations pose count must match slices")
+        raise ValueError(
+            f"rotation_matrices gives {bp_rot} poses for {bp} slices: image_rfft "
+            "and rotation_matrices must hold one entry per pose"
+        )
     shifts_2d_t, has_shifts_2d = prep_shifts_2d(shifts_2d, bv, bp, tgt)
     shifts_3d_t, has_shifts_3d = prep_shifts_3d(shifts_3d, bv, bp, tgt)
 
@@ -195,18 +199,7 @@ def run_insert_slices_3d_hermitian(
 
     ``volume_shape`` is the rfft ``(d, sidelength, sidelength_half)``.
     """
-    if projections.dim() == 3:
-        projections = projections.unsqueeze(0)
-        if weights is not None and weights.dim() == 3:
-            weights = weights.unsqueeze(0)
-    if projections.dim() != 4 or not projections.is_complex():
-        raise ValueError("projections must be complex (bv, bp, h, w)")
-    _bv, _bp, h, w = projections.shape
-    if w != h // 2 + 1:
-        raise ValueError("projections must be square rfft images (w == h // 2 + 1)")
-    if weights is not None and weights.shape != projections.shape:
-        raise ValueError("weights must match projections shape")
-
+    projections, weights = validate_slices(projections, weights)
     return run_insert_slices_3d(
         projections,
         rotations,

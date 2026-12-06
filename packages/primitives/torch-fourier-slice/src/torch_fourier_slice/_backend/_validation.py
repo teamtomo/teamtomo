@@ -3,6 +3,10 @@
 Naming follows the kernels: ``bv`` is the batch of volumes, ``bp`` the batch of
 projections; a volume's spatial axes are ``(d, h, w)`` with ``sidelength`` the
 cube edge (``= h``) and ``sidelength_half = w`` the rfft width.
+
+The error messages are read by callers of the public functions, so they use the
+public argument names (``volume_rfft``, ``image_rfft``, ``rotation_matrices``
+...), say what was expected and quote what was passed.
 """
 
 from __future__ import annotations
@@ -169,25 +173,131 @@ def validate_reconstruction(
 
     Expects an rfft volume with DC at the origin (unshifted), shape
     ``(d, h, w)`` or ``(bv, d, h, w)``, cubic (``w = h // 2 + 1``), of any side.
+    The public functions' ``volume_rfft``.
     """
+    shape = tuple(reconstruction.shape)
     if not reconstruction.is_complex():
-        raise ValueError("reconstruction must be a complex tensor")
+        raise ValueError(
+            "volume_rfft must be a complex tensor (the rfft of a volume), got dtype "
+            f"{reconstruction.dtype}"
+        )
     if reconstruction.dim() == 3:
         reconstruction = reconstruction.unsqueeze(0)
     if reconstruction.dim() != 4:
-        raise ValueError("reconstruction must be (d, h, w) or (bv, d, h, w)")
+        raise ValueError(
+            f"volume_rfft must be (d, h, w) or (bv, d, h, w), got shape {shape}"
+        )
     bv, depth, sidelength, sidelength_half = reconstruction.shape
     if depth != sidelength:
         raise ValueError(
-            f"reconstruction must be a cubic volume: depth d={depth} must equal "
-            f"height h={sidelength}"
+            f"volume_rfft must be the rfft of a cubic volume: depth d={depth} must "
+            f"equal height h={sidelength} (shape {shape})"
         )
     if sidelength_half != sidelength // 2 + 1:
         raise ValueError(
-            f"shape mismatch: rfft width w={sidelength_half} must equal "
-            f"h // 2 + 1 = {sidelength // 2 + 1}"
+            f"volume_rfft must be the rfft of a cubic volume: rfft width "
+            f"w={sidelength_half} must equal h // 2 + 1 = {sidelength // 2 + 1} "
+            f"(shape {shape})"
         )
     return reconstruction, bv, sidelength, sidelength_half
+
+
+def _public_shape(tensor: torch.Tensor, multichannel: bool) -> tuple[int, ...]:
+    """``tensor``'s shape as the caller passed it, for an error message.
+
+    The multichannel insertions take pose-major ``(bp, bv, ...)`` tensors and
+    hand the backend their ``(bv, bp, ...)`` transpose.
+    """
+    shape = tuple(tensor.shape)
+    if multichannel and len(shape) >= 2:
+        return (shape[1], shape[0], *shape[2:])
+    return shape
+
+
+def validate_slices(
+    image_rfft: torch.Tensor, weights: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Check the rfft slices to insert and their weights; both as ``(bv, bp, h, w)``.
+
+    The public insertions' ``image_rfft`` and ``weights``, as the Functions get
+    them: ``(bp, h, w)`` for one volume, ``(bv, bp, h, w)`` for several.
+    """
+    multichannel = image_rfft.dim() == 4
+    if not image_rfft.is_complex():
+        raise ValueError(
+            "image_rfft must be a complex tensor (the rfft of the images), got "
+            f"dtype {image_rfft.dtype}"
+        )
+    if image_rfft.dim() not in (3, 4):
+        raise ValueError(
+            "image_rfft must be (bp, h, w) or (bp, bv, h, w), got shape "
+            f"{tuple(image_rfft.shape)}"
+        )
+    h, w = image_rfft.shape[-2:]
+    if w != h // 2 + 1:
+        raise ValueError(
+            "image_rfft must hold the rfft of square images, (..., h, w) with "
+            f"w = h // 2 + 1: got h={h}, w={w} where h // 2 + 1 = {h // 2 + 1}. "
+            "(For backproject_2d_to_3d: the images must be square.)"
+        )
+    if weights is not None and weights.shape != image_rfft.shape:
+        raise ValueError(
+            "weights must have the shape of image_rfft, "
+            f"{_public_shape(image_rfft, multichannel)}; got "
+            f"{_public_shape(weights, multichannel)}"
+        )
+    if not multichannel:
+        image_rfft = image_rfft.unsqueeze(0)
+        weights = None if weights is None else weights.unsqueeze(0)
+    return image_rfft, weights
+
+
+def validate_lines(
+    lines: torch.Tensor, weights: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Check the rfft lines to insert and their weights; both as ``(bv, bp, w)``.
+
+    The public insertions' ``lines`` and ``weights``, as the Functions get them:
+    ``(bp, w)`` for one volume / image, ``(bv, bp, w)`` for several.
+    """
+    multichannel = lines.dim() == 3
+    if not lines.is_complex():
+        raise ValueError(
+            f"lines must be complex (rfft half-lines), got dtype {lines.dtype}"
+        )
+    if lines.dim() not in (2, 3):
+        raise ValueError(
+            f"lines must be (bp, w) or (bp, bv, w), got shape {tuple(lines.shape)}"
+        )
+    if weights is not None and weights.shape != lines.shape:
+        raise ValueError(
+            f"weights must have the shape of lines, "
+            f"{_public_shape(lines, multichannel)}; got "
+            f"{_public_shape(weights, multichannel)}"
+        )
+    if not multichannel:
+        lines = lines.unsqueeze(0)
+        weights = None if weights is None else weights.unsqueeze(0)
+    return lines, weights
+
+
+def _check_batch(name: str, tensor: torch.Tensor, batch: int, bv: int) -> None:
+    """A pose tensor's leading batch: shared by every channel, or one per channel."""
+    if batch not in (1, bv):
+        raise ValueError(
+            f"{name} of shape {tuple(tensor.shape)} has a leading batch of {batch}, "
+            f"which must be 1 or the number of channels bv = {bv} (one set of poses "
+            "for every volume / image, or one set each)"
+        )
+
+
+def _check_pose_count(name: str, tensor: torch.Tensor, count: int, bp: int) -> None:
+    """A per-pose tensor's entries against the number of poses."""
+    if count != bp:
+        raise ValueError(
+            f"{name} of shape {tuple(tensor.shape)} holds {count} entries for {bp} "
+            "poses: it must hold one per pose"
+        )
 
 
 def prep_rotations(
@@ -198,16 +308,19 @@ def prep_rotations(
     ``device`` is the CPU for the CPU kernel and the compute GPU for the
     zero-copy GPU kernel (which reads this buffer's device memory directly).
     """
+    given = rotations
     if rotations.dim() == 2:
         rotations = rotations.unsqueeze(0)
     if rotations.dim() == 3:
         rotations = rotations.unsqueeze(0)
     if rotations.dim() != 4 or rotations.shape[-2:] != (3, 3):
-        raise ValueError("rotations must broadcast to (bv_rot, bp, 3, 3)")
+        raise ValueError(
+            "rotation_matrices must be (3, 3), (bp, 3, 3) or (bv, bp, 3, 3), got "
+            f"shape {tuple(given.shape)}"
+        )
     bv_rot = rotations.shape[0]
     bp = rotations.shape[1]
-    if bv_rot not in (1, bv):
-        raise ValueError("rotations batch must be 1 or match batch dimension")
+    _check_batch("rotation_matrices", given, bv_rot, bv)
     rot = real_buffer(rotations, device)
     return rot, bv_rot, bp
 
@@ -228,11 +341,13 @@ def prep_directions_3d(
     elif d.dim() == 2:
         d = d.unsqueeze(0)
     if d.dim() != 3 or d.shape[-1] != 3:
-        raise ValueError("directions must broadcast to (bv_dir, bp, 3)")
+        raise ValueError(
+            "directions must be (3,), (bp, 3) or (bv, bp, 3), got shape "
+            f"{tuple(directions.shape)}"
+        )
     bv_dir = d.shape[0]
     bp = d.shape[1]
-    if bv_dir not in (1, bv):
-        raise ValueError("directions batch must be 1 or match batch dimension")
+    _check_batch("directions", directions, bv_dir, bv)
     return real_buffer(d, device), bv_dir, bp
 
 
@@ -251,11 +366,13 @@ def prep_directions_2d(
     elif d.dim() == 2:
         d = d.unsqueeze(0)
     if d.dim() != 3 or d.shape[-1] != 2:
-        raise ValueError("directions must broadcast to (bv_dir, bp, 2)")
+        raise ValueError(
+            "directions must be (2,), (bp, 2) or (bv, bp, 2), got shape "
+            f"{tuple(directions.shape)}"
+        )
     bv_dir = d.shape[0]
     bp = d.shape[1]
-    if bv_dir not in (1, bv):
-        raise ValueError("directions batch must be 1 or match batch dimension")
+    _check_batch("directions", directions, bv_dir, bv)
     return real_buffer(d, device), bv_dir, bp
 
 
@@ -265,15 +382,22 @@ def validate_image_2d(image_rfft: torch.Tensor) -> tuple[torch.Tensor, int, int,
     Expects rfft with DC at origin, shape ``(h, w)`` or ``(bv, h, w)``, square
     (``w = h // 2 + 1``), of any side.
     """
+    shape = tuple(image_rfft.shape)
     if not image_rfft.is_complex():
-        raise ValueError("image_rfft must be a complex tensor")
+        raise ValueError(
+            "image_rfft must be a complex tensor (the rfft of an image), got dtype "
+            f"{image_rfft.dtype}"
+        )
     if image_rfft.dim() == 2:
         image_rfft = image_rfft.unsqueeze(0)
     if image_rfft.dim() != 3:
-        raise ValueError("image_rfft must be (h, w) or (bv, h, w)")
+        raise ValueError(f"image_rfft must be (h, w) or (bv, h, w), got shape {shape}")
     bv, h, w = image_rfft.shape
     if w != h // 2 + 1:
-        raise ValueError(f"image must be square: w={w} must equal h // 2 + 1")
+        raise ValueError(
+            f"image_rfft must be the rfft of a square image: rfft width w={w} must "
+            f"equal h // 2 + 1 = {h // 2 + 1} (shape {shape})"
+        )
     return image_rfft, bv, h, w
 
 
@@ -290,11 +414,12 @@ def prep_shifts_2d(
     if shifts_2d_t.dim() == 2:
         shifts_2d_t = shifts_2d_t.unsqueeze(0)
     if shifts_2d_t.dim() != 3 or shifts_2d_t.shape[-1] != 2:
-        raise ValueError("shifts_2d must broadcast to (bv_shift_2d, bp, 2)")
-    if shifts_2d_t.shape[0] not in (1, bv):
-        raise ValueError("shifts_2d batch must be 1 or match batch dimension")
-    if shifts_2d_t.shape[1] != bp:
-        raise ValueError("shifts_2d pose count must match rotations")
+        raise ValueError(
+            "shifts_2d must be (bp, 2) or (bv, bp, 2), got shape "
+            f"{tuple(shifts_2d.shape)}"
+        )
+    _check_batch("shifts_2d", shifts_2d, shifts_2d_t.shape[0], bv)
+    _check_pose_count("shifts_2d", shifts_2d, shifts_2d_t.shape[1], bp)
     return real_buffer(shifts_2d_t, device), 1
 
 
@@ -311,9 +436,10 @@ def prep_shifts_3d(
     if s.dim() == 2:
         s = s.unsqueeze(0)
     if s.dim() != 3 or s.shape[-1] != 3:
-        raise ValueError("shifts_3d must broadcast to (bv_shift_3d, bp, 3)")
-    if s.shape[0] not in (1, bv):
-        raise ValueError("shifts_3d batch must be 1 or match batch dimension")
-    if s.shape[1] != bp:
-        raise ValueError("shifts_3d pose count must match rotations")
+        raise ValueError(
+            "shifts_3d must be (bp, 3) or (bv, bp, 3), got shape "
+            f"{tuple(shifts_3d.shape)}"
+        )
+    _check_batch("shifts_3d", shifts_3d, s.shape[0], bv)
+    _check_pose_count("shifts_3d", shifts_3d, s.shape[1], bp)
     return real_buffer(s, device), 1

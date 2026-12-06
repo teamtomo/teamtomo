@@ -200,7 +200,7 @@ def test_3d_2d_projection_backprojection_cycle(cube, device):
 def test_rotation_matrices_take_no_leading_dims(cube, device):
     # the poses are (b, 3, 3): one batch dimension, no arbitrary leading ones
     rotation_matrices = torch.rand((4, 5, 3, 3), device=device)
-    with pytest.raises(ValueError, match="rotations batch"):
+    with pytest.raises(ValueError, match=r"rotation_matrices .* leading batch of 4"):
         project_3d_to_2d(volume=cube.to(device), rotation_matrices=rotation_matrices)
 
 
