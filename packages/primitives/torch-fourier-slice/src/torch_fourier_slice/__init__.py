@@ -4,14 +4,17 @@ Projections and backprojections of images and volumes, and the central slices
 and central lines of their DFTs, in PyTorch.
 
 The compute kernels are written in Mojo (1.0.0, using the ``max`` package for GPU
-support). Importing this package builds and loads them; where that fails, every
-function falls back to the same API in plain torch,
-:mod:`torch_fourier_slice.reference`. :func:`mojo_kernels_available` says which
-one is in use.
+support). They are built and loaded the first time a function needs them; where
+that fails, every function falls back to the same operations in plain torch.
+:func:`mojo_kernels_available` says whether the kernels can be used, and
+:func:`set_backend` / :func:`use_backend` (or the ``TORCH_FOURIER_SLICE_BACKEND``
+environment variable) select ``"mojo"`` or ``"torch"`` explicitly instead of the
+default ``"auto"``. :mod:`torch_fourier_slice.reference` holds every function
+pinned to the torch backend.
 
 Each function follows its input tensor's device: a CPU tensor runs the
-multithreaded CPU kernel, an ``mps`` / ``cuda`` tensor runs the GPU kernel, and
-the output comes back on that device.
+multithreaded CPU kernel, an ``mps`` / ``cuda`` tensor runs the GPU kernel on
+that device, and the output comes back on it.
 
 **Real-space layer**: real volumes and images in and out. These handle the
 padding, the FFTs and the gridding correction:
@@ -32,7 +35,8 @@ its adjoint insertion (scatter):
 
 All are differentiable w.r.t. their volume/slice/line data, their pose
 (rotations or directions), their 2D / 3D shifts, and -- for the insertions --
-their weights.
+their weights. The Mojo kernels give first derivatives; for higher orders or
+``torch.func`` transforms use the torch backend.
 """
 
 from importlib.metadata import PackageNotFoundError, version
@@ -44,61 +48,40 @@ except PackageNotFoundError:
 __author__ = "Alister Burt"
 __email__ = "alisterburt@gmail.com"
 
-from . import reference as reference  # the plain-torch implementation
 from ._backend._loader import kernels, mojo_kernels_available
+from .backend import MojoFallbackWarning, get_backend, set_backend, use_backend
+from .backproject import (
+    backproject_2d_to_3d,
+    backproject_2d_to_3d_multichannel,
+)
+from .extraction import (
+    extract_central_lines_rfft_2d,
+    extract_central_lines_rfft_2d_multichannel,
+    extract_central_lines_rfft_3d,
+    extract_central_lines_rfft_3d_multichannel,
+    extract_central_slices_rfft_3d,
+    extract_central_slices_rfft_3d_multichannel,
+)
+from .insertion import (
+    insert_central_lines_rfft_2d,
+    insert_central_lines_rfft_2d_multichannel,
+    insert_central_lines_rfft_3d,
+    insert_central_lines_rfft_3d_multichannel,
+    insert_central_slices_rfft_3d,
+    insert_central_slices_rfft_3d_multichannel,
+)
+from .project import (
+    project_2d_to_1d,
+    project_2d_to_1d_multichannel,
+    project_3d_to_2d,
+    project_3d_to_2d_multichannel,
+)
 
-try:
-    kernels()  # compiles + loads the Mojo module (once), or raises if it can't
-except ImportError:  # no Mojo kernels on this system: use the torch reference
-    from .reference import (
-        backproject_2d_to_3d,
-        backproject_2d_to_3d_multichannel,
-        extract_central_lines_rfft_2d,
-        extract_central_lines_rfft_2d_multichannel,
-        extract_central_lines_rfft_3d,
-        extract_central_lines_rfft_3d_multichannel,
-        extract_central_slices_rfft_3d,
-        extract_central_slices_rfft_3d_multichannel,
-        insert_central_lines_rfft_2d,
-        insert_central_lines_rfft_2d_multichannel,
-        insert_central_lines_rfft_3d,
-        insert_central_lines_rfft_3d_multichannel,
-        insert_central_slices_rfft_3d,
-        insert_central_slices_rfft_3d_multichannel,
-        project_2d_to_1d,
-        project_2d_to_1d_multichannel,
-        project_3d_to_2d,
-        project_3d_to_2d_multichannel,
-    )
-else:
-    from .backproject import (
-        backproject_2d_to_3d,
-        backproject_2d_to_3d_multichannel,
-    )
-    from .extraction import (
-        extract_central_lines_rfft_2d,
-        extract_central_lines_rfft_2d_multichannel,
-        extract_central_lines_rfft_3d,
-        extract_central_lines_rfft_3d_multichannel,
-        extract_central_slices_rfft_3d,
-        extract_central_slices_rfft_3d_multichannel,
-    )
-    from .insertion import (
-        insert_central_lines_rfft_2d,
-        insert_central_lines_rfft_2d_multichannel,
-        insert_central_lines_rfft_3d,
-        insert_central_lines_rfft_3d_multichannel,
-        insert_central_slices_rfft_3d,
-        insert_central_slices_rfft_3d_multichannel,
-    )
-    from .project import (
-        project_2d_to_1d,
-        project_2d_to_1d_multichannel,
-        project_3d_to_2d,
-        project_3d_to_2d_multichannel,
-    )
+# after the modules above: it wraps their functions
+from . import reference as reference  # isort: skip
 
 __all__ = [
+    "MojoFallbackWarning",
     "backproject_2d_to_3d",
     "backproject_2d_to_3d_multichannel",
     "extract_central_lines_rfft_2d",
@@ -107,15 +90,20 @@ __all__ = [
     "extract_central_lines_rfft_3d_multichannel",
     "extract_central_slices_rfft_3d",
     "extract_central_slices_rfft_3d_multichannel",
+    "get_backend",
     "insert_central_lines_rfft_2d",
     "insert_central_lines_rfft_2d_multichannel",
     "insert_central_lines_rfft_3d",
     "insert_central_lines_rfft_3d_multichannel",
     "insert_central_slices_rfft_3d",
     "insert_central_slices_rfft_3d_multichannel",
+    "kernels",
     "mojo_kernels_available",
     "project_2d_to_1d",
     "project_2d_to_1d_multichannel",
     "project_3d_to_2d",
     "project_3d_to_2d_multichannel",
+    "reference",
+    "set_backend",
+    "use_backend",
 ]
