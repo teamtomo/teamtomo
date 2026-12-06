@@ -10,6 +10,10 @@ Only the coordinates (and, where the coordinate gradient needs it, the image /
 values) are saved for backward -- no per-tap intermediates -- so peak memory is
 independent of the interpolation stencil size.
 
+The Functions are differentiable ONCE: the backward kernels are not themselves
+differentiable, and asking for a higher-order gradient through them raises
+(see :func:`_first_order_only`) instead of silently dropping the term.
+
 Insertion accumulates into its image and weights IN PLACE, like the pure-torch
 ``index_put_`` implementation. :class:`InsertFunction` updates both in one fused
 launch and returns both; autograd only permits that when neither input is a
@@ -27,6 +31,50 @@ from typing import Any
 import torch
 
 from . import _ops
+
+_ONCE_DIFFERENTIABLE = (
+    b"torch-image-interpolation: the Mojo kernels are differentiable only once. "
+    b"For higher-order gradients run the forward pass on the torch backend "
+    b"(`with torch_image_interpolation.use_backend('torch'): ...`)."
+)
+
+
+def _first_order_only(
+    depends_on: tuple[torch.Tensor | None, ...],
+    gradients: tuple[torch.Tensor | None, ...],
+) -> tuple[torch.Tensor | None, ...]:
+    """Make differentiating kernel-computed ``gradients`` again an error.
+
+    A backward kernel returns plain numbers: under ``create_graph=True`` they
+    would enter the higher-order graph as constants, and every second-order
+    term through them would silently be missing. Instead, whenever something
+    they ``depends_on`` (the incoming gradients, the saved inputs) is part of
+    a graph, they are attached to a node that raises as soon as it is
+    backpropagated through. First-order use, with or without ``create_graph``,
+    is unaffected.
+
+    This is ``torch.autograd.function.once_differentiable`` with two
+    differences: it also looks at the saved inputs (the decorator only checks
+    the incoming gradients, and so lets ``grad(out.sum(), coords,
+    create_graph=True)`` through as a constant), and it is applied to the
+    kernel outputs only, so that an insertion's identity gradient to its image
+    and weights stays differentiable.
+    """
+    if not torch.is_grad_enabled():  # an ordinary backward pass
+        return gradients
+    if not any(t is not None and t.requires_grad for t in depends_on):
+        return gradients
+    present = [g for g in gradients if g is not None]
+    if not present:
+        return gradients
+    raise_on_backward = torch._C._functions.DelayedError(
+        _ONCE_DIFFERENTIABLE, len(present)
+    )
+    guarded = raise_on_backward(*[g.detach().requires_grad_() for g in present])
+    if isinstance(guarded, torch.Tensor):
+        guarded = (guarded,)
+    remaining = iter(guarded)
+    return tuple(None if g is None else next(remaining) for g in gradients)
 
 
 class SampleFunction(torch.autograd.Function):
@@ -65,6 +113,9 @@ class SampleFunction(torch.autograd.Function):
             ctx.interp,
             need_grad_image=need_image,
             need_grad_coords=need_coords,
+        )
+        grad_image, grad_coords = _first_order_only(
+            (image, coords, grad_samples), (grad_image, grad_coords)
         )
         return grad_image, grad_coords, None, None, None
 
@@ -117,6 +168,9 @@ class InsertFunction(torch.autograd.Function):
                 ctx.interp,
                 need_grad_values=need_values,
                 need_grad_coords=need_coords,
+            )
+            grad_values, grad_coords = _first_order_only(
+                (values, coords, grad_image, grad_weights), (grad_values, grad_coords)
             )
         # outputs = inputs + splat(...): identity gradient to image and weights
         return grad_image, grad_weights, grad_values, grad_coords, None, None
@@ -171,6 +225,9 @@ class InsertImageFunction(torch.autograd.Function):
                 need_grad_values=need_values,
                 need_grad_coords=need_coords,
             )
+            grad_values, grad_coords = _first_order_only(
+                (values, coords, grad_image), (grad_values, grad_coords)
+            )
         # image_out = image_in + splat(...): identity gradient to the input image
         return grad_image, grad_values, grad_coords, None, None, None
 
@@ -199,4 +256,5 @@ class InsertWeightsFunction(torch.autograd.Function):
             grad_coords = _ops.insert_weights_backward(
                 coords, grad_weights, ctx.ndim, ctx.interp
             )
+            (grad_coords,) = _first_order_only((coords, grad_weights), (grad_coords,))
         return grad_weights, grad_coords, None, None
