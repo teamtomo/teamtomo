@@ -607,6 +607,10 @@ def _insert_slice_3d_weight_grad_kernel[
 #          context afterwards, since Metal has no external-stream handoff).
 # `ctx.stream()` and `create_external_stream(...)` are the same stream type, so
 # one enqueue path serves both.
+#
+# Every launcher returns before enqueuing when `total` (the number of pixels to
+# compute) is 0, e.g. for an empty batch of poses: `enqueue_function` rejects a
+# zero `grid_dim`, and the caller's pre-zeroed outputs are already the result.
 # ---------------------------------------------------------------------------
 
 
@@ -620,6 +624,8 @@ def _launch_extract_slice_3d[
     p: SliceParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         # CUDA: enqueue on torch's stream (Metal has no external-stream API).
@@ -664,6 +670,8 @@ def _launch_insert_slice_3d[
     stream_addr: Int,
 ) raises:
     comptime coarsen = _scatter_coarsen[interp]()
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -710,6 +718,8 @@ def _launch_extract_line_3d[
     p: LineParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -751,6 +761,8 @@ def _launch_insert_line_3d[
     stream_addr: Int,
 ) raises:
     comptime coarsen = _scatter_coarsen[interp]()
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -795,6 +807,8 @@ def _launch_extract_line_2d[
     p: LineParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -839,6 +853,8 @@ def _launch_insert_line_2d[
     # coarsening (see the SCATTER_COARSEN comment in _common.mojo), unlike tricubic
     # 3D's 64 corners. Always use the uncoarsened setting here, regardless of interp.
     comptime coarsen = SCATTER_COARSEN_LINEAR
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -883,6 +899,8 @@ def _launch_extract_line_2d_pose_grad[
     p: LineParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -927,6 +945,8 @@ def _launch_insert_line_2d_pose_grad[
     p: LineParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -971,6 +991,8 @@ def _launch_insert_line_2d_weight_grad[
     p: LineParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -1009,6 +1031,8 @@ def _launch_extract_line_3d_pose_grad[
     p: LineParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -1053,6 +1077,8 @@ def _launch_insert_line_3d_pose_grad[
     p: LineParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -1097,6 +1123,8 @@ def _launch_insert_line_3d_weight_grad[
     p: LineParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -1135,6 +1163,8 @@ def _launch_extract_slice_3d_pose_grad[
     p: SliceParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -1185,6 +1215,8 @@ def _launch_insert_slice_3d_pose_grad[
     p: SliceParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
@@ -1233,6 +1265,8 @@ def _launch_insert_slice_3d_weight_grad[
     p: SliceParams,
     stream_addr: Int,
 ) raises:
+    if total <= 0:
+        return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
