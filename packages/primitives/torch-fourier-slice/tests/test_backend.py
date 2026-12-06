@@ -26,6 +26,12 @@ def _volume_rfft_and_rotations():
     return torch.fft.rfftn(torch.randn(12, 12, 12, generator=g)), q
 
 
+@pytest.fixture(autouse=True)
+def auto_backend(monkeypatch):
+    """Start from the default backend, whatever the environment variable says."""
+    monkeypatch.setattr(backend, "_default", "auto")
+
+
 @pytest.fixture
 def unavailable(monkeypatch):
     """Make the kernels unavailable for a given reason."""
@@ -52,9 +58,8 @@ def test_default_is_auto_and_use_backend_restores():
     assert tfs.get_backend() == "auto"
 
 
-def test_set_backend_is_process_wide(monkeypatch):
-    monkeypatch.setattr(backend, "_default", "auto")  # restored after the test
-    tfs.set_backend("torch")
+def test_set_backend_is_process_wide():
+    tfs.set_backend("torch")  # the `auto_backend` fixture restores the default
     seen = []
     thread = threading.Thread(target=lambda: seen.append(tfs.get_backend()))
     thread.start()
@@ -292,6 +297,7 @@ def test_forked_after_use_falls_back_to_torch_with_a_warning(tmp_path):
             )
 
         if __name__ == "__main__":
+            tfs.set_backend("auto")  # whatever the environment variable says
             assert tfs.mojo_kernels_available()  # loads the kernels in the parent
             with multiprocessing.get_context("fork").Pool(1) as pool:
                 ((available, equal, messages),) = pool.map_async(work, [0]).get(120)
