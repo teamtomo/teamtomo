@@ -53,6 +53,17 @@ def real_buffer(x: torch.Tensor, device: torch.device | str) -> torch.Tensor:
     return x.to(device=device, dtype=torch.float32).resolve_neg().contiguous()
 
 
+def placeholder_buffer(device: torch.device | str) -> torch.Tensor:
+    """A one-element float32 buffer for a kernel argument the call does not use.
+
+    A kernel takes its full list of buffers whatever the call needs. One it
+    will neither read nor write (the weights and the weight volume of an
+    unweighted insertion: ``has_weights == 0``) still needs a valid device
+    address, but not an allocation of its nominal size. Uninitialised.
+    """
+    return torch.empty(1, dtype=torch.float32, device=device)
+
+
 class KernelParams(NamedTuple):
     """Scalar parameters passed to every kernel.
 

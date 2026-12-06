@@ -31,6 +31,7 @@ from ._validation import (
     complex_buffer,
     interp_code,
     output_line_length,
+    placeholder_buffer,
     prep_directions_3d,
     prep_shifts_3d,
     real_buffer,
@@ -130,13 +131,15 @@ def run_insert_lines_3d(
     vol_r = torch.zeros(
         bv, d, sidelength, sidelength_half, 2, dtype=torch.float32, device=tgt
     )
-    wvol = torch.zeros(
-        bv, d, sidelength, sidelength_half, dtype=torch.float32, device=tgt
-    )
     if weights is not None:
         w_in = real_buffer(weights, tgt)
+        wvol = torch.zeros(
+            bv, d, sidelength, sidelength_half, dtype=torch.float32, device=tgt
+        )
     else:
-        w_in = torch.zeros(bv, bp, w, dtype=torch.float32, device=tgt)  # unused
+        # unweighted (every volume-gradient backward): the kernel touches neither
+        # the weights nor the weight volume and reads no shape from them
+        w_in = wvol = placeholder_buffer(tgt)
 
     line_sidelength = resolve_line_length(w, line_length)
     radius = radius_cutoff(fftfreq_max, line_sidelength)
