@@ -226,8 +226,6 @@ def _gather_weight_grad_2d(
     var acc = gwimg[(i_bv * sidelength + y_eff) * sidelength_half + x]
     if friedel_double != 0 and _is_hermitian_plane(x, sidelength):
         var y_eff2 = sidelength - y_eff if y_eff != 0 else 0
-        if y_eff2 >= sidelength:
-            return acc
         acc = acc + gwimg[(i_bv * sidelength + y_eff2) * sidelength_half + x]
     return acc
 

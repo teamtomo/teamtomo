@@ -656,7 +656,7 @@ def _atomic_add_at[
 # (`_atomic_add_at`'s scatter accumulation, `_grad_add`'s pose gradients):
 # what's shipped, what was tried and reverted (block-level reduction for the
 # pose gradients; `match_any` warp reduction for the scatter atomics), and
-# why -- see `../GPU_REDUCTIONS.md`.
+# why -- see `torch_fourier_slice/gpu_reductions.md`.
 # ---------------------------------------------------------------------------
 
 
