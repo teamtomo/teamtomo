@@ -90,6 +90,21 @@ def device_address(t: torch.Tensor) -> int:
     return t.data_ptr()
 
 
+def device_index(device: torch.device) -> int:
+    """Index of ``device`` among the GPUs, as Mojo's ``DeviceContext`` counts them.
+
+    CUDA: the device's own index, or torch's current device for a bare
+    ``"cuda"``. torch and Mojo both enumerate the devices as the CUDA driver
+    does, so the index means the same GPU to both (also under
+    ``CUDA_VISIBLE_DEVICES``). Metal has a single device, index 0.
+    """
+    if device.type != "cuda":
+        return 0
+    if device.index is None:
+        return torch.cuda.current_device()
+    return device.index
+
+
 # The CUDA driver's explicit handle for the legacy default stream
 # (``CU_STREAM_LEGACY``). torch reports the default stream's ``CUstream`` as 0
 # (the NULL stream), which the Mojo entry points reserve for "no external
@@ -122,10 +137,7 @@ if hasattr(torch._C, "_cuda_getCurrentRawStream"):
         ``torch.cuda.current_stream(device).cuda_stream`` builds a Python
         ``Stream`` object on every call (~4us -- a tenth of a small launch).
         """
-        index = device.index
-        if index is None:
-            index = torch.cuda.current_device()
-        return torch._C._cuda_getCurrentRawStream(index)
+        return torch._C._cuda_getCurrentRawStream(device_index(device))
 
 else:  # pragma: no cover  (older torch)
 

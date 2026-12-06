@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from types import ModuleType
 
+    import torch
+
 _MOJO_DIR = pathlib.Path(__file__).parent / "_mojo"
 _CACHE_DIR = _MOJO_DIR / "__mojocache__"
 
@@ -126,12 +128,25 @@ def mojo_kernels_available() -> bool:
     return not isinstance(_load(), Exception)
 
 
-@functools.cache
-def device_session():
-    """Return the process-wide cached GPU ``DeviceSession``.
+def device_session(device: torch.device) -> object:
+    """Return the cached GPU ``DeviceSession`` for ``device``.
 
-    All GPU entry points share this one ``DeviceContext`` (Metal command queue).
-    Constructing a context per call leaked Metal queues and crashed long
-    training loops after ~1000 steps; one cached session avoids that.
+    One session (one Mojo ``DeviceContext``) per device index: the raw device
+    addresses and the stream handle a GPU entry point receives are only valid
+    in the context of the device the tensors live on, so a tensor on
+    ``cuda:1`` must not be launched through device 0's context.
     """
-    return kernels().DeviceSession()
+    from ._device import device_index
+
+    return _device_session(device_index(device))
+
+
+@functools.cache
+def _device_session(index: int) -> object:
+    """The process-wide ``DeviceSession`` of GPU ``index`` (created once).
+
+    Sessions are cached because constructing a ``DeviceContext`` per call
+    leaked Metal command queues and crashed long training loops after ~1000
+    steps.
+    """
+    return kernels().DeviceSession(index)

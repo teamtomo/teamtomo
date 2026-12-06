@@ -910,31 +910,38 @@ def insert_central_slices_rfft_3d_weight_grad(
 
 
 struct DeviceSession(Movable, Writable):
-    """Process-wide GPU context holder: one ``DeviceContext`` for all calls.
+    """GPU context holder: one ``DeviceContext`` per device for all calls.
 
     Constructing a fresh ``DeviceContext`` per kernel call leaks the underlying
     Metal command queue; the queues accumulate until Metal's limit is hit and
     long training loops crash after ~1000 steps. Python holds one cached
-    ``DeviceSession`` and passes it into every GPU entry point so a single
-    command queue is reused for the whole process.
+    ``DeviceSession`` per device index (``DeviceSession(device_id)``, see
+    ``_loader.device_session``) and passes the one for the tensors' device into
+    every GPU entry point: the raw addresses and the stream handle it receives
+    are only valid in that device's context.
     """
 
     var ctx: DeviceContext
+    var device_id: Int
 
     def write_to(self, mut writer: Some[Writer]):
-        writer.write("DeviceSession()")
+        writer.write("DeviceSession(device_id=", self.device_id, ")")
 
     def write_repr_to(self, mut writer: Some[Writer]):
-        writer.write("DeviceSession()")
+        writer.write("DeviceSession(device_id=", self.device_id, ")")
 
-    def __init__(out self) raises:
-        self.ctx = DeviceContext()
+    def __init__(out self, device_id: Int = 0) raises:
+        self.ctx = DeviceContext(device_id=device_id)
+        self.device_id = device_id
 
     @staticmethod
     def py_init(
         out self: DeviceSession, args: PythonObject, kwargs: PythonObject
     ) raises:
-        self = DeviceSession()
+        var device_id = 0
+        if len(args) > 0:
+            device_id = Int(py=args[0])
+        self = DeviceSession(device_id)
 
 
 @always_inline

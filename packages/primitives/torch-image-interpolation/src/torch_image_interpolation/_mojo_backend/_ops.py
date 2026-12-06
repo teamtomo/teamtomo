@@ -23,7 +23,7 @@ from typing import NamedTuple
 
 import torch
 
-from ._gpu import prepare_launch
+from ._gpu import device_index, prepare_launch
 from ._kernels import cpu_kernels, device_session, gpu_kernels
 
 INTERP_CODES = {
@@ -102,7 +102,8 @@ def _launch(name: str, bufs: tuple[torch.Tensor, ...], params: KernelParams) -> 
         getattr(cpu_kernels(), name)(bufs, params)
     else:
         addrs = prepare_launch(device, bufs)
-        getattr(gpu_kernels(), name + "_gpu")(device_session(), bufs, params, addrs)
+        session = device_session(device_index(device))
+        getattr(gpu_kernels(), name + "_gpu")(session, bufs, params, addrs)
 
 
 @functools.lru_cache(maxsize=None)
