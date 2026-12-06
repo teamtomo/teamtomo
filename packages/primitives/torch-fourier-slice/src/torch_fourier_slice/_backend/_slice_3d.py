@@ -13,6 +13,7 @@ from torch_grid_utils import rfft_shape
 from ._common import (
     IDENTITY_MAGNIFICATION,
     Magnification,
+    first_order_backward,
     input_pixel_scale,
     radius_cutoff,
     reduce_to,
@@ -458,6 +459,7 @@ class ExtractSlices3D(torch.autograd.Function):
         return proj
 
     @staticmethod
+    @first_order_backward
     def backward(ctx, grad_proj: torch.Tensor):
         needs = ctx.needs_input_grad
         reconstruction, rotations, shifts_2d, shifts_3d, mag_params = ctx.saved_tensors
@@ -591,6 +593,7 @@ class InsertSlices3D(torch.autograd.Function):
         return data_vol, weight_vol
 
     @staticmethod
+    @first_order_backward
     def backward(ctx, grad_data: torch.Tensor | None, grad_weight: torch.Tensor | None):
         needs = ctx.needs_input_grad
         projections, weights, rotations, shifts_2d, shifts_3d = ctx.saved_tensors

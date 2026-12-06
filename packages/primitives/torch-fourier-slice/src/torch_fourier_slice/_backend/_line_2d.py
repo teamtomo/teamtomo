@@ -13,6 +13,7 @@ import torch
 from torch_grid_utils import rfft_shape
 
 from ._common import (
+    first_order_backward,
     input_line_scale,
     radius_cutoff,
     reduce_to,
@@ -319,6 +320,7 @@ class ExtractLines2D(torch.autograd.Function):
         return line
 
     @staticmethod
+    @first_order_backward
     def backward(ctx, grad_line: torch.Tensor):
         needs = ctx.needs_input_grad
         image_rfft, directions, shifts_2d = ctx.saved_tensors
@@ -413,6 +415,7 @@ class InsertLines2D(torch.autograd.Function):
         return img, wimg
 
     @staticmethod
+    @first_order_backward
     def backward(ctx, grad_img: torch.Tensor | None, grad_weight: torch.Tensor | None):
         needs = ctx.needs_input_grad
         lines, weights, directions, shifts_2d = ctx.saved_tensors

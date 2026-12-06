@@ -2,10 +2,39 @@
 
 from __future__ import annotations
 
+import functools
 import math
 from typing import NamedTuple
 
 import torch
+from torch.autograd.function import once_differentiable
+
+
+def first_order_backward(backward):
+    """Decorate a ``Function.backward`` whose gradients are not differentiable.
+
+    The kernels compute first derivatives only. Under ``create_graph=True`` a
+    plain ``backward`` hands back gradients without a graph, and a loss with,
+    say, a gradient-penalty term silently loses its second-order part.
+    :func:`torch.autograd.function.once_differentiable` makes differentiating
+    them again raise instead, but only if a cotangent requires grad: for a loss
+    linear in the output none does, and the gradient (which still depends on
+    the poses) would again come back graph-less. ``create_graph=True`` is grad
+    mode being on inside the backward, so the cotangents are then made to
+    require grad first, and every second differentiation raises.
+    """
+    guarded = once_differentiable(backward)
+
+    @functools.wraps(backward)
+    def wrapper(ctx, *grads):
+        if torch.is_grad_enabled():
+            grads = tuple(
+                grad if grad is None else grad.detach().requires_grad_()
+                for grad in grads
+            )
+        return guarded(ctx, *grads)
+
+    return wrapper
 
 
 def magnification_params(
