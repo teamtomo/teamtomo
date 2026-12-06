@@ -108,15 +108,28 @@ def test_fftfreq_max_defaults_to_nyquist():
     assert all(default == 0.5 for default in defaults.values()), defaults
 
 
-def test_falls_back_to_reference_without_mojo():
+def test_falls_back_to_torch_without_mojo():
+    """Where the mojo package isn't installed, every function runs on the torch
+    backend, silently: that is the normal state of such a platform."""
     code = (
-        "import sys\n"
-        "sys.modules['mojo'] = None\n"  # make `import mojo.importer` fail
+        "import sys, warnings\n"
+        "warnings.simplefilter('error')\n"
+        "sys.modules['mojo'] = None\n"  # make `import mojo` fail
+        "import torch\n"
         "import torch_fourier_slice as tfs\n"
         "assert not tfs.mojo_kernels_available()\n"
-        "from torch_fourier_slice import reference\n"
-        "for name in reference.__all__:\n"
-        "    assert getattr(tfs, name) is getattr(reference, name)\n"
+        "volume = torch.randn(8, 8, 8)\n"
+        "rotations = torch.eye(3)[None]\n"
+        "images = tfs.project_3d_to_2d(volume, rotations)\n"
+        "expected = tfs.reference.project_3d_to_2d(volume, rotations)\n"
+        "assert torch.equal(images, expected)\n"
+        "try:\n"
+        "    with tfs.use_backend('mojo'):\n"
+        "        tfs.project_3d_to_2d(volume, rotations)\n"
+        "except RuntimeError as error:\n"
+        "    assert 'mojo and max' in str(error), error\n"
+        "else:\n"
+        "    raise AssertionError('the mojo backend must raise without mojo')\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
 

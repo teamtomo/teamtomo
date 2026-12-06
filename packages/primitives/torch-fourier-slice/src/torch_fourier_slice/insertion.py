@@ -90,14 +90,45 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ._backend._common import magnification_params
-from ._backend._line_2d import InsertLines2D
-from ._backend._line_3d import InsertLines3D
-from ._backend._slice_3d import InsertSlices3D
 from ._backend._validation import validate_volume_shape
 from ._conventions import ewald_coefficient, to_zyx_matrices, to_zyx_vectors
+from .backend import use_mojo
 
 if TYPE_CHECKING:
     import torch
+
+
+def _slices_3d_op(*tensors):
+    """The 3D slice insertion of the backend in effect (same call signature)."""
+    if use_mojo(*tensors):
+        from ._backend._slice_3d import InsertSlices3D
+
+        return InsertSlices3D.apply
+    from .reference._slice import insert_slices_3d
+
+    return insert_slices_3d
+
+
+def _lines_3d_op(*tensors):
+    """The 3D line insertion of the backend in effect (same call signature)."""
+    if use_mojo(*tensors):
+        from ._backend._line_3d import InsertLines3D
+
+        return InsertLines3D.apply
+    from .reference._line import insert_lines_3d
+
+    return insert_lines_3d
+
+
+def _lines_2d_op(*tensors):
+    """The 2D line insertion of the backend in effect (same call signature)."""
+    if use_mojo(*tensors):
+        from ._backend._line_2d import InsertLines2D
+
+        return InsertLines2D.apply
+    from .reference._line import insert_lines_2d
+
+    return insert_lines_2d
 
 
 def _insert_slices_3d(
@@ -120,7 +151,10 @@ def _insert_slices_3d(
 ):
     """Run the differentiable kernel in its canonical ``(bv, bp, ...)`` layout."""
     volume_sidelength = validate_volume_shape(volume_shape)[0]
-    return InsertSlices3D.apply(
+    insert = _slices_3d_op(
+        image_rfft, weights, rotation_matrices, shifts_3d, shifts_2d, transform_matrix
+    )
+    return insert(
         image_rfft,
         weights,
         to_zyx_matrices(rotation_matrices, zyx_matrices),
@@ -258,7 +292,8 @@ def _insert_lines_3d(
     line_length,
 ):
     """Run the differentiable kernel in its canonical ``(bv, bp, w)`` layout."""
-    return InsertLines3D.apply(
+    insert = _lines_3d_op(lines, weights, directions, shifts_3d)
+    return insert(
         lines,
         weights,
         to_zyx_vectors(directions, zyx_directions),
@@ -366,7 +401,8 @@ def _insert_lines_2d(
     line_length,
 ):
     """Run the differentiable kernel in its canonical ``(bv, bp, w)`` layout."""
-    return InsertLines2D.apply(
+    insert = _lines_2d_op(lines, weights, directions, shifts_2d)
+    return insert(
         lines,
         weights,
         to_zyx_vectors(directions, yx_directions),

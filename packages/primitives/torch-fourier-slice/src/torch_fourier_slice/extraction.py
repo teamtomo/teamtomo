@@ -90,13 +90,44 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ._backend._common import magnification_params
-from ._backend._line_2d import ExtractLines2D
-from ._backend._line_3d import ExtractLines3D
-from ._backend._slice_3d import ExtractSlices3D
 from ._conventions import ewald_coefficient, to_zyx_matrices, to_zyx_vectors
+from .backend import use_mojo
 
 if TYPE_CHECKING:
     import torch
+
+
+def _slices_3d_op(*tensors):
+    """The 3D slice extraction of the backend in effect (same call signature)."""
+    if use_mojo(*tensors):
+        from ._backend._slice_3d import ExtractSlices3D
+
+        return ExtractSlices3D.apply
+    from .reference._slice import extract_slices_3d
+
+    return extract_slices_3d
+
+
+def _lines_3d_op(*tensors):
+    """The 3D line extraction of the backend in effect (same call signature)."""
+    if use_mojo(*tensors):
+        from ._backend._line_3d import ExtractLines3D
+
+        return ExtractLines3D.apply
+    from .reference._line import extract_lines_3d
+
+    return extract_lines_3d
+
+
+def _lines_2d_op(*tensors):
+    """The 2D line extraction of the backend in effect (same call signature)."""
+    if use_mojo(*tensors):
+        from ._backend._line_2d import ExtractLines2D
+
+        return ExtractLines2D.apply
+    from .reference._line import extract_lines_2d
+
+    return extract_lines_2d
 
 
 def _extract_slices_3d(
@@ -117,7 +148,10 @@ def _extract_slices_3d(
     ewald_px_size,
 ):
     """Run the differentiable kernel in its canonical ``(bv, bp, ...)`` layout."""
-    return ExtractSlices3D.apply(
+    extract = _slices_3d_op(
+        volume_rfft, rotation_matrices, shifts_3d, shifts_2d, transform_matrix
+    )
+    return extract(
         volume_rfft,
         to_zyx_matrices(rotation_matrices, zyx_matrices),
         to_zyx_vectors(shifts_2d, yx_shifts),
@@ -246,7 +280,8 @@ def _extract_lines_3d(
     interpolation,
 ):
     """Run the differentiable kernel in its canonical ``(bv, bp, w)`` layout."""
-    return ExtractLines3D.apply(
+    extract = _lines_3d_op(volume_rfft, directions, shifts_3d)
+    return extract(
         volume_rfft,
         to_zyx_vectors(directions, zyx_directions),
         to_zyx_vectors(shifts_3d, zyx_shifts),
@@ -355,7 +390,8 @@ def _extract_lines_2d(
     interpolation,
 ):
     """Run the differentiable kernel in its canonical ``(bv, bp, w)`` layout."""
-    return ExtractLines2D.apply(
+    extract = _lines_2d_op(image_rfft, directions, shifts_2d)
+    return extract(
         image_rfft,
         to_zyx_vectors(directions, yx_directions),
         to_zyx_vectors(shifts_2d, yx_shifts),

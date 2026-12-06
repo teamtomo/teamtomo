@@ -1,0 +1,369 @@
+"""Backend selection: auto / torch / mojo, and when auto falls back to torch."""
+
+import os
+import subprocess
+import sys
+import textwrap
+import threading
+import warnings
+
+import pytest
+import torch
+
+import torch_fourier_slice as tfs
+from torch_fourier_slice import backend, reference
+from torch_fourier_slice._backend import _loader, _mojo_build
+
+requires_mojo = pytest.mark.skipif(
+    not tfs.mojo_kernels_available(),
+    reason="mojo package not installed / kernels failed to compile",
+)
+
+
+def _volume_rfft_and_rotations():
+    g = torch.Generator().manual_seed(0)
+    q, _ = torch.linalg.qr(torch.randn(3, 3, 3, generator=g))
+    return torch.fft.rfftn(torch.randn(12, 12, 12, generator=g)), q
+
+
+@pytest.fixture
+def unavailable(monkeypatch):
+    """Make the kernels unavailable for a given reason."""
+
+    def make(error):
+        monkeypatch.setattr(_loader, "_state", (error, os.getpid()))
+        monkeypatch.setattr(backend, "_warned_in_process", None)
+
+    return make
+
+
+# ---------------------------------------------------------------------------
+# selecting a backend
+# ---------------------------------------------------------------------------
+
+
+def test_default_is_auto_and_use_backend_restores():
+    assert tfs.get_backend() == "auto"
+    with tfs.use_backend("torch"):
+        assert tfs.get_backend() == "torch"
+        with tfs.use_backend("mojo"):
+            assert tfs.get_backend() == "mojo"
+        assert tfs.get_backend() == "torch"
+    assert tfs.get_backend() == "auto"
+
+
+def test_set_backend_is_process_wide(monkeypatch):
+    monkeypatch.setattr(backend, "_default", "auto")  # restored after the test
+    tfs.set_backend("torch")
+    seen = []
+    thread = threading.Thread(target=lambda: seen.append(tfs.get_backend()))
+    thread.start()
+    thread.join()
+    assert tfs.get_backend() == "torch" and seen == ["torch"]
+
+
+def test_use_backend_does_not_leak_into_other_threads():
+    """Concurrent `with` blocks used to overwrite one process-wide setting."""
+    inside, release, seen = threading.Event(), threading.Event(), []
+
+    def other():
+        with tfs.use_backend("torch"):
+            inside.set()
+            release.wait(timeout=10)
+            seen.append(tfs.get_backend())
+
+    thread = threading.Thread(target=other)
+    thread.start()
+    assert inside.wait(timeout=10)
+    assert tfs.get_backend() == "auto"  # the other thread's block is its own
+    with tfs.use_backend("mojo"):
+        release.set()
+        thread.join()
+        assert tfs.get_backend() == "mojo"
+    assert seen == ["torch"] and tfs.get_backend() == "auto"
+
+
+@pytest.mark.parametrize("select", [tfs.set_backend, tfs.use_backend])
+def test_unknown_backend_raises(select):
+    with pytest.raises(ValueError, match="one of"):
+        with_or_none = select("numpy")
+        if with_or_none is not None:
+            with_or_none.__enter__()
+
+
+def test_environment_variable_sets_the_default():
+    code = "import torch_fourier_slice as t; print(t.get_backend())"
+    for value, expected in (("torch", "torch"), ("MOJO", "mojo")):
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            env={**os.environ, "TORCH_FOURIER_SLICE_BACKEND": value},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert result.stdout.strip() == expected
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**os.environ, "TORCH_FOURIER_SLICE_BACKEND": "numpy"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "TORCH_FOURIER_SLICE_BACKEND must be one of" in result.stderr
+
+
+def test_reference_functions_keep_signature_and_docstring():
+    for name in reference.__all__:
+        public, pinned = getattr(tfs, name), getattr(reference, name)
+        assert pinned is not public
+        assert pinned.__doc__ == public.__doc__
+        assert pinned.__wrapped__ is public
+        assert pinned.__module__ == "torch_fourier_slice.reference"
+
+
+@requires_mojo
+def test_reference_and_torch_backend_agree_and_differ_from_mojo():
+    """The pinned functions really run torch, the default really runs Mojo."""
+    volume_rfft, rotations = _volume_rfft_and_rotations()
+
+    mojo = tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
+    pinned = reference.extract_central_slices_rfft_3d(volume_rfft, rotations)
+    with tfs.use_backend("torch"):
+        torch_backend = tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
+
+    assert torch.equal(pinned, torch_backend)
+    assert not torch.equal(mojo, pinned)  # float32 rounding of another code path
+    assert torch.allclose(mojo, pinned, atol=1e-5 * pinned.abs().max())
+
+
+# ---------------------------------------------------------------------------
+# falling back
+# ---------------------------------------------------------------------------
+
+
+def test_missing_mojo_falls_back_silently(unavailable, recwarn):
+    unavailable(_mojo_build.MojoNotInstalledError("the kernels need mojo and max"))
+    volume_rfft, rotations = _volume_rfft_and_rotations()
+
+    slices = tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
+
+    assert torch.equal(
+        slices, reference.extract_central_slices_rfft_3d(volume_rfft, rotations)
+    )
+    assert not recwarn.list
+
+
+def test_broken_kernels_fall_back_with_one_warning(unavailable):
+    """A build or load failure costs the Mojo kernels: say so, once."""
+    unavailable(_mojo_build.MojoLoadError("libstdc++.so.6: GLIBCXX_3.4.30 not found"))
+    volume_rfft, rotations = _volume_rfft_and_rotations()
+
+    with pytest.warns(tfs.MojoFallbackWarning, match="GLIBCXX_3.4.30") as warned:
+        slices = tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
+        tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
+
+    assert len(warned) == 1
+    assert torch.equal(
+        slices, reference.extract_central_slices_rfft_3d(volume_rfft, rotations)
+    )
+
+
+def test_mojo_backend_raises_instead_of_falling_back(unavailable):
+    unavailable(_mojo_build.MojoNotInstalledError("the kernels need mojo and max"))
+    volume_rfft, rotations = _volume_rfft_and_rotations()
+
+    with (
+        tfs.use_backend("mojo"),
+        pytest.raises(RuntimeError, match=r"'mojo' was requested.*mojo and max"),
+    ):
+        tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
+
+
+def test_torch_backend_never_touches_the_kernels(monkeypatch):
+    def fail():
+        raise AssertionError("the torch backend must not load the Mojo kernels")
+
+    monkeypatch.setattr(_loader, "_load", fail)
+    volume_rfft, rotations = _volume_rfft_and_rotations()
+
+    with tfs.use_backend("torch"):
+        tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
+    reference.project_3d_to_2d(torch.randn(8, 8, 8), rotations)
+
+
+def test_gpu_tensor_with_a_cpu_only_build_falls_back(monkeypatch):
+    """A build made where the compiler found no GPU has no GPU entry points."""
+    monkeypatch.setattr(_loader, "load_error", lambda: None)
+    monkeypatch.setattr(_loader, "gpu_kernels_available", lambda: False)
+
+    class OnGpu:
+        device = torch.device("cuda:0")
+
+    monkeypatch.setattr(
+        torch._C._functorch, "is_functorch_wrapped_tensor", lambda tensor: False
+    )
+    monkeypatch.setattr(backend, "_in_forward_ad", lambda tensor: False)
+
+    assert not backend.use_mojo(OnGpu())
+    assert backend.use_mojo(torch.zeros(1))
+    with tfs.use_backend("mojo"), pytest.raises(RuntimeError, match="GPU support"):
+        backend.use_mojo(OnGpu())
+
+
+def test_torch_func_transforms_run_on_the_torch_backend():
+    """The kernels' autograd functions don't support torch.func; auto mode
+    must keep working as the torch implementation does."""
+    volume_rfft, rotations = _volume_rfft_and_rotations()
+
+    def loss(poses):
+        return tfs.extract_central_slices_rfft_3d(volume_rfft, poses).abs().sum()
+
+    grad = torch.func.grad(loss)(rotations)
+
+    poses = rotations.clone().requires_grad_(True)
+    reference.extract_central_slices_rfft_3d(volume_rfft, poses).abs().sum().backward()
+    assert torch.allclose(grad, poses.grad, atol=1e-4 * poses.grad.abs().max())
+
+    with tfs.use_backend("mojo"), pytest.raises(RuntimeError, match=r"torch\.func"):
+        torch.func.grad(loss)(rotations)
+
+
+def test_forward_mode_autodiff_runs_on_the_torch_backend():
+    volume_rfft, rotations = _volume_rfft_and_rotations()
+    tangent = torch.randn_like(volume_rfft)
+
+    with torch.autograd.forward_ad.dual_level():
+        with warnings.catch_warnings():
+            # torch's own jvp decompositions use the deprecated torch.jit.script
+            warnings.simplefilter("ignore", DeprecationWarning)
+            dual = torch.autograd.forward_ad.make_dual(volume_rfft, tangent)
+        out = tfs.extract_central_slices_rfft_3d(dual, rotations)
+        jvp = torch.autograd.forward_ad.unpack_dual(out).tangent
+
+    # the extraction is linear in the volume
+    expected = reference.extract_central_slices_rfft_3d(tangent, rotations)
+    assert jvp is not None
+    assert torch.allclose(jvp, expected, atol=1e-5 * expected.abs().max())
+
+
+# ---------------------------------------------------------------------------
+# child processes
+# ---------------------------------------------------------------------------
+
+
+def _run(code, tmp_path, **kwargs):
+    """Run ``code`` as a script file, so that its functions can be pickled."""
+    script = tmp_path / "script.py"
+    script.write_text(textwrap.dedent(code))
+    return subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        **kwargs,
+    )
+
+
+@requires_mojo
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_forked_after_use_falls_back_to_torch_with_a_warning(tmp_path):
+    """A kernel call in a child forked after the kernels were loaded used to
+    hang forever (the Mojo runtime's threads don't survive the fork)."""
+    result = _run(
+        """
+        import multiprocessing, warnings
+        import torch
+        import torch_fourier_slice as tfs
+
+        def work(_):
+            volume, rotations = torch.ones(8, 8, 8), torch.eye(3)[None]
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                images = tfs.project_3d_to_2d(volume, rotations)
+            expected = tfs.reference.project_3d_to_2d(volume, rotations)
+            return (
+                tfs.mojo_kernels_available(),
+                torch.equal(images, expected),
+                [
+                    str(w.message)
+                    for w in caught
+                    if w.category is tfs.MojoFallbackWarning
+                ],
+            )
+
+        if __name__ == "__main__":
+            assert tfs.mojo_kernels_available()  # loads the kernels in the parent
+            with multiprocessing.get_context("fork").Pool(1) as pool:
+                ((available, equal, messages),) = pool.map_async(work, [0]).get(120)
+            assert not available and equal, (available, equal)
+            assert len(messages) == 1 and "fork" in messages[0], messages
+            print("ok")
+        """,
+        tmp_path,
+    )
+    assert result.returncode == 0 and "ok" in result.stdout, result.stderr
+
+
+@requires_mojo
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_forked_before_first_use_runs_the_kernels(tmp_path):
+    """Importing the package doesn't load the kernels, so a worker forked from
+    a parent that only imported it loads its own Mojo runtime."""
+    result = _run(
+        """
+        import multiprocessing, warnings
+        import torch
+        import torch_fourier_slice as tfs
+
+        def work(_):
+            warnings.simplefilter("error")
+            volume_rfft = torch.fft.rfftn(torch.ones(8, 8, 8))
+            tfs.extract_central_slices_rfft_3d(volume_rfft, torch.eye(3)[None])
+            return tfs.mojo_kernels_available()
+
+        if __name__ == "__main__":
+            with multiprocessing.get_context("fork").Pool(1) as pool:
+                assert pool.map_async(work, [0]).get(timeout=240) == [True]
+            print("ok")
+        """,
+        tmp_path,
+    )
+    assert result.returncode == 0 and "ok" in result.stdout, result.stderr
+
+
+@requires_mojo
+@pytest.mark.skipif(os.name == "nt", reason="POSIX PATH lookup")
+def test_child_pythons_start_when_another_python3_is_first_on_path(tmp_path):
+    """Loading the Mojo runtime pointed PYTHONEXECUTABLE at the first python3 on
+    PATH. Run by its absolute path (a venv that isn't activated, a Jupyter
+    kernel, a job script), every child Python then started as that other one."""
+    other = tmp_path / "python3"
+    other.write_text("#!/bin/sh\nexit 97\n")
+    other.chmod(0o755)
+    result = _run(
+        """
+        import multiprocessing, os, subprocess, sys
+        import torch
+        import torch_fourier_slice as tfs
+
+        def prefix(_):
+            import torch_fourier_slice
+            return sys.prefix
+
+        if __name__ == "__main__":
+            assert tfs.mojo_kernels_available()  # loads the Mojo runtime
+            tfs.project_3d_to_2d(torch.ones(8, 8, 8), torch.eye(3)[None])
+            child = subprocess.run(
+                [sys.executable, "-c", "import sys; print(sys.prefix)"],
+                capture_output=True, text=True,
+            )
+            assert child.returncode == 0, child.stderr
+            assert child.stdout.strip() == sys.prefix, (child.stdout, sys.prefix)
+            with multiprocessing.get_context("spawn").Pool(1) as pool:
+                assert pool.map_async(prefix, [0]).get(timeout=120) == [sys.prefix]
+            print("ok")
+        """,
+        tmp_path,
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+    )
+    assert result.returncode == 0 and "ok" in result.stdout, result.stderr
