@@ -26,7 +26,7 @@ from .._backend._validation import (
     validate_reconstruction,
     validate_volume_shape,
 )
-from ._rfft import gather, pose_chunks, scatter_add_, symmetrise_
+from ._rfft import finish_arrays, gather, new_arrays, pose_chunks, scatter_add_
 
 
 def _fourier_coord(n: int, device: torch.device) -> torch.Tensor:
@@ -196,7 +196,9 @@ def extract_slices_3d(
 
     reconstruction = reconstruction.to(torch.complex64)
     chunks = []
-    for poses in pose_chunks(bp, s.shape[0], bv, 3, interpolation, device):
+    for poses in pose_chunks(
+        bp, s.shape[0], bv, 3, interpolation, device, differentiated=reconstruction
+    ):
         k = _rotate(rotations[:, poses], s)
         values = gather(reconstruction, k, interpolation)
         phase = _shift_phase(
@@ -290,12 +292,8 @@ def insert_slices_3d(
     projections = projections.reshape(bv, bp, h * w)
     if weights is not None:
         weights = weights.reshape(bv, bp, h * w)
-    shape = (sidelength, sidelength, sidelength // 2 + 1)
-    size = math.prod(shape)
-    data = torch.zeros(bv, size, 2, dtype=torch.float32, device=device)
     # unit weights under rotations the volumes share give one weight volume
-    bv_weights = bv_rot if weights is None else bv
-    weight_array = torch.zeros(bv_weights, size, dtype=torch.float32, device=device)
+    arrays = new_arrays(bv, bv_rot if weights is None else bv, sidelength, 3, device)
     for poses in pose_chunks(bp, s.shape[0], bv, 3, interpolation, device):
         k = _rotate(rotations[:, poses], s)
         values = _select_pixels(projections[:, poses], keep).to(torch.complex64)
@@ -317,12 +315,5 @@ def insert_slices_3d(
         else:
             chunk_weights = _select_pixels(weights[:, poses], keep)
             chunk_weights = chunk_weights.to(torch.float32) * scale
-        scatter_add_(
-            data, weight_array, values, chunk_weights, k, sidelength, interpolation
-        )
-    volume = torch.view_as_complex(data).view(bv, *shape)
-    weight_volume = weight_array.view(bv_weights, *shape)
-    symmetrise_(volume, weight_volume)
-    if bv_weights != bv:
-        weight_volume = weight_volume.repeat(bv, 1, 1, 1)
-    return volume, weight_volume
+        scatter_add_(*arrays, values, chunk_weights, k, sidelength, interpolation)
+    return finish_arrays(*arrays, bv, sidelength, 3)

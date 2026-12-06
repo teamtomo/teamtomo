@@ -32,7 +32,7 @@ from .._backend._validation import (
     validate_reconstruction,
     validate_volume_shape,
 )
-from ._rfft import gather, pose_chunks, scatter_add_, symmetrise_
+from ._rfft import finish_arrays, gather, new_arrays, pose_chunks, scatter_add_
 
 
 def _output_length(output_length: int | None, sidelength: int) -> int:
@@ -110,7 +110,9 @@ def _extract(
     )
     array = array.to(torch.complex64)
     chunks = []
-    for poses in pose_chunks(bp, sx.shape[0], bv, ndim, interpolation, array.device):
+    for poses in pose_chunks(
+        bp, sx.shape[0], bv, ndim, interpolation, array.device, differentiated=array
+    ):
         k = sx[:, None] * directions[:, poses, None, :]
         lines = gather(array, k, interpolation)
         if shifts is not None:
@@ -151,12 +153,8 @@ def _insert(
     n_kept = sx.shape[0]
     scale = input_line_scale(line_sidelength, device)[:n_kept]
 
-    shape = (*(sidelength,) * (ndim - 1), sidelength // 2 + 1)
-    size = math.prod(shape)
-    data = torch.zeros(bv, size, 2, dtype=torch.float32, device=device)
     # unit weights under directions the arrays share give one weight array
-    bv_weights = bv_dir if weights is None else bv
-    weight_array = torch.zeros(bv_weights, size, dtype=torch.float32, device=device)
+    arrays = new_arrays(bv, bv_dir if weights is None else bv, sidelength, ndim, device)
     for poses in pose_chunks(bp, n_kept, bv, ndim, interpolation, device):
         k = sx[:, None] * directions[:, poses, None, :]
         values = lines[:, poses, :n_kept].to(torch.complex64) * scale
@@ -167,15 +165,8 @@ def _insert(
             chunk_weights = scale
         else:
             chunk_weights = weights[:, poses, :n_kept].to(torch.float32) * scale
-        scatter_add_(
-            data, weight_array, values, chunk_weights, k, sidelength, interpolation
-        )
-    data_array = torch.view_as_complex(data).view(bv, *shape)
-    weight_array = weight_array.view(bv_weights, *shape)
-    symmetrise_(data_array, weight_array)
-    if bv_weights != bv:
-        weight_array = weight_array.repeat(bv, *([1] * ndim))
-    return data_array, weight_array
+        scatter_add_(*arrays, values, chunk_weights, k, sidelength, interpolation)
+    return finish_arrays(*arrays, bv, sidelength, ndim)
 
 
 def extract_lines_3d(

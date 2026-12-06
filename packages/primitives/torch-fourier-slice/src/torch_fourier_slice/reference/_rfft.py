@@ -46,14 +46,26 @@ def pose_chunks(
     ndim: int,
     interpolation: str,
     device: torch.device,
+    differentiated: torch.Tensor | None = None,
 ) -> Iterator[slice]:
     """Slices of the pose axis whose stencil taps fit the per-chunk budget.
 
     Bounds the peak memory of :func:`gather` / :func:`scatter_add_` and, on the
     CPU, keeps their intermediates in the cache. At least one pose per chunk.
+
+    ``differentiated`` is the array a :func:`gather` reads, if it may get a
+    gradient: autograd then builds one gradient the size of the array per chunk,
+    so a chunk has at least as many taps as the array has elements, which keeps
+    that cost a fraction of the chunk's own.
     """
     taps = len(_OFFSETS[interpolation]) ** ndim
     budget = _TAPS_PER_CHUNK_CPU if device.type == "cpu" else _TAPS_PER_CHUNK_GPU
+    if (
+        differentiated is not None
+        and differentiated.requires_grad
+        and torch.is_grad_enabled()
+    ):
+        budget = max(budget, differentiated.numel())
     per_pose = max(1, samples_per_pose * taps * batch_size)
     step = max(1, budget // per_pose)
     for start in range(0, n_poses, step):
@@ -164,30 +176,35 @@ def _stencil(
 def _batch_index(index: torch.Tensor, batch_size: int, size: int) -> torch.Tensor:
     """``index (b, ...)`` into each array of ``size``, into the flattened batch.
 
-    Flat ``(batch_size * ...,)``; an ``index (1, ...)`` is shared by the arrays.
+    ``(batch_size, ...)``; an ``index (1, ...)`` is shared by the arrays.
     """
     if batch_size > 1:
         offset = torch.arange(batch_size, dtype=index.dtype, device=index.device)
         index = index + (offset * size).view(-1, *([1] * (index.dim() - 1)))
-    return index.reshape(-1)
+    return index
 
 
-def _select_rows(array: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
-    """``array[index]`` along dim 0.
+def _select_parts(array: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
+    """Real and imaginary parts ``(2, *index.shape)`` of the rows ``array[index]``.
 
-    ``index_select`` is the fastest everywhere, but on the CPU its gradient
-    (``index_add_`` of rows) is some 20x slower than that of an advanced index
-    (``index_put_``), which is used there when a gradient may be asked for.
+    ``array`` is the real view ``(size, 2)`` of a complex array. ``index_select``
+    is the fastest everywhere, but on the CPU its gradient (``index_add_`` of
+    rows) is some 20x slower than that of an advanced index (``index_put_``),
+    which is used there when the array may get a gradient; the parts are then
+    copied apart, so that their gradient comes back as contiguous rows.
     """
     if array.device.type == "cpu" and array.requires_grad and torch.is_grad_enabled():
-        return array[index.long()]
-    return array.index_select(0, index)
+        rows = torch.view_as_complex(array[index.reshape(-1).long()]).view(index.shape)
+        return torch.stack([rows.real, rows.imag])
+    rows = array.index_select(0, index.reshape(-1))
+    return rows.view(*index.shape, 2).movedim(-1, 0)
 
 
 def _add_rows_(array: torch.Tensor, index: torch.Tensor, rows: torch.Tensor) -> None:
     """``array[index[i]] += rows[i]`` along dim 0, in place, repeats accumulated.
 
-    The device split of :func:`_select_rows`.
+    The device split of :func:`_select_parts`: the CPU's ``index_put_`` (with a
+    64-bit index) accumulates several times faster than its ``index_add_``.
     """
     if array.device.type == "cpu":
         array.index_put_((index.long(),), rows, accumulate=True)
@@ -239,9 +256,8 @@ def gather(array: torch.Tensor, k: torch.Tensor, interpolation: str) -> torch.Te
     k = _blocked(k, trailing=1)
 
     index, weights, sign = _stencil(k, batch_size * size, sidelength, interpolation)
-    values = _select_rows(flat, _batch_index(index, batch_size, size))
     # (2, b, ..., [t,] t, t, n): real and imaginary parts of every tap
-    values = values.view(batch_size, *index.shape[1:], 2).movedim(-1, 0)
+    values = _select_parts(flat, _batch_index(index, batch_size, size))
 
     # contract the tap axes with their weights, outermost (largest) first; x
     # last, where the imaginary part takes the conjugation sign
@@ -259,31 +275,56 @@ def gather(array: torch.Tensor, k: torch.Tensor, interpolation: str) -> torch.Te
     return torch.complex(out[0], out[1]).reshape(batch_size, *shape)
 
 
+def _array_shape(sidelength: int, ndim: int) -> tuple[int, ...]:
+    """Shape ``(n, [n,] n // 2 + 1)`` of the rfft of an array of side ``n``."""
+    return (*(sidelength,) * (ndim - 1), sidelength // 2 + 1)
+
+
+def new_arrays(
+    batch_size: int,
+    weight_batch_size: int,
+    sidelength: int,
+    ndim: int,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Empty accumulators for :func:`scatter_add_`.
+
+    The real view ``(batch_size * size, 2)`` of the flattened data arrays and the
+    flattened ``(weight_batch_size * size,)`` weight arrays: flat, so that the
+    accumulation is in place on a tensor that is not a view (whose gradient
+    would copy the whole array at every step). ``weight_batch_size`` is 1 for
+    weights the arrays share.
+    """
+    size = math.prod(_array_shape(sidelength, ndim))
+    data = torch.zeros(batch_size * size, 2, dtype=torch.float32, device=device)
+    weight_array = torch.zeros(
+        weight_batch_size * size, dtype=torch.float32, device=device
+    )
+    return data, weight_array
+
+
 def scatter_add_(
     data: torch.Tensor,
-    weight_array: torch.Tensor | None,
+    weight_array: torch.Tensor,
     values: torch.Tensor,
-    weights: torch.Tensor | None,
+    weights: torch.Tensor,
     k: torch.Tensor,
     sidelength: int,
     interpolation: str,
 ) -> None:
     """Add the adjoint of :func:`gather` of ``values`` at ``k`` to ``data``.
 
-    ``data (b, size, 2)`` is the real view of the flattened ``(b, n, ..., n // 2 +
-    1)`` arrays and ``weight_array (b_w, size)`` the real array the ``weights``
-    are splatted into alike (both ``None`` for none). ``values`` is complex
-    ``(b, ...)``, ``k (b, ..., ndim)`` or ``(1, ..., ndim)`` (shared by the
-    arrays) and ``weights (b_w, ...)``, where ``b_w`` may be 1 if ``k`` is
-    shared. Samples outside the Nyquist box are dropped. Both arrays are updated
-    in place.
+    ``data`` and ``weight_array`` are those of :func:`new_arrays`. ``values`` is
+    complex ``(b, ...)``, ``k (b, ..., ndim)`` or ``(1, ..., ndim)`` (shared by
+    the arrays) and the real ``weights`` broadcast to ``(b_w, ...)`` with ``k``'s
+    samples, for the ``b_w`` weight arrays. Samples outside the Nyquist box are
+    dropped. Both arrays are updated in place.
     """
-    batch_size, size = data.shape[0], data.shape[1]
-    ndim = k.shape[-1]
+    batch_size, ndim = values.shape[0], k.shape[-1]
+    size = math.prod(_array_shape(sidelength, ndim))
     in_box = _in_nyquist_box(k, sidelength)
     values = _blocked(torch.view_as_real(values.resolve_conj() * in_box), trailing=1)
-    if weights is not None:
-        weights = _blocked(weights * in_box)
+    weights = _blocked(weights * in_box)
     k = _blocked(k, trailing=1)
     index, tap_weights, sign = _stencil(k, batch_size * size, sidelength, interpolation)
 
@@ -291,70 +332,90 @@ def scatter_add_(
     # imaginary part), then the full axes, the outermost (largest) last
     weight = tap_weights[..., -1, :, :]
     values = values.movedim(-1, 0).unsqueeze(-2) * torch.stack([weight, weight * sign])
-    if weights is not None:
-        weights = weights.unsqueeze(-2) * weight
+    weights = weights.unsqueeze(-2) * weight
     for axis in range(ndim - 2, -1, -1):
         if axis == 0:  # the last, largest product gives the rows to add
             values = torch.complex(values[0], values[1])
         weight = _tap_axis(tap_weights[..., axis, :, :], axis, ndim)
         values = values.unsqueeze(axis - ndim - 1) * weight
-        if weights is not None:
-            weights = weights.unsqueeze(axis - ndim - 1) * weight
+        weights = weights.unsqueeze(axis - ndim - 1) * weight
 
     rows = torch.view_as_real(values).reshape(-1, 2)
-    _add_rows_(data.view(-1, 2), _batch_index(index, batch_size, size), rows)
-    if weights is not None:
-        index = _batch_index(index, weights.shape[0], size)
-        _add_rows_(weight_array.view(-1), index, weights.reshape(-1))
+    _add_rows_(data, _batch_index(index, batch_size, size).reshape(-1), rows)
+    index = _batch_index(index, weights.shape[0], size).reshape(-1)
+    _add_rows_(weight_array, index, weights.reshape(-1))
 
 
-def symmetrise_(data: torch.Tensor, weight_array: torch.Tensor | None) -> None:
+def _symmetrise_(
+    data: torch.Tensor, weight_array: torch.Tensor, sidelength: int, ndim: int
+) -> None:
     """The reconstruction's Hermitian double-insert, in place.
 
-    Every write to the kx = 0 or kx = n/2 plane of ``data (b, n, ..., n // 2 + 1)``
-    also adds its conjugate at the mirrored ``(-z, -y)`` point, which for a
-    self-mirror point is the point itself (``_accumulate_3d`` / ``_accumulate_2d``
-    with ``friedel_double``); the real ``weight_array`` likewise. Applied to the
-    accumulated planes, which is the same sum.
+    Every write to the kx = 0 or kx = n/2 plane of an array also adds its
+    conjugate at the mirrored ``(-z, -y)`` point, which for a self-mirror point
+    is the point itself (``_accumulate_3d`` / ``_accumulate_2d`` with
+    ``friedel_double``); the real weights likewise. Applied to the accumulated
+    planes of the arrays of :func:`new_arrays`, which is the same sum: one read
+    of the mirrored points, one accumulation.
     """
-    sidelength = data.shape[-2]
-    dims = tuple(range(1, data.dim() - 1))
-    shifts = (1,) * len(dims)
-    for x in hermitian_planes(sidelength):
-        plane = data[..., x]
-        data[..., x] = plane + plane.flip(dims).roll(shifts, dims).conj()
-        if weight_array is not None:
-            plane = weight_array[..., x]
-            weight_array[..., x] = plane + plane.flip(dims).roll(shifts, dims)
+    size = math.prod(_array_shape(sidelength, ndim))
+    frequency = torch.arange(sidelength, device=data.device)
+    mirrored = (sidelength - frequency) % sidelength
+    plane = mirror = torch.zeros((), dtype=torch.long, device=data.device)
+    stride = sidelength // 2 + 1
+    for axis in range(ndim - 1):  # y, then z
+        shape = (sidelength,) + (1,) * axis
+        plane = frequency.view(shape) * stride + plane
+        mirror = mirrored.view(shape) * stride + mirror
+        stride *= sidelength
+    x = torch.tensor(hermitian_planes(sidelength), device=data.device)
+    plane = (plane.reshape(-1, 1) + x).reshape(-1)
+    mirror = (mirror.reshape(-1, 1) + x).reshape(-1)
+    conjugate = torch.tensor([1.0, -1.0], dtype=data.dtype, device=data.device)
+    for array, factor in ((data, conjugate), (weight_array, None)):
+        offset = torch.arange(array.shape[0] // size, device=data.device) * size
+        values = array[(offset[:, None] + mirror).reshape(-1)]
+        if factor is not None:
+            values = values * factor
+        _add_rows_(array, (offset[:, None] + plane).reshape(-1), values)
+
+
+def finish_arrays(
+    data: torch.Tensor,
+    weight_array: torch.Tensor,
+    batch_size: int,
+    sidelength: int,
+    ndim: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The accumulated arrays of :func:`new_arrays` as the insertion returns them.
+
+    Applies the Hermitian double-insert (:func:`_symmetrise_`). Returns the
+    complex ``(b, n, ..., n // 2 + 1)`` data and the real weight arrays of that
+    shape, shared weights repeated for every array.
+    """
+    shape = _array_shape(sidelength, ndim)
+    _symmetrise_(data, weight_array, sidelength, ndim)
+    data = torch.view_as_complex(data).view(batch_size, *shape)
+    weight_array = weight_array.view(-1, *shape)
+    if weight_array.shape[0] != batch_size:
+        weight_array = weight_array.repeat(batch_size, *([1] * ndim))
+    return data, weight_array
 
 
 def scatter(
     values: torch.Tensor,
-    weights: torch.Tensor | None,
+    weights: torch.Tensor,
     k: torch.Tensor,
     sidelength: int,
     interpolation: str,
-) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """Splat ``values (b, ...)`` (and real ``weights``) into rfft arrays at ``k``.
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Splat ``values (b, ...)`` and real ``weights`` into rfft arrays at ``k``.
 
-    Returns the ``(b, n, ..., n // 2 + 1)`` data and weight arrays (``None``
-    without ``weights``). The adjoint of :func:`gather` (samples outside the
-    Nyquist box are dropped), plus the reconstruction's Hermitian double-insert
-    (:func:`symmetrise_`).
+    Returns the ``(b, n, ..., n // 2 + 1)`` data and weight arrays. The adjoint
+    of :func:`gather` (samples outside the Nyquist box are dropped), plus the
+    reconstruction's Hermitian double-insert.
     """
     batch_size, ndim = values.shape[0], k.shape[-1]
-    shape = (batch_size, *(sidelength,) * (ndim - 1), sidelength // 2 + 1)
-    size = math.prod(shape[1:])
-    device = values.device
-    data = torch.zeros(batch_size, size, 2, dtype=values.real.dtype, device=device)
-    weight_array = None
-    if weights is not None:
-        weight_array = torch.zeros(
-            weights.shape[0], size, dtype=weights.dtype, device=device
-        )
-    scatter_add_(data, weight_array, values, weights, k, sidelength, interpolation)
-    data = torch.view_as_complex(data).view(shape)
-    if weight_array is not None:
-        weight_array = weight_array.view(-1, *shape[1:])
-    symmetrise_(data, weight_array)
-    return data, weight_array
+    arrays = new_arrays(batch_size, batch_size, sidelength, ndim, values.device)
+    scatter_add_(*arrays, values, weights, k, sidelength, interpolation)
+    return finish_arrays(*arrays, batch_size, sidelength, ndim)
