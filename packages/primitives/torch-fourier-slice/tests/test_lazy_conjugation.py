@@ -10,6 +10,7 @@ torch reference's, which never looks at the memory.
 import pytest
 import torch
 from _ops import (
+    DATA_INPUT,
     DEVICES,
     OPS,
     assert_close,
@@ -24,16 +25,6 @@ import torch_fourier_slice
 from torch_fourier_slice import reference
 
 pytestmark = requires_mojo
-
-# the complex input of each operator
-COMPLEX_INPUT = {
-    "extract_central_slices_rfft_3d": "volume_rfft",
-    "extract_central_lines_rfft_3d": "volume_rfft",
-    "extract_central_lines_rfft_2d": "image_rfft",
-    "insert_central_slices_rfft_3d": "image_rfft",
-    "insert_central_lines_rfft_3d": "lines",
-    "insert_central_lines_rfft_2d": "lines",
-}
 
 
 def _lazy_negative(x: torch.Tensor) -> torch.Tensor:
@@ -57,7 +48,7 @@ def _cross_correlation(outputs, targets) -> torch.Tensor:
 def test_lazily_conjugated_input(name, device):
     """A ``.conj()`` view as the complex input gives the reference's result."""
     tensors, static = op_inputs(name, device)
-    key = COMPLEX_INPUT[name]
+    key = DATA_INPUT[name]
     lazy = {**tensors, key: tensors[key].conj()}
     assert lazy[key].is_conj()
     resolved = {**tensors, key: tensors[key].conj().resolve_conj()}

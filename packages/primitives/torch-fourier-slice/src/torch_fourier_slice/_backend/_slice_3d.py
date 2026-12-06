@@ -445,21 +445,22 @@ class ExtractSlices3D(torch.autograd.Function):
         if reconstruction.dim() == 3:
             rec4d = reconstruction.unsqueeze(0)
         ctx.vol_shape = (rec4d.shape[1], rec4d.shape[2], rec4d.shape[3])
-        ctx.reconstruction = reconstruction
-        ctx.rotations = rotations
-        ctx.shifts_2d = shifts_2d
-        ctx.shifts_3d = shifts_3d
+        # the backward reads these: saved through autograd, so that modifying one
+        # in place before the backward raises rather than giving a wrong gradient
+        ctx.save_for_backward(
+            reconstruction, rotations, shifts_2d, shifts_3d, mag_params
+        )
         ctx.fftfreq_max = fftfreq_max
         ctx.interpolation = interpolation
         ctx.ewald_curvature = ewald_curvature
         ctx.magnification = magnification
-        ctx.mag_params = mag_params
         ctx.input_dim = reconstruction.dim()
         return proj
 
     @staticmethod
     def backward(ctx, grad_proj: torch.Tensor):
         needs = ctx.needs_input_grad
+        reconstruction, rotations, shifts_2d, shifts_3d, mag_params = ctx.saved_tensors
         grad_proj = grad_proj.contiguous()
         grad_rec = None
         if needs[0]:
@@ -467,15 +468,15 @@ class ExtractSlices3D(torch.autograd.Function):
             # (pure transpose, no input scaling / Hermitian double-insert).
             grad_rec, _ = run_insert_slices_3d(
                 grad_proj,
-                ctx.rotations,
+                rotations,
                 ctx.vol_shape,
-                shifts_2d=ctx.shifts_2d,
+                shifts_2d=shifts_2d,
                 fftfreq_max=ctx.fftfreq_max,
                 interpolation=ctx.interpolation,
                 friedel_double=False,
                 skip_redundant=False,
                 ewald_curvature=ctx.ewald_curvature,
-                shifts_3d=ctx.shifts_3d,
+                shifts_3d=shifts_3d,
                 magnification=ctx.magnification,
             )
             if ctx.input_dim == 3:
@@ -485,29 +486,29 @@ class ExtractSlices3D(torch.autograd.Function):
         grad_shift = None
         grad_shift_3d = None
         grad_mag = None
-        need_mag = needs[8] and ctx.mag_params is not None
+        need_mag = needs[8] and mag_params is not None
         if needs[1] or needs[2] or needs[3] or need_mag:
             gr, gs, gs3, gm = run_slice_3d_pose_grad(
-                ctx.reconstruction,
-                ctx.rotations,
-                ctx.shifts_2d,
+                reconstruction,
+                rotations,
+                shifts_2d,
                 grad_proj,
                 fftfreq_max=ctx.fftfreq_max,
                 interpolation=ctx.interpolation,
                 insert=False,
                 ewald_curvature=ctx.ewald_curvature,
-                shifts_3d=ctx.shifts_3d,
+                shifts_3d=shifts_3d,
                 magnification=ctx.magnification,
                 compute_mag_grad=need_mag,
             )
             if needs[1]:
-                grad_rot = reduce_to(gr, ctx.rotations)
-            if needs[2] and ctx.shifts_2d is not None and gs is not None:
-                grad_shift = reduce_to(gs, ctx.shifts_2d)
-            if needs[3] and ctx.shifts_3d is not None and gs3 is not None:
-                grad_shift_3d = reduce_to(gs3, ctx.shifts_3d)
+                grad_rot = reduce_to(gr, rotations)
+            if needs[2] and shifts_2d is not None and gs is not None:
+                grad_shift = reduce_to(gs, shifts_2d)
+            if needs[3] and shifts_3d is not None and gs3 is not None:
+                grad_shift_3d = reduce_to(gs3, shifts_3d)
             if need_mag and gm is not None:
-                grad_mag = _magnification_grad(gm, ctx.magnification, ctx.mag_params)
+                grad_mag = _magnification_grad(gm, ctx.magnification, mag_params)
 
         return (
             grad_rec,
@@ -578,11 +579,9 @@ class InsertSlices3D(torch.autograd.Function):
         )
         p4 = projections.unsqueeze(0) if projections.dim() == 3 else projections
         ctx.proj_sidelength = int(p4.shape[2])
-        ctx.projections = projections
-        ctx.weights = weights
-        ctx.rotations = rotations
-        ctx.shifts_2d = shifts_2d
-        ctx.shifts_3d = shifts_3d
+        # saved through autograd (see `ExtractSlices3D`); `weights` may be the
+        # unit weights made above
+        ctx.save_for_backward(projections, weights, rotations, shifts_2d, shifts_3d)
         ctx.fftfreq_max = fftfreq_max
         ctx.interpolation = interpolation
         ctx.ewald_curvature = ewald_curvature
@@ -594,6 +593,7 @@ class InsertSlices3D(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_data: torch.Tensor | None, grad_weight: torch.Tensor | None):
         needs = ctx.needs_input_grad
+        projections, weights, rotations, shifts_2d, shifts_3d = ctx.saved_tensors
         side = ctx.proj_sidelength
 
         g = None
@@ -604,13 +604,13 @@ class InsertSlices3D(torch.autograd.Function):
         if needs[0] and g is not None:
             grad_proj = run_extract_slices_3d(
                 g,
-                ctx.rotations,
-                ctx.shifts_2d,
+                rotations,
+                shifts_2d,
                 (side, side),
                 ctx.fftfreq_max,
                 ctx.interpolation,
                 ctx.ewald_curvature,
-                ctx.shifts_3d,
+                shifts_3d,
                 magnification=ctx.magnification,
             ).clone()
             # adjoint of skip_redundant: each input pixel was scaled by its weight
@@ -622,7 +622,7 @@ class InsertSlices3D(torch.autograd.Function):
         if needs[1] and grad_weight is not None:
             gw = run_slice_3d_weight_grad(
                 grad_weight,
-                ctx.rotations,
+                rotations,
                 side,
                 fftfreq_max=ctx.fftfreq_max,
                 interpolation=ctx.interpolation,
@@ -631,7 +631,7 @@ class InsertSlices3D(torch.autograd.Function):
             )
             if ctx.input_dim == 3:
                 gw = gw[0]
-            grad_weights = gw.to(device=ctx.weights.device, dtype=ctx.weights.dtype)
+            grad_weights = gw.to(device=weights.device, dtype=weights.dtype)
 
         grad_rot = None
         grad_shift = None
@@ -647,38 +647,38 @@ class InsertSlices3D(torch.autograd.Function):
         if g is not None and (needs[2] or needs[3] or needs[4]):
             gr, gs, gs3, _ = run_slice_3d_pose_grad(
                 g,
-                ctx.rotations,
-                ctx.shifts_2d,
-                ctx.projections,
-                shifts_3d=ctx.shifts_3d,
+                rotations,
+                shifts_2d,
+                projections,
+                shifts_3d=shifts_3d,
                 **pose_kwargs,
             )
-            if needs[3] and ctx.shifts_2d is not None and gs is not None:
-                grad_shift = reduce_to(gs, ctx.shifts_2d)
-            if needs[4] and ctx.shifts_3d is not None and gs3 is not None:
-                grad_shift_3d = reduce_to(gs3, ctx.shifts_3d)
+            if needs[3] and shifts_2d is not None and gs is not None:
+                grad_shift = reduce_to(gs, shifts_2d)
+            if needs[4] and shifts_3d is not None and gs3 is not None:
+                grad_shift_3d = reduce_to(gs3, shifts_3d)
         if needs[2] and grad_weight is not None:
             # the weight volume's rotation dependence: a real field (zero
             # imaginary part) and real pixels make the kernel's Re[a conj(b)]
             # pairing the plain product weight * spatial gradient
             gr_weight, _, _, _ = run_slice_3d_pose_grad(
                 symmetrise_hermitian_planes(grad_weight),
-                ctx.rotations,
+                rotations,
                 None,
-                ctx.weights,
+                weights,
                 **pose_kwargs,
             )
             gr = gr_weight if gr is None else gr + gr_weight
         if needs[2] and gr is not None:
-            grad_rot = reduce_to(gr, ctx.rotations)
+            grad_rot = reduce_to(gr, rotations)
 
         grads = (grad_proj, grad_weights, grad_rot, grad_shift, grad_shift_3d)
         inputs = (
-            ctx.projections,
-            ctx.weights,
-            ctx.rotations,
-            ctx.shifts_2d,
-            ctx.shifts_3d,
+            projections,
+            weights,
+            rotations,
+            shifts_2d,
+            shifts_3d,
         )
         return (
             *zero_unused_grads(grads, inputs, needs[:5]),
