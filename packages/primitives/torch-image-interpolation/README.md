@@ -28,10 +28,84 @@ the pure-PyTorch reference built on
 pip install torch-image-interpolation
 ```
 
-This brings the fused Mojo kernels (CPU / GPU) on Linux and Apple Silicon
-macOS, the platforms with `mojo`/`max` wheels; elsewhere the pure-PyTorch
-backend is used. The GPU kernels don't run on Apple GPUs (`mps`) yet, so tensors
-there use the PyTorch backend for now.
+On Linux (x86-64 and aarch64, glibc 2.34 or newer, e.g. Ubuntu 22.04, Debian 12,
+RHEL 9) and Apple Silicon macOS 13 or newer, this installs the Mojo compiler and
+runtime (`mojo` and `max`, about 1 GB) for the Mojo kernels. On Windows and Intel
+macOS they are not installed and the PyTorch backend runs.
+
+`mojo` and `max` have no wheels for Linux with an older glibc (RHEL / Rocky 8,
+Ubuntu 20.04), and pip then cannot install this package with its dependencies.
+Install it without them, and its other dependencies yourself:
+
+```shell
+pip install --no-deps torch-image-interpolation
+pip install torch numpy einops
+```
+
+The PyTorch backend then runs.
+
+`mojo` and `max` are not open source, and this package's BSD license does not
+cover them. Modular distributes them under its own terms, the Modular Community
+License, which sets conditions on commercial and production use. The text ships
+with the `max` package (`max-*.dist-info/LICENSE`); read it before you deploy
+software that installs them.
+
+# Backends
+
+Two backends implement the operations and give the same results to float32
+rounding:
+
+* **`torch`**: the PyTorch implementation, built on
+  [`torch.nn.functional.grid_sample`](https://pytorch.org/docs/stable/generated/torch.nn.functional.grid_sample.html)
+  and `index_put_`. Always available.
+* **`mojo`**: fused [Mojo](https://www.modular.com/mojo) kernels, multithreaded
+  on the CPU and one thread per sample on a CUDA GPU (any device index). They
+  take `float32` and `complex64` images.
+
+The default, `auto`, uses the Mojo kernels whenever they can serve a call and
+the PyTorch backend otherwise. That is the case:
+
+* for inputs the kernels don't take: other dtypes, tensors on `mps` (the GPU
+  kernels don't run on Apple GPUs yet), inputs of `torch.func` transforms, and
+  anything the PyTorch backend would reject, which it then rejects as before;
+* where `mojo` isn't installed, silently;
+* when the kernels fail to build or load. A `MojoFallbackWarning` says why, once
+  per process;
+* in a process forked after the kernels were loaded, with the same warning. The
+  Mojo runtime's threads don't survive `fork()`. Start workers with the `spawn`
+  method, e.g. `DataLoader(..., multiprocessing_context="spawn")`, to use the
+  kernels in them. A worker forked before the parent's first sampling or
+  insertion call is fine.
+
+```python
+import torch_image_interpolation as tii
+
+tii.mojo_available("cpu")  # True if the CPU kernels built and loaded
+tii.set_backend("torch")  # "auto" (default), "mojo" or "torch", process-wide
+with tii.use_backend("mojo"):  # for this block and thread; raises instead of falling back
+    ...
+```
+
+The `TORCH_IMAGE_INTERPOLATION_BACKEND` environment variable sets the default.
+
+The kernels are compiled the first time they are needed, which takes about 15
+seconds each for the CPU and the GPU kernels, once per machine and environment.
+The builds are cached in `__mojocache__` next to the package's Mojo sources, or
+in `~/.cache/teamtomo-mojo` when those are read-only. Set
+`TEAMTOMO_MOJO_CACHE_DIR` to keep them elsewhere. A build is specific to the CPU
+model, the GPU, the Mojo version and the Python environment; machines that
+share an environment each get their own.
+
+The backends differ in two corner cases. The gradient with respect to a
+coordinate that is exactly an integer is one-sided on the Mojo backend, where
+the PyTorch backend gives zero for linear insertion. Nearest-neighbour sampling
+of a coordinate exactly halfway between two pixels may pick the other one.
+
+The kernels provide first derivatives. For higher-order derivatives use the
+PyTorch backend.
+
+Insertion on a GPU with the Mojo backend sums in a different order from run to
+run, so its results are reproducible to float32 rounding, not bit for bit.
 
 # Usage
 
