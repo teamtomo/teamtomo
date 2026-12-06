@@ -173,6 +173,7 @@ def _extract_slices_3d(
 def extract_central_slices_rfft_3d(
     volume_rfft: torch.Tensor,
     rotation_matrices: torch.Tensor,
+    *,
     shifts_3d: torch.Tensor | None = None,
     shifts_2d: torch.Tensor | None = None,
     output_shape: tuple[int, int] | None = None,
@@ -224,6 +225,7 @@ def extract_central_slices_rfft_3d(
 def extract_central_slices_rfft_3d_multichannel(
     volume_rfft: torch.Tensor,
     rotation_matrices: torch.Tensor,
+    *,
     shifts_3d: torch.Tensor | None = None,
     shifts_2d: torch.Tensor | None = None,
     output_shape: tuple[int, int] | None = None,
@@ -294,6 +296,7 @@ def _extract_lines_3d(
 def extract_central_lines_rfft_3d(
     volume_rfft: torch.Tensor,
     directions: torch.Tensor,
+    *,
     shifts_3d: torch.Tensor | None = None,
     output_length: int | None = None,
     fftfreq_max: float | None = 0.5,
@@ -350,6 +353,7 @@ def extract_central_lines_rfft_3d(
 def extract_central_lines_rfft_3d_multichannel(
     volume_rfft: torch.Tensor,
     directions: torch.Tensor,
+    *,
     shifts_3d: torch.Tensor | None = None,
     output_length: int | None = None,
     fftfreq_max: float | None = 0.5,
@@ -404,6 +408,7 @@ def _extract_lines_2d(
 def extract_central_lines_rfft_2d(
     image_rfft: torch.Tensor,
     directions: torch.Tensor,
+    *,
     shifts_2d: torch.Tensor | None = None,
     output_length: int | None = None,
     fftfreq_max: float | None = 0.5,
@@ -441,6 +446,7 @@ def extract_central_lines_rfft_2d(
 def extract_central_lines_rfft_2d_multichannel(
     image_rfft: torch.Tensor,
     directions: torch.Tensor,
+    *,
     shifts_2d: torch.Tensor | None = None,
     output_length: int | None = None,
     fftfreq_max: float | None = 0.5,
