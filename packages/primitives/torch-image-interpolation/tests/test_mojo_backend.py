@@ -231,7 +231,8 @@ def test_insert_gradients_match_torch(ndim, dtype):
         _close(grads["torch"][0], grads["mojo"][0])
         _close(grads["torch"][1], grads["mojo"][1])
         if mode == "nearest":
-            assert torch.count_nonzero(grads["mojo"][2]) == 0
+            # rounding has no gradient: None on both paths, not zeros
+            assert grads["torch"][2] is None and grads["mojo"][2] is None
         else:
             _close(grads["torch"][2], grads["mojo"][2], rtol=1e-3, atol=1e-3)
 

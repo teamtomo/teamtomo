@@ -15,7 +15,9 @@ Insertion accumulates into its image and weights IN PLACE, like the pure-torch
 launch and returns both; autograd only permits that when neither input is a
 view of another tensor, so for views :mod:`._api` falls back to
 :class:`InsertImageFunction` + :class:`InsertWeightsFunction`, each returning the
-single (view) tensor it modified.
+single (view) tensor it modified. When the weights are not part of the graph at
+all (``nearest``, or coordinates that need no gradient) :class:`InsertImageFunction`
+updates them on the side, in the same launch.
 """
 
 from __future__ import annotations
@@ -123,7 +125,10 @@ class InsertFunction(torch.autograd.Function):
 class InsertImageFunction(torch.autograd.Function):
     """image (``(c, *spatial)`` / ``(*spatial)``) += splat(values) -- IN PLACE.
 
-    View-safe: the single modified tensor is the only output.
+    View-safe: the single modified tensor is the only output. ``weights``, if
+    given, also receives ``+= splat(1)`` in the same launch, but as a side
+    effect outside the graph: it must not require grad, nor may the
+    coordinates (their gradient through the weights would be lost).
     """
 
     @staticmethod
@@ -132,11 +137,15 @@ class InsertImageFunction(torch.autograd.Function):
         image: torch.Tensor,
         values: torch.Tensor,
         coords: torch.Tensor,
+        weights: torch.Tensor | None,
         ndim: int,
         interp: int,
     ) -> torch.Tensor:
-        _ops.insert_forward(values, coords, image, None, ndim, interp)
+        _ops.insert_forward(values, coords, image, weights, ndim, interp)
         ctx.mark_dirty(image)
+        if weights is not None:
+            # not an output, so autograd does not bump its version itself
+            torch.autograd.graph.increment_version(weights)
         ctx.save_for_backward(values, coords)
         ctx.ndim = ndim
         ctx.interp = interp
@@ -145,7 +154,9 @@ class InsertImageFunction(torch.autograd.Function):
     @staticmethod
     def backward(  # type: ignore[override]
         ctx: Any, grad_image: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None, None, None]:
+    ) -> tuple[
+        torch.Tensor, torch.Tensor | None, torch.Tensor | None, None, None, None
+    ]:
         values, coords = ctx.saved_tensors
         need_values, need_coords = ctx.needs_input_grad[1], ctx.needs_input_grad[2]
         grad_values = grad_coords = None
@@ -161,7 +172,7 @@ class InsertImageFunction(torch.autograd.Function):
                 need_grad_coords=need_coords,
             )
         # image_out = image_in + splat(...): identity gradient to the input image
-        return grad_image, grad_values, grad_coords, None, None
+        return grad_image, grad_values, grad_coords, None, None, None
 
 
 class InsertWeightsFunction(torch.autograd.Function):
