@@ -877,11 +877,11 @@ def insert_central_slices_rfft_3d_weight_grad(
 ) raises -> PythonObject:
     """Slice-insertion weight gradients on the CPU.
 
-    bufs : (grad_weight_vol, rot, shifts_2d, grad_weight); grad_weight pre-zeroed.
+    bufs : (grad_weight_vol, rot, grad_weight); grad_weight pre-zeroed.
     """
     var gwvol = _ptr(bufs[0])
     var rot = _ptr(bufs[1])
-    var grad_weight = _ptr(bufs[4])
+    var grad_weight = _ptr(bufs[2])
     var p = _slice_3d_grad_params(bufs, params_obj, 1)
     var bv = Int(py=bufs[0].shape[0])
 
@@ -1523,24 +1523,20 @@ def insert_central_slices_rfft_3d_weight_grad_gpu(
 ) raises -> PythonObject:
     """Slice-insertion weight gradients on the GPU (zero-copy).
 
-    `addrs_obj` holds device VAs for the used buffers gwvol=bufs[0], rot=bufs[1]
-    and grad_weight=bufs[4] (at addr indices 0, 1, 4 to match the buffer order;
-    indices 2/3 are the unused shift placeholders), then the foreign stream
-    address as the trailing element (index 5; 0 for the own-stream path).
-    `grad_weight` is pre-zeroed on the device by the caller.
+    `addrs_obj` holds device VAs for bufs = (gwvol, rot, grad_weight) then the
+    foreign stream address as the trailing element (index 3; 0 for the
+    own-stream path). `grad_weight` is pre-zeroed on the device by the caller.
     """
     var p = _slice_3d_grad_params(bufs, params_obj, 1)
     var bv = Int(py=bufs[0].shape[0])
     var total = bv * p.bp * p.proj_sidelength * p.proj_sidelength_half()
-    var stream_addr = Int(
-        py=addrs_obj[5]
-    )  # trailing element after 5 addr slots
+    var stream_addr = Int(py=addrs_obj[3])  # trailing element after 3 buffers
 
     var ctx = _session_ctx(session_obj)
     var buffers = InsertSlice3DWeightGradBuffers(
         gwvol=_dptr(addrs_obj[0]),
         rot=_dptr(addrs_obj[1]),
-        grad_weight=_dptr(addrs_obj[4]),
+        grad_weight=_dptr(addrs_obj[2]),
     )
     if (
         p.interp == CUBIC
@@ -1595,14 +1591,42 @@ def _extract_slice_3d_params(
 
 @always_inline
 def _slice_3d_grad_params(
-    bufs: PythonObject, params_obj: PythonObject, friedel_double: Int
+    bufs: PythonObject, params_obj: PythonObject, weight_grad: Int
 ) raises -> SliceParams:
-    """Params for the pose/weight gradient kernels.
+    """Params for the slice pose/weight gradient kernels.
 
-    bufs[0] is the volume (rec / grad_rec / grad_weight_vol), bufs[1] rotations,
-    bufs[2] shifts_2d (2D), bufs[3] shifts_3d, bufs[4] the projection-shaped tensor.
+    Pose grad (weight_grad=0): bufs = (vol, rot, shifts_2d, shifts_3d, pixels,
+    grad_rot, grad_shift, grad_shift_3d[, grad_mag]), `vol` the rec / grad_rec
+    and `pixels` the projection-shaped cotangent; friedel_double=0 (the Python
+    layer symmetrises the Hermitian planes). Weight grad (weight_grad=1): bufs =
+    (gwvol, rot, grad_weight); friedel_double=1 (adjoint of the reconstruction
+    weight splat), no shifts (a weight has no phase).
     params_obj is a `KernelParams` (read by field name; see `_validation.py`).
     """
+    if weight_grad != 0:
+        return SliceParams(
+            bp=Int(py=bufs[1].shape[1]),
+            sidelength=Int(py=bufs[0].shape[2]),
+            proj_sidelength=Int(py=bufs[2].shape[2]),
+            bv_rot=Int(py=bufs[1].shape[0]),
+            bv_shift_2d=1,
+            oversampling=Float32(py=params_obj.oversampling),
+            radius_cutoff_sq=Float32(py=params_obj.radius_cutoff_sq),
+            has_shifts_2d=0,
+            interp=Int(py=params_obj.interp),
+            has_weights=0,
+            friedel_double=1,
+            skip_redundant=0,
+            ewald_curvature=Float32(py=params_obj.ewald_curvature),
+            has_shifts_3d=0,
+            bv_shift_3d=1,
+            mag_yy=Float32(py=params_obj.mag_yy),
+            mag_yx=Float32(py=params_obj.mag_yx),
+            mag_xy=Float32(py=params_obj.mag_xy),
+            mag_xx=Float32(py=params_obj.mag_xx),
+            mag_scale=Float32(py=params_obj.mag_scale),
+            compute_mag_grad=0,
+        )
     return SliceParams(
         bp=Int(py=bufs[1].shape[1]),
         sidelength=Int(py=bufs[0].shape[2]),
@@ -1613,9 +1637,9 @@ def _slice_3d_grad_params(
         radius_cutoff_sq=Float32(py=params_obj.radius_cutoff_sq),
         has_shifts_2d=Int(py=params_obj.has_shifts_2d),
         interp=Int(py=params_obj.interp),
-        has_weights=Int(py=params_obj.has_weights),
-        friedel_double=friedel_double,  # supplied by the entry point (0 / 1), not the params carrier
-        skip_redundant=Int(py=params_obj.skip_redundant),
+        has_weights=0,
+        friedel_double=0,
+        skip_redundant=0,
         ewald_curvature=Float32(py=params_obj.ewald_curvature),
         has_shifts_3d=Int(py=params_obj.has_shifts_3d),
         bv_shift_3d=Int(py=bufs[3].shape[0]),
