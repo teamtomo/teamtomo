@@ -30,7 +30,7 @@ _SUPPORTED_DTYPES = (torch.float32, torch.complex64)
 # Coordinate dtypes a *sample* takes on the Mojo path. The kernels work in
 # float32 and would cast anything, but the torch path only samples with these:
 # it raises for float64 / float16 coordinates ("expected scalar type Float but
-# found Double") and mis-scales narrow integer or bool ones. Insertion casts
+# found Double") and scales narrow integer or bool ones wrongly. Insertion casts
 # its coordinates with `.float()` on the torch path too, so any dtype is fine.
 _SAMPLE_COORDINATE_DTYPES = (torch.float32, torch.int64, torch.int32)
 
