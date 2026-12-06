@@ -35,6 +35,7 @@ from ._validation import (
     prep_shifts_3d,
     real_buffer,
     resolve_line_length,
+    validate_lines,
     validate_reconstruction,
     validate_volume_shape,
 )
@@ -112,21 +113,17 @@ def run_insert_lines_3d(
     device = lines.device
     use_gpu = device.type != "cpu"
     tgt = device if use_gpu else torch.device("cpu")
-    if lines.dim() == 2:
-        lines = lines.unsqueeze(0)
-        if weights is not None and weights.dim() == 2:
-            weights = weights.unsqueeze(0)
-    if lines.dim() != 3 or not lines.is_complex():
-        raise ValueError("lines must be complex (bv, bp, w)")
     # the kernel reads the weights in the lines' layout
-    if weights is not None and weights.shape != lines.shape:
-        raise ValueError("weights must match lines shape")
+    lines, weights = validate_lines(lines, weights)
     bv, bp, w = lines.shape
     d, sidelength, sidelength_half = volume_shape
 
     dir_t, _bv_dir, bp_dir = prep_directions_3d(directions, bv, tgt)
     if bp_dir != bp:
-        raise ValueError("directions pose count must match lines")
+        raise ValueError(
+            f"directions gives {bp_dir} poses for {bp} lines: lines and directions "
+            "must hold one entry per pose"
+        )
     shifts_3d_t, has_shifts_3d = prep_shifts_3d(shifts_3d, bv, bp, tgt)
 
     lines_r = complex_buffer(lines, tgt)

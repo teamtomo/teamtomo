@@ -5,7 +5,13 @@ torch reference (:mod:`torch_fourier_slice.reference`),
 which must reject it with the same ``ValueError``. Each bad call is a valid call
 (:func:`_valid_kwargs`, checked to run by :func:`test_valid_call_runs`) with one
 argument replaced.
+
+The messages name the public argument, what was expected and what was passed.
+Most checks are shared code; where the reference has its own copy of one, with
+its own wording, the case gives both (:class:`_PerBackend`).
 """
+
+from typing import NamedTuple
 
 import pytest
 import torch
@@ -111,11 +117,18 @@ def test_valid_call_runs(backend, name):
     _call(backend, name)
 
 
-def _case(name: str, match: str, id: str, **overrides):
+class _PerBackend(NamedTuple):
+    """The message of a check the torch reference has its own copy of."""
+
+    mojo: str
+    reference: str
+
+
+def _case(name: str, match: str | _PerBackend, id: str, **overrides):
     return pytest.param(name, overrides, match, id=f"{name}-{id}")
 
 
-def _cases_for(names: list[str], match: str, id: str, **overrides):
+def _cases_for(names: list[str], match: str | _PerBackend, id: str, **overrides):
     return [_case(name, match, id, **overrides) for name in names]
 
 
@@ -235,23 +248,29 @@ RANK_CASES = [
     ),
 ]
 
+_COMPLEX_SLICES = _PerBackend(
+    r"image_rfft must be a complex tensor .* got dtype torch.float32",
+    "projections must be complex",
+)
+
 # the volumes, images and lines themselves, and the shapes to insert into
 DATA_CASES = [
     *_cases_for(
         ["extract_central_slices_rfft_3d", "extract_central_lines_rfft_3d"],
-        "reconstruction must be a complex tensor",
+        r"volume_rfft must be a complex tensor .* got dtype torch.float32",
         "real-volume",
         volume_rfft=_real(N, N, W),
     ),
     _case(
         "extract_central_lines_rfft_2d",
-        "image_rfft must be a complex tensor",
+        r"image_rfft must be a complex tensor .* got dtype torch.float32",
         "real-image",
         image_rfft=_real(N, W),
     ),
     _case(
         "extract_central_lines_rfft_2d",
-        "image must be square",
+        r"image_rfft must be the rfft of a square image: rfft width w=6 must equal "
+        r"h // 2 \+ 1 = 5 \(shape \(8, 6\)\)",
         "rfft-width",
         image_rfft=_complex(N, W + 1),
     ),
@@ -263,31 +282,44 @@ DATA_CASES = [
     ),
     _case(
         "insert_central_slices_rfft_3d",
-        "projections must be complex",
+        _COMPLEX_SLICES,
         "real-slices",
         image_rfft=_real(BP, N, W),
     ),
     _case(
         "insert_central_slices_rfft_3d_multichannel",
-        "projections must be complex",
+        _COMPLEX_SLICES,
         "real-slices",
         image_rfft=_real(BP, BV, N, W),
     ),
     _case(
         "insert_central_slices_rfft_3d",
-        "projections must be square rfft images",
+        _PerBackend(
+            r"image_rfft must hold the rfft of square images, .* got h=8, w=6 "
+            r"where h // 2 \+ 1 = 5",
+            "projections must be square rfft images",
+        ),
         "rfft-width",
         image_rfft=_complex(BP, N, W + 1),
     ),
+    # the shapes are quoted as passed, also by the (pose-major) multichannel form
     _case(
         "insert_central_slices_rfft_3d",
-        "weights must match projections shape",
+        _PerBackend(
+            r"weights must have the shape of image_rfft, \(3, 8, 5\); "
+            r"got \(4, 8, 5\)",
+            "weights must match projections shape",
+        ),
         "weights-shape",
         weights=_real(BP + 1, N, W),
     ),
     _case(
         "insert_central_slices_rfft_3d_multichannel",
-        "weights must match projections shape",
+        _PerBackend(
+            r"weights must have the shape of image_rfft, \(3, 2, 8, 5\); "
+            r"got \(4, 2, 8, 5\)",
+            "weights must match projections shape",
+        ),
         "weights-shape",
         weights=_real(BP + 1, BV, N, W),
     ),
@@ -299,13 +331,19 @@ DATA_CASES = [
     ),
     *_cases_for(
         ["insert_central_lines_rfft_3d", "insert_central_lines_rfft_2d"],
-        "weights must match lines shape",
+        _PerBackend(
+            r"weights must have the shape of lines, \(3, 5\); got \(4, 5\)",
+            "weights must match lines shape",
+        ),
         "weights-shape",
         weights=_real(BP + 1, W),
     ),
     *_cases_for(
         _multichannel(["insert_central_lines_rfft_3d", "insert_central_lines_rfft_2d"]),
-        "weights must match lines shape",
+        _PerBackend(
+            r"weights must have the shape of lines, \(3, 2, 5\); got \(4, 2, 5\)",
+            "weights must match lines shape",
+        ),
         "weights-shape",
         weights=_real(BP + 1, BV, W),
     ),
@@ -363,10 +401,14 @@ DATA_CASES = [
         "non-square",
         image=_real(BV, N, N - 2),
     ),
-    # a non-square image's rfft is a non-square rfft slice
+    # a non-square image's rfft is a non-square rfft slice: the message says so
     _case(
         "backproject_2d_to_3d",
-        "projections must be square rfft images",
+        _PerBackend(
+            r"image_rfft must hold the rfft of square images.*"
+            r"For backproject_2d_to_3d: the images must be square",
+            "projections must be square rfft images",
+        ),
         "non-square",
         images=_real(BP, N, N - 2),
     ),
@@ -455,121 +497,138 @@ LINES_2D = ["extract_central_lines_rfft_2d", "insert_central_lines_rfft_2d"]
 POSE_CASES = [
     *_cases_for(
         SLICES,
-        "rotations must broadcast",
+        r"rotation_matrices must be \(3, 3\), \(bp, 3, 3\) or \(bv, bp, 3, 3\), "
+        r"got shape \(3, 3, 4\)",
         "rotations-3x4",
         rotation_matrices=torch.zeros(BP, 3, 4),
     ),
     *_cases_for(
         SLICES,
-        "rotations must broadcast",
+        r"rotation_matrices must be .* got shape \(1, 1, 3, 3, 3\)",
         "rotations-5d",
         rotation_matrices=_rotations(1, 1, BP),
     ),
     *_cases_for(
         _multichannel(SLICES),
-        "rotations batch must be 1 or match",
+        r"rotation_matrices of shape \(3, 3, 3, 3\) has a leading batch of 3, "
+        r"which must be 1 or the number of channels bv = 2",
         "rotations-batch",
         rotation_matrices=_rotations(BV + 1, BP),
     ),
     _case(
         "insert_central_slices_rfft_3d",
-        "rotations pose count must match slices",
+        _PerBackend(
+            "rotation_matrices gives 4 poses for 3 slices",
+            "rotations pose count must match slices",
+        ),
         "rotations-count",
         rotation_matrices=_rotations(BP + 1),
     ),
     *_cases_for(
         LINES_3D,
-        r"directions must broadcast to \(bv_dir, bp, 3\)",
+        r"directions must be \(3,\), \(bp, 3\) or \(bv, bp, 3\), "
+        r"got shape \(3, 2\)",
         "directions-2-vectors",
         directions=_directions(BP, 2),
     ),
     *_cases_for(
         LINES_3D,
-        r"directions must broadcast to \(bv_dir, bp, 3\)",
+        r"directions must be .* got shape \(1, 1, 3, 3\)",
         "directions-4d",
         directions=_directions(1, 1, BP, 3),
     ),
     *_cases_for(
         _multichannel(LINES_3D),
-        "directions batch must be 1 or match",
+        r"directions of shape \(3, 3, 3\) has a leading batch of 3, which must "
+        r"be 1 or the number of channels bv = 2",
         "directions-batch",
         directions=_directions(BV + 1, BP, 3),
     ),
     *_cases_for(
         LINES_2D,
-        r"directions must broadcast to \(bv_dir, bp, 2\)",
+        r"directions must be \(2,\), \(bp, 2\) or \(bv, bp, 2\), "
+        r"got shape \(3, 3\)",
         "directions-3-vectors",
         directions=_directions(BP, 3),
     ),
     *_cases_for(
         LINES_2D,
-        r"directions must broadcast to \(bv_dir, bp, 2\)",
+        r"directions must be .* got shape \(1, 1, 3, 2\)",
         "directions-4d",
         directions=_directions(1, 1, BP, 2),
     ),
     *_cases_for(
         _multichannel(LINES_2D),
-        "directions batch must be 1 or match",
+        r"directions of shape \(3, 3, 2\) has a leading batch of 3, which must "
+        r"be 1 or the number of channels bv = 2",
         "directions-batch",
         directions=_directions(BV + 1, BP, 2),
     ),
     _case(
         "insert_central_lines_rfft_3d",
-        "directions pose count must match lines",
+        _PerBackend(
+            "directions gives 4 poses for 3 lines",
+            "directions pose count must match lines",
+        ),
         "directions-count",
         directions=_directions(BP + 1, 3),
     ),
     _case(
         "insert_central_lines_rfft_2d",
-        "directions pose count must match lines",
+        _PerBackend(
+            "directions gives 4 poses for 3 lines",
+            "directions pose count must match lines",
+        ),
         "directions-count",
         directions=_directions(BP + 1, 2),
     ),
     *_cases_for(
         SLICES + LINES_2D,
-        "shifts_2d must broadcast",
+        r"shifts_2d must be \(bp, 2\) or \(bv, bp, 2\), got shape \(3, 3\)",
         "shifts-2d-3-vectors",
         shifts_2d=_real(BP, 3),
     ),
     *_cases_for(
         SLICES + LINES_2D,
-        "shifts_2d must broadcast",
+        r"shifts_2d must be \(bp, 2\) or \(bv, bp, 2\), got shape \(2,\)",
         "shifts-2d-1d",
         shifts_2d=_real(2),
     ),
     *_cases_for(
         _multichannel(SLICES + LINES_2D),
-        "shifts_2d batch must be 1 or match",
+        r"shifts_2d of shape \(3, 3, 2\) has a leading batch of 3, which must "
+        r"be 1 or the number of channels bv = 2",
         "shifts-2d-batch",
         shifts_2d=_real(BV + 1, BP, 2),
     ),
     *_cases_for(
         SLICES + LINES_2D,
-        "shifts_2d pose count must match",
+        r"shifts_2d of shape \(4, 2\) holds 4 entries for 3 poses",
         "shifts-2d-count",
         shifts_2d=_real(BP + 1, 2),
     ),
     *_cases_for(
         SLICES + LINES_3D,
-        "shifts_3d must broadcast",
+        r"shifts_3d must be \(bp, 3\) or \(bv, bp, 3\), got shape \(3, 2\)",
         "shifts-3d-2-vectors",
         shifts_3d=_real(BP, 2),
     ),
     *_cases_for(
         SLICES + LINES_3D,
-        "shifts_3d must broadcast",
+        r"shifts_3d must be \(bp, 3\) or \(bv, bp, 3\), got shape \(3,\)",
         "shifts-3d-1d",
         shifts_3d=_real(3),
     ),
     *_cases_for(
         _multichannel(SLICES + LINES_3D),
-        "shifts_3d batch must be 1 or match",
+        r"shifts_3d of shape \(3, 3, 3\) has a leading batch of 3, which must "
+        r"be 1 or the number of channels bv = 2",
         "shifts-3d-batch",
         shifts_3d=_real(BV + 1, BP, 3),
     ),
     *_cases_for(
         SLICES + LINES_3D,
-        "shifts_3d pose count must match",
+        r"shifts_3d of shape \(4, 3\) holds 4 entries for 3 poses",
         "shifts-3d-count",
         shifts_3d=_real(BP + 1, 3),
     ),
@@ -581,6 +640,8 @@ POSE_CASES = [
     ("name", "overrides", "match"), RANK_CASES + DATA_CASES + POSE_CASES
 )
 def test_bad_input_raises(backend, name, overrides, match):
+    if isinstance(match, _PerBackend):
+        match = match.reference if backend is reference else match.mojo
     with pytest.raises(ValueError, match=match):
         _call(backend, name, **overrides)
 
