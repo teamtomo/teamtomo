@@ -175,6 +175,22 @@ def _unsupported_reason(
         ):
             if torch.is_grad_enabled():
                 return "the image or the weights is a leaf that requires grad"
+    # GPU scatters accumulate with atomic adds, in whatever order the threads
+    # get there: the low bits differ from run to run. (The CPU scatter is
+    # deterministic: samples are bucketed into slabs that are processed in a
+    # fixed order.) torch's index_put_ switches to a deterministic algorithm
+    # under this flag, and its grid_sample backward raises.
+    if device.type != "cpu" and torch.are_deterministic_algorithms_enabled():
+        if op == "insert":
+            return (
+                "torch.use_deterministic_algorithms(True) is set and the Mojo "
+                "GPU insertion is not deterministic"
+            )
+        if image.requires_grad and torch.is_grad_enabled():
+            return (
+                "torch.use_deterministic_algorithms(True) is set and the Mojo "
+                "GPU image gradient of a sample is not deterministic"
+            )
     if device.type == "cpu":
         if not kernels_available("cpu"):
             return f"the Mojo cpu kernels are not available ({load_error('cpu')!r})"
