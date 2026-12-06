@@ -167,6 +167,14 @@ def _unsupported_reason(
                 return "weights must be a contiguous float32 tensor"
             if weights.is_neg():
                 return "the weights are a lazy negative view"
+        # An in-place update of a leaf that requires grad is an error. Autograd
+        # would only notice after the kernel has run (and modified the leaf);
+        # torch's index_put_ refuses before touching it.
+        if (image.requires_grad and image.is_leaf) or (
+            weights is not None and weights.requires_grad and weights.is_leaf
+        ):
+            if torch.is_grad_enabled():
+                return "the image or the weights is a leaf that requires grad"
     if device.type == "cpu":
         if not kernels_available("cpu"):
             return f"the Mojo cpu kernels are not available ({load_error('cpu')!r})"
@@ -275,10 +283,23 @@ def insert_into_image(
     coords, _ = _flatten_coordinates(coordinates, ndim)
     code = _INTERP_CODES["insert", ndim][interpolation]
 
-    tracked = torch.is_grad_enabled() and any(
-        t.requires_grad for t in (image, values, coordinates, weights)
+    # What autograd has to track, as on the torch path: the image depends on
+    # itself and the values, the weights on themselves, and both on the
+    # coordinates -- except for `nearest`, which rounds them (no gradient: they
+    # are detached so that `coordinates.grad` stays None rather than zeros).
+    grad_enabled = torch.is_grad_enabled()
+    if code == _NEAREST:
+        coords_tracked = False
+        if coords.requires_grad:
+            coords = coords.detach()
+    else:
+        coords_tracked = grad_enabled and coords.requires_grad
+    image_tracked = coords_tracked or (
+        grad_enabled and (image.requires_grad or values_r.requires_grad)
     )
-    if not tracked:
+    weights_tracked = coords_tracked or (grad_enabled and weights.requires_grad)
+
+    if not (image_tracked or weights_tracked):
         _ops.insert_forward(values_r, coords, image, weights, ndim, code)
         # The kernel wrote through raw pointers, which autograd cannot see: tell
         # it, as the torch path's index_put_ does. Otherwise a graph that saved
@@ -287,6 +308,16 @@ def insert_into_image(
         # operation" error.
         torch.autograd.graph.increment_version((image, weights))
         return image, weights
+    if not weights_tracked:
+        # one launch; the weights are updated on the side and stay out of the
+        # graph (returned as they came in: `requires_grad` False)
+        image = InsertImageFunction.apply(image, values_r, coords, weights, ndim, code)
+        return image, weights
+    if not image_tracked:
+        _ops.insert_forward(values_r, coords, image, None, ndim, code)
+        torch.autograd.graph.increment_version(image)
+        weights = InsertWeightsFunction.apply(weights, coords, ndim, code)
+        return image, weights
     if not (image._is_view() or weights._is_view()):
         image, weights = InsertFunction.apply(
             image, weights, values_r, coords, ndim, code
@@ -294,6 +325,6 @@ def insert_into_image(
         return image, weights
     # an in-place Function on a view may return that one tensor only: update the
     # image and the weights with separate Functions (two kernel launches)
-    image = InsertImageFunction.apply(image, values_r, coords, ndim, code)
+    image = InsertImageFunction.apply(image, values_r, coords, None, ndim, code)
     weights = InsertWeightsFunction.apply(weights, coords, ndim, code)
     return image, weights

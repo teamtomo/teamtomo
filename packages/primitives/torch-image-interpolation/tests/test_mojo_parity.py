@@ -8,6 +8,8 @@ exception type. Where ``"auto"`` gets there by falling back to torch,
 ``use_backend("mojo")`` must raise a ``RuntimeError`` naming the reason.
 """
 
+import itertools
+
 import pytest
 import torch
 from torch.autograd import forward_ad
@@ -849,3 +851,85 @@ def test_dual_level_without_tangents_stays_on_mojo():
         out = sample_image_2d(image, coords)
     with use_backend("torch"):
         _assert_same(sample_image_2d(image, coords), out)
+
+
+# ---------------------------------------------------------------------------
+# what requires grad after an insertion, and which gradients exist
+# ---------------------------------------------------------------------------
+
+_REQUIRES_GRAD = [
+    dict(zip(("values", "coords", "image", "weights"), flags, strict=True))
+    for flags in itertools.product([False, True], repeat=4)
+]
+
+
+def _insert_graph(backend, device, ndim, mode, requires_grad, as_views):
+    """Insert with the given inputs in the graph; returns what autograd made of it."""
+    n = 12
+    coords = _coords(ndim, n=(n,)).to(device).requires_grad_(requires_grad["coords"])
+    values = torch.linspace(1, 2, n, device=device)
+    values = values.requires_grad_(requires_grad["values"])
+    shape = (2, *SHAPES[ndim]) if as_views else SHAPES[ndim]
+    # non-leaf targets, so that the in-place insertion is legal
+    image_leaf = torch.zeros(shape, device=device, requires_grad=requires_grad["image"])
+    weights_leaf = torch.zeros(
+        shape, device=device, requires_grad=requires_grad["weights"]
+    )
+    image, weights = image_leaf * 1.0, weights_leaf * 1.0
+    if as_views:
+        image, weights = image[1], weights[1]
+    with use_backend(backend):
+        out, out_weights = INSERT[ndim](values, coords, image, weights, mode)
+    flags = (out.requires_grad, out_weights.requires_grad)
+    versions = (image._version, weights._version)
+    loss = (out * _ramp(out)).sum() + (out_weights * _ramp(out_weights) ** 2).sum()
+    if loss.requires_grad:
+        loss.backward()
+    grads = (values.grad, coords.grad, image_leaf.grad, weights_leaf.grad)
+    return flags, versions, grads
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize(
+    "requires_grad",
+    _REQUIRES_GRAD,
+    ids=lambda d: "".join(k[0] if v else "-" for k, v in d.items()),
+)
+@pytest.mark.parametrize("as_views", [False, True])
+def test_insert_autograd_matches_torch(device, ndim, requires_grad, as_views):
+    """Same `requires_grad` on the outputs and the same gradients -- or None.
+
+    Mojo used to return zeros for `coordinates.grad` after a nearest insertion
+    (torch: None), and weights that require grad whenever any input did.
+    """
+    for mode in INSERT_MODES[ndim]:
+        ref = _insert_graph("torch", device, ndim, mode, requires_grad, as_views)
+        out = _insert_graph("mojo", device, ndim, mode, requires_grad, as_views)
+        assert out[0] == ref[0], (mode, "requires_grad of (image, weights)")
+        assert out[1] == ref[1], (mode, "versions of (image, weights)")
+        for name, g_ref, g in zip(
+            ("values", "coords", "image", "weights"), ref[2], out[2], strict=True
+        ):
+            assert (g is None) == (g_ref is None), (mode, name)
+            if g is not None:
+                scale = g_ref.abs().max().clamp(min=1.0)
+                assert torch.allclose(g, g_ref, rtol=1e-3, atol=1e-3 * scale), name
+
+
+@pytest.mark.parametrize("leaf", ["image", "weights"])
+def test_insert_into_leaf_that_requires_grad_raises_before_writing(leaf):
+    """torch refuses the in-place update up front; Mojo used to run the kernel
+    first and let autograd object afterwards, leaving the leaf modified."""
+    coords = _coords(2)
+    values = torch.ones(coords.shape[0])
+    for backend in ("torch", "auto"):
+        image = torch.zeros(SHAPES[2], requires_grad=leaf == "image")
+        weights = torch.zeros(SHAPES[2], requires_grad=leaf == "weights")
+        with use_backend(backend), pytest.raises(RuntimeError, match="leaf Variable"):
+            insert_into_image_2d(values, coords, image, weights)
+        assert torch.count_nonzero(weights) == 0
+        if leaf == "image":
+            assert torch.count_nonzero(image) == 0
+    with use_backend("mojo"), pytest.raises(RuntimeError, match="leaf that requires"):
+        insert_into_image_2d(values, coords, image, weights)
