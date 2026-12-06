@@ -933,3 +933,85 @@ def test_insert_into_leaf_that_requires_grad_raises_before_writing(leaf):
             assert torch.count_nonzero(image) == 0
     with use_backend("mojo"), pytest.raises(RuntimeError, match="leaf that requires"):
         insert_into_image_2d(values, coords, image, weights)
+
+
+# ---------------------------------------------------------------------------
+# higher-order gradients: the Mojo kernels are differentiable once, and say so
+# ---------------------------------------------------------------------------
+
+_ONLY_ONCE = "differentiable only once"
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("wrt", ["coords", "image"])
+def test_sample_double_backward_raises(device, wrt):
+    """Second-order terms used to be dropped without a word (the backward
+    kernels' outputs entered the graph as constants). torch raises here too:
+    grid_sample's backward has no derivative."""
+    for backend, match in (("torch", "not implemented"), ("mojo", _ONLY_ONCE)):
+        image = _image(2).to(device).requires_grad_(True)
+        coords = _coords(2).to(device).requires_grad_(True)
+        with use_backend(backend):
+            out = sample_image_2d(image, coords)
+        target = coords if wrt == "coords" else image
+        (g,) = torch.autograd.grad((out**2).sum(), target, create_graph=True)
+        assert g.requires_grad
+        # mixed with a term that does have a graph, the missing one would go
+        # unnoticed -- unless backpropagating through `g` raises
+        loss = (g**2).sum() + (image**2).sum()
+        with pytest.raises(RuntimeError, match=match):
+            loss.backward()
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_insert_double_backward_raises_on_mojo(device):
+    """The torch insertion is twice differentiable; Mojo must not pretend to be."""
+    target = _image(2, seed=3).to(device)
+
+    def penalty(backend):
+        values = torch.ones(8, device=device, requires_grad=True)
+        coords = _coords(2).to(device).requires_grad_(True)
+        with use_backend(backend):
+            image, _ = insert_into_image_2d(
+                values, coords, torch.zeros(SHAPES[2], device=device)
+            )
+        (g,) = torch.autograd.grad((image * target).sum(), coords, create_graph=True)
+        (g**2).sum().backward()
+        return values.grad
+
+    assert penalty("torch").abs().sum() > 0  # a real second-order term exists
+    with pytest.raises(RuntimeError, match=_ONLY_ONCE):
+        penalty("mojo")
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_create_graph_first_order_gradients_are_unchanged(device):
+    """`create_graph=True` by itself is fine: only a second pass through raises."""
+    image = _image(2).to(device).requires_grad_(True)
+    coords = _coords(2).to(device).requires_grad_(True)
+    with use_backend("mojo"):
+        out = sample_image_2d(image, coords)
+    plain = torch.autograd.grad(out.sum(), (image, coords), retain_graph=True)
+    graphed = torch.autograd.grad(out.sum(), (image, coords), create_graph=True)
+    for a, b in zip(plain, graphed, strict=True):
+        assert torch.equal(a, b.detach())
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_second_order_through_the_insertion_output_matches_torch(device):
+    """An insertion is linear in its image: a higher-order gradient that only
+    passes through that identity (and through the forward output) is exact,
+    and is not caught by the guard."""
+    coords = _coords(2).to(device)
+
+    def second_order(backend):
+        base = _image(2, seed=8).to(device).requires_grad_(True)
+        values = torch.linspace(1, 2, 8, device=device).requires_grad_(True)
+        with use_backend(backend):
+            out, _ = insert_into_image_2d(values, coords, base * 1.0)
+        (g,) = torch.autograd.grad((out**3).sum(), base, create_graph=True)
+        g.sum().backward()
+        return base.grad, values.grad
+
+    for ref, out in zip(second_order("torch"), second_order("mojo"), strict=True):
+        assert torch.allclose(ref, out, rtol=1e-4, atol=1e-4)
