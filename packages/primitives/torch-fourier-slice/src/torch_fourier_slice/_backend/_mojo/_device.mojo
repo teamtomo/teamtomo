@@ -601,6 +601,8 @@ def _insert_slice_3d_weight_grad_kernel[
 #   != 0 : a foreign (torch) stream address (CUDA CUstream). Enqueuing on it
 #          orders the kernel with the surrounding torch ops directly, so no full
 #          device sync is needed -- the caller relies on torch's own stream.
+#          CUDA callers always pass one: torch's default (NULL) stream arrives
+#          as the driver's CU_STREAM_LEGACY alias, 0x1 (`_device.stream_address`).
 #   == 0 : the DeviceContext's own stream (the Metal path; the caller syncs the
 #          context afterwards, since Metal has no external-stream handoff).
 # `ctx.stream()` and `create_external_stream(...)` are the same stream type, so
