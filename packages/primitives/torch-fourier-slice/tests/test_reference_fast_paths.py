@@ -587,6 +587,34 @@ def test_lazy_and_strided_inputs(device):
             _assert_close(a, e)
 
 
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("interpolation", INTERPOLATIONS)
+def test_no_poses_give_empty_outputs(interpolation, device):
+    """Zero poses are zero chunks: the outputs are empty slices, zero volumes."""
+    kwargs = {"interpolation": interpolation}
+    volume = _complex(N, N, N // 2 + 1, seed=1, device=device)
+    rotations = torch.zeros(0, 3, 3, device=device)
+    slices = reference.extract_central_slices_rfft_3d(volume, rotations, **kwargs)
+    assert slices.shape == (0, *RFFT)
+    assert slices.dtype == torch.complex64
+    images = torch.zeros(0, *RFFT, dtype=torch.complex64, device=device)
+    for array in reference.insert_central_slices_rfft_3d(
+        images, (N, N, N), rotations, **kwargs
+    ):
+        assert array.shape == (N, *RFFT)
+        assert not array.any()
+    for ndim in (2, 3):
+        array = _complex(*(N,) * (ndim - 1), N // 2 + 1, seed=2, device=device)
+        directions = torch.zeros(0, ndim, device=device)
+        extract = getattr(reference, f"extract_central_lines_rfft_{ndim}d")
+        assert extract(array, directions, **kwargs).shape == (0, N // 2 + 1)
+        insert = getattr(reference, f"insert_central_lines_rfft_{ndim}d")
+        lines = torch.zeros(0, N // 2 + 1, dtype=torch.complex64, device=device)
+        for array in insert(lines, (N,) * ndim, directions, **kwargs):
+            assert array.shape == (*(N,) * (ndim - 1), N // 2 + 1)
+            assert not array.any()
+
+
 # --- still plain differentiable torch -----------------------------------------
 
 

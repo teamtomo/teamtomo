@@ -12,8 +12,13 @@ the x tap is read as a conjugate) is computed per axis, on arrays the size of
 the samples. Only three steps touch every tap of every sample: one integer add
 that combines the per-axis indices into a flat index, one row selection (or
 accumulation, for an insertion) on the real view of the array, and the first
-contraction with the weights. Callers bound the size of these with
-:func:`pose_chunks`.
+contraction with the weights.
+
+Two things keep those steps in the cache rather than in memory traffic. Callers
+process a chunk of poses at a time (:func:`pose_chunks`), and the samples of a
+chunk are cut into blocks (:func:`_blocked`) whose taps are adjacent, with the
+tap axes before the sample axis of a block, so that every elementwise step
+runs along a long axis.
 """
 
 from __future__ import annotations
@@ -32,10 +37,16 @@ if TYPE_CHECKING:
 _OFFSETS = {"linear": (0, 1), "cubic": (-1, 0, 1, 2)}
 
 # Stencil taps (samples x taps per sample x arrays) computed at once. The
-# intermediates are a few arrays of this many elements: small enough on the CPU
-# to stay in the cache, large enough on a GPU to amortise the launches.
+# intermediates are a few arrays of this many elements, which bounds the peak
+# memory: large enough to amortise the per-chunk overhead (a GPU's launches
+# above all), small enough on the CPU to stay near the last-level cache.
+# Measured on 12 cores of an EPYC 9354 (2**21 to 2**23 within ~15% of each
+# other) and an RTX 6000 Ada (linear stencils are fastest near 2**23, cubic
+# ones, with one pose of a 512 slice at 2**23 taps, near 2**25).
 _TAPS_PER_CHUNK_CPU = 1 << 22
 _TAPS_PER_CHUNK_GPU = 1 << 24
+# Samples whose taps are adjacent in the index (see `_blocked`): 256 to 4096
+# measure alike; without blocks the CPU's gather and accumulation are 2-3x slower.
 _SAMPLES_PER_BLOCK = 1024
 
 
@@ -68,7 +79,8 @@ def pose_chunks(
         budget = max(budget, differentiated.numel())
     per_pose = max(1, samples_per_pose * taps * batch_size)
     step = max(1, budget // per_pose)
-    for start in range(0, n_poses, step):
+    # no poses: one empty chunk, so that callers still build their (empty) output
+    for start in range(0, max(n_poses, 1), step):
         yield slice(start, min(start + step, n_poses))
 
 
@@ -221,14 +233,15 @@ def _blocked(x: torch.Tensor, trailing: int = 0) -> torch.Tensor:
     the array, as neighbouring samples are neighbours there) stays in the cache.
     """
     tail = x.shape[x.dim() - trailing :]
-    x = x.reshape(x.shape[0], -1, *tail)
-    n_samples = x.shape[1]
+    n_samples = math.prod(x.shape[1 : x.dim() - trailing])
+    x = x.reshape(x.shape[0], n_samples, *tail)
     if n_samples <= _SAMPLES_PER_BLOCK:
         return x.unsqueeze(1)
     pad = -n_samples % _SAMPLES_PER_BLOCK
     if pad:
         x = torch.cat([x, x.new_zeros(x.shape[0], pad, *tail)], dim=1)
-    return x.reshape(x.shape[0], -1, _SAMPLES_PER_BLOCK, *tail)
+    blocks = (n_samples + pad) // _SAMPLES_PER_BLOCK
+    return x.reshape(x.shape[0], blocks, _SAMPLES_PER_BLOCK, *tail)
 
 
 def _tap_axis(x: torch.Tensor, axis: int, ndim: int) -> torch.Tensor:
@@ -275,7 +288,7 @@ def gather(array: torch.Tensor, k: torch.Tensor, interpolation: str) -> torch.Te
     weight = weights[..., -1, :, :]
     out = (values * torch.stack([weight, weight * sign])).sum(dim=-2)
     out = out * _in_nyquist_box(k, sidelength)
-    out = out.reshape(2, batch_size, -1)[:, :, : math.prod(shape)]
+    out = out.flatten(2)[:, :, : math.prod(shape)]  # without the blocks' padding
     return torch.complex(out[0], out[1]).reshape(batch_size, *shape)
 
 
