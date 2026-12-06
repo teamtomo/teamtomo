@@ -2,7 +2,15 @@
 
 import pytest
 import torch
-from _ops import DATA_INPUT, DEVICES, INSERTIONS, OPS, op_inputs, run_op
+from _ops import (
+    DATA_INPUT,
+    DEVICES,
+    INSERTIONS,
+    OPS,
+    assert_close,
+    op_inputs,
+    run_op,
+)
 
 import torch_fourier_slice
 
@@ -163,3 +171,52 @@ def test_modifying_the_data_in_place_after_backward_is_fine(name):
     for key, leaf in leaves.items():
         if key != data:
             assert torch.all(torch.isfinite(leaf.grad))
+
+
+def _leaves(tensors: dict) -> dict:
+    return {key: value.clone().requires_grad_(True) for key, value in tensors.items()}
+
+
+def _real_sum(outputs) -> torch.Tensor:
+    return sum(output.real.sum() for output in outputs)
+
+
+@requires_mojo
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("loss", [_squared_norm, _real_sum], ids=["squared", "linear"])
+@pytest.mark.parametrize("name", OPS)
+def test_second_order_gradient_raises(name, loss, device):
+    """The kernels' gradients are not differentiable: asking for it must raise.
+
+    Without the guard a ``create_graph=True`` gradient came back with no graph,
+    and a gradient penalty silently lost its second-order part. Also for a loss
+    linear in the output, whose cotangent requires no grad (which plain
+    ``once_differentiable`` lets through) while the gradient w.r.t. the data
+    still depends on the poses.
+    """
+    tensors, static = op_inputs(name, device)
+    leaves = _leaves(tensors)
+    outputs = run_op(torch_fourier_slice, name, leaves, static)
+    grads = torch.autograd.grad(loss(outputs), list(leaves.values()), create_graph=True)
+
+    with pytest.raises(RuntimeError, match="once_differentiable"):
+        _squared_norm(grads).backward()
+
+
+@requires_mojo
+@pytest.mark.parametrize("name", OPS)
+def test_first_order_gradient_with_create_graph(name):
+    """``create_graph=True`` alone changes no first-order gradient."""
+    tensors, static = op_inputs(name)
+    gradients = []
+    for create_graph in (False, True):
+        leaves = _leaves(tensors)
+        outputs = run_op(torch_fourier_slice, name, leaves, static)
+        gradients.append(
+            torch.autograd.grad(
+                _squared_norm(outputs), list(leaves.values()), create_graph=create_graph
+            )
+        )
+    for plain, with_graph in zip(*gradients, strict=True):
+        # the same up to the summation order of the multithreaded scatter
+        assert_close(with_graph.detach(), plain, rtol=1e-5)

@@ -16,6 +16,7 @@ import torch
 from torch_grid_utils import rfft_shape
 
 from ._common import (
+    first_order_backward,
     input_line_scale,
     radius_cutoff,
     reduce_to,
@@ -333,6 +334,7 @@ class ExtractLines3D(torch.autograd.Function):
         return line
 
     @staticmethod
+    @first_order_backward
     def backward(ctx, grad_line: torch.Tensor):
         needs = ctx.needs_input_grad
         reconstruction, directions, shifts_3d = ctx.saved_tensors
@@ -430,6 +432,7 @@ class InsertLines3D(torch.autograd.Function):
         return data_vol, weight_vol
 
     @staticmethod
+    @first_order_backward
     def backward(ctx, grad_data: torch.Tensor | None, grad_weight: torch.Tensor | None):
         needs = ctx.needs_input_grad
         lines, weights, directions, shifts_3d = ctx.saved_tensors
