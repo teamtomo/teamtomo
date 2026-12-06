@@ -14,6 +14,7 @@ We aim to build up community, not barriers, so these are not strict rules. Pleas
 * [Adding a new package to TeamTomo](#adding-a-new-package-to-teamtomo)
 * [Pull requests and review processes](#pull-requests-and-review-processes)
 * [Feature requests and additions](#feature-requests-and-additions)
+* [Testing the Mojo kernels on a GPU](#testing-the-mojo-kernels-on-a-gpu)
 
 🚧 More topics and guides to come! 🚧
 
@@ -50,3 +51,51 @@ Before opening a pull request, make sure it passes CI locally: run `pre-commit` 
 ### Feature requests and additions
 
 🚧 Under construction 🚧
+
+### Testing the Mojo kernels on a GPU
+
+`torch-fourier-slice` and `torch-image-interpolation` run on Mojo kernels, which
+have separate GPU code paths for CUDA and for Metal. CI has no GPU: it builds
+and tests the CPU kernels only, and every GPU test is skipped there (the `-rs`
+summary of the test job lists them). A change to either package's `_mojo/`
+sources, to the Python code that launches the kernels (`_backend/` and
+`_mojo_backend/`), or to the pinned `mojo` / `max` versions therefore needs a
+run on real hardware before it is merged. Say in the pull request which of the
+runs below you did, and on what GPU.
+
+Run each package from the repository root with its own pytest configuration,
+which turns warnings into errors, so a silent fallback to the torch backend
+fails the run:
+
+```bash
+uv run pytest -rs packages/primitives/torch-fourier-slice
+uv run pytest -rs packages/primitives/torch-image-interpolation
+```
+
+* **One CUDA GPU.** Run the two commands as they are. No test should be skipped
+  for "no CUDA device" or "needs the Mojo kernels".
+* **Two or more CUDA GPUs.** Make at least two visible
+  (`CUDA_VISIBLE_DEVICES=0,1`). The `test_multi_gpu.py` /
+  `test_image_interpolation_multi_gpu.py` tests then run the kernels on
+  `cuda:1`. They skip with "needs ... two CUDA devices" otherwise, so check
+  the skip summary.
+* **Apple Silicon (Metal).** Run the two commands on a Mac with an `mps`
+  device. `torch-image-interpolation` does not use its GPU kernels on `mps`
+  yet and falls back to torch there.
+* **No GPU, no Mojo.** The torch backends are what Windows, Intel macOS and
+  older Linux systems run. CI runs the dependent packages this way; locally:
+
+  ```bash
+  TORCH_FOURIER_SLICE_BACKEND=torch TORCH_IMAGE_INTERPOLATION_BACKEND=torch \
+      uv run pytest packages/algorithms/torch-2dtm packages/algorithms/torch-fit-in-map
+  ```
+
+The first run after a change to a `.mojo` file recompiles the kernels (about
+half a minute per package). If `mojo` cannot find the CUDA assembler, point it
+at one: `export MODULAR_NVPTX_COMPILER_PATH=$(command -v ptxas)`.
+
+Timing a kernel on a GPU needs some care: warm it up for a few hundred
+milliseconds first (idle GPUs run at reduced clocks), call
+`torch.cuda.synchronize()` before stopping the clock, and compare the torch
+backend on the CPU with at most 12 intra-op threads, where
+`torch.nn.functional.grid_sample` does not yet slow down for small inputs.
