@@ -27,6 +27,7 @@ from ._validation import (
     KernelParams,
     complex_buffer,
     interp_code,
+    output_sidelength,
     prep_rotations,
     prep_shifts_2d,
     prep_shifts_3d,
@@ -56,12 +57,7 @@ def run_extract_slices_3d(
     shifts_2d_t, has_shifts_2d = prep_shifts_2d(shifts_2d, bv, bp, tgt)
     shifts_3d_t, has_shifts_3d = prep_shifts_3d(shifts_3d, bv, bp, tgt)
 
-    if output_shape is None:
-        proj_sidelength = sidelength
-    else:
-        if len(output_shape) != 2 or output_shape[0] != output_shape[1]:
-            raise ValueError(f"output_shape {output_shape} must be square")
-        proj_sidelength = int(output_shape[0])
+    proj_sidelength = output_sidelength(output_shape, sidelength)
     proj_sidelength_half = proj_sidelength // 2 + 1
 
     radius = radius_cutoff(fftfreq_max, proj_sidelength)

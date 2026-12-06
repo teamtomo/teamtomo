@@ -30,6 +30,7 @@ from ._validation import (
     KernelParams,
     complex_buffer,
     interp_code,
+    output_line_length,
     prep_directions_3d,
     prep_shifts_3d,
     real_buffer,
@@ -60,10 +61,7 @@ def run_extract_lines_3d(
     dir_t, _bv_dir, bp = prep_directions_3d(directions, bv, tgt)
     shifts_3d_t, has_shifts_3d = prep_shifts_3d(shifts_3d, bv, bp, tgt)
 
-    if output_length is None:
-        line_sidelength = sidelength
-    else:
-        line_sidelength = int(output_length)
+    line_sidelength = output_line_length(output_length, sidelength)
     line_half = line_sidelength // 2 + 1
 
     radius = radius_cutoff(fftfreq_max, line_sidelength)
