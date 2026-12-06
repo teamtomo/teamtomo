@@ -146,3 +146,31 @@ jobs:
         env:
           TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
         run: uv run pytest -rs --cov=packages/ --cov-report=xml
+
+      # The run above uses the root pytest configuration. Run from its own
+      # directory, a package uses its own, as the release workflow does: for the
+      # two Mojo-backed packages that makes every warning an error, including the
+      # one for a fallback to the torch backend.
+      - name: Run the Mojo-backed packages with their own pytest configuration
+        env:
+          TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
+        run: |
+          uv run pytest -rs packages/primitives/torch-fourier-slice
+          uv run pytest -rs packages/primitives/torch-image-interpolation
+
+      # What a platform without Mojo (Windows, Intel macOS, Linux with an old
+      # glibc) runs: the packages built on the two primitives, on the torch
+      # backends.
+      - name: Run the dependent packages on the torch backends
+        env:
+          TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
+          TORCH_FOURIER_SLICE_BACKEND: torch
+          TORCH_IMAGE_INTERPOLATION_BACKEND: torch
+        run: >-
+          uv run pytest -rs
+          packages/algorithms/torch-2dtm
+          packages/algorithms/torch-fit-in-map
+          packages/algorithms/torch-reconstruct-tomogram
+          packages/algorithms/torch-tiltxcorr
+          packages/primitives/torch-transform-image
+          packages/algorithms/torch-motion-correction
