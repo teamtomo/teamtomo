@@ -62,6 +62,8 @@ struct InterpParams(Copyable, Movable):
     # GPU only: zero `grad_image` in-kernel before accumulating, so the caller
     # can pass an uninitialised buffer and skip one queue round trip
     var zero_grad_image: Int
+    # CPU only: the most threads the launch may use (`torch.get_num_threads()`)
+    var threads: Int
 
     @always_inline
     def dim(self, a: Int) -> Int:
@@ -146,6 +148,7 @@ struct DeviceParams(Copyable, DevicePassable, Movable):
             Int(self.need_grad_values),
             Int(self.has_grad_weights),
             Int(self.zero_grad_image),
+            1,
         )
 
 
@@ -167,6 +170,7 @@ def _read_params(params_obj: PythonObject) raises -> InterpParams:
         need_grad_values=Int(py=params_obj.need_grad_values),
         has_grad_weights=Int(py=params_obj.has_grad_weights),
         zero_grad_image=Int(py=params_obj.zero_grad_image),
+        threads=Int(py=params_obj.threads),
     )
 
 
