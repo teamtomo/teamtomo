@@ -8,19 +8,21 @@ Two backends exist:
   sample). Installed with the package on Linux and Apple Silicon macOS, and
   supports float32 / complex64 data.
 
-The default, ``"auto"``, uses the Mojo kernels whenever they are installed and
-the inputs are supported, and silently falls back to torch otherwise. The
-initial value can be set with the ``TORCH_IMAGE_INTERPOLATION_BACKEND``
-environment variable.
+The default, ``"auto"``, uses the Mojo kernels whenever they can serve the
+call, and falls back to torch otherwise: for inputs they don't support, where
+they are not installed, where they failed to build or load (a warning says why,
+once), and in a process forked after they were loaded. The initial value can be
+set with the ``TORCH_IMAGE_INTERPOLATION_BACKEND`` environment variable.
 
 >>> import torch_image_interpolation as tii
->>> tii.set_backend("torch")  # force the reference implementation
->>> with tii.use_backend("mojo"):  # temporarily require the Mojo kernels
+>>> tii.set_backend("torch")  # the reference implementation, process-wide
+>>> with tii.use_backend("mojo"):  # require the Mojo kernels, in this thread
 ...     ...
 """
 
 from __future__ import annotations
 
+import contextvars
 import os
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Literal
@@ -32,40 +34,50 @@ if TYPE_CHECKING:
 
 Backend = Literal["auto", "torch", "mojo"]
 _VALID: tuple[str, ...] = ("auto", "torch", "mojo")
+_ENV = "TORCH_IMAGE_INTERPOLATION_BACKEND"
 
-_backend: str = os.environ.get("TORCH_IMAGE_INTERPOLATION_BACKEND", "auto").lower()
-if _backend not in _VALID:
-    raise ValueError(
-        f"TORCH_IMAGE_INTERPOLATION_BACKEND must be one of {_VALID}, got {_backend!r}"
-    )
+
+def _validated(name: str, source: str) -> str:
+    if name not in _VALID:
+        raise ValueError(f"{source} must be one of {_VALID}, got {name!r}")
+    return name
+
+
+_default: str = _validated(os.environ.get(_ENV, "auto").lower(), _ENV)
+# `use_backend` overrides the default per thread / async task
+_override: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "torch_image_interpolation_backend", default=None
+)
 
 
 def get_backend() -> str:
-    """Current backend setting: ``"auto"``, ``"torch"`` or ``"mojo"``."""
-    return _backend
+    """Backend in effect here: ``"auto"``, ``"torch"`` or ``"mojo"``."""
+    return _override.get() or _default
 
 
 def set_backend(name: Backend) -> None:
-    """Set the backend for subsequent calls (process-wide).
+    """Set the backend for the whole process.
 
     ``"mojo"`` raises at call time if the kernels are unavailable or an input
-    is unsupported, instead of falling back.
+    is unsupported, instead of falling back. A surrounding :func:`use_backend`
+    block still takes precedence.
     """
-    global _backend
-    if name not in _VALID:
-        raise ValueError(f"backend must be one of {_VALID}, got {name!r}")
-    _backend = name
+    global _default
+    _default = _validated(name, "backend")
 
 
 @contextmanager
 def use_backend(name: Backend) -> Iterator[None]:
-    """Temporarily select a backend within a ``with`` block."""
-    previous = get_backend()
-    set_backend(name)
+    """Select a backend within a ``with`` block.
+
+    Applies to the current thread (or async task) only, so concurrent blocks
+    don't disturb each other.
+    """
+    token = _override.set(_validated(name, "backend"))
     try:
         yield
     finally:
-        set_backend(previous)  # type: ignore[arg-type]
+        _override.reset(token)
 
 
 def mojo_available(device: str | torch.device = "cpu") -> bool:

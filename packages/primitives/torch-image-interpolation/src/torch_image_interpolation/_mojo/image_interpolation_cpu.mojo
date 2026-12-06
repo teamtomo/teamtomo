@@ -1,6 +1,6 @@
 """CPU entry points of the Mojo image-interpolation kernels (Python module).
 
-Compiled on import via `mojo.importer` (see `_mojo_backend/_kernels.py`). The
+Compiled on first use (see `_mojo_backend/_kernels.py`). The
 per-sample math lives in `_interp.mojo` and is shared with the GPU module; here
 each entry point reads its scalar parameters once (`_read_params`), picks the
 `(ndim, interp)` specialisation, and runs the samples in parallel chunks with
