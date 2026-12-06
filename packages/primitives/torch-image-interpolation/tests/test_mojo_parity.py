@@ -673,3 +673,69 @@ def test_nearest_rounds_half_to_even_like_torch_round(device):
     assert torch.equal(
         results["mojo"].nonzero().flatten(), torch.unique(expected, sorted=True)
     )
+
+
+# ---------------------------------------------------------------------------
+# autograd bookkeeping of the in-place insertion
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize("given_weights", [True, False])
+@pytest.mark.parametrize("grad_mode", [torch.enable_grad, torch.no_grad])
+def test_untracked_insert_bumps_version_counters_like_torch(
+    device, ndim, given_weights, grad_mode
+):
+    """The kernel writes through raw pointers; autograd must still be told."""
+    coords = _coords(ndim).to(device)
+    values = torch.ones(coords.shape[0], device=device)
+    for mode in INSERT_MODES[ndim]:
+        versions = {}
+        for backend in ("torch", "mojo"):
+            image = torch.zeros(SHAPES[ndim], device=device)
+            weights = (
+                torch.zeros(SHAPES[ndim], device=device) if given_weights else None
+            )
+            with use_backend(backend), grad_mode():
+                out, out_weights = INSERT[ndim](
+                    values, coords, image, weights, interpolation=mode
+                )
+            versions[backend] = (image._version, out._version, out_weights._version)
+            if given_weights:
+                assert weights._version == out_weights._version
+        assert versions["mojo"] == versions["torch"] == (1, 1, 1)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("stale", ["image", "weights"])
+def test_insert_invalidates_graphs_that_saved_its_targets(device, stale):
+    """A graph holding the image from before the insertion must not silently
+    backpropagate through the inserted values."""
+    coords = _coords(2).to(device)
+    values = torch.ones(coords.shape[0], device=device)
+
+    def fn():
+        scale = torch.tensor(2.0, device=device, requires_grad=True)
+        image = torch.ones(SHAPES[2], device=device)
+        weights = torch.ones(SHAPES[2], device=device)
+        loss = ((image if stale == "image" else weights) * scale).sum()
+        insert_into_image_2d(values, coords, image, weights)
+        loss.backward()
+        return scale.grad
+
+    match = "modified by an inplace operation"
+    for backend in ("torch", "auto", "mojo"):
+        with use_backend(backend), pytest.raises(RuntimeError, match=match):
+            fn()
+
+
+def test_insert_under_inference_mode():
+    """Inference tensors have no version counter to bump."""
+    coords = _coords(2)
+    with torch.inference_mode(), use_backend("mojo"):
+        image, weights = insert_into_image_2d(
+            torch.ones(coords.shape[0]), coords, torch.zeros(SHAPES[2])
+        )
+    assert torch.isclose(weights.sum(), torch.tensor(float(coords.shape[0])))
+    assert torch.isclose(image.sum(), weights.sum())
