@@ -147,3 +147,131 @@ def test_insert_interpolation_names(ndim, name, backend):
     else:
         with use_backend(backend), pytest.raises(ValueError, match="interpolation"):
             fn()
+
+
+# ---------------------------------------------------------------------------
+# shapes and devices: the kernels index raw memory and re-check nothing, so a
+# buffer of the wrong shape (or on another device) must never reach them
+# ---------------------------------------------------------------------------
+
+_CUDA = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+
+
+def _weights_smaller_than_image():
+    # torch: IndexError. Mojo used to write past the (2, 2) buffer.
+    coords = torch.tensor([[6.5, 6.5], [7.0, 7.0], [3.2, 4.1]])
+    return insert_into_image_2d(
+        torch.ones(3), coords, torch.zeros(8, 8), weights=torch.zeros(2, 2)
+    )
+
+
+def _weights_larger_than_image():
+    # torch: accumulates into the top-left corner
+    coords = torch.tensor([[2.5, 1.5], [3.0, 3.0], [0.2, 1.1]])
+    return insert_into_image_2d(
+        torch.ones(3), coords, torch.zeros(4, 4), weights=torch.zeros(8, 8)
+    )
+
+
+def _weights_with_extra_dim():
+    coords = torch.tensor([[2.5, 1.5], [3.0, 3.0], [0.2, 1.1]])
+    return insert_into_image_2d(
+        torch.ones(3), coords, torch.zeros(4, 4), weights=torch.zeros(1, 4, 4)
+    )
+
+
+def _sample_3d_with_2d_coordinates():
+    # torch: RuntimeError. Mojo used to read past the coordinates.
+    return sample_image_3d(torch.ones(4, 4, 4), torch.ones(4, 2))
+
+
+def _sample_3d_with_2d_coordinate_grid():
+    # torch: RuntimeError. Mojo used to return partly uninitialised memory.
+    return sample_image_3d(torch.ones(4, 4, 4), torch.ones(3, 5, 2))
+
+
+def _sample_2d_with_scalar_coordinates():
+    return sample_image_2d(torch.ones(4, 4), torch.tensor(1.0))
+
+
+def _single_channel_values_into_multichannel_image(insert=insert_into_image_2d):
+    # torch: fills channel 0 only. Mojo used to read past the values.
+    coords = _coords(2, n=(6,))
+    return insert(torch.ones(6, 1), coords, torch.zeros(4, *SHAPES[2]))
+
+
+def _too_few_value_channels():
+    coords = _coords(3, n=(6,))
+    return insert_into_image_3d(torch.ones(6, 2), coords, torch.zeros(4, *SHAPES[3]))
+
+
+def _single_channel_values_into_multichannel_image_1d():
+    coords = _coords(1, n=(6,))
+    return insert_into_image_1d(torch.ones(6, 1), coords, torch.zeros(4, *SHAPES[1]))
+
+
+def _insert_into_image_with_batch_dimension():
+    # torch: einops error. Mojo used to treat it as a single (h, w) image.
+    coords = _coords(2, n=(6,))
+    return insert_into_image_2d(torch.ones(6), coords, torch.zeros(2, 3, *SHAPES[2]))
+
+
+@pytest.mark.parametrize(
+    "fn, match",
+    [
+        (_weights_smaller_than_image, "weights must have the image's spatial shape"),
+        (_weights_larger_than_image, "weights must have the image's spatial shape"),
+        (_weights_with_extra_dim, "weights must have the image's spatial shape"),
+        (_sample_3d_with_2d_coordinates, "coordinates must have shape"),
+        (_sample_3d_with_2d_coordinate_grid, "coordinates must have shape"),
+        (_sample_2d_with_scalar_coordinates, "coordinates must have shape"),
+        (_single_channel_values_into_multichannel_image, "values must have shape"),
+        (_too_few_value_channels, "values must have shape"),
+        (_single_channel_values_into_multichannel_image_1d, "values must have shape"),
+        (_insert_into_image_with_batch_dimension, "image must have 2 or 3 dim"),
+    ],
+)
+def test_mismatched_shapes_fall_back(fn, match):
+    _assert_falls_back(fn, match=match)
+
+
+def test_scalar_coordinate_samples_a_1d_image():
+    """A 0-d coordinate is a valid 1D batch: `(...)` is `()`."""
+    image = _image(1)
+    ref = _assert_auto_matches_torch(lambda: sample_image_1d(image, torch.tensor(2.3)))
+    assert ref[0] == "ok" and ref[1].shape == ()
+    with use_backend("mojo"):
+        _assert_same(ref[1], sample_image_1d(image, torch.tensor(2.3)))
+
+
+@_CUDA
+@pytest.mark.parametrize("stray", ["values", "weights", "coordinates"])
+def test_insert_tensor_on_another_device_falls_back(stray):
+    """torch raises a device-mismatch error; Mojo dereferenced the CPU pointer
+    on the GPU (SIGSEGV for values) or "worked" by accident (weights)."""
+    tensors = {
+        "values": torch.ones(6, device="cuda"),
+        "coordinates": _coords(2, n=(6,)).cuda(),
+        "weights": torch.zeros(SHAPES[2], device="cuda"),
+    }
+    tensors[stray] = tensors[stray].cpu()
+
+    def fn():
+        return insert_into_image_2d(
+            tensors["values"],
+            tensors["coordinates"],
+            torch.zeros(SHAPES[2], device="cuda"),
+            weights=tensors["weights"],
+        )
+
+    ref = _assert_falls_back(fn, match="same device")
+    assert ref[0] == "raised"
+
+
+@_CUDA
+def test_sample_coordinates_on_another_device_fall_back():
+    image = _image(2).cuda()
+    ref = _assert_falls_back(
+        lambda: sample_image_2d(image, _coords(2)), match="same device"
+    )
+    assert ref[0] == "raised"
