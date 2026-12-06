@@ -35,6 +35,7 @@ from _interp import (
     _base_index,
     _insert_backward_one,
     _insert_one,
+    _inside,
     _sample_backward_one,
     _sample_one,
     _taps,
@@ -89,11 +90,16 @@ def _slab_of[
     """Slab index of sample `s` along axis 0, or -1 if it lies outside the image."""
     var x = coords[unsafe_offset=s * ndim]
     var d0 = p.dim(0)
-    if x < 0.0 or x > Float32(d0 - 1):
+    if not _inside(x, d0):
         return -1
+    # clamped into the image like the stencil's taps, so the slab index is
+    # always a valid one (CUBIC starts one voxel below; and `Float32(d0 - 1)`
+    # can round up to `d0` for extents beyond 2**24)
     var b = _base_index[interp](x)
     if b < 0:
         b = 0
+    elif b >= d0:
+        b = d0 - 1
     return b // slab_w
 
 
