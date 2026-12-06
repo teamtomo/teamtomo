@@ -128,6 +128,7 @@ def _project(
 def project_3d_to_2d(
     volume: torch.Tensor,
     rotation_matrices: torch.Tensor,
+    *,
     shifts_3d: torch.Tensor | None = None,
     shifts_2d: torch.Tensor | None = None,
     pad_factor: float = 2.0,
@@ -227,6 +228,7 @@ def project_3d_to_2d(
 def project_3d_to_2d_multichannel(
     volume: torch.Tensor,
     rotation_matrices: torch.Tensor,
+    *,
     shifts_3d: torch.Tensor | None = None,
     shifts_2d: torch.Tensor | None = None,
     pad_factor: float = 2.0,
@@ -319,6 +321,7 @@ def _project_2d(
 def project_2d_to_1d(
     image: torch.Tensor,
     directions: torch.Tensor,
+    *,
     shifts_2d: torch.Tensor | None = None,
     pad_factor: float = 2.0,
     fftfreq_max: float | None = 0.5,
@@ -387,6 +390,7 @@ def project_2d_to_1d(
 def project_2d_to_1d_multichannel(
     image: torch.Tensor,
     directions: torch.Tensor,
+    *,
     shifts_2d: torch.Tensor | None = None,
     pad_factor: float = 2.0,
     fftfreq_max: float | None = 0.5,

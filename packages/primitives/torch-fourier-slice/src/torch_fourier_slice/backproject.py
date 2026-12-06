@@ -98,6 +98,7 @@ def _backproject(
 def backproject_2d_to_3d(
     images: torch.Tensor,
     rotation_matrices: torch.Tensor,
+    *,
     shifts_3d: torch.Tensor | None = None,
     shifts_2d: torch.Tensor | None = None,
     weights: torch.Tensor | None = None,
@@ -204,6 +205,7 @@ def backproject_2d_to_3d(
 def backproject_2d_to_3d_multichannel(
     images: torch.Tensor,
     rotation_matrices: torch.Tensor,
+    *,
     shifts_3d: torch.Tensor | None = None,
     shifts_2d: torch.Tensor | None = None,
     weights: torch.Tensor | None = None,

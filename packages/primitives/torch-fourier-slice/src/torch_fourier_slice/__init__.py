@@ -49,6 +49,20 @@ __author__ = "Alister Burt"
 __email__ = "alisterburt@gmail.com"
 
 from ._backend._loader import kernels, mojo_kernels_available
+
+# names removed in 0.7.0: importable, and raise with the replacement when called
+from ._removed import (
+    RemovedInTorchFourierSlice07Error,
+)
+from ._removed import (
+    extract_central_slices_rfft_2d as extract_central_slices_rfft_2d,
+)
+from ._removed import (
+    transform_slice_2d as transform_slice_2d,
+)
+from ._removed import (
+    transform_slice_2d_multichannel as transform_slice_2d_multichannel,
+)
 from .backend import MojoFallbackWarning, get_backend, set_backend, use_backend
 from .backproject import (
     backproject_2d_to_3d,
@@ -82,6 +96,7 @@ from . import reference as reference  # isort: skip
 
 __all__ = [
     "MojoFallbackWarning",
+    "RemovedInTorchFourierSlice07Error",
     "backproject_2d_to_3d",
     "backproject_2d_to_3d_multichannel",
     "extract_central_lines_rfft_2d",
