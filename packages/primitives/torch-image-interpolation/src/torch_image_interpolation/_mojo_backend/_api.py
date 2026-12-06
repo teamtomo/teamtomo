@@ -59,6 +59,13 @@ def _unsupported_reason(
         )
     if image.dtype not in _SUPPORTED_DTYPES:
         return f"image dtype {image.dtype} is not supported (float32 / complex64 only)"
+    # A lazy conjugate / negative view shares its base's memory and only carries
+    # a flag: the kernels would read (and, inserting, write) the base's values.
+    # Inputs that are only read are materialised before the launch (see
+    # `_ops.materialized`); a lazy image is left to torch, which raises for a
+    # conjugated image it samples and inserts through the view otherwise.
+    if image.is_conj() or image.is_neg():
+        return "the image is a lazy conjugate / negative view"
     device = image.device
     if coordinates.device != device:
         return "coordinates and image must be on the same device"
@@ -117,6 +124,8 @@ def _unsupported_reason(
                 )
             if weights.dtype != torch.float32 or not weights.is_contiguous():
                 return "weights must be a contiguous float32 tensor"
+            if weights.is_neg():
+                return "the weights are a lazy negative view"
     if device.type == "cpu":
         if not kernels_available("cpu"):
             return f"the Mojo cpu kernels are not available ({load_error('cpu')!r})"
@@ -172,7 +181,7 @@ def _flatten_coordinates(
         coords = coordinates if coordinates.ndim == 2 else coordinates.reshape(-1, ndim)
     if coords.dtype is not torch.float32:
         coords = coords.to(torch.float32)
-    return coords.contiguous(), batch_shape
+    return _ops.materialized(coords), batch_shape
 
 
 def sample_image(
@@ -221,7 +230,7 @@ def insert_into_image(
         )
 
     c = image.shape[0] if is_multichannel else 1
-    values_r = values.reshape(-1, c).contiguous()  # (n, c), image dtype
+    values_r = _ops.materialized(values.reshape(-1, c))  # (n, c), image dtype
     coords, _ = _flatten_coordinates(coordinates, ndim)
     code = _INTERP_CODES["insert", ndim][interpolation]
 
