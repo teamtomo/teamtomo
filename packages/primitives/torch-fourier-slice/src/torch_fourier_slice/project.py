@@ -113,9 +113,12 @@ def _project(
         ewald_flip_sign=ewald_flip_sign,
         ewald_px_size=ewald_px_size,
     )
-    images = torch.fft.fftshift(
-        torch.fft.irfftn(slices, dim=(-2, -1), s=(box, box)), dim=(-2, -1)
-    )
+    if slices.shape[0] == 0:  # no poses: torch's FFTs reject an empty batch
+        images = slices.new_zeros((*slices.shape[:-2], box, box), dtype=torch.float32)
+    else:
+        images = torch.fft.fftshift(
+            torch.fft.irfftn(slices, dim=(-2, -1), s=(box, box)), dim=(-2, -1)
+        )
     if pad > 0:
         images = F.pad(images, pad=[-pad] * 4)
     # the edge mean's projection through the unpadded box, a constant that a
@@ -310,7 +313,10 @@ def _project_2d(
         yx_shifts=yx_shifts,
         interpolation=interpolation,
     )
-    lines = torch.fft.fftshift(torch.fft.irfft(lines, n=box, dim=-1), dim=-1)
+    if lines.shape[0] == 0:  # no directions: torch's FFTs reject an empty batch
+        lines = lines.new_zeros((*lines.shape[:-1], box), dtype=torch.float32)
+    else:
+        lines = torch.fft.fftshift(torch.fft.irfft(lines, n=box, dim=-1), dim=-1)
     if pad > 0:
         lines = F.pad(lines, pad=[-pad] * 2)
     # add back the edge mean, projected through the unpadded box

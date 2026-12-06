@@ -46,14 +46,21 @@ def _backproject(
     """Shared pipeline; ``insert_fn`` picks the single / multichannel rank form."""
     # the kernels compute in float32; the volume comes back in the images' dtype
     dtype = images.dtype
+    if images.dim() < 2 or images.shape[-1] != images.shape[-2]:
+        raise ValueError(f"images must be square, got shape {tuple(images.shape)}")
     pad = _pad_width(images.shape[-1], pad_factor)
     if pad > 0:
         images = F.pad(images, pad=[pad] * 4)
     box = images.shape[-1]
 
-    image_rfft = torch.fft.rfftn(
-        torch.fft.ifftshift(images, dim=(-2, -1)), dim=(-2, -1)
-    ).contiguous()
+    if images.shape[0] == 0:  # no images: torch's FFTs reject an empty batch
+        image_rfft = images.new_zeros(
+            (*images.shape[:-1], box // 2 + 1), dtype=torch.complex64
+        )
+    else:
+        image_rfft = torch.fft.rfftn(
+            torch.fft.ifftshift(images, dim=(-2, -1)), dim=(-2, -1)
+        ).contiguous()
     magnification = Magnification.from_matrix(transform_matrix)
     if not magnification.is_identity:
         # the insertion scales each sample by 1 / |det A| (the adjoint of the

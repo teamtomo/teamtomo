@@ -257,6 +257,11 @@ def insert_central_slices_rfft_3d_multichannel(
     """
     if image_rfft.dim() != 4:
         raise ValueError("image_rfft must be (bp, bv, h, w) for multi-channel")
+    if weights is not None and weights.dim() != image_rfft.dim():
+        raise ValueError(
+            "weights must have the shape of image_rfft, "
+            f"{tuple(image_rfft.shape)}; got {tuple(weights.shape)}"
+        )
     imgs = image_rfft.transpose(0, 1).contiguous()  # (bp, bv, ...) -> (bv, bp, ...)
     w = weights.transpose(0, 1).contiguous() if weights is not None else None
     data, weight_vol = _insert_slices_3d(
@@ -374,6 +379,11 @@ def insert_central_lines_rfft_3d_multichannel(
     """
     if lines.dim() != 3:
         raise ValueError("lines must be (bp, bv, w) for multi-channel")
+    if weights is not None and weights.dim() != lines.dim():
+        raise ValueError(
+            "weights must have the shape of lines, "
+            f"{tuple(lines.shape)}; got {tuple(weights.shape)}"
+        )
     lines_bv = lines.transpose(0, 1).contiguous()  # (bp, bv, w) -> (bv, bp, w)
     w = weights.transpose(0, 1).contiguous() if weights is not None else None
     data, weight_vol = _insert_lines_3d(
@@ -479,6 +489,11 @@ def insert_central_lines_rfft_2d_multichannel(
     """
     if lines.dim() != 3:
         raise ValueError("lines must be (bp, bv, w) for multi-image")
+    if weights is not None and weights.dim() != lines.dim():
+        raise ValueError(
+            "weights must have the shape of lines, "
+            f"{tuple(lines.shape)}; got {tuple(weights.shape)}"
+        )
     lines_bv = lines.transpose(0, 1).contiguous()  # (bp, bv, w) -> (bv, bp, w)
     w = weights.transpose(0, 1).contiguous() if weights is not None else None
     data, wimg = _insert_lines_2d(
