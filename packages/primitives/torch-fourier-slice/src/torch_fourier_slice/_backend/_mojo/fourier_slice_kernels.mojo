@@ -433,7 +433,9 @@ def insert_central_slices_rfft_3d(
 ) raises -> PythonObject:
     """Insert central slices on the CPU; writes vol (and wvol if weighted), pre-zeroed by caller.
 
-    bufs   : (slices, weights, rot, shifts_2d, vol, wvol) viewed as real.
+    bufs   : (slices, weights, rot, shifts_2d, shifts_3d, vol, wvol) viewed as
+    real; without weights (`params_obj.has_weights == 0`) `weights` and `wvol`
+    are not touched and may be any valid buffer.
     params_obj : a `KernelParams` (read by field name; see `_validation.py`).
     """
     var inp = _ptr(bufs[0])
@@ -999,7 +1001,8 @@ def insert_central_slices_rfft_3d_pose_grad(
 ) raises -> PythonObject:
     """Slice-insertion rotation/shift gradients on the CPU.
 
-    bufs : (grad_rec, rot, shifts_2d, proj, grad_rot, grad_shift); grad_* pre-zeroed.
+    bufs : (grad_rec, rot, shifts_2d, shifts_3d, proj, grad_rot, grad_shift,
+    grad_shift_3d); grad_* pre-zeroed.
     """
     var grad_rec = _ptr(bufs[0])
     var rot = _ptr(bufs[1])
@@ -1908,6 +1911,8 @@ def _insert_line_2d_params(
     bufs: PythonObject, params_obj: PythonObject
 ) raises -> LineParams:
     """Params for the 2D line scatter; bufs = (lines, weights, direction, shifts_2d, vol, wvol).
+
+    The shapes of `weights` and `wvol` are not read (see `_insert_slice_3d_params`).
     """
     return LineParams(
         bp=Int(py=bufs[0].shape[1]),
@@ -1957,6 +1962,8 @@ def _insert_line_3d_params(
     bufs: PythonObject, params_obj: PythonObject
 ) raises -> LineParams:
     """Params for the line scatter kernel; bufs = (lines, weights, direction, shifts_3d, vol, wvol).
+
+    The shapes of `weights` and `wvol` are not read (see `_insert_slice_3d_params`).
     """
     return LineParams(
         bp=Int(py=bufs[0].shape[1]),
@@ -2023,6 +2030,10 @@ def _line_3d_grad_params(
 def _insert_slice_3d_params(
     bufs: PythonObject, params_obj: PythonObject
 ) raises -> SliceParams:
+    """Params for the slice scatter kernel; bufs = (slices, weights, rot, shifts_2d,
+    shifts_3d, vol, wvol). The shapes of `weights` and `wvol` are not read: without
+    weights the caller passes placeholders for them.
+    """
     return SliceParams(
         bp=Int(py=bufs[0].shape[1]),
         sidelength=Int(py=bufs[5].shape[2]),

@@ -1,11 +1,15 @@
-"""Per-pixel backward ops for gradients w.r.t. rotations, shifts_2d and weights.
+"""Per-pixel backward ops for gradients w.r.t. rotations, 2D / 3D shifts, the
+magnification and weights.
 
 These complement the volume/projection gradients (which are the plain
 insertion / extraction adjoints). For one output pixel they compute:
 
 - a 3x3 rotation-matrix gradient, via the chain rule through the rotated sample
   coordinate using the analytical spatial gradient of the interpolated field;
-- a 2-vector shift gradient, via the derivative of the phase ramp;
+- a 2-vector gradient of the image-plane shift and a 3-vector one of the
+  volume-frame shift, via the derivative of each phase ramp (the 3D shift's
+  ramp follows the rotated coordinate, so it also enters the rotation gradient);
+- (extraction only) the gradient of the anisotropic magnification, see below;
 - (insertion only) a real weight gradient, the adjoint of the weight splat.
 
 Accumulators are per pose. `_slice_3d_pose_grad_terms` is the pure (no side effects) core:
@@ -417,8 +421,6 @@ def _gather_weight_grad_3d(
     if friedel_double != 0 and _is_hermitian_plane(x, sidelength):
         var z_eff2 = sidelength - z_eff if z_eff != 0 else 0
         var y_eff2 = sidelength - y_eff if y_eff != 0 else 0
-        if z_eff2 >= sidelength or y_eff2 >= sidelength:
-            return acc
         var off2 = (
             (i_bv * sidelength + z_eff2) * sidelength + y_eff2
         ) * sidelength_half + x

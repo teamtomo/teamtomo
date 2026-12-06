@@ -4,7 +4,9 @@ The exact dimensional analogue of `_line_3d.mojo` one dimension lower: sample a 
 rfft image `[h, w, 2]` (DC at origin) along a direction `u = (u_y, u_x)` on the
 circle, `k = s_x * u`, producing a 1D rfft half-line. Reuses the 2D image gather
 (`_interp_2d`) and scatter (`_splat_2d`); only the coordinate setup and the 1D I/O
-differ. No 2D shift and no in-plane gauge (a bare line has neither).
+differ. An optional 2D (yx) shift of the image is a phase ramp along the line
+(`_line_2d_shift_phase`), as the 3D shift is for a 3D line; a bare line has no
+in-plane gauge.
 
 Line pixel index into the stack is `x`; the sample coordinate is `(ky, kx)`.
 """

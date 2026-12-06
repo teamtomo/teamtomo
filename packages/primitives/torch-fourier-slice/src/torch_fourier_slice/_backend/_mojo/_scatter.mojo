@@ -48,11 +48,10 @@ def _accumulate_3d[
     _atomic_add_at(vol, Coord(z_eff, y_eff, x, 1), fim)
     # On the x = 0 and x = n/2 planes, also insert the Friedel-symmetric conjugate.
     # A self-mirror voxel gets v + conj(v) = 2 Re(v), so the plane stays Hermitian.
+    # (`_rfft_voxel` returns a voxel of the grid, so its mirror is one too.)
     if friedel_double != 0 and _is_hermitian_plane(x, sidelength):
         var z_eff2 = sidelength - z_eff if z_eff != 0 else 0
         var y_eff2 = sidelength - y_eff if y_eff != 0 else 0
-        if z_eff2 >= sidelength or y_eff2 >= sidelength:
-            return
         _atomic_add_at(vol, Coord(z_eff2, y_eff2, x, 0), vre)
         _atomic_add_at(vol, Coord(z_eff2, y_eff2, x, 1), -fim)
 
@@ -80,8 +79,6 @@ def _accumulate_weight_3d[
     if friedel_double != 0 and _is_hermitian_plane(x, sidelength):
         var z_eff2 = sidelength - z_eff if z_eff != 0 else 0
         var y_eff2 = sidelength - y_eff if y_eff != 0 else 0
-        if z_eff2 >= sidelength or y_eff2 >= sidelength:
-            return
         _atomic_add_at(wvol, Coord(z_eff2, y_eff2, x), w)
 
 
@@ -194,7 +191,7 @@ def _splat_3d[
 ):
     """Splat a complex value (comptime interp: LINEAR = trilinear, CUBIC = tricubic).
 
-    Points outside the Nyquist cube are dropped, mirroring `_interp3d`.
+    Points outside the Nyquist cube are dropped, mirroring `_interp_3d`.
     """
     if not _in_nyquist_cube(kz, ky, kx, Int(vol.dim[0]())):
         return
@@ -237,8 +234,6 @@ def _accumulate_2d[
     # A self-mirror pixel gets v + conj(v) = 2 Re(v), so the column stays Hermitian.
     if friedel_double != 0 and _is_hermitian_plane(x, sidelength):
         var y_eff2 = sidelength - y_eff if y_eff != 0 else 0
-        if y_eff2 >= sidelength:
-            return
         _atomic_add_at(img, Coord(y_eff2, x, 0), vre)
         _atomic_add_at(img, Coord(y_eff2, x, 1), -fim)
 
@@ -263,8 +258,6 @@ def _accumulate_weight_2d[
     _atomic_add_at(wimg, Coord(y_eff, x), w)
     if friedel_double != 0 and _is_hermitian_plane(x, sidelength):
         var y_eff2 = sidelength - y_eff if y_eff != 0 else 0
-        if y_eff2 >= sidelength:
-            return
         _atomic_add_at(wimg, Coord(y_eff2, x), w)
 
 
@@ -358,7 +351,7 @@ def _splat_2d[
 ):
     """Splat a complex value (comptime interp: LINEAR = bilinear, CUBIC = bicubic).
 
-    Points outside the Nyquist square are dropped, mirroring `_interp2d`.
+    Points outside the Nyquist square are dropped, mirroring `_interp_2d`.
     """
     if not _in_nyquist_square(ky, kx, Int(vol.dim[0]())):
         return
