@@ -324,9 +324,9 @@ class ExtractLines3D(torch.autograd.Function):
         ctx.line_length = (
             rec4d.shape[2] if output_length is None else int(output_length)
         )
-        ctx.reconstruction = reconstruction
-        ctx.directions = directions
-        ctx.shifts_3d = shifts_3d
+        # the backward reads these: saved through autograd, so that modifying one
+        # in place before the backward raises rather than giving a wrong gradient
+        ctx.save_for_backward(reconstruction, directions, shifts_3d)
         ctx.fftfreq_max = fftfreq_max
         ctx.interpolation = interpolation
         ctx.input_dim = reconstruction.dim()
@@ -335,6 +335,7 @@ class ExtractLines3D(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_line: torch.Tensor):
         needs = ctx.needs_input_grad
+        reconstruction, directions, shifts_3d = ctx.saved_tensors
         grad_line = grad_line.contiguous()
         grad_rec = None
         if needs[0]:
@@ -342,12 +343,12 @@ class ExtractLines3D(torch.autograd.Function):
             # volume (pure transpose, no Hermitian double-insert).
             grad_rec, _ = run_insert_lines_3d(
                 grad_line,
-                ctx.directions,
+                directions,
                 ctx.vol_shape,
                 fftfreq_max=ctx.fftfreq_max,
                 interpolation=ctx.interpolation,
                 friedel_double=False,
-                shifts_3d=ctx.shifts_3d,
+                shifts_3d=shifts_3d,
                 line_length=ctx.line_length,
             )
             if ctx.input_dim == 3:
@@ -357,19 +358,19 @@ class ExtractLines3D(torch.autograd.Function):
         grad_shift_3d = None
         if needs[1] or needs[2]:
             gd, gs3 = run_line_3d_pose_grad(
-                ctx.reconstruction,
-                ctx.directions,
+                reconstruction,
+                directions,
                 grad_line,
                 fftfreq_max=ctx.fftfreq_max,
                 interpolation=ctx.interpolation,
                 insert=False,
-                shifts_3d=ctx.shifts_3d,
+                shifts_3d=shifts_3d,
                 line_length=ctx.line_length,
             )
             if needs[1]:
-                grad_dir = reduce_to(gd, ctx.directions)
-            if needs[2] and ctx.shifts_3d is not None and gs3 is not None:
-                grad_shift_3d = reduce_to(gs3, ctx.shifts_3d)
+                grad_dir = reduce_to(gd, directions)
+            if needs[2] and shifts_3d is not None and gs3 is not None:
+                grad_shift_3d = reduce_to(gs3, shifts_3d)
         return (grad_rec, grad_dir, grad_shift_3d, None, None, None)
 
 
@@ -419,10 +420,9 @@ class InsertLines3D(torch.autograd.Function):
             shifts_3d=shifts_3d,
         )
         ctx.line_sidelength = line_sidelength
-        ctx.lines = lines
-        ctx.weights = weights
-        ctx.directions = directions
-        ctx.shifts_3d = shifts_3d
+        # saved through autograd (see `ExtractLines3D`); `weights` may be the
+        # unit weights made above
+        ctx.save_for_backward(lines, weights, directions, shifts_3d)
         ctx.fftfreq_max = fftfreq_max
         ctx.interpolation = interpolation
         ctx.input_dim = lines.dim()
@@ -432,6 +432,7 @@ class InsertLines3D(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_data: torch.Tensor | None, grad_weight: torch.Tensor | None):
         needs = ctx.needs_input_grad
+        lines, weights, directions, shifts_3d = ctx.saved_tensors
 
         g = None
         if grad_data is not None and (needs[0] or needs[2] or needs[3]):
@@ -441,11 +442,11 @@ class InsertLines3D(torch.autograd.Function):
         if needs[0] and g is not None:
             grad_lines = run_extract_lines_3d(
                 g,
-                ctx.directions,
+                directions,
                 ctx.line_sidelength,
                 ctx.fftfreq_max,
                 ctx.interpolation,
-                ctx.shifts_3d,
+                shifts_3d,
             ).clone()
             # adjoint of the insertion's per-sample scale
             grad_lines = grad_lines * input_line_scale(
@@ -458,14 +459,14 @@ class InsertLines3D(torch.autograd.Function):
         if needs[1] and grad_weight is not None:
             gw = run_line_3d_weight_grad(
                 grad_weight,
-                ctx.directions,
+                directions,
                 ctx.line_sidelength,
                 fftfreq_max=ctx.fftfreq_max,
                 interpolation=ctx.interpolation,
             )
             if ctx.input_dim == 2:
                 gw = gw[0]
-            grad_weights = gw.to(device=ctx.weights.device, dtype=ctx.weights.dtype)
+            grad_weights = gw.to(device=weights.device, dtype=weights.dtype)
 
         grad_dir = None
         grad_shift_3d = None
@@ -478,23 +479,23 @@ class InsertLines3D(torch.autograd.Function):
         gd = None
         if g is not None and (needs[2] or needs[3]):
             gd, gs3 = run_line_3d_pose_grad(
-                g, ctx.directions, ctx.lines, shifts_3d=ctx.shifts_3d, **pose_kwargs
+                g, directions, lines, shifts_3d=shifts_3d, **pose_kwargs
             )
-            if needs[3] and ctx.shifts_3d is not None and gs3 is not None:
-                grad_shift_3d = reduce_to(gs3, ctx.shifts_3d)
+            if needs[3] and shifts_3d is not None and gs3 is not None:
+                grad_shift_3d = reduce_to(gs3, shifts_3d)
         if needs[2] and grad_weight is not None:
             # the weight volume's direction dependence: a real field (zero
             # imaginary part) and real line values make the kernel's
             # Re[a conj(b)] pairing the plain product weight * spatial gradient
             gd_weight, _ = run_line_3d_pose_grad(
                 symmetrise_hermitian_planes(grad_weight),
-                ctx.directions,
-                ctx.weights,
+                directions,
+                weights,
                 **pose_kwargs,
             )
             gd = gd_weight if gd is None else gd + gd_weight
         if needs[2] and gd is not None:
-            grad_dir = reduce_to(gd, ctx.directions)
+            grad_dir = reduce_to(gd, directions)
         grads = (grad_lines, grad_weights, grad_dir, grad_shift_3d)
-        inputs = (ctx.lines, ctx.weights, ctx.directions, ctx.shifts_3d)
+        inputs = (lines, weights, directions, shifts_3d)
         return (*zero_unused_grads(grads, inputs, needs[:4]), None, None, None, None)

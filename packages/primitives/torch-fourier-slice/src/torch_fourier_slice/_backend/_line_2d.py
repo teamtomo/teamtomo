@@ -310,9 +310,9 @@ class ExtractLines2D(torch.autograd.Function):
         ctx.line_length = (
             img3.shape[-2] if output_length is None else int(output_length)
         )
-        ctx.image_rfft = image_rfft
-        ctx.directions = directions
-        ctx.shifts_2d = shifts_2d
+        # the backward reads these: saved through autograd, so that modifying one
+        # in place before the backward raises rather than giving a wrong gradient
+        ctx.save_for_backward(image_rfft, directions, shifts_2d)
         ctx.fftfreq_max = fftfreq_max
         ctx.interpolation = interpolation
         ctx.input_dim = image_rfft.dim()
@@ -321,17 +321,18 @@ class ExtractLines2D(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_line: torch.Tensor):
         needs = ctx.needs_input_grad
+        image_rfft, directions, shifts_2d = ctx.saved_tensors
         grad_line = grad_line.contiguous()
         grad_img = None
         if needs[0]:
             grad_img, _ = run_insert_lines_2d(
                 grad_line,
-                ctx.directions,
+                directions,
                 ctx.image_shape,
                 fftfreq_max=ctx.fftfreq_max,
                 interpolation=ctx.interpolation,
                 friedel_double=False,
-                shifts_2d=ctx.shifts_2d,
+                shifts_2d=shifts_2d,
                 line_length=ctx.line_length,
             )
             if ctx.input_dim == 2:
@@ -341,19 +342,19 @@ class ExtractLines2D(torch.autograd.Function):
         grad_shift = None
         if needs[1] or needs[2]:
             gd, gs = run_line_2d_pose_grad(
-                ctx.image_rfft,
-                ctx.directions,
+                image_rfft,
+                directions,
                 grad_line,
                 fftfreq_max=ctx.fftfreq_max,
                 interpolation=ctx.interpolation,
                 insert=False,
-                shifts_2d=ctx.shifts_2d,
+                shifts_2d=shifts_2d,
                 line_length=ctx.line_length,
             )
             if needs[1]:
-                grad_dir = reduce_to(gd, ctx.directions)
-            if needs[2] and ctx.shifts_2d is not None and gs is not None:
-                grad_shift = reduce_to(gs, ctx.shifts_2d)
+                grad_dir = reduce_to(gd, directions)
+            if needs[2] and shifts_2d is not None and gs is not None:
+                grad_shift = reduce_to(gs, shifts_2d)
         return (grad_img, grad_dir, grad_shift, None, None, None)
 
 
@@ -402,10 +403,9 @@ class InsertLines2D(torch.autograd.Function):
             shifts_2d=shifts_2d,
         )
         ctx.line_sidelength = line_sidelength
-        ctx.lines = lines
-        ctx.weights = weights
-        ctx.directions = directions
-        ctx.shifts_2d = shifts_2d
+        # saved through autograd (see `ExtractLines2D`); `weights` may be the
+        # unit weights made above
+        ctx.save_for_backward(lines, weights, directions, shifts_2d)
         ctx.fftfreq_max = fftfreq_max
         ctx.interpolation = interpolation
         ctx.input_dim = lines.dim()
@@ -415,6 +415,7 @@ class InsertLines2D(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_img: torch.Tensor | None, grad_weight: torch.Tensor | None):
         needs = ctx.needs_input_grad
+        lines, weights, directions, shifts_2d = ctx.saved_tensors
 
         g = None
         if grad_img is not None and (needs[0] or needs[2] or needs[3]):
@@ -424,11 +425,11 @@ class InsertLines2D(torch.autograd.Function):
         if needs[0] and g is not None:
             grad_lines = run_extract_lines_2d(
                 g,
-                ctx.directions,
+                directions,
                 ctx.line_sidelength,
                 ctx.fftfreq_max,
                 ctx.interpolation,
-                ctx.shifts_2d,
+                shifts_2d,
             ).clone()
             # adjoint of the insertion's per-sample scale
             grad_lines = grad_lines * input_line_scale(
@@ -441,14 +442,14 @@ class InsertLines2D(torch.autograd.Function):
         if needs[1] and grad_weight is not None:
             gw = run_line_2d_weight_grad(
                 grad_weight,
-                ctx.directions,
+                directions,
                 ctx.line_sidelength,
                 fftfreq_max=ctx.fftfreq_max,
                 interpolation=ctx.interpolation,
             )
             if ctx.input_dim == 2:
                 gw = gw[0]
-            grad_weights = gw.to(device=ctx.weights.device, dtype=ctx.weights.dtype)
+            grad_weights = gw.to(device=weights.device, dtype=weights.dtype)
 
         grad_dir = None
         grad_shift = None
@@ -461,23 +462,23 @@ class InsertLines2D(torch.autograd.Function):
         gd = None
         if g is not None and (needs[2] or needs[3]):
             gd, gs = run_line_2d_pose_grad(
-                g, ctx.directions, ctx.lines, shifts_2d=ctx.shifts_2d, **pose_kwargs
+                g, directions, lines, shifts_2d=shifts_2d, **pose_kwargs
             )
-            if needs[3] and ctx.shifts_2d is not None and gs is not None:
-                grad_shift = reduce_to(gs, ctx.shifts_2d)
+            if needs[3] and shifts_2d is not None and gs is not None:
+                grad_shift = reduce_to(gs, shifts_2d)
         if needs[2] and grad_weight is not None:
             # the weight image's direction dependence: a real field (zero
             # imaginary part) and real line values make the kernel's
             # Re[a conj(b)] pairing the plain product weight * spatial gradient
             gd_weight, _ = run_line_2d_pose_grad(
                 symmetrise_hermitian_columns(grad_weight),
-                ctx.directions,
-                ctx.weights,
+                directions,
+                weights,
                 **pose_kwargs,
             )
             gd = gd_weight if gd is None else gd + gd_weight
         if needs[2] and gd is not None:
-            grad_dir = reduce_to(gd, ctx.directions)
+            grad_dir = reduce_to(gd, directions)
         grads = (grad_lines, grad_weights, grad_dir, grad_shift)
-        inputs = (ctx.lines, ctx.weights, ctx.directions, ctx.shifts_2d)
+        inputs = (lines, weights, directions, shifts_2d)
         return (*zero_unused_grads(grads, inputs, needs[:4]), None, None, None, None)

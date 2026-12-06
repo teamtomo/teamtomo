@@ -2,6 +2,7 @@
 
 import pytest
 import torch
+from _ops import DATA_INPUT, DEVICES, INSERTIONS, OPS, op_inputs, run_op
 
 import torch_fourier_slice
 
@@ -102,3 +103,63 @@ def test_project_3d_to_2d_is_differentiable_wrt_volume(backend):
     assert volume.grad is not None
     assert torch.all(torch.isfinite(volume.grad))
     assert torch.any(volume.grad != 0)
+
+
+def _squared_norm(outputs) -> torch.Tensor:
+    return sum(output.abs().pow(2).sum() for output in outputs)
+
+
+@requires_mojo
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("name", OPS)
+def test_modifying_the_data_in_place_before_backward_raises(name, device):
+    """The pose gradients read the volume / slices again in the backward.
+
+    The kernels read the caller's own memory, so data modified in place after
+    the forward gave a silently wrong pose gradient (zero, for data zeroed).
+    Saved with ``ctx.save_for_backward``, autograd's version check raises.
+    """
+    tensors, static = op_inputs(name, device)
+    data = DATA_INPUT[name]
+    leaves = {
+        key: value.clone().requires_grad_(key != data) for key, value in tensors.items()
+    }
+    outputs = run_op(torch_fourier_slice, name, leaves, static)
+    leaves[data].mul_(0.0)
+
+    with pytest.raises(RuntimeError, match="modified by an inplace operation"):
+        _squared_norm(outputs).backward()
+
+
+@requires_mojo
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("name", INSERTIONS)
+def test_modifying_the_weights_in_place_before_backward_raises(name, device):
+    """The weight volume's pose gradient reads the weights in the backward."""
+    tensors, static = op_inputs(name, device)
+    leaves = {
+        key: value.clone().requires_grad_(key != "weights")
+        for key, value in tensors.items()
+    }
+    outputs = run_op(torch_fourier_slice, name, leaves, static)
+    leaves["weights"].zero_()
+
+    with pytest.raises(RuntimeError, match="modified by an inplace operation"):
+        _squared_norm(outputs).backward()
+
+
+@requires_mojo
+@pytest.mark.parametrize("name", OPS)
+def test_modifying_the_data_in_place_after_backward_is_fine(name):
+    """Only a modification between the forward and the backward is an error."""
+    tensors, static = op_inputs(name)
+    data = DATA_INPUT[name]
+    leaves = {
+        key: value.clone().requires_grad_(key != data) for key, value in tensors.items()
+    }
+    _squared_norm(run_op(torch_fourier_slice, name, leaves, static)).backward()
+    leaves[data].mul_(0.0)
+
+    for key, leaf in leaves.items():
+        if key != data:
+            assert torch.all(torch.isfinite(leaf.grad))

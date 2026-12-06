@@ -27,6 +27,15 @@ INSERTIONS = (
     "insert_central_lines_rfft_2d",
 )
 OPS = EXTRACTIONS + INSERTIONS
+# the complex data each operator reads: the volume / image, or the slices / lines
+DATA_INPUT = {
+    "extract_central_slices_rfft_3d": "volume_rfft",
+    "extract_central_lines_rfft_3d": "volume_rfft",
+    "extract_central_lines_rfft_2d": "image_rfft",
+    "insert_central_slices_rfft_3d": "image_rfft",
+    "insert_central_lines_rfft_3d": "lines",
+    "insert_central_lines_rfft_2d": "lines",
+}
 
 requires_mojo = pytest.mark.skipif(
     not torch_fourier_slice.mojo_kernels_available(),
