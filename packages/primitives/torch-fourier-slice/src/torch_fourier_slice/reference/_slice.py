@@ -26,7 +26,7 @@ from .._backend._validation import (
     validate_reconstruction,
     validate_volume_shape,
 )
-from ._rfft import gather, scatter
+from ._rfft import gather, pose_chunks, scatter_add_, symmetrise_
 
 
 def _fourier_coord(n: int, device: torch.device) -> torch.Tensor:
@@ -74,10 +74,41 @@ def _slice_coordinates(
     return coord_y, coord_x, torch.stack([sz, sy, sx], dim=-1), inside
 
 
-def _rotate(rotations: torch.Tensor, s: torch.Tensor, bv: int) -> torch.Tensor:
-    """Sample coordinates ``k (bv, bp, h, w, 3)``: zyx matrices applied to ``s``."""
-    rotations = rotations.expand(bv, -1, -1, -1)
-    return torch.einsum("vpij,hwj->vphwi", rotations, s)
+def _kept_pixels(mask: torch.Tensor) -> torch.Tensor | None:
+    """Flat indices of the pixels of ``mask`` to compute; ``None`` for all of them.
+
+    The mask depends on the shapes and the cutoff alone, never on a tensor being
+    differentiated, so the pixels outside it are skipped rather than computed
+    and zeroed.
+    """
+    mask = mask.reshape(-1)
+    if bool(mask.all()):
+        return None
+    return mask.nonzero().squeeze(1)
+
+
+def _select_pixels(x: torch.Tensor, keep: torch.Tensor | None) -> torch.Tensor:
+    """The kept pixels of ``x (..., n_pixels)``, as ``(..., n_kept)``."""
+    return x if keep is None else x.index_select(-1, keep)
+
+
+def _restore_pixels(
+    x: torch.Tensor, keep: torch.Tensor | None, n_pixels: int
+) -> torch.Tensor:
+    """``x (..., n_kept)`` back at its pixels in ``(..., n_pixels)``, 0 elsewhere."""
+    if keep is None:
+        return x
+    n_kept = keep.shape[0]
+    # each pixel's position among the kept ones; the rest read an appended zero
+    source = torch.full((n_pixels,), n_kept, dtype=keep.dtype, device=keep.device)
+    source[keep] = torch.arange(n_kept, dtype=keep.dtype, device=keep.device)
+    zero = x.new_zeros((*x.shape[:-1], 1))
+    return torch.cat([x, zero], dim=-1).index_select(-1, source)
+
+
+def _rotate(rotations: torch.Tensor, s: torch.Tensor) -> torch.Tensor:
+    """Sample coordinates ``k (bv_rot, bp, n, 3)``: zyx matrices applied to ``s``."""
+    return torch.einsum("vpij,nj->vpni", rotations, s)
 
 
 def _shift_phase(
@@ -91,18 +122,16 @@ def _shift_phase(
 ) -> torch.Tensor | None:
     """Combined phase of the 2D (image-plane) and 3D (volume-frame) shifts.
 
-    The 2D ramp uses the slice's own frequencies, the 3D ramp the rotated sample
-    coordinate ``k``, as in ``_slice_3d_shift_phase``. ``None`` without shifts.
+    The 2D ramp uses the slice's own frequencies ``(n,)``, the 3D ramp the
+    rotated sample coordinate ``k (bv, bp, n, 3)``, as in
+    ``_slice_3d_shift_phase``. ``(bv, bp, n)``, or ``None`` without shifts.
     """
     phase = None
     if shifts_2d is not None:
-        ramp = (
-            coord_y * shifts_2d[..., 0, None, None]
-            + coord_x * shifts_2d[..., 1, None, None]
-        )
+        ramp = coord_y * shifts_2d[..., 0, None] + coord_x * shifts_2d[..., 1, None]
         phase = ramp * (-2.0 * math.pi / proj_sidelength)
     if shifts_3d is not None:
-        ramp = torch.einsum("vphwi,vpi->vphw", k, shifts_3d.expand(k.shape[0], -1, -1))
+        ramp = torch.matmul(k, shifts_3d.unsqueeze(-1)).squeeze(-1)
         ramp = ramp * (-2.0 * math.pi / sidelength)
         phase = ramp if phase is None else phase + ramp
     return phase
@@ -125,6 +154,9 @@ def extract_slices_3d(
     ``shifts_2d`` and zyx ``shifts_3d``, in the kernels' ``(bv, bp, ...)`` layout.
     Autograd differentiates the slices w.r.t. ``mag_params`` as well, through
     each pixel's sample coordinate and the ``1 / |det A|`` scale.
+
+    Only the pixels inside the cutoff are sampled, a chunk of poses at a time,
+    and rotations shared by the volumes are turned into a stencil once.
     """
     device = reconstruction.device
     reconstruction, bv, sidelength, _ = validate_reconstruction(reconstruction)
@@ -149,24 +181,37 @@ def extract_slices_3d(
         device,
         mag_params,
     )
-    k = _rotate(rotations, s, bv)
-    slices = gather(reconstruction.to(torch.complex64), k, interpolation)
-    phase = _shift_phase(
-        shifts_2d_t if has_shifts_2d else None,
-        shifts_3d_t if has_shifts_3d else None,
-        coord_y,
-        coord_x,
-        k,
-        proj_sidelength,
-        sidelength,
-    )
-    if phase is not None:
-        slices = slices * torch.complex(torch.cos(phase), torch.sin(phase))
-    slices = slices * inside
+    shape = inside.shape
+    keep = _kept_pixels(inside)
+    coord_y = _select_pixels(coord_y.reshape(-1), keep)
+    coord_x = _select_pixels(coord_x.reshape(-1), keep)
+    s = s.reshape(-1, 3)
+    if keep is not None:
+        s = s.index_select(0, keep)
+
+    reconstruction = reconstruction.to(torch.complex64)
+    chunks = []
+    for poses in pose_chunks(bp, s.shape[0], bv, 3, interpolation, device):
+        k = _rotate(rotations[:, poses], s)
+        values = gather(reconstruction, k, interpolation)
+        phase = _shift_phase(
+            shifts_2d_t[:, poses] if has_shifts_2d else None,
+            shifts_3d_t[:, poses] if has_shifts_3d else None,
+            coord_y,
+            coord_x,
+            k,
+            proj_sidelength,
+            sidelength,
+        )
+        if phase is not None:
+            values = values * torch.complex(torch.cos(phase), torch.sin(phase))
+        chunks.append(values)
+    slices = chunks[0] if len(chunks) == 1 else torch.cat(chunks, dim=1)
     if mag_params is not None:
         # the DFT of the image at A r carries 1 / |det A|
         slices = slices * mag_params[4].to(device, torch.float32)
-    return slices
+    slices = _restore_pixels(slices, keep, shape[0] * shape[1])
+    return slices.reshape(bv, bp, *shape)
 
 
 def insert_slices_3d(
@@ -190,6 +235,9 @@ def insert_slices_3d(
     and weight are scaled so that every Hermitian pair of
     the input counts once (``input_pixel_scale``, ``_input_pixel_scale`` in
     ``_common.mojo``).
+
+    Only the pixels that count (inside the cutoff, with a non-zero scale) are
+    inserted, a chunk of poses at a time.
     """
     if projections.dim() == 3:
         projections = projections.unsqueeze(0)
@@ -200,16 +248,12 @@ def insert_slices_3d(
     bv, bp, h, w = projections.shape
     if w != h // 2 + 1:
         raise ValueError("projections must be square rfft images (w == h // 2 + 1)")
-    if weights is None:  # unit weights: the weight volume is the density
-        weights = torch.ones(
-            projections.shape, dtype=torch.float32, device=projections.device
-        )
-    if weights.shape != projections.shape:
+    if weights is not None and weights.shape != projections.shape:
         raise ValueError("weights must match projections shape")
     interp_code(interpolation)
 
     device = projections.device
-    rotations, _, bp_rot = prep_rotations(rotations, bv, device)
+    rotations, bv_rot, bp_rot = prep_rotations(rotations, bv, device)
     if bp_rot != bp:
         raise ValueError("rotations pose count must match slices")
     shifts_2d_t, has_shifts_2d = prep_shifts_2d(shifts_2d, bv, bp, device)
@@ -227,23 +271,53 @@ def insert_slices_3d(
         mag_params,
     )
     # each input pixel's Hermitian weight and the magnification's 1 / |det A|
-    keep = inside * input_pixel_scale(h, device)
+    scale = input_pixel_scale(h, device)
+    keep = _kept_pixels(inside & (scale != 0))
+    scale = _select_pixels(scale.reshape(-1), keep)
     if mag_params is not None:
-        keep = keep * mag_params[4].to(device, torch.float32)
-    k = _rotate(rotations, s, bv)
+        scale = scale * mag_params[4].to(device, torch.float32)
+    coord_y = _select_pixels(coord_y.reshape(-1), keep)
+    coord_x = _select_pixels(coord_x.reshape(-1), keep)
+    s = s.reshape(-1, 3)
+    if keep is not None:
+        s = s.index_select(0, keep)
 
-    values = projections.to(torch.complex64) * keep
-    phase = _shift_phase(
-        shifts_2d_t if has_shifts_2d else None,
-        shifts_3d_t if has_shifts_3d else None,
-        coord_y,
-        coord_x,
-        k,
-        h,
-        sidelength,
-    )
-    if phase is not None:
-        # the conjugate phase: the adjoint of the forward shift
-        values = values * torch.complex(torch.cos(phase), -torch.sin(phase))
-    weights = weights.to(torch.float32) * keep
-    return scatter(values, weights, k, sidelength, interpolation)
+    projections = projections.reshape(bv, bp, h * w)
+    if weights is not None:
+        weights = weights.reshape(bv, bp, h * w)
+    shape = (sidelength, sidelength, sidelength // 2 + 1)
+    size = math.prod(shape)
+    data = torch.zeros(bv, size, 2, dtype=torch.float32, device=device)
+    # unit weights under rotations the volumes share give one weight volume
+    bv_weights = bv_rot if weights is None else bv
+    weight_array = torch.zeros(bv_weights, size, dtype=torch.float32, device=device)
+    for poses in pose_chunks(bp, s.shape[0], bv, 3, interpolation, device):
+        k = _rotate(rotations[:, poses], s)
+        values = _select_pixels(projections[:, poses], keep).to(torch.complex64)
+        values = values * scale
+        phase = _shift_phase(
+            shifts_2d_t[:, poses] if has_shifts_2d else None,
+            shifts_3d_t[:, poses] if has_shifts_3d else None,
+            coord_y,
+            coord_x,
+            k,
+            h,
+            sidelength,
+        )
+        if phase is not None:
+            # the conjugate phase: the adjoint of the forward shift
+            values = values * torch.complex(torch.cos(phase), -torch.sin(phase))
+        if weights is None:
+            chunk_weights = scale
+        else:
+            chunk_weights = _select_pixels(weights[:, poses], keep)
+            chunk_weights = chunk_weights.to(torch.float32) * scale
+        scatter_add_(
+            data, weight_array, values, chunk_weights, k, sidelength, interpolation
+        )
+    volume = torch.view_as_complex(data).view(bv, *shape)
+    weight_volume = weight_array.view(bv_weights, *shape)
+    symmetrise_(volume, weight_volume)
+    if bv_weights != bv:
+        weight_volume = weight_volume.repeat(bv, 1, 1, 1)
+    return volume, weight_volume

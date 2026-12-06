@@ -32,7 +32,7 @@ from .._backend._validation import (
     validate_reconstruction,
     validate_volume_shape,
 )
-from ._rfft import gather, scatter
+from ._rfft import gather, pose_chunks, scatter_add_, symmetrise_
 
 
 def _output_length(output_length: int | None, sidelength: int) -> int:
@@ -42,33 +42,30 @@ def _output_length(output_length: int | None, sidelength: int) -> int:
     return int(output_length)
 
 
-def _line_samples(
-    directions: torch.Tensor,
-    bv: int,
+def _line_frequencies(
     line_sidelength: int,
     fftfreq_max: float | None,
     scale: float,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Sample coordinates ``k (bv, bp, w, ndim)`` of each line pixel.
+    device: torch.device,
+) -> torch.Tensor:
+    """Array frequency ``(n_kept,)`` of each line pixel inside the radius cutoff.
 
-    Also returns the ``(w,)`` mask of pixels inside the radius cutoff, which is
-    ``fftfreq_max`` of the line length (none for ``None``).
+    The cutoff is ``fftfreq_max`` of the line length (none for ``None``); the
+    pixels inside it are the first ``n_kept`` of the half-line, the rest are 0
+    (extraction) or dropped (insertion) without being sampled. Line pixel ``x``
+    of a line along the direction ``u`` samples ``k = x * scale * u``.
     """
     radius = radius_cutoff(fftfreq_max, line_sidelength)
-    coord_x = torch.arange(
-        line_sidelength // 2 + 1, device=directions.device, dtype=torch.float32
-    )
+    coord_x = torch.arange(line_sidelength // 2 + 1, device=device, dtype=torch.float32)
     inside = coord_x * coord_x <= torch.tensor(radius * radius, dtype=torch.float32)
-    sx = coord_x * float(scale)
-    k = sx[:, None] * directions.expand(bv, -1, -1)[:, :, None, :]
-    return k, inside
+    return coord_x[: int(inside.sum())] * float(scale)
 
 
 def _phase_factor(
     shifts: torch.Tensor, k: torch.Tensor, sidelength: int, conjugate: bool = False
 ) -> torch.Tensor:
     """``exp(-2 pi i k . t / n)`` for each sample (conjugated for an insertion)."""
-    ramp = torch.einsum("vpwi,vpi->vpw", k, shifts.expand(k.shape[0], -1, -1))
+    ramp = torch.matmul(k, shifts.unsqueeze(-1)).squeeze(-1)
     phase = ramp * (-2.0 * math.pi / sidelength)
     sin = -torch.sin(phase) if conjugate else torch.sin(phase)
     return torch.complex(torch.cos(phase), sin)
@@ -89,14 +86,51 @@ def _validate_lines(
     return lines, weights
 
 
+def _extract(
+    array: torch.Tensor,
+    directions: torch.Tensor,
+    shifts: torch.Tensor | None,
+    line_sidelength: int,
+    fftfreq_max: float | None,
+    interpolation: str,
+) -> torch.Tensor:
+    """Sample ``(bv, bp, w)`` lines along ``directions`` from rfft arrays.
+
+    ``array`` is ``(bv, n, [n,] n // 2 + 1)`` and ``directions (bv_dir, bp,
+    ndim)``; directions shared by the arrays are turned into a stencil once.
+    Shifts apply the phase ramp ``k . t``.
+    """
+    bv, sidelength = array.shape[0], array.shape[-2]
+    bp, ndim = directions.shape[1], directions.shape[2]
+    sx = _line_frequencies(
+        line_sidelength,
+        fftfreq_max,
+        sampling_scale(sidelength, line_sidelength),
+        array.device,
+    )
+    array = array.to(torch.complex64)
+    chunks = []
+    for poses in pose_chunks(bp, sx.shape[0], bv, ndim, interpolation, array.device):
+        k = sx[:, None] * directions[:, poses, None, :]
+        lines = gather(array, k, interpolation)
+        if shifts is not None:
+            lines = lines * _phase_factor(shifts[:, poses], k, sidelength)
+        chunks.append(lines)
+    lines = chunks[0] if len(chunks) == 1 else torch.cat(chunks, dim=1)
+    cut = line_sidelength // 2 + 1 - sx.shape[0]
+    if cut:
+        lines = torch.cat([lines, lines.new_zeros(bv, bp, cut)], dim=-1)
+    return lines
+
+
 def _insert(
     lines: torch.Tensor,
     weights: torch.Tensor | None,
-    k: torch.Tensor,
-    inside: torch.Tensor,
+    directions: torch.Tensor,
     shifts: torch.Tensor | None,
     line_sidelength: int,
     sidelength: int,
+    fftfreq_max: float | None,
     interpolation: str,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Scatter lines into Hermitian rfft arrays of side ``sidelength``.
@@ -105,14 +139,43 @@ def _insert(
     line counts once (``input_line_scale``), and shifts apply the conjugate phase.
     Without ``weights`` every sample weighs one, so the weights give the density.
     """
-    keep = inside * input_line_scale(line_sidelength, lines.device)
-    values = lines.to(torch.complex64) * keep
-    if shifts is not None:
-        values = values * _phase_factor(shifts, k, sidelength, conjugate=True)
-    if weights is None:
-        weights = torch.ones(lines.shape, device=lines.device)
-    weights = weights.to(torch.float32) * keep
-    return scatter(values, weights, k, sidelength, interpolation)
+    device = lines.device
+    bv, bp, _ = lines.shape
+    bv_dir, ndim = directions.shape[0], directions.shape[2]
+    sx = _line_frequencies(
+        line_sidelength,
+        fftfreq_max,
+        sampling_scale(sidelength, line_sidelength),
+        device,
+    )
+    n_kept = sx.shape[0]
+    scale = input_line_scale(line_sidelength, device)[:n_kept]
+
+    shape = (*(sidelength,) * (ndim - 1), sidelength // 2 + 1)
+    size = math.prod(shape)
+    data = torch.zeros(bv, size, 2, dtype=torch.float32, device=device)
+    # unit weights under directions the arrays share give one weight array
+    bv_weights = bv_dir if weights is None else bv
+    weight_array = torch.zeros(bv_weights, size, dtype=torch.float32, device=device)
+    for poses in pose_chunks(bp, n_kept, bv, ndim, interpolation, device):
+        k = sx[:, None] * directions[:, poses, None, :]
+        values = lines[:, poses, :n_kept].to(torch.complex64) * scale
+        if shifts is not None:
+            phase = _phase_factor(shifts[:, poses], k, sidelength, conjugate=True)
+            values = values * phase
+        if weights is None:
+            chunk_weights = scale
+        else:
+            chunk_weights = weights[:, poses, :n_kept].to(torch.float32) * scale
+        scatter_add_(
+            data, weight_array, values, chunk_weights, k, sidelength, interpolation
+        )
+    data_array = torch.view_as_complex(data).view(bv, *shape)
+    weight_array = weight_array.view(bv_weights, *shape)
+    symmetrise_(data_array, weight_array)
+    if bv_weights != bv:
+        weight_array = weight_array.repeat(bv, *([1] * ndim))
+    return data_array, weight_array
 
 
 def extract_lines_3d(
@@ -135,17 +198,14 @@ def extract_lines_3d(
     shifts_3d_t, has_shifts_3d = prep_shifts_3d(shifts_3d, bv, bp, device)
     line_sidelength = _output_length(output_length, sidelength)
 
-    k, inside = _line_samples(
+    return _extract(
+        reconstruction,
         directions,
-        bv,
+        shifts_3d_t if has_shifts_3d else None,
         line_sidelength,
         fftfreq_max,
-        sampling_scale(sidelength, line_sidelength),
+        interpolation,
     )
-    lines = gather(reconstruction.to(torch.complex64), k, interpolation)
-    if has_shifts_3d:
-        lines = lines * _phase_factor(shifts_3d_t, k, sidelength)
-    return lines * inside
 
 
 def insert_lines_3d(
@@ -175,21 +235,14 @@ def insert_lines_3d(
     line_sidelength = resolve_line_length(w, line_length)
     sidelength = validate_volume_shape(volume_shape)[0]
 
-    k, inside = _line_samples(
-        directions,
-        bv,
-        line_sidelength,
-        fftfreq_max,
-        sampling_scale(sidelength, line_sidelength),
-    )
     return _insert(
         lines,
         weights,
-        k,
-        inside,
+        directions,
         shifts_3d_t if has_shifts_3d else None,
         line_sidelength,
         sidelength,
+        fftfreq_max,
         interpolation,
     )
 
@@ -214,17 +267,14 @@ def extract_lines_2d(
     shifts_2d_t, has_shifts_2d = prep_shifts_2d(shifts_2d, bv, bp, device)
     line_sidelength = _output_length(output_length, sidelength)
 
-    k, inside = _line_samples(
+    return _extract(
+        image_rfft,
         directions,
-        bv,
+        shifts_2d_t if has_shifts_2d else None,
         line_sidelength,
         fftfreq_max,
-        sampling_scale(sidelength, line_sidelength),
+        interpolation,
     )
-    lines = gather(image_rfft.to(torch.complex64), k, interpolation)
-    if has_shifts_2d:
-        lines = lines * _phase_factor(shifts_2d_t, k, sidelength)
-    return lines * inside
 
 
 def insert_lines_2d(
@@ -254,20 +304,13 @@ def insert_lines_2d(
     line_sidelength = resolve_line_length(w, line_length)
     sidelength = validate_image_shape(image_shape)[0]
 
-    k, inside = _line_samples(
-        directions,
-        bv,
-        line_sidelength,
-        fftfreq_max,
-        sampling_scale(sidelength, line_sidelength),
-    )
     return _insert(
         lines,
         weights,
-        k,
-        inside,
+        directions,
         shifts_2d_t if has_shifts_2d else None,
         line_sidelength,
         sidelength,
+        fftfreq_max,
         interpolation,
     )
