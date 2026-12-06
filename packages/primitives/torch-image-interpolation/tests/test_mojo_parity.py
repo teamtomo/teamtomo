@@ -1346,3 +1346,34 @@ def test_results_do_not_depend_on_thread_count(num_threads, ndim, threads):
         num_threads(threads)
         for ref, out in zip(reference, run(), strict=True):
             assert torch.allclose(ref, out, rtol=1e-4, atol=1e-5)
+
+
+# ---------------------------------------------------------------------------
+# known numerical differences between the backends, pinned so that a change
+# is noticed (the comparisons above steer clear of both)
+#
+# - Nearest sampling at an exact .5 tie (not pinned): Mojo rounds half to even
+#   exactly, while grid_sample rounds a normalised float32 coordinate, which
+#   need not land on the tie any more. The tests here avoid .5 fractions.
+# - The coordinate gradient of a linear insertion at an exactly-integer
+#   coordinate, below.
+# ---------------------------------------------------------------------------
+
+
+def test_known_difference_insert_coordinate_gradient_at_integer_coordinates():
+    """At an integer coordinate torch's floor and ceil corners coincide and their
+    weight derivatives (-1 and +1) cancel: gradient 0. Mojo's corners are floor
+    and floor + 1, which gives the one-sided (right) derivative there -- the
+    limit of the gradient from above. Off the integers the two agree."""
+    ramp = torch.arange(8.0) ** 2
+    values = torch.tensor([1.0, 2.0, 1.0])
+    grads = {}
+    for backend in ("torch", "mojo"):
+        coords = torch.tensor([3.0, 5.0, 2.5], requires_grad=True)
+        with use_backend(backend):
+            image, _ = insert_into_image_1d(values, coords, torch.zeros(8))
+        (image * ramp).sum().backward()
+        grads[backend] = coords.grad
+    assert grads["torch"].tolist() == [0.0, 0.0, 5.0]
+    # value * (ramp[i + 1] - ramp[i]) at the integers
+    assert grads["mojo"].tolist() == [7.0, 22.0, 5.0]
