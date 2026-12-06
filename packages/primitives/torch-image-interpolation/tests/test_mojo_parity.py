@@ -410,3 +410,62 @@ def test_conjugated_cotangent_matches_torch(device):
         assert ref[0] == "ok" and ref[1].imag.abs().sum() > 0
         with use_backend("mojo"):
             _assert_same(ref[1], fn())
+
+
+# ---------------------------------------------------------------------------
+# coordinate dtypes
+# ---------------------------------------------------------------------------
+
+_COORDINATE_DTYPES = [
+    torch.float64,
+    torch.float16,
+    torch.int64,
+    torch.int32,
+    torch.int16,
+    torch.uint8,
+    torch.bool,
+]
+
+
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize("dtype", _COORDINATE_DTYPES)
+def test_sample_coordinate_dtypes_match_torch(ndim, dtype):
+    """float64 coordinates raise in torch ("expected scalar type Float but found
+    Double"); Mojo used to downcast them silently."""
+    image = _image(ndim)
+    coords = _coords(ndim).floor().to(dtype)  # integers: exact in every dtype
+
+    for mode in SAMPLE_MODES[ndim]:
+
+        def fn(mode=mode):
+            return SAMPLE[ndim](image, coords, interpolation=mode)
+
+        if dtype in (torch.int64, torch.int32):
+            ref = _assert_auto_matches_torch(fn)
+            assert ref[0] == "ok"
+            with use_backend("mojo"):
+                _assert_same(ref[1], fn())
+        else:
+            ref = _assert_falls_back(fn, match="coordinates dtype")
+            if dtype.is_floating_point:
+                assert ref == ("raised", RuntimeError)
+
+
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize("dtype", _COORDINATE_DTYPES)
+def test_insert_coordinate_dtypes_match_torch(ndim, dtype):
+    """Insertion casts coordinates to float32 on both paths: no fallback needed."""
+    coords = (_coords(ndim) if dtype.is_floating_point else _coords(ndim).floor()).to(
+        dtype
+    )
+    values = torch.ones(coords.shape[0])
+    for mode in INSERT_MODES[ndim]:
+
+        def fn(mode=mode):
+            image = torch.zeros(SHAPES[ndim])
+            return INSERT[ndim](values, coords, image, interpolation=mode)
+
+        ref = _assert_auto_matches_torch(fn)
+        assert ref[0] == "ok"
+        with use_backend("mojo"):
+            _assert_same(ref[1], fn())

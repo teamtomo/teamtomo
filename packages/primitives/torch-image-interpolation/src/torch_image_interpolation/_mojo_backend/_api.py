@@ -26,6 +26,13 @@ from ._kernels import kernels_available, load_error
 
 _SUPPORTED_DTYPES = (torch.float32, torch.complex64)
 
+# Coordinate dtypes a *sample* takes on the Mojo path. The kernels work in
+# float32 and would cast anything, but the torch path only samples with these:
+# it raises for float64 / float16 coordinates ("expected scalar type Float but
+# found Double") and mis-scales narrow integer or bool ones. Insertion casts
+# its coordinates with `.float()` on the torch path too, so any dtype is fine.
+_SAMPLE_COORDINATE_DTYPES = (torch.float32, torch.int64, torch.int32)
+
 _NEAREST, _LINEAR, _CUBIC = 0, 1, 2
 # Kernel interpolation code of each name, per operation and rank: exactly the
 # names the torch path documents for that function. The kernels are generic
@@ -96,7 +103,13 @@ def _unsupported_reason(
     else:
         batch_shape = coordinates_shape[:-1]
 
-    if op == "insert":
+    if op == "sample":
+        if coordinates.dtype not in _SAMPLE_COORDINATE_DTYPES:
+            return (
+                f"coordinates dtype {coordinates.dtype} is not supported for "
+                "sampling (float32, or int32 / int64)"
+            )
+    else:
         if values is None:
             return "insertion requires values"
         if values.device != device:
