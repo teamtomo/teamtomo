@@ -8,7 +8,16 @@ kernel. The kernels only need a valid address there.
 
 import pytest
 import torch
-from _ops import DEVICES, INSERTIONS, N, assert_close, op_inputs, requires_mojo, run_op
+from _ops import (
+    DEVICES,
+    INSERTIONS,
+    N,
+    assert_close,
+    op_inputs,
+    record_kernel_calls,
+    requires_mojo,
+    run_op,
+)
 
 import torch_fourier_slice
 from torch_fourier_slice import reference
@@ -29,48 +38,20 @@ EXTRACTION_OF = {
 }
 
 
-class _RecordingKernels:
-    """The kernel module, recording the buffers of every entry point called."""
-
-    def __init__(self, module, calls: list):
-        self._module = module
-        self._calls = calls
-
-    def __getattr__(self, name: str):
-        function = getattr(self._module, name)
-
-        def call(*args):
-            bufs = args[1] if name.endswith("_gpu") else args[0]
-            self._calls.append((name, bufs))
-            return function(*args)
-
-        return call
-
-
-@pytest.fixture
-def kernel_calls(monkeypatch) -> list:
-    """``(entry point, buffers)`` of every kernel call made during the test."""
-    calls: list = []
-    for backend_module in (_slice_3d, _line_3d, _line_2d):
-        recording = _RecordingKernels(backend_module.kernels(), calls)
-        monkeypatch.setattr(
-            backend_module, "kernels", lambda recording=recording: recording
-        )
-    return calls
-
-
 def _scatter_calls(kernel_calls: list) -> list:
+    """The buffers of each scatter (not gradient) kernel call."""
     return [
-        bufs
-        for name, bufs in kernel_calls
-        if name.startswith("insert_") and "grad" not in name
+        call.bufs
+        for call in kernel_calls
+        if call.name.startswith("insert_") and "grad" not in call.name
     ]
 
 
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("name", INSERTIONS)
-def test_unweighted_scatter_allocates_no_weight_buffers(name, device, kernel_calls):
+def test_unweighted_scatter_allocates_no_weight_buffers(name, device, monkeypatch):
     """The volume gradient of an extraction: a scatter with no weights."""
+    kernel_calls = record_kernel_calls(monkeypatch)
     extraction = EXTRACTION_OF[name]
     tensors, static = op_inputs(extraction, device)
     data = next(iter(tensors))  # the volume / image
@@ -93,8 +74,9 @@ def test_unweighted_scatter_allocates_no_weight_buffers(name, device, kernel_cal
 
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("name", INSERTIONS)
-def test_weighted_scatter_gets_full_weight_buffers(name, device, kernel_calls):
+def test_weighted_scatter_gets_full_weight_buffers(name, device, monkeypatch):
     """With weights the kernel reads them and fills a weight volume."""
+    kernel_calls = record_kernel_calls(monkeypatch)
     tensors, static = op_inputs(name, device)
     volume, weight_volume = run_op(torch_fourier_slice, name, tensors, static)
 
@@ -126,15 +108,16 @@ def test_raw_scatter_returns_no_weight_volume_without_weights(name, device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_slice_weight_gradient_takes_three_buffers(device, kernel_calls):
+def test_slice_weight_gradient_takes_three_buffers(device, monkeypatch):
     """The weight-gradient gather: volume gradient, rotations, output; no shifts."""
+    kernel_calls = record_kernel_calls(monkeypatch)
     name = "insert_central_slices_rfft_3d"
     tensors, static = op_inputs(name, device)
     leaves = {**tensors, "weights": tensors["weights"].clone().requires_grad_(True)}
     _, weight_volume = run_op(torch_fourier_slice, name, leaves, static)
     weight_volume.pow(2).sum().backward()
 
-    calls = [bufs for entry, bufs in kernel_calls if "weight_grad" in entry]
+    calls = [call.bufs for call in kernel_calls if "weight_grad" in call.name]
     assert [len(bufs) for bufs in calls] == [3]
 
     reference_leaves = {

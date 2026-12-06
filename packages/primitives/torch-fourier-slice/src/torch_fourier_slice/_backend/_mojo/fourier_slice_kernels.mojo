@@ -17,7 +17,9 @@ implementation is split into grouped files:
     _device.mojo        GPU kernels + launchers
     fourier_slice_kernels.mojo  (this file) the Python-facing entry points
 
-- **CPU**: `parallelize` over projections (one thread per pose), atomic scatter.
+- **CPU**: the poses are shared between worker threads, as many as the call's
+  size and `torch.get_num_threads()` warrant (a small call runs on the calling
+  thread alone; see `_cpu_workers`); the scatter accumulates atomically.
 - **GPU**: one `DeviceContext` thread per rfft pixel, reading and writing the
   memory behind torch device tensors **in place** -- no host round-trip. The
   Python caller places every buffer (inputs and pre-zeroed outputs) on the
@@ -45,6 +47,7 @@ Tensor layouts (C-contiguous, rfft with DC at the origin):
     shifts_3d   float32 [bv_shift_3d, bp, 3]
 """
 
+from std.atomic import Atomic
 from std.os import abort
 from std.python import PythonObject
 from std.python.bindings import PythonModuleBuilder
@@ -266,13 +269,120 @@ def PyInit_fourier_slice_kernels() abi("C") -> PythonObject:
                 "insert_central_slices_rfft_3d_weight_grad_gpu",
                 docstring="Slice-insertion weight gradients (GPU).",
             )
+        m.def_function[cpu_worker_count](
+            "cpu_worker_count",
+            docstring="Threads a CPU entry point would share a call between.",
+        )
         return m.finalize()
     except e:
         abort(String("failed to create fourier_slice_kernels module: ", e))
 
 
 # ===========================================================================
-# CPU entry points (parallelize over poses)
+# CPU work sharing
+# ===========================================================================
+
+comptime CPU_GRAIN = 4096
+"""Pixels of work (see `_cpu_workers`) each worker of a CPU call must have.
+
+A trilinear pixel takes 25 to 60 ns on one core (gather to scatter; EPYC 9354),
+so this is 0.1 to 0.25 ms of work per worker.
+"""
+
+comptime CPU_CUBIC_WORK = 8
+"""Work of a cubic-interpolated pixel, in linear ones (4^3 voxels against 2^3)."""
+
+comptime CPU_CHUNKS_PER_WORKER = 8
+"""Chunks the units of a shared call are cut into, per worker (see `_run_cpu`)."""
+
+
+def _cpu_workers(
+    params_obj: PythonObject, units: Int, pixels_per_unit: Int, interp: Int
+) raises -> Int:
+    """Number of workers for a CPU call of `units` units of work.
+
+    A unit (a pose, or a row of one) is what a worker takes whole, and has
+    `pixels_per_unit` pixels. The count is the smallest of
+
+    - `KernelParams.num_threads`, the caller's `torch.get_num_threads()`, so
+      `torch.set_num_threads` (and the 1 torch sets in its own worker threads)
+      governs these kernels like torch's own;
+    - the physical cores this process may run on (`num_physical_cores` follows
+      its CPU affinity);
+    - the units;
+    - the pixels of work per `CPU_GRAIN`, a cubic pixel counting as
+      `CPU_CUBIC_WORK`: handing work to the pool costs tens of microseconds
+      (two workers only beat one from about 40 us of work), so each worker must
+      have a multiple of that to do. A small call gets 1 and runs on the
+      calling thread alone (see `_run_cpu`).
+    """
+    var work = units * pixels_per_unit
+    if interp == CUBIC:
+        work *= CPU_CUBIC_WORK
+    var limit = min(Int(py=params_obj.num_threads), num_physical_cores())
+    return max(min(limit, min(units, work // CPU_GRAIN)), 1)
+
+
+def cpu_worker_count(
+    params_obj: PythonObject, units: PythonObject, pixels_per_unit: PythonObject
+) raises -> PythonObject:
+    """`_cpu_workers` for a `KernelParams` (its `num_threads` and `interp`), as
+    Python can call it: what the tests of the work sharing check."""
+    return PythonObject(
+        _cpu_workers(
+            params_obj,
+            Int(py=units),
+            Int(py=pixels_per_unit),
+            Int(py=params_obj.interp),
+        )
+    )
+
+
+@always_inline
+def _run_cpu[func: def(Int) capturing[_] -> None](units: Int, workers: Int):
+    """Call `func(0) ... func(units - 1)`, shared between `workers` threads.
+
+    With one worker the loop runs here, on the calling thread, and no other
+    thread is woken. `parallelize` wakes one thread of the runtime's pool per
+    worker asked for, with or without work for it (a single-pose 16^3 call
+    given every core cost 2 ms of CPU time for 0.01 ms of work), and, called
+    from Python, leaves the calling thread waiting for them.
+
+    With several, each worker takes the next of `CPU_CHUNKS_PER_WORKER` times
+    as many contiguous chunks of units until none is left, rather than one
+    fixed share: a worker that is held up (a core shared with another process,
+    or with torch's own threads still spinning after the op before this one)
+    then does less of the work instead of making the call wait for its share.
+    """
+    if workers <= 1:
+        for unit in range(units):
+            func(unit)
+        return
+    var chunks = min(units, workers * CPU_CHUNKS_PER_WORKER)
+    var next_chunk = Atomic[DType.int64](0)
+
+    @parameter
+    def take_chunks(worker: Int):
+        while True:
+            var chunk = Int(next_chunk.fetch_add(1))
+            if chunk >= chunks:
+                break
+            for unit in range(
+                chunk * units // chunks, (chunk + 1) * units // chunks
+            ):
+                func(unit)
+
+    parallelize[take_chunks](workers, workers)
+
+
+# ===========================================================================
+# CPU entry points
+#
+# Each shares its work between `_cpu_workers` threads (`_run_cpu`). The unit a
+# worker takes whole is a pose, or a row of a slice where a pixel's result does
+# not depend on which worker computed it (the slice gathers). The scatters and
+# the pose gradients keep a pose on one worker: splitting one would change the
+# order its sums are added in.
 # ===========================================================================
 
 
@@ -292,22 +402,29 @@ def extract_central_slices_rfft_3d(
     var p = _extract_slice_3d_params(bufs, params_obj)
     var bv = Int(py=bufs[0].shape[0])
 
+    # A unit of work is one output row, not one pose: every pixel is its own
+    # gather and store, so the rows of a pose can go to different workers (one
+    # large slice then uses them all) without changing a bit of the result.
     @parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](row: Int):
+        var vp = row // p.proj_sidelength
+        var y = row % p.proj_sidelength
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
-        for y in range(p.proj_sidelength):
-            for x in range(p.proj_sidelength_half()):
-                _extract_slice_3d_pixel[interp](
-                    rec, rot, shifts_2d, shifts_3d, proj, i_bv, i_bp, y, x, p
-                )
+        for x in range(p.proj_sidelength_half()):
+            _extract_slice_3d_pixel[interp](
+                rec, rot, shifts_2d, shifts_3d, proj, i_bv, i_bp, y, x, p
+            )
 
-    if (
-        p.interp == CUBIC
-    ):  # runtime interp code -> pick the comptime specialisation once
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+    var rows = bv * p.bp * p.proj_sidelength
+    var workers = _cpu_workers(
+        params_obj, rows, p.proj_sidelength_half(), p.interp
+    )
+    # runtime interp code -> pick the comptime specialisation once
+    if p.interp == CUBIC:
+        _run_cpu[worker[CUBIC]](rows, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](rows, workers)
     return PythonObject(0)
 
 
@@ -350,12 +467,18 @@ def insert_central_slices_rfft_3d(
                     p,
                 )
 
-    if (
-        p.interp == CUBIC
-    ):  # runtime interp code -> pick the comptime specialisation once
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+    var poses = bv * p.bp
+    var workers = _cpu_workers(
+        params_obj,
+        poses,
+        p.proj_sidelength * p.proj_sidelength_half(),
+        p.interp,
+    )
+    # runtime interp code -> pick the comptime specialisation once
+    if p.interp == CUBIC:
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -388,12 +511,13 @@ def extract_central_lines_rfft_3d(
                 rec, direction, shifts_3d, line, i_bv, i_bp, x, p
             )
 
-    if (
-        p.interp == CUBIC
-    ):  # runtime interp code -> pick the comptime specialisation once
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+    var poses = bv * p.bp
+    var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
+    # runtime interp code -> pick the comptime specialisation once
+    if p.interp == CUBIC:
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -423,12 +547,13 @@ def insert_central_lines_rfft_3d(
                 inp, weights, direction, shifts_3d, vol, wvol, i_bv, i_bp, x, p
             )
 
-    if (
-        p.interp == CUBIC
-    ):  # runtime interp code -> pick the comptime specialisation once
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+    var poses = bv * p.bp
+    var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
+    # runtime interp code -> pick the comptime specialisation once
+    if p.interp == CUBIC:
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -461,10 +586,13 @@ def extract_central_lines_rfft_2d(
                 img, direction, shifts_2d, line, i_bv, i_bp, x, p
             )
 
+    var poses = bv * p.bp
+    var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
+    # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -494,10 +622,13 @@ def insert_central_lines_rfft_2d(
                 inp, weights, direction, shifts_2d, vol, wvol, i_bv, i_bp, x, p
             )
 
+    var poses = bv * p.bp
+    var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
+    # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -541,10 +672,13 @@ def extract_central_lines_rfft_2d_pose_grad(
             _grad_add(grad_shift, sbase + 0, pose_sum[2], True)
             _grad_add(grad_shift, sbase + 1, pose_sum[3], True)
 
+    var poses = bv * p.bp
+    var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
+    # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -583,10 +717,13 @@ def insert_central_lines_rfft_2d_pose_grad(
             _grad_add(grad_shift, sbase + 0, pose_sum[2], True)
             _grad_add(grad_shift, sbase + 1, pose_sum[3], True)
 
+    var poses = bv * p.bp
+    var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
+    # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -613,10 +750,13 @@ def insert_central_lines_rfft_2d_weight_grad(
                 gwimg, direction, grad_weight, i_bv, i_bp, x, p
             )
 
+    var poses = bv * p.bp
+    var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
+    # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -662,10 +802,13 @@ def extract_central_lines_rfft_3d_pose_grad(
             _grad_add(grad_shift_3d, s3base + 1, pose_sum[4], True)
             _grad_add(grad_shift_3d, s3base + 2, pose_sum[5], True)
 
+    var poses = bv * p.bp
+    var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
+    # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -706,10 +849,13 @@ def insert_central_lines_rfft_3d_pose_grad(
             _grad_add(grad_shift_3d, s3base + 1, pose_sum[4], True)
             _grad_add(grad_shift_3d, s3base + 2, pose_sum[5], True)
 
+    var poses = bv * p.bp
+    var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
+    # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -736,10 +882,13 @@ def insert_central_lines_rfft_3d_weight_grad(
                 gwvol, direction, grad_weight, i_bv, i_bp, x, p
             )
 
+    var poses = bv * p.bp
+    var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
+    # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -830,12 +979,18 @@ def extract_central_slices_rfft_3d_pose_grad(
             _grad_add(grad_mag, mbase + 3, pose_sum[17], True)
             _grad_add(grad_mag, mbase + 4, pose_sum[18], True)
 
-    if (
-        p.interp == CUBIC
-    ):  # runtime interp code -> pick the comptime specialisation once
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+    var poses = bv * p.bp
+    var workers = _cpu_workers(
+        params_obj,
+        poses,
+        p.proj_sidelength * p.proj_sidelength_half(),
+        p.interp,
+    )
+    # runtime interp code -> pick the comptime specialisation once
+    if p.interp == CUBIC:
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -881,12 +1036,18 @@ def insert_central_slices_rfft_3d_pose_grad(
             grad_rot, grad_shift, grad_shift_3d, i_bv, i_bp, pose_sum, p
         )
 
-    if (
-        p.interp == CUBIC
-    ):  # runtime interp code -> pick the comptime specialisation once
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+    var poses = bv * p.bp
+    var workers = _cpu_workers(
+        params_obj,
+        poses,
+        p.proj_sidelength * p.proj_sidelength_half(),
+        p.interp,
+    )
+    # runtime interp code -> pick the comptime specialisation once
+    if p.interp == CUBIC:
+        _run_cpu[worker[CUBIC]](poses, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](poses, workers)
     return PythonObject(0)
 
 
@@ -903,22 +1064,27 @@ def insert_central_slices_rfft_3d_weight_grad(
     var p = _slice_3d_grad_params(bufs, params_obj, 1)
     var bv = Int(py=bufs[0].shape[0])
 
+    # one unit of work per output row (see `extract_central_slices_rfft_3d`)
     @parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](row: Int):
+        var vp = row // p.proj_sidelength
+        var y = row % p.proj_sidelength
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
-        for y in range(p.proj_sidelength):
-            for x in range(p.proj_sidelength_half()):
-                _insert_slice_3d_weight_grad_pixel[interp](
-                    gwvol, rot, grad_weight, i_bv, i_bp, y, x, p
-                )
+        for x in range(p.proj_sidelength_half()):
+            _insert_slice_3d_weight_grad_pixel[interp](
+                gwvol, rot, grad_weight, i_bv, i_bp, y, x, p
+            )
 
-    if (
-        p.interp == CUBIC
-    ):  # runtime interp code -> pick the comptime specialisation once
-        parallelize[worker[CUBIC]](bv * p.bp, num_physical_cores())
+    var rows = bv * p.bp * p.proj_sidelength
+    var workers = _cpu_workers(
+        params_obj, rows, p.proj_sidelength_half(), p.interp
+    )
+    # runtime interp code -> pick the comptime specialisation once
+    if p.interp == CUBIC:
+        _run_cpu[worker[CUBIC]](rows, workers)
     else:
-        parallelize[worker[LINEAR]](bv * p.bp, num_physical_cores())
+        _run_cpu[worker[LINEAR]](rows, workers)
     return PythonObject(0)
 
 

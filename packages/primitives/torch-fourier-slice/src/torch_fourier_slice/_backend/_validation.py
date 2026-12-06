@@ -83,6 +83,8 @@ class KernelParams(NamedTuple):
     interp: int
     ewald_curvature: float
     has_shifts_3d: int
+    # most threads a CPU kernel may use: torch.get_num_threads() at the call
+    num_threads: int
     line_length: int = 0  # real-space length of the lines (line kernels only)
     # anisotropic magnification of the slices (see `Magnification`)
     mag_yy: float = 1.0

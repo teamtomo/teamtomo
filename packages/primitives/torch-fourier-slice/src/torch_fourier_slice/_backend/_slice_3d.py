@@ -83,6 +83,7 @@ def run_extract_slices_3d(
         interp=interp_code(interpolation),
         ewald_curvature=float(ewald_curvature),
         has_shifts_3d=int(has_shifts_3d),
+        num_threads=torch.get_num_threads(),
         **magnification._asdict(),
     )
 
@@ -170,6 +171,7 @@ def run_insert_slices_3d(
         interp=interp_code(interpolation),
         ewald_curvature=float(ewald_curvature),
         has_shifts_3d=int(has_shifts_3d),
+        num_threads=torch.get_num_threads(),
         **magnification._asdict(),
     )
     bufs = (slices_r, w_in, rot, shifts_2d_t, shifts_3d_t, vol_r, wvol)
@@ -288,6 +290,7 @@ def run_slice_3d_pose_grad(
         interp=interp_code(interpolation),
         ewald_curvature=float(ewald_curvature),
         has_shifts_3d=int(has_shifts_3d),
+        num_threads=torch.get_num_threads(),
         **magnification._asdict(),
         compute_mag_grad=int(compute_mag_grad),
     )
@@ -367,6 +370,7 @@ def run_slice_3d_weight_grad(
         interp=interp_code(interpolation),
         ewald_curvature=float(ewald_curvature),
         has_shifts_3d=0,
+        num_threads=torch.get_num_threads(),
         **magnification._asdict(),
     )
     bufs = (gwvol, rot, grad_weight)

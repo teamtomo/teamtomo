@@ -10,11 +10,18 @@ Only the rfft-level operators: in the real-space layer (``project_3d_to_2d``
 
 import pytest
 import torch
-from _ops import DEVICES, OPS, gradients, op_inputs, requires_mojo, run_op
+from _ops import (
+    DEVICES,
+    OPS,
+    gradients,
+    op_inputs,
+    record_kernel_calls,
+    requires_mojo,
+    run_op,
+)
 
 import torch_fourier_slice
 from torch_fourier_slice import reference
-from torch_fourier_slice._backend import _line_2d, _line_3d, _slice_3d
 
 pytestmark = requires_mojo
 
@@ -37,30 +44,6 @@ GPU_ENTRY_POINTS = {
 
 def _loss(outputs) -> torch.Tensor:
     return sum(output.abs().pow(2).sum() + output.real.sum() for output in outputs)
-
-
-class _RecordingKernels:
-    """The kernel module, recording the name of every entry point called."""
-
-    def __init__(self, module, called: set[str]):
-        self._module = module
-        self._called = called
-
-    def __getattr__(self, name: str):
-        self._called.add(name)
-        return getattr(self._module, name)
-
-
-@pytest.fixture
-def called_kernels(monkeypatch) -> set[str]:
-    """Names of the kernel entry points the backend calls during the test."""
-    called: set[str] = set()
-    for backend_module in (_slice_3d, _line_3d, _line_2d):
-        recording = _RecordingKernels(backend_module.kernels(), called)
-        monkeypatch.setattr(
-            backend_module, "kernels", lambda recording=recording: recording
-        )
-    return called
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -88,9 +71,10 @@ def test_no_poses(name, device):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device")
 @pytest.mark.parametrize("user_stream", [False, True])
-def test_no_poses_reaches_every_gpu_entry_point(called_kernels, user_stream):
+def test_no_poses_reaches_every_gpu_entry_point(monkeypatch, user_stream):
     """All 15 GPU entry points take an empty batch, on torch's default stream
     and on a user stream (two branches of each launcher)."""
+    calls = record_kernel_calls(monkeypatch)
 
     def run_all():
         for name in OPS:
@@ -104,4 +88,4 @@ def test_no_poses_reaches_every_gpu_entry_point(called_kernels, user_stream):
     else:
         run_all()
 
-    assert called_kernels == GPU_ENTRY_POINTS
+    assert {call.name for call in calls} == GPU_ENTRY_POINTS
