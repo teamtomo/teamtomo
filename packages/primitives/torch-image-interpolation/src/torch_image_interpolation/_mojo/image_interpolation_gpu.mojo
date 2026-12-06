@@ -48,26 +48,31 @@ from _device import (
 
 
 struct DeviceSession(Movable, Writable):
-    """Process-wide GPU context holder: one `DeviceContext` for all calls.
+    """GPU context holder: one `DeviceContext` per device for all calls.
 
     Constructing a fresh `DeviceContext` per call leaks the underlying Metal
-    command queue and crashes long loops; Python caches one session instead.
+    command queue and crashes long loops; Python caches one session per device
+    index instead (`DeviceSession(device_id)`, see `_kernels.device_session`)
+    and passes the one for the tensors' device: the raw addresses and the
+    stream handle are only valid in that device's context.
     Also caches the `DeviceStream` wrapping torch's current stream (see the
     module docstring for why that matters).
     """
 
     var ctx: DeviceContext
+    var device_id: Int
     var stream_addr: Int
     var stream: Optional[DeviceStream]
 
     def write_to(self, mut writer: Some[Writer]):
-        writer.write("DeviceSession()")
+        writer.write("DeviceSession(device_id=", self.device_id, ")")
 
     def write_repr_to(self, mut writer: Some[Writer]):
-        writer.write("DeviceSession()")
+        writer.write("DeviceSession(device_id=", self.device_id, ")")
 
-    def __init__(out self) raises:
-        self.ctx = DeviceContext()
+    def __init__(out self, device_id: Int = 0) raises:
+        self.ctx = DeviceContext(device_id=device_id)
+        self.device_id = device_id
         self.stream_addr = 0
         self.stream = None
 
@@ -75,7 +80,10 @@ struct DeviceSession(Movable, Writable):
     def py_init(
         out self: DeviceSession, args: PythonObject, kwargs: PythonObject
     ) raises:
-        self = DeviceSession()
+        var device_id = 0
+        if len(args) > 0:
+            device_id = Int(py=args[0])
+        self = DeviceSession(device_id)
 
     def ensure_stream(mut self, stream_addr: Int) raises:
         """Make `self.stream` wrap the (non-zero) external stream `stream_addr`.

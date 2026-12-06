@@ -78,7 +78,7 @@ def run_extract_lines_2d(
     if use_gpu:
         addrs = prepare_launch(device, bufs)
         kernels().extract_central_lines_rfft_2d_gpu(
-            device_session(), bufs, params, addrs
+            device_session(device), bufs, params, addrs
         )
     else:
         kernels().extract_central_lines_rfft_2d(bufs, params)
@@ -151,7 +151,7 @@ def run_insert_lines_2d(
     if use_gpu:
         addrs = prepare_launch(device, bufs)
         kernels().insert_central_lines_rfft_2d_gpu(
-            device_session(), bufs, params, addrs
+            device_session(device), bufs, params, addrs
         )
     else:
         kernels().insert_central_lines_rfft_2d(bufs, params)
@@ -229,7 +229,7 @@ def run_line_2d_pose_grad(
         )
     if use_gpu:
         addrs = prepare_launch(device, bufs)
-        fn(device_session(), bufs, params, addrs)
+        fn(device_session(device), bufs, params, addrs)
     else:
         fn(bufs, params)
     return grad_dir, (grad_shift if has_shifts_2d else None)
@@ -280,7 +280,7 @@ def run_line_2d_weight_grad(
     )
     if use_gpu:
         addrs = prepare_launch(device, bufs)
-        fn(device_session(), bufs, params, addrs)
+        fn(device_session(device), bufs, params, addrs)
     else:
         fn(bufs, params)
     return grad_weight

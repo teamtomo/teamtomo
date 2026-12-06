@@ -88,16 +88,20 @@ def load_error(kind: Literal["cpu", "gpu"]) -> Exception | None:
     return _errors.get(_MODULE_NAMES[kind])
 
 
-_SESSION: object | None = None
+_sessions: dict[int, object] = {}
 
 
-def device_session() -> object:
-    """Process-wide cached GPU ``DeviceSession`` (one ``DeviceContext``).
+def device_session(index: int = 0) -> object:
+    """Cached GPU ``DeviceSession`` of device ``index`` (one ``DeviceContext``).
 
-    A fresh ``DeviceContext`` per call leaks the underlying Metal command
-    queue; one shared session avoids that.
+    One session per device index: the raw device addresses and the stream
+    handle a GPU entry point receives are only valid in the context of the
+    device the tensors live on, so a tensor on ``cuda:1`` must not be launched
+    through device 0's context. Sessions are cached because a fresh
+    ``DeviceContext`` per call leaks the underlying Metal command queue.
     """
-    global _SESSION
-    if _SESSION is None:
-        _SESSION = gpu_kernels().DeviceSession()  # type: ignore[attr-defined]
-    return _SESSION
+    session = _sessions.get(index)
+    if session is None:
+        session = gpu_kernels().DeviceSession(index)  # type: ignore[attr-defined]
+        _sessions[index] = session
+    return session

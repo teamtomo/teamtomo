@@ -87,6 +87,21 @@ def device_address(t: torch.Tensor) -> int:
     return t.data_ptr()
 
 
+def device_index(device: torch.device) -> int:
+    """Index of ``device`` among the GPUs, as Mojo's ``DeviceContext`` counts them.
+
+    CUDA: the device's own index, or torch's current device for a bare
+    ``"cuda"``. torch and Mojo both enumerate the devices as the CUDA driver
+    does, so the index means the same GPU to both (also under
+    ``CUDA_VISIBLE_DEVICES``). Metal has a single device, index 0.
+    """
+    if device.type != "cuda":
+        return 0
+    if device.index is None:
+        return torch.cuda.current_device()
+    return device.index
+
+
 def stream_address(device: torch.device) -> int:
     """Address of torch's active GPU stream for the launch to enqueue on.
 
