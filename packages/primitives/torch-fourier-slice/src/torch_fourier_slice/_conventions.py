@@ -1,4 +1,4 @@
-"""Translate the canonical-API pose / Ewald arguments into kernel conventions."""
+"""Translate the public pose / Ewald arguments into kernel conventions."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ def to_zyx_matrices(
     """Rotation matrices acting on zyx vectors, as the kernels expect.
 
     xyz matrices (``zyx_matrices=False``) are converted by flipping the last two
-    axes, as in the canonical layer.
+    axes.
     """
     if zyx_matrices:
         return rotation_matrices
@@ -38,7 +38,7 @@ def ewald_coefficient(
 ) -> float:
     """Signed Ewald z-offset coefficient for the kernels (0 = flat slice).
 
-    The canonical layer bends the slice by ``dz = wavelength * |k|^2 / 2`` in
+    The slice is bent by ``dz = wavelength * |k|^2 / 2`` in
     physical units; in index units of a volume of side ``sidelength`` that is
     ``dz = wavelength / (2 * px_size * sidelength) * |k|^2``.
     """

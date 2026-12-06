@@ -1,4 +1,4 @@
-"""Mojo-backed central-slice / central-line extraction (rfft layer).
+"""Central-slice / central-line extraction (rfft layer).
 
 Central slices: 3D volume -> 2D slices
 --------------------------------------
@@ -22,19 +22,20 @@ Shared parameters (both forms):
   frequency coordinates (image frame) into the volume frame, a passive
   rotation: the slice extracted with R is that of the volume rotated by R^T.
   The real-space :func:`.project_3d_to_2d` takes the active rotation R.
-- ``shifts_3d``: optional ``(..., bp, 3)`` shifts in the volume frame (before
+- ``shifts_3d``: optional ``(bp, 3)`` shifts in the volume frame (before
   rotation), xyz unless ``zyx_shifts=True``; ``shifts_2d``: optional
-  ``(..., bp, 2)`` shifts in the projection plane (after rotation), xy unless
-  ``yx_shifts=True``.
+  ``(bp, 2)`` shifts in the projection plane (after rotation), xy unless
+  ``yx_shifts=True``. The multi-channel form also takes ``(bv, bp, 3)`` /
+  ``(bv, bp, 2)``, one set per volume.
 - ``output_shape``: ``(H_out, W_out)`` square, of any side, default ``(h, h)``. The
   volume and the slices share a pixel size, so slice frequency index ``k``
   samples the volume at ``k * h / H_out``, so a volume padded to twice the
   output's side is oversampled twofold.
 - ``fftfreq_max``: cutoff in cycles/pixel, default ``0.5`` (Nyquist); ``None``
-  keeps every frequency, the slice corners included, as the canonical layer does;
+  keeps every frequency, the slice corners included;
   ``interpolation``: ``"linear"`` / ``"cubic"``.
 - ``transform_matrix``: optional ``(2, 2)`` anisotropic magnification ``A`` in
-  real space (yx), as in the canonical layer: the slice is the DFT of the image
+  real space (yx): the slice is the DFT of the image
   whose value at ``r`` is the unmagnified projection's at ``A r``. Each pixel at
   frequency ``k`` samples ``(A^-1)^T k`` before the Ewald offset and the
   rotation, inside the kernel, and its value carries that change of variables'
@@ -43,25 +44,23 @@ Shared parameters (both forms):
   ``(A^-1)^T`` (with the Ewald offset's dependence on it), and the scale adds
   its own term.
 - ``apply_ewald_curvature`` / ``ewald_voltage_kv`` / ``ewald_flip_sign`` /
-  ``ewald_px_size``: bend the slice onto an Ewald sphere, as in the canonical
-  layer (default: flat slice).
+  ``ewald_px_size``: bend the slice onto an Ewald sphere (default: flat slice).
 
 Central lines: 3D volume -> 1D lines
 ------------------------------------
 
-The atomic primitive of the frame-free line graph: sample 1D central lines from
-a 3D rfft volume (DC at origin), indexed by a **direction** on the sphere. A
+Sample 1D central lines from a 3D rfft volume (DC at origin), each posed by a
+**direction** on the sphere. A
 central line is the degenerate central slice whose in-plane (y) axis is collapsed
 to the single DC row -- the projection-slice theorem applied a second time (a
 line through the origin of a slice is a line through the origin of the 3D
-transform). The node is a complex rfft half-line sampled along a direction ``u``
+transform). A line is a complex rfft half-line sampled along a direction ``u``
 (a unit vector, the real-space line direction, unchanged in Fourier space);
-``line(-u) = conj(line(u))``, so nodes live on RP². A bare line needs only its
-direction, not a rotation matrix -- rotating about the line's own axis is a gauge
-the values are blind to.
+``line(-u) = conj(line(u))``. A line needs only its direction, not a rotation
+matrix: its values don't change with a rotation about its own axis.
 
 Differentiable w.r.t. the volume (adjoint = 1D->3D line scatter), the
-``directions`` (a per-node 3-vector gradient) and ``shifts_3d``.
+``directions`` (a 3-vector gradient per line) and ``shifts_3d``.
 
 Two rank forms share one Mojo kernel; the Python layer only squeezes / transposes:
 
@@ -75,11 +74,10 @@ Central lines: 2D image -> 1D lines
 Sample 1D central lines from a 2D rfft image (DC at origin), indexed by a
 **direction** ``u`` on the circle (a unit vector). ``line[s] =
 F(s*u)``; by the projection-slice theorem this is the 1D FT of the image's
-projection onto the ``u`` axis (a Radon sinogram row). This is the graph's node
-factory: nodes come from each crop's 2D FT, not the 3D volume.
+projection onto the ``u`` axis (a Radon sinogram row).
 
-Differentiable w.r.t. the image (adjoint = 1D->2D line scatter). Direction
-gradients (the 2D pose-gradient kernel) are a follow-up.
+Differentiable w.r.t. the image (adjoint = 1D->2D line scatter), the
+``directions`` and ``shifts_2d``.
 
 - single image:  ``image_rfft (h, w)`` -> ``lines (bp, w_out)``
 - multi-image:   ``image_rfft (bv, h, w)`` -> ``lines (bp, bv, w_out)``
@@ -147,7 +145,7 @@ def _extract_slices_3d(
     ewald_flip_sign,
     ewald_px_size,
 ):
-    """Run the differentiable kernel in its canonical ``(bv, bp, ...)`` layout."""
+    """Run the operation of the backend in effect in its ``(bv, bp, ...)`` layout."""
     extract = _slices_3d_op(
         volume_rfft, rotation_matrices, shifts_3d, shifts_2d, transform_matrix
     )
@@ -188,7 +186,7 @@ def extract_central_slices_rfft_3d(
     ewald_flip_sign: bool = False,
     ewald_px_size: float = 1.0,
 ) -> torch.Tensor:
-    """Extract 2D central slices from one 3D rfft volume (Mojo kernel).
+    """Extract 2D central slices from one 3D rfft volume.
 
     ``volume_rfft`` is a complex rfft volume ``(d, h, w)`` with DC at the origin
     (``w = h//2+1``, cubic, any side); its device selects the CPU/GPU backend. See the
@@ -240,7 +238,7 @@ def extract_central_slices_rfft_3d_multichannel(
     ewald_flip_sign: bool = False,
     ewald_px_size: float = 1.0,
 ) -> torch.Tensor:
-    """Extract 2D central slices from a batch of 3D rfft volumes (Mojo kernel).
+    """Extract 2D central slices from a batch of 3D rfft volumes.
 
     ``volume_rfft`` is ``(bv, d, h, w)`` (complex rfft, DC at origin). Poses are
     shared across volumes (``rotation_matrices (bp, 3, 3)``) or per-volume
@@ -281,7 +279,7 @@ def _extract_lines_3d(
     zyx_shifts,
     interpolation,
 ):
-    """Run the differentiable kernel in its canonical ``(bv, bp, w)`` layout."""
+    """Run the operation of the backend in effect in its ``(bv, bp, w)`` layout."""
     extract = _lines_3d_op(volume_rfft, directions, shifts_3d)
     return extract(
         volume_rfft,
@@ -304,7 +302,7 @@ def extract_central_lines_rfft_3d(
     zyx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> torch.Tensor:
-    """Extract 1D central lines from one 3D rfft volume (Mojo kernel).
+    """Extract 1D central lines from one 3D rfft volume.
 
     Parameters
     ----------
@@ -313,13 +311,13 @@ def extract_central_lines_rfft_3d(
         selects the CPU/GPU backend.
     directions : torch.Tensor
         Real ``(3,)`` / ``(bp, 3)`` **unit** direction vectors on the sphere;
-        the line is sampled along ``k = s * u``. ``bp`` is the number of line
-        nodes. A non-unit ``u`` rescales the line's frequency sampling.
+        the line is sampled along ``k = s * u``. ``bp`` is the number of
+        lines. A non-unit ``u`` rescales the line's frequency sampling.
     shifts_3d : torch.Tensor | None
-        Optional ``(..., bp, 3)`` shift in the volume frame; applied as the
-        per-node ``s * (u . t)`` phase ramp (the design's translation model).
+        Optional ``(bp, 3)`` shifts in the volume frame; applied as the
+        ``s * (u . t)`` phase ramp of each line.
     output_length : int | None
-        Box length ``L`` of the line, even or odd; the node is the rfft half-line of
+        Box length ``L`` of the line, even or odd; the line is the rfft half-line of
         length ``L//2+1``. Defaults to the volume side ``h``. Line frequency
         index ``k`` samples the volume at ``k * h / L`` along the direction.
     fftfreq_max, interpolation
@@ -361,7 +359,7 @@ def extract_central_lines_rfft_3d_multichannel(
     zyx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> torch.Tensor:
-    """Extract 1D central lines from a batch of 3D rfft volumes (Mojo kernel).
+    """Extract 1D central lines from a batch of 3D rfft volumes.
 
     ``volume_rfft`` is ``(bv, d, h, w)``. Directions are shared across volumes
     (``(bp, 3)``) or per-volume (``(bv, bp, 3)``).
@@ -393,7 +391,7 @@ def _extract_lines_2d(
     yx_shifts,
     interpolation,
 ):
-    """Run the differentiable kernel in its canonical ``(bv, bp, w)`` layout."""
+    """Run the operation of the backend in effect in its ``(bv, bp, w)`` layout."""
     extract = _lines_2d_op(image_rfft, directions, shifts_2d)
     return extract(
         image_rfft,
@@ -416,11 +414,11 @@ def extract_central_lines_rfft_2d(
     yx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> torch.Tensor:
-    """Extract 1D central lines from one 2D rfft image (Mojo kernel).
+    """Extract 1D central lines from one 2D rfft image.
 
     ``image_rfft`` is complex ``(h, w)`` (DC at origin, ``w = h//2+1``).
     ``directions`` are ``(2,)`` / ``(bp, 2)`` unit vectors; ``shifts_2d`` are
-    optional ``(..., bp, 2)`` image translations (phase ramp). Both are xy unless
+    optional ``(bp, 2)`` image translations (phase ramp). Both are xy unless
     ``yx_directions`` / ``yx_shifts`` is True. ``output_length`` is the line
     length ``L`` (the image side ``h`` by default); line frequency index ``k``
     samples the image at ``k * h / L`` along the direction. Returns complex
@@ -454,7 +452,7 @@ def extract_central_lines_rfft_2d_multichannel(
     yx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> torch.Tensor:
-    """Extract 1D central lines from a batch of 2D rfft images (Mojo kernel).
+    """Extract 1D central lines from a batch of 2D rfft images.
 
     ``image_rfft`` is ``(bv, h, w)``; directions shared ``(bp, 2)`` or per-image
     ``(bv, bp, 2)``. Returns complex ``(bp, bv, w_out)`` (pose-major).
