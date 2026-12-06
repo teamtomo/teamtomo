@@ -14,7 +14,8 @@ weights `w[a][k]` and derivatives `dw[a][k]`; a sample touches the `T ** ndim`
 product taps. Edge handling mirrors the torch path of this package:
 
 - a sample whose coordinate lies outside `[0, D_a - 1]` on any axis reads /
-  writes / receives gradient nothing (it is masked to zero);
+  writes / receives gradient nothing (it is masked to zero). A NaN coordinate
+  is outside too (see `_inside`);
 - taps that fall outside the image are clamped to the edge voxel. For CUBIC
   this is `grid_sample`'s `padding_mode="border"` behaviour for its 4x4
   stencil. A LINEAR (or NEAREST) tap can only fall outside at the upper edge,
@@ -74,6 +75,19 @@ def _round_half_even(x: Float32) -> Float32:
     if r - x == 0.5 and Int(r) % 2 != 0:
         r -= 1.0
     return r
+
+
+@always_inline
+def _inside(x: Float32, d: Int) -> Bool:
+    """Whether coordinate `x` lies within `[0, d - 1]`, the extent of an axis.
+
+    Written so that NaN is OUTSIDE: every comparison with NaN is false, so the
+    negated form (`x < 0 or x > d - 1`) would let a NaN coordinate through to
+    `Int(floor(x))`, whose result is garbage that the index math then wraps
+    out of bounds. The torch path drops such samples as well (its `>=` / `<=`
+    mask is false for them). +-inf fail the comparisons like any far-away value.
+    """
+    return x >= 0.0 and x <= Float32(d - 1)
 
 
 @always_inline
@@ -151,7 +165,7 @@ struct Stencil[ndim: Int, interp: Int]:
             var d = p.dim(a)
             dims[a] = d
             var x = coords[unsafe_offset=s * Self.ndim + a]
-            if x < 0.0 or x > Float32(d - 1):
+            if not _inside(x, d):
                 self.inside = False
                 return
             base[a] = _base_index[Self.interp](x)

@@ -469,3 +469,157 @@ def test_insert_coordinate_dtypes_match_torch(ndim, dtype):
         assert ref[0] == "ok"
         with use_backend("mojo"):
             _assert_same(ref[1], fn())
+
+
+# ---------------------------------------------------------------------------
+# NaN / inf coordinates are outside the image: nothing is read or written for
+# them. (`x < 0 or x > d - 1` is false for NaN, so they used to pass as inside
+# and `Int(floor(NaN))` went into the index math.)
+# ---------------------------------------------------------------------------
+
+_NONFINITE = [float("nan"), float("inf"), float("-inf")]
+_N_SERIAL = (40,)
+_N_PARALLEL = (300, 250)  # enough samples for the partitioned CPU scatter
+
+
+def _spoil(coords, ndim, bad):
+    """`coords` with every 7th sample made `bad` on one axis, and those samples'
+    mask. Also returns the same coordinates with -1 (plainly outside) instead."""
+    flat = coords.clone().reshape(-1, ndim)
+    rows = torch.arange(0, flat.shape[0], 7)
+    mask = torch.zeros(flat.shape[0], dtype=torch.bool)
+    mask[rows] = True
+    outside = flat.clone()
+    flat[rows, rows % ndim] = bad
+    outside[rows, rows % ndim] = -1.0
+    batch = coords.shape[: coords.ndim - (ndim > 1)]
+    return (
+        flat.reshape(coords.shape),
+        outside.reshape(coords.shape),
+        mask.reshape(batch),
+    )
+
+
+def _ramp(t):
+    return torch.linspace(-1, 1, t.numel(), device=t.device).reshape(t.shape)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize("bad", _NONFINITE)
+def test_sample_nonfinite_coordinates(device, ndim, bad):
+    image = _image(ndim, channels=2).to(device)
+    coords, outside, mask = (
+        t.to(device) for t in _spoil(_coords(ndim, n=_N_SERIAL), ndim, bad)
+    )
+    for mode in SAMPLE_MODES[ndim]:
+        with use_backend("mojo"):
+            out = SAMPLE[ndim](image, coords, interpolation=mode)
+            expected = SAMPLE[ndim](image, outside, interpolation=mode)
+        # exactly as if the coordinate were anywhere else outside the image
+        assert torch.equal(out, expected), mode
+        assert torch.count_nonzero(out[mask]) == 0
+        with use_backend("torch"):
+            ref = SAMPLE[ndim](image, coords, interpolation=mode)
+        if mode in ("cubic", "bicubic"):
+            # Known difference: grid_sample's bicubic propagates the NaN (and
+            # turns inf into NaN), and the torch path's `samples *= 0` mask
+            # cannot clear it. Mojo masks these samples to 0 like any other
+            # outside coordinate; the valid samples agree.
+            assert ref[mask].isnan().all()
+            _assert_same(ref[~mask], out[~mask])
+        else:
+            _assert_same(ref, out)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize("bad", _NONFINITE)
+@pytest.mark.parametrize("n", [_N_SERIAL, _N_PARALLEL])
+def test_insert_nonfinite_coordinates_are_dropped(device, ndim, bad, n):
+    """torch drops them; Mojo used to deposit the value at index 0 (nearest) or
+    write NaN into image and weights (linear)."""
+    coords, _, mask = (t.to(device) for t in _spoil(_coords(ndim, n=n), ndim, bad))
+    values = torch.randn((*n, 2), generator=torch.Generator().manual_seed(2))
+    values = values.to(device)
+    for mode in INSERT_MODES[ndim]:
+        results = {}
+        for backend in ("torch", "mojo"):
+            image = torch.zeros((2, *SHAPES[ndim]), device=device)
+            with use_backend(backend):
+                results[backend] = INSERT[ndim](
+                    values, coords, image, interpolation=mode
+                )
+        for ref, out in zip(results["torch"], results["mojo"], strict=True):
+            assert torch.isfinite(out).all()
+            assert torch.allclose(ref, out, rtol=1e-3, atol=1e-3 * ref.abs().max())
+        # the weights hold exactly the samples that were kept
+        kept = torch.tensor(float((~mask).sum()))
+        assert torch.isclose(results["mojo"][1].sum().cpu(), kept, rtol=1e-4)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize("bad", _NONFINITE)
+@pytest.mark.parametrize("n", [_N_SERIAL, _N_PARALLEL])
+def test_sample_backward_nonfinite_coordinates(device, ndim, bad, n):
+    """Gradients are those of a plainly-outside coordinate: none.
+
+    Bicubic backward over a few thousand samples with one NaN used to abort
+    the process on the CPU (the slab index of `Int(floor(NaN)) - 1` wrapped).
+    The reference is the torch path at the same coordinates with -1 in place of
+    the bad values: at the bad values themselves torch's gradient is NaN for
+    bicubic, and its CPU grid_sample backward segfaults for 1D / 2D linear.
+    """
+    image = _image(ndim, channels=2).to(device)
+    coords, outside, mask = (
+        t.to(device) for t in _spoil(_coords(ndim, n=n), ndim, bad)
+    )
+
+    def grads(backend, crd, mode):
+        img = image.clone().requires_grad_(True)
+        crd = crd.clone().requires_grad_(True)
+        with use_backend(backend):
+            out = SAMPLE[ndim](img, crd, interpolation=mode)
+        (out * _ramp(out)).sum().backward()
+        return img.grad, crd.grad
+
+    for mode in SAMPLE_MODES[ndim]:
+        g_image, g_coords = grads("mojo", coords, mode)
+        ref_image, ref_coords = grads("torch", outside, mode)
+        assert torch.isfinite(g_image).all() and torch.isfinite(g_coords).all()
+        assert torch.count_nonzero(g_coords[mask]) == 0
+        scale = ref_image.abs().max()
+        assert torch.allclose(g_image, ref_image, rtol=1e-3, atol=1e-3 * scale), mode
+        if mode != "nearest":
+            scale = ref_coords.abs().max()
+            assert torch.allclose(g_coords, ref_coords, rtol=1e-3, atol=1e-3 * scale)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize("bad", _NONFINITE)
+def test_insert_backward_nonfinite_coordinates(device, ndim, bad):
+    """Dropped samples get zero gradient, as on the torch path."""
+    coords, _, mask = (
+        t.to(device) for t in _spoil(_coords(ndim, n=_N_SERIAL), ndim, bad)
+    )
+    target = _image(ndim, channels=2, seed=4).to(device)
+
+    def grads(backend, mode):
+        values = torch.ones((*_N_SERIAL, 2), device=device, requires_grad=True)
+        crd = coords.clone().requires_grad_(True)
+        image = torch.zeros((2, *SHAPES[ndim]), device=device)
+        with use_backend(backend):
+            out, weights = INSERT[ndim](values, crd, image, interpolation=mode)
+        ((out * target).sum() + (weights * target[0]).sum()).backward()
+        return values.grad, crd.grad
+
+    for mode in INSERT_MODES[ndim]:
+        ref_values, ref_coords = grads("torch", mode)
+        g_values, g_coords = grads("mojo", mode)
+        assert torch.count_nonzero(g_values[mask]) == 0
+        _assert_same(ref_values, g_values)
+        if mode != "nearest":
+            assert torch.count_nonzero(g_coords[mask]) == 0
+            assert torch.allclose(ref_coords, g_coords, rtol=1e-3, atol=1e-3)
