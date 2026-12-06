@@ -24,10 +24,12 @@ from ._device import prepare_launch
 from ._loader import device_session, kernels
 from ._validation import (
     KernelParams,
+    complex_buffer,
     interp_code,
     prep_rotations,
     prep_shifts_2d,
     prep_shifts_3d,
+    real_buffer,
     validate_reconstruction,
     validate_volume_shape,
 )
@@ -85,9 +87,7 @@ def run_extract_slices_3d(
         **magnification._asdict(),
     )
 
-    rec_r = torch.view_as_real(
-        reconstruction.to(device=tgt, dtype=torch.complex64).contiguous()
-    ).contiguous()
+    rec_r = complex_buffer(reconstruction, tgt)
     bufs = (rec_r, rot, shifts_2d_t, shifts_3d_t, proj_r)
     if use_gpu:
         addrs = prepare_launch(device, bufs)
@@ -142,9 +142,7 @@ def run_insert_slices_3d(
     shifts_2d_t, has_shifts_2d = prep_shifts_2d(shifts_2d, bv, bp, tgt)
     shifts_3d_t, has_shifts_3d = prep_shifts_3d(shifts_3d, bv, bp, tgt)
 
-    slices_r = torch.view_as_real(
-        slices.to(device=tgt, dtype=torch.complex64).contiguous()
-    ).contiguous()
+    slices_r = complex_buffer(slices, tgt)
     vol_r = torch.zeros(
         bv, d, sidelength, sidelength_half, 2, dtype=torch.float32, device=tgt
     )
@@ -152,7 +150,7 @@ def run_insert_slices_3d(
         bv, d, sidelength, sidelength_half, dtype=torch.float32, device=tgt
     )
     if weights is not None:
-        w_in = weights.to(device=tgt, dtype=torch.float32).contiguous()
+        w_in = real_buffer(weights, tgt)
     else:
         w_in = torch.zeros(bv, bp, h, w, dtype=torch.float32, device=tgt)  # unused
 
@@ -275,12 +273,8 @@ def run_slice_3d_pose_grad(
         pixels = pixels.unsqueeze(0)
     proj_sidelength = int(pixels.shape[2])
 
-    vol_r = torch.view_as_real(
-        volume.to(device=tgt, dtype=torch.complex64).contiguous()
-    ).contiguous()
-    pix_r = torch.view_as_real(
-        pixels.to(device=tgt, dtype=torch.complex64).contiguous()
-    ).contiguous()
+    vol_r = complex_buffer(volume, tgt)
+    pix_r = complex_buffer(pixels, tgt)
     grad_rot = torch.zeros(bv_rot, bp, 3, 3, dtype=torch.float32, device=tgt)
     grad_shift = torch.zeros(bv_shift_2d, bp, 2, dtype=torch.float32, device=tgt)
     grad_shift_3d = torch.zeros(bv_shift_3d, bp, 3, dtype=torch.float32, device=tgt)
@@ -365,7 +359,7 @@ def run_slice_3d_weight_grad(
     rot, _bv_rot, bp = prep_rotations(rotations, bv, tgt)
     proj_sidelength_half = proj_sidelength // 2 + 1
 
-    gwvol = grad_weight_vol.to(device=tgt, dtype=torch.float32).contiguous()
+    gwvol = real_buffer(grad_weight_vol, tgt)
     grad_weight = torch.zeros(
         bv, bp, proj_sidelength, proj_sidelength_half, dtype=torch.float32, device=tgt
     )

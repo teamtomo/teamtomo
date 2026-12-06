@@ -27,6 +27,28 @@ def interp_code(interpolation: str) -> int:
     return _INTERP_CODES[interpolation]
 
 
+def complex_buffer(x: torch.Tensor, device: torch.device | str) -> torch.Tensor:
+    """``x`` as the buffer a kernel reads: complex64 on ``device``, viewed as real.
+
+    Contiguous float32 ``(..., 2)``. The kernels read the tensor's memory through
+    its raw address, so a lazy conjugation (``x.conj()``, and every cotangent of
+    a loss such as ``(out.conj() * target).real.sum()``) is resolved first:
+    ``.contiguous()`` alone leaves the conjugate bit set unless it happens to
+    copy, and ``torch.view_as_real`` rejects it.
+    """
+    x = x.to(device=device, dtype=torch.complex64)
+    return torch.view_as_real(x.resolve_conj().resolve_neg().contiguous())
+
+
+def real_buffer(x: torch.Tensor, device: torch.device | str) -> torch.Tensor:
+    """``x`` as the buffer a kernel reads: contiguous float32 on ``device``.
+
+    A lazy negation (``z.conj().imag`` is one) is resolved, as the kernels read
+    the tensor's memory through its raw address (see :func:`complex_buffer`).
+    """
+    return x.to(device=device, dtype=torch.float32).resolve_neg().contiguous()
+
+
 class KernelParams(NamedTuple):
     """Scalar parameters passed to every kernel.
 
@@ -152,7 +174,7 @@ def prep_rotations(
     bp = rotations.shape[1]
     if bv_rot not in (1, bv):
         raise ValueError("rotations batch must be 1 or match batch dimension")
-    rot = rotations.to(device=device, dtype=torch.float32).contiguous()
+    rot = real_buffer(rotations, device)
     return rot, bv_rot, bp
 
 
@@ -177,7 +199,7 @@ def prep_directions_3d(
     bp = d.shape[1]
     if bv_dir not in (1, bv):
         raise ValueError("directions batch must be 1 or match batch dimension")
-    return d.to(device=device, dtype=torch.float32).contiguous(), bv_dir, bp
+    return real_buffer(d, device), bv_dir, bp
 
 
 def prep_directions_2d(
@@ -200,7 +222,7 @@ def prep_directions_2d(
     bp = d.shape[1]
     if bv_dir not in (1, bv):
         raise ValueError("directions batch must be 1 or match batch dimension")
-    return d.to(device=device, dtype=torch.float32).contiguous(), bv_dir, bp
+    return real_buffer(d, device), bv_dir, bp
 
 
 def validate_image_2d(image_rfft: torch.Tensor) -> tuple[torch.Tensor, int, int, int]:
@@ -239,7 +261,7 @@ def prep_shifts_2d(
         raise ValueError("shifts_2d batch must be 1 or match batch dimension")
     if shifts_2d_t.shape[1] != bp:
         raise ValueError("shifts_2d pose count must match rotations")
-    return shifts_2d_t.to(device=device, dtype=torch.float32).contiguous(), 1
+    return real_buffer(shifts_2d_t, device), 1
 
 
 def prep_shifts_3d(
@@ -260,4 +282,4 @@ def prep_shifts_3d(
         raise ValueError("shifts_3d batch must be 1 or match batch dimension")
     if s.shape[1] != bp:
         raise ValueError("shifts_3d pose count must match rotations")
-    return s.to(device=device, dtype=torch.float32).contiguous(), 1
+    return real_buffer(s, device), 1

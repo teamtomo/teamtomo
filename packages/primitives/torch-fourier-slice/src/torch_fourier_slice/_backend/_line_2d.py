@@ -24,9 +24,11 @@ from ._device import prepare_launch
 from ._loader import device_session, kernels
 from ._validation import (
     KernelParams,
+    complex_buffer,
     interp_code,
     prep_directions_2d,
     prep_shifts_2d,
+    real_buffer,
     resolve_line_length,
     validate_image_2d,
     validate_image_shape,
@@ -71,9 +73,7 @@ def run_extract_lines_2d(
         line_length=line_sidelength,
     )
     line_r = torch.zeros(bv, bp, line_half, 2, dtype=torch.float32, device=tgt)
-    img_r = torch.view_as_real(
-        image_rfft.to(device=tgt, dtype=torch.complex64).contiguous()
-    ).contiguous()
+    img_r = complex_buffer(image_rfft, tgt)
     bufs = (img_r, dir_t, shifts_2d_t, line_r)
     if use_gpu:
         addrs = prepare_launch(device, bufs)
@@ -123,13 +123,11 @@ def run_insert_lines_2d(
         raise ValueError("directions pose count must match lines")
     shifts_2d_t, has_shifts_2d = prep_shifts_2d(shifts_2d, bv, bp, tgt)
 
-    lines_r = torch.view_as_real(
-        lines.to(device=tgt, dtype=torch.complex64).contiguous()
-    ).contiguous()
+    lines_r = complex_buffer(lines, tgt)
     vol_r = torch.zeros(bv, h, w_rfft, 2, dtype=torch.float32, device=tgt)
     wvol = torch.zeros(bv, h, w_rfft, dtype=torch.float32, device=tgt)
     if weights is not None:
-        w_in = weights.to(device=tgt, dtype=torch.float32).contiguous()
+        w_in = real_buffer(weights, tgt)
     else:
         w_in = torch.zeros(bv, bp, lw, dtype=torch.float32, device=tgt)  # unused
 
@@ -192,12 +190,8 @@ def run_line_2d_pose_grad(
         line_pixels = line_pixels.unsqueeze(0)
     line_sidelength = resolve_line_length(line_pixels.shape[2], line_length)
 
-    img_r = torch.view_as_real(
-        image.to(device=tgt, dtype=torch.complex64).contiguous()
-    ).contiguous()
-    pix_r = torch.view_as_real(
-        line_pixels.to(device=tgt, dtype=torch.complex64).contiguous()
-    ).contiguous()
+    img_r = complex_buffer(image, tgt)
+    pix_r = complex_buffer(line_pixels, tgt)
     grad_dir = torch.zeros(bv_dir, bp, 2, dtype=torch.float32, device=tgt)
     grad_shift = torch.zeros(bv_shift_2d, bp, 2, dtype=torch.float32, device=tgt)
 
@@ -257,7 +251,7 @@ def run_line_2d_weight_grad(
     dir_t, _bv_dir, bp = prep_directions_2d(directions, bv, tgt)
     line_half = line_sidelength // 2 + 1
 
-    gwimg = grad_weight_img.to(device=tgt, dtype=torch.float32).contiguous()
+    gwimg = real_buffer(grad_weight_img, tgt)
     grad_weight = torch.zeros(bv, bp, line_half, dtype=torch.float32, device=tgt)
     radius = radius_cutoff(fftfreq_max, line_sidelength)
     params = KernelParams(

@@ -1,0 +1,148 @@
+"""The six rfft-level operators, each with one set of valid inputs (test helper).
+
+For tests that check a property of every operator on every backend and device:
+:func:`op_inputs` gives the tensors of a valid call (every one of them
+differentiable) and its other arguments, :func:`run_op` calls it.
+"""
+
+from __future__ import annotations
+
+import pytest
+import torch
+
+import torch_fourier_slice
+
+N = 12  # real-space side of every volume, image and line
+W = N // 2 + 1  # its rfft width
+BP = 3  # poses
+
+EXTRACTIONS = (
+    "extract_central_slices_rfft_3d",
+    "extract_central_lines_rfft_3d",
+    "extract_central_lines_rfft_2d",
+)
+INSERTIONS = (
+    "insert_central_slices_rfft_3d",
+    "insert_central_lines_rfft_3d",
+    "insert_central_lines_rfft_2d",
+)
+OPS = EXTRACTIONS + INSERTIONS
+
+requires_mojo = pytest.mark.skipif(
+    not torch_fourier_slice.mojo_kernels_available(),
+    reason="mojo package not installed / kernels failed to compile",
+)
+DEVICES = [
+    "cpu",
+    pytest.param(
+        "cuda",
+        marks=pytest.mark.skipif(
+            not torch.cuda.is_available(), reason="no CUDA device"
+        ),
+    ),
+]
+
+
+def _complex(generator: torch.Generator, *shape: int) -> torch.Tensor:
+    return torch.randn(*shape, dtype=torch.complex64, generator=generator)
+
+
+def _rotations(generator: torch.Generator, n: int) -> torch.Tensor:
+    return torch.linalg.qr(torch.randn(n, 3, 3, generator=generator))[0].contiguous()
+
+
+def _directions(generator: torch.Generator, n: int, ndim: int) -> torch.Tensor:
+    directions = torch.randn(n, ndim, generator=generator)
+    return directions / directions.norm(dim=-1, keepdim=True)
+
+
+def op_inputs(
+    name: str, device: str = "cpu", bp: int = BP, seed: int = 0
+) -> tuple[dict[str, torch.Tensor], dict]:
+    """``(tensors, static)``: the tensor arguments of a valid call and the rest.
+
+    Every tensor is differentiable. ``bp`` poses (``0`` gives an empty batch).
+    """
+    g = torch.Generator().manual_seed(seed)
+    static: dict = {}
+    if name == "extract_central_slices_rfft_3d":
+        tensors = {
+            "volume_rfft": _complex(g, N, N, W),
+            "rotation_matrices": _rotations(g, bp),
+            "shifts_2d": torch.randn(bp, 2, generator=g),
+            "shifts_3d": torch.randn(bp, 3, generator=g),
+        }
+    elif name == "extract_central_lines_rfft_3d":
+        tensors = {
+            "volume_rfft": _complex(g, N, N, W),
+            "directions": _directions(g, bp, 3),
+            "shifts_3d": torch.randn(bp, 3, generator=g),
+        }
+    elif name == "extract_central_lines_rfft_2d":
+        tensors = {
+            "image_rfft": _complex(g, N, W),
+            "directions": _directions(g, bp, 2),
+            "shifts_2d": torch.randn(bp, 2, generator=g),
+        }
+    elif name == "insert_central_slices_rfft_3d":
+        tensors = {
+            "image_rfft": _complex(g, bp, N, W),
+            "rotation_matrices": _rotations(g, bp),
+            "shifts_2d": torch.randn(bp, 2, generator=g),
+            "shifts_3d": torch.randn(bp, 3, generator=g),
+            "weights": torch.rand(bp, N, W, generator=g) + 0.5,
+        }
+        static = {"volume_shape": (N, N, N)}
+    elif name == "insert_central_lines_rfft_3d":
+        tensors = {
+            "lines": _complex(g, bp, W),
+            "directions": _directions(g, bp, 3),
+            "shifts_3d": torch.randn(bp, 3, generator=g),
+            "weights": torch.rand(bp, W, generator=g) + 0.5,
+        }
+        static = {"volume_shape": (N, N, N)}
+    elif name == "insert_central_lines_rfft_2d":
+        tensors = {
+            "lines": _complex(g, bp, W),
+            "directions": _directions(g, bp, 2),
+            "shifts_2d": torch.randn(bp, 2, generator=g),
+            "weights": torch.rand(bp, W, generator=g) + 0.5,
+        }
+        static = {"image_shape": (N, N)}
+    else:
+        raise KeyError(name)
+    return {key: value.to(device) for key, value in tensors.items()}, static
+
+
+def run_op(backend, name: str, tensors: dict, static: dict) -> tuple[torch.Tensor, ...]:
+    """The outputs of ``backend``'s ``name``, always as a tuple."""
+    outputs = getattr(backend, name)(**tensors, **static)
+    return outputs if isinstance(outputs, tuple) else (outputs,)
+
+
+def targets_like(outputs: tuple[torch.Tensor, ...], seed: int = 1) -> list:
+    """A fixed random tensor per output, to pair it with in a loss."""
+    g = torch.Generator().manual_seed(seed)
+    return [
+        torch.randn(o.shape, dtype=o.dtype, generator=g).to(o.device) for o in outputs
+    ]
+
+
+def gradients(backend, name: str, tensors: dict, static: dict, loss_fn) -> dict:
+    """The gradient of ``loss_fn(outputs)`` w.r.t. every tensor argument."""
+    leaves = {
+        key: value.detach().clone().requires_grad_(True)
+        for key, value in tensors.items()
+    }
+    loss_fn(run_op(backend, name, leaves, static)).backward()
+    return {key: leaf.grad for key, leaf in leaves.items()}
+
+
+def assert_close(actual: torch.Tensor, expected: torch.Tensor, rtol: float) -> None:
+    """Agree to ``rtol`` of the largest magnitude (float32, different sum order)."""
+    assert actual.shape == expected.shape
+    assert actual.dtype == expected.dtype
+    if expected.numel() == 0:
+        return
+    scale = expected.abs().max().clamp(min=1e-12)
+    assert ((actual - expected).abs().max() / scale).item() < rtol
