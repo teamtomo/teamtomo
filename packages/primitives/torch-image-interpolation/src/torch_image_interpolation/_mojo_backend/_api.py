@@ -104,9 +104,10 @@ def _unsupported_reason(
     device = image.device
     if coordinates.device != device:
         return "coordinates and image must be on the same device"
-    if device.type not in ("cpu", "cuda", "mps"):
-        return f"device {device.type!r} is not supported"
-    if device.type == "mps":
+    device_type = device.type  # read once: each access builds a new str
+    if device_type not in ("cpu", "cuda", "mps"):
+        return f"device {device_type!r} is not supported"
+    if device_type == "mps":
         # temporary: the GPU entry points enqueue on `ctx.stream()`, which MAX
         # doesn't implement on Metal yet ("Metal stream not implemented")
         return "the Mojo GPU kernels don't run on Metal (mps) yet"
@@ -122,14 +123,10 @@ def _unsupported_reason(
             f"got shape {tuple(image_shape)}"
         )
     coordinates_shape = coordinates.shape
-    if ndim == 1:
-        batch_shape = coordinates_shape
-    elif len(coordinates_shape) == 0 or coordinates_shape[-1] != ndim:
+    if ndim != 1 and (len(coordinates_shape) == 0 or coordinates_shape[-1] != ndim):
         return (
             f"coordinates must have shape (..., {ndim}), got {tuple(coordinates_shape)}"
         )
-    else:
-        batch_shape = coordinates_shape[:-1]
 
     if op == "sample":
         if coordinates.dtype not in _SAMPLE_COORDINATE_DTYPES:
@@ -144,10 +141,12 @@ def _unsupported_reason(
             return "values and image must be on the same device"
         if values.dtype != image.dtype:
             return "values dtype must match the image dtype"
-        if len(image_shape) == ndim + 1:
-            values_shape = (*batch_shape, image_shape[0])
+        batch_shape = coordinates_shape if ndim == 1 else coordinates_shape[:-1]
+        if len(image_shape) == ndim:
+            values_shape, spatial_shape = batch_shape, image_shape
         else:
-            values_shape = batch_shape
+            values_shape = (*batch_shape, image_shape[0])
+            spatial_shape = image_shape[1:]
         if values.shape != values_shape:
             return (
                 f"values must have shape {tuple(values_shape)} for these "
@@ -158,10 +157,10 @@ def _unsupported_reason(
         if weights is not None:
             if weights.device != device:
                 return "weights and image must be on the same device"
-            if weights.shape != image_shape[-ndim:]:
+            if weights.shape != spatial_shape:
                 return (
                     f"weights must have the image's spatial shape "
-                    f"{tuple(image_shape[-ndim:])}, got {tuple(weights.shape)}"
+                    f"{tuple(spatial_shape)}, got {tuple(weights.shape)}"
                 )
             if weights.dtype != torch.float32 or not weights.is_contiguous():
                 return "weights must be a contiguous float32 tensor"
@@ -180,7 +179,7 @@ def _unsupported_reason(
     # deterministic: samples are bucketed into slabs that are processed in a
     # fixed order.) torch's index_put_ switches to a deterministic algorithm
     # under this flag, and its grid_sample backward raises.
-    if device.type != "cpu" and torch.are_deterministic_algorithms_enabled():
+    if device_type != "cpu" and torch.are_deterministic_algorithms_enabled():
         if op == "insert":
             return (
                 "torch.use_deterministic_algorithms(True) is set and the Mojo "
@@ -191,7 +190,7 @@ def _unsupported_reason(
                 "torch.use_deterministic_algorithms(True) is set and the Mojo "
                 "GPU image gradient of a sample is not deterministic"
             )
-    if device.type == "cpu":
+    if device_type == "cpu":
         if not kernels_available("cpu"):
             return f"the Mojo cpu kernels are not available ({load_error('cpu')!r})"
     elif not kernels_available("gpu"):
