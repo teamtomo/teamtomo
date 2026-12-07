@@ -116,9 +116,10 @@ def _generate_shifted_tilt_series(
     "shift_magnitude, max_error",
     [
         (0.0, 0.05),  # zero shift baseline
-        (2.0, 0.4),  # small shifts
-        (5.0, 1.2),  # medium shifts
-        (10.0, 1.6),  # large shifts
+        (2.0, 0.25),  # small shifts
+        (5.0, 0.25),  # medium shifts
+        (10.0, 0.25),  # large shifts
+        (20.0, 0.25),  # the error must not grow with the size of the shifts
     ],
 )
 def test_tiltxcorr_shift_estimation(shift_magnitude: float, max_error: float):
