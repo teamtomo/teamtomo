@@ -39,18 +39,22 @@ dependencies = [
     "torch",
     "pydantic>=2.0,<3",
     "teamtomo-basemodel",
-    "torch-ctf",
-    "torch-fourier-filter",
+    "torch-affine-utils",
+    "torch-ctf>=0.7.0",
+    "torch-fourier-filter>=0.7.0",
     "torch-grid-utils",
+    "torch-transform-image",
 ]
 
 [tool.uv.sources]
 teamtomo-basemodel = { workspace = true }
+torch-affine-utils = { workspace = true }
 torch-ctf = { workspace = true }
 torch-fourier-filter = { workspace = true }
 torch-grid-utils = { workspace = true }
 torch-scattering = { workspace = true }
 torch-calculate-electrostatic-potential = { workspace = true }
+torch-ctf-estimation = { workspace = true }
 torch-structure-manipulation = { workspace = true }
 torch-transform-image = { workspace = true }
 torch-fourier-shell-correlation = { workspace = true }
@@ -82,9 +86,10 @@ examples = [
     "torch-structure-manipulation",
     "torch-calculate-electrostatic-potential",
     "torch-scattering",
-    "torch-transform-image",
     # simulate_movies_to_tomogram.ipynb walks the whole cryo-ET stack, so its
     # example environment reaches across to the processing packages
+    "tqdm",
+    "torch-ctf-estimation",
     "torch-fourier-shell-correlation",
     "torch-fourier-shift",
     "torch-motion-correction",

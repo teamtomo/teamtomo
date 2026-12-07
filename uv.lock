@@ -5529,9 +5529,11 @@ dependencies = [
     { name = "pydantic" },
     { name = "teamtomo-basemodel" },
     { name = "torch" },
+    { name = "torch-affine-utils" },
     { name = "torch-ctf" },
     { name = "torch-fourier-filter" },
     { name = "torch-grid-utils" },
+    { name = "torch-transform-image" },
 ]
 
 [package.dev-dependencies]
@@ -5550,6 +5552,7 @@ dev = [
     { name = "roma" },
     { name = "ruff" },
     { name = "torch-calculate-electrostatic-potential" },
+    { name = "torch-ctf-estimation" },
     { name = "torch-fourier-shell-correlation" },
     { name = "torch-fourier-shift" },
     { name = "torch-motion-correction" },
@@ -5559,7 +5562,7 @@ dev = [
     { name = "torch-structure-manipulation" },
     { name = "torch-tilt-series" },
     { name = "torch-tiltxcorr" },
-    { name = "torch-transform-image" },
+    { name = "tqdm" },
 ]
 examples = [
     { name = "ipykernel" },
@@ -5568,6 +5571,7 @@ examples = [
     { name = "mrcfile" },
     { name = "roma" },
     { name = "torch-calculate-electrostatic-potential" },
+    { name = "torch-ctf-estimation" },
     { name = "torch-fourier-shell-correlation" },
     { name = "torch-fourier-shift" },
     { name = "torch-motion-correction" },
@@ -5577,7 +5581,7 @@ examples = [
     { name = "torch-structure-manipulation" },
     { name = "torch-tilt-series" },
     { name = "torch-tiltxcorr" },
-    { name = "torch-transform-image" },
+    { name = "tqdm" },
 ]
 test = [
     { name = "pytest" },
@@ -5591,9 +5595,11 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0,<3" },
     { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
     { name = "torch" },
+    { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+    { name = "torch-transform-image", editable = "packages/primitives/torch-transform-image" },
 ]
 
 [package.metadata.requires-dev]
@@ -5612,6 +5618,7 @@ dev = [
     { name = "roma" },
     { name = "ruff" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
+    { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
     { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
     { name = "torch-motion-correction", editable = "packages/algorithms/torch-motion-correction" },
@@ -5621,7 +5628,7 @@ dev = [
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
     { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
     { name = "torch-tiltxcorr", editable = "packages/algorithms/torch-tiltxcorr" },
-    { name = "torch-transform-image", editable = "packages/primitives/torch-transform-image" },
+    { name = "tqdm" },
 ]
 examples = [
     { name = "ipykernel" },
@@ -5630,6 +5637,7 @@ examples = [
     { name = "mrcfile" },
     { name = "roma" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
+    { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
     { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
     { name = "torch-motion-correction", editable = "packages/algorithms/torch-motion-correction" },
@@ -5639,7 +5647,7 @@ examples = [
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
     { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
     { name = "torch-tiltxcorr", editable = "packages/algorithms/torch-tiltxcorr" },
-    { name = "torch-transform-image", editable = "packages/primitives/torch-transform-image" },
+    { name = "tqdm" },
 ]
 test = [
     { name = "pytest" },
