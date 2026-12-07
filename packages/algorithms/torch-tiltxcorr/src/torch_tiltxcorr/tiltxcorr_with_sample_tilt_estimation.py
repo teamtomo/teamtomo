@@ -7,6 +7,7 @@ from scipy.optimize import minimize_scalar
 from torch_tilt_series import preprocess_tilt_series_images
 
 from torch_tiltxcorr.utils import (
+    accumulate_shifts_from_stretched_images,
     calculate_cross_correlation,
     get_shift_from_correlation_image,
     taper_image_edges,
@@ -167,9 +168,17 @@ def _compute_shifts_with_sample_tilt(
     # Total correlation is sum from both branches
     total_correlation = positive_correlation + negative_correlation
 
-    # cumsum to get absolute shifts from reference (first image in each branch)
-    positive_branch_shifts = torch.cumsum(positive_branch_shifts, dim=0)
-    negative_branch_shifts = torch.cumsum(negative_branch_shifts, dim=0)
+    # accumulate to get absolute shifts from reference (first image in each branch)
+    positive_branch_shifts = accumulate_shifts_from_stretched_images(
+        pairwise_shifts=positive_branch_shifts,
+        tilt_angles=true_tilt_angles[idx_positive],
+        tilt_axis_angle=tilt_axis_angle,
+    )
+    negative_branch_shifts = accumulate_shifts_from_stretched_images(
+        pairwise_shifts=negative_branch_shifts,
+        tilt_angles=true_tilt_angles[idx_negative_reversed],
+        tilt_axis_angle=tilt_axis_angle,
+    )
 
     # assemble shifts for sorted tilt series
     sorted_shifts = torch.zeros(size=(b, 2), device=tilt_series.device)
