@@ -26,16 +26,21 @@ from torch_image_interpolation import (
     sample_image_3d,
     use_backend,
 )
-from torch_image_interpolation._mojo_backend import _ops, kernels_available
+from torch_image_interpolation._mojo_backend import _ops
+from torch_image_interpolation._mojo_backend._kernels import load_error
 
 pytestmark = pytest.mark.skipif(
     not tii.mojo_available("cpu"),
     reason="mojo package not installed / kernels failed to compile",
 )
 
-# CPU kernels, plus the CUDA ones where they are present and compile
+# CPU kernels, plus the CUDA ones where they are present and compile. Not MPS:
+# these compare with the torch backend on the same device, and torch's own
+# sampling doesn't run there (see test_mojo_backend for the Metal kernels).
+# `load_error` rather than `kernels_available`, so a failed GPU build skips these
+# instead of warning while the module is collected.
 DEVICES = ["cpu"] + (
-    ["cuda"] if torch.cuda.is_available() and kernels_available("gpu") else []
+    ["cuda"] if torch.cuda.is_available() and load_error("gpu") is None else []
 )
 
 SAMPLE = {1: sample_image_1d, 2: sample_image_2d, 3: sample_image_3d}
