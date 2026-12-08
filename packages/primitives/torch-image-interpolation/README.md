@@ -54,12 +54,6 @@ xcodebuild -downloadComponent MetalToolchain
 Without it the CPU kernels still run, and tensors on `mps` use the PyTorch
 backend, with a `MojoFallbackWarning`.
 
-`mojo` and `max` are not open source, and this package's BSD license does not
-cover them. Modular distributes them under its own terms, the Modular Community
-License, which sets conditions on commercial and production use. The text ships
-with the `max` package (`max-*.dist-info/LICENSE`); read it before you deploy
-software that installs them.
-
 # Backends
 
 Two backends implement the operations and give the same results to float32
