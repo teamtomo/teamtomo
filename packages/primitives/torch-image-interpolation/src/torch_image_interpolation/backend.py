@@ -83,14 +83,12 @@ def use_backend(name: Backend) -> Iterator[None]:
 def mojo_available(device: str | torch.device = "cpu") -> bool:
     """Return True if the Mojo kernels compile and load for ``device``.
 
-    The first call for a device kind triggers the (cached) compile. False on
-    ``mps`` for now: the GPU kernels don't run on Metal yet.
+    The first call for a device kind triggers the (cached) compile. ``cuda`` and
+    ``mps`` share the GPU kernels.
     """
     from ._mojo_backend import kernels_available
 
     device_type = torch.device(device).type
     if device_type == "cpu":
         return kernels_available("cpu")
-    if device_type == "mps":
-        return False  # temporary: the GPU kernels don't run on Metal yet
     return kernels_available("gpu")

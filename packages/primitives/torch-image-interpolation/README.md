@@ -44,6 +44,16 @@ pip install torch numpy einops
 
 The PyTorch backend then runs.
 
+On macOS the GPU kernels are compiled with Apple's Metal Toolchain, which Xcode
+26 and newer download separately:
+
+```shell
+xcodebuild -downloadComponent MetalToolchain
+```
+
+Without it the CPU kernels still run, and tensors on `mps` use the PyTorch
+backend, with a `MojoFallbackWarning`.
+
 `mojo` and `max` are not open source, and this package's BSD license does not
 cover them. Modular distributes them under its own terms, the Modular Community
 License, which sets conditions on commercial and production use. The text ships
@@ -59,16 +69,15 @@ rounding:
   [`torch.nn.functional.grid_sample`](https://pytorch.org/docs/stable/generated/torch.nn.functional.grid_sample.html)
   and `index_put_`. Always available.
 * **`mojo`**: fused [Mojo](https://www.modular.com/mojo) kernels, multithreaded
-  on the CPU and one thread per sample on a CUDA GPU (any device index). They
-  take `float32` and `complex64` images.
+  on the CPU and one thread per sample on a GPU: CUDA (any device index) or
+  Apple's `mps`. They take `float32` and `complex64` images.
 
 The default, `auto`, uses the Mojo kernels whenever they can serve a call and
 the PyTorch backend otherwise. That is the case:
 
-* for inputs the kernels don't take: other dtypes, tensors on `mps` (the GPU
-  kernels don't run on Apple GPUs yet), inputs of `torch.func` transforms or
-  forward-mode autodiff, lazily conjugated images, and anything the PyTorch
-  backend would reject, which it then rejects as before;
+* for inputs the kernels don't take: other dtypes, inputs of `torch.func`
+  transforms or forward-mode autodiff, lazily conjugated images, and anything
+  the PyTorch backend would reject, which it then rejects as before;
 * on a GPU while `torch.use_deterministic_algorithms(True)` is set, for
   insertion and for the image gradient of a sample;
 * where `mojo` isn't installed, silently;

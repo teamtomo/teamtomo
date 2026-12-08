@@ -107,10 +107,6 @@ def _unsupported_reason(
     device_type = device.type  # read once: each access builds a new str
     if device_type not in ("cpu", "cuda", "mps"):
         return f"device {device_type!r} is not supported"
-    if device_type == "mps":
-        # temporary: the GPU entry points enqueue on `ctx.stream()`, which MAX
-        # doesn't implement on Metal yet ("Metal stream not implemented")
-        return "the Mojo GPU kernels don't run on Metal (mps) yet"
 
     # Shapes. The kernels index raw memory with extents derived from the image
     # and the coordinate count, and re-check nothing: every buffer they are

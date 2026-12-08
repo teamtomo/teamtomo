@@ -18,8 +18,10 @@ synchronisation. The `DeviceStream` wrapping it is created once and cached on
 the session -- wrapping it per call was measured (nsys) to issue a
 `cuStreamSynchronize` per launch when the wrapper is torn down, which
 serialises the host with the GPU and leaves the device idle between kernels.
-A zero address (Metal) runs on the context's own stream and the entry point
-synchronises before returning.
+A zero address (Metal) launches on the `DeviceContext` itself, with no
+`DeviceStream` (MAX has none on Metal), and the entry point synchronises the
+context before returning; the Python caller has flushed torch's MPS queue before
+the launch (`_mojo_backend/_gpu.py`).
 """
 
 from std.os import abort
@@ -103,7 +105,7 @@ struct DeviceSession(Movable, Writable):
 
 def _dispatch_sample_forward(
     ctx: DeviceContext,
-    stream: DeviceStream,
+    stream: Optional[DeviceStream],
     p: InterpParams,
     img: F32Ptr,
     coords: F32Ptr,
@@ -134,7 +136,7 @@ def _dispatch_sample_forward(
 
 def _dispatch_sample_backward(
     ctx: DeviceContext,
-    stream: DeviceStream,
+    stream: Optional[DeviceStream],
     p: InterpParams,
     img: F32Ptr,
     coords: F32Ptr,
@@ -189,7 +191,7 @@ def _dispatch_sample_backward(
 
 def _dispatch_insert_forward(
     ctx: DeviceContext,
-    stream: DeviceStream,
+    stream: Optional[DeviceStream],
     p: InterpParams,
     values: F32Ptr,
     coords: F32Ptr,
@@ -239,7 +241,7 @@ def _dispatch_insert_forward(
 
 def _dispatch_insert_backward(
     ctx: DeviceContext,
-    stream: DeviceStream,
+    stream: Optional[DeviceStream],
     p: InterpParams,
     values: F32Ptr,
     coords: F32Ptr,
@@ -313,10 +315,10 @@ def sample_forward_gpu(
     if sa != 0:
         sess[].ensure_stream(sa)
         _dispatch_sample_forward(
-            ctx, sess[].stream.value(), p, img, coords, dst
+            ctx, sess[].stream, p, img, coords, dst
         )
     else:
-        _dispatch_sample_forward(ctx, ctx.stream(), p, img, coords, dst)
+        _dispatch_sample_forward(ctx, None, p, img, coords, dst)
         ctx.synchronize()
     return PythonObject(0)
 
@@ -343,11 +345,11 @@ def sample_backward_gpu(
     if sa != 0:
         sess[].ensure_stream(sa)
         _dispatch_sample_backward(
-            ctx, sess[].stream.value(), p, img, coords, gout, gimg, gcoords
+            ctx, sess[].stream, p, img, coords, gout, gimg, gcoords
         )
     else:
         _dispatch_sample_backward(
-            ctx, ctx.stream(), p, img, coords, gout, gimg, gcoords
+            ctx, None, p, img, coords, gout, gimg, gcoords
         )
         ctx.synchronize()
     return PythonObject(0)
@@ -373,11 +375,11 @@ def insert_forward_gpu(
     if sa != 0:
         sess[].ensure_stream(sa)
         _dispatch_insert_forward(
-            ctx, sess[].stream.value(), p, values, coords, img, wimg
+            ctx, sess[].stream, p, values, coords, img, wimg
         )
     else:
         _dispatch_insert_forward(
-            ctx, ctx.stream(), p, values, coords, img, wimg
+            ctx, None, p, values, coords, img, wimg
         )
         ctx.synchronize()
     return PythonObject(0)
@@ -409,7 +411,7 @@ def insert_backward_gpu(
         sess[].ensure_stream(sa)
         _dispatch_insert_backward(
             ctx,
-            sess[].stream.value(),
+            sess[].stream,
             p,
             values,
             coords,
@@ -420,7 +422,7 @@ def insert_backward_gpu(
         )
     else:
         _dispatch_insert_backward(
-            ctx, ctx.stream(), p, values, coords, gimg, gwimg, gvalues, gcoords
+            ctx, None, p, values, coords, gimg, gwimg, gvalues, gcoords
         )
         ctx.synchronize()
     return PythonObject(0)

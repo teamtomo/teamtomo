@@ -6,10 +6,12 @@ launcher packs it into a `DeviceParams` and the kernel unpacks it on entry.
 Kernels read and write torch device memory in place: the Python caller passes
 raw device addresses (see `_mojo_backend/_gpu.py`), so nothing is staged.
 
-Every launcher enqueues on the `DeviceStream` it is handed -- torch's own CUDA
-stream (wrapped once per `DeviceSession`, see `image_interpolation_gpu.mojo`)
-so ordering with the surrounding torch ops is the stream's job, or the
-`DeviceContext`'s own stream on Metal, where the entry point synchronises the
+Every launcher enqueues on the `DeviceStream` it is handed, if any: torch's own
+CUDA stream (wrapped once per `DeviceSession`, see `image_interpolation_gpu.mojo`)
+so ordering with the surrounding torch ops is the stream's job. On Metal it is
+handed none (MAX has no stream object there: `ctx.stream()` raises "Metal
+stream not implemented") and launches on the `DeviceContext` itself, whose
+queue keeps the launches of one call in order; the entry point synchronises the
 context before returning.
 
 The backward kernels are specialised at compile time on which gradients they
@@ -119,7 +121,7 @@ def _insert_backward_kernel[
 @always_inline
 def _launch_fill_zero(
     ctx: DeviceContext,
-    stream: DeviceStream,
+    stream: Optional[DeviceStream],
     dst: F32Ptr,
     count: Int,
     p: InterpParams,
@@ -128,9 +130,14 @@ def _launch_fill_zero(
     """
     var dp = p.to_device(count)
     var compiled = ctx.compile_function[_fill_zero_kernel]()
-    stream.enqueue_function(
-        compiled, dst, dp, grid_dim=ceildiv(count, BLOCK), block_dim=BLOCK
-    )
+    if stream:
+        stream.value().enqueue_function(
+            compiled, dst, dp, grid_dim=ceildiv(count, BLOCK), block_dim=BLOCK
+        )
+    else:  # Metal: the context's own queue
+        ctx.enqueue_function(
+            compiled, dst, dp, grid_dim=ceildiv(count, BLOCK), block_dim=BLOCK
+        )
 
 
 @always_inline
@@ -138,7 +145,7 @@ def _launch_sample_forward[
     ndim: Int, interp: Int
 ](
     ctx: DeviceContext,
-    stream: DeviceStream,
+    stream: Optional[DeviceStream],
     img: F32Ptr,
     coords: F32Ptr,
     dst: F32Ptr,
@@ -146,15 +153,26 @@ def _launch_sample_forward[
 ) raises:
     var dp = p.to_device(p.n)
     var compiled = ctx.compile_function[_sample_forward_kernel[ndim, interp]]()
-    stream.enqueue_function(
-        compiled,
-        img,
-        coords,
-        dst,
-        dp,
-        grid_dim=ceildiv(p.n, BLOCK),
-        block_dim=BLOCK,
-    )
+    if stream:
+        stream.value().enqueue_function(
+            compiled,
+            img,
+            coords,
+            dst,
+            dp,
+            grid_dim=ceildiv(p.n, BLOCK),
+            block_dim=BLOCK,
+        )
+    else:  # Metal: the context's own queue
+        ctx.enqueue_function(
+            compiled,
+            img,
+            coords,
+            dst,
+            dp,
+            grid_dim=ceildiv(p.n, BLOCK),
+            block_dim=BLOCK,
+        )
 
 
 @always_inline
@@ -162,7 +180,7 @@ def _enqueue_sample_backward[
     ndim: Int, interp: Int, grad_image: Bool, grad_coords: Bool
 ](
     ctx: DeviceContext,
-    stream: DeviceStream,
+    stream: Optional[DeviceStream],
     img: F32Ptr,
     coords: F32Ptr,
     gout: F32Ptr,
@@ -173,17 +191,30 @@ def _enqueue_sample_backward[
     var compiled = ctx.compile_function[
         _sample_backward_kernel[ndim, interp, grad_image, grad_coords]
     ]()
-    stream.enqueue_function(
-        compiled,
-        img,
-        coords,
-        gout,
-        gimg,
-        gcoords,
-        dp,
-        grid_dim=ceildiv(Int(dp.total), BLOCK),
-        block_dim=BLOCK,
-    )
+    if stream:
+        stream.value().enqueue_function(
+            compiled,
+            img,
+            coords,
+            gout,
+            gimg,
+            gcoords,
+            dp,
+            grid_dim=ceildiv(Int(dp.total), BLOCK),
+            block_dim=BLOCK,
+        )
+    else:  # Metal: the context's own queue
+        ctx.enqueue_function(
+            compiled,
+            img,
+            coords,
+            gout,
+            gimg,
+            gcoords,
+            dp,
+            grid_dim=ceildiv(Int(dp.total), BLOCK),
+            block_dim=BLOCK,
+        )
 
 
 @always_inline
@@ -191,7 +222,7 @@ def _launch_sample_backward[
     ndim: Int, interp: Int
 ](
     ctx: DeviceContext,
-    stream: DeviceStream,
+    stream: Optional[DeviceStream],
     img: F32Ptr,
     coords: F32Ptr,
     gout: F32Ptr,
@@ -220,7 +251,7 @@ def _launch_insert_forward[
     ndim: Int, interp: Int
 ](
     ctx: DeviceContext,
-    stream: DeviceStream,
+    stream: Optional[DeviceStream],
     values: F32Ptr,
     coords: F32Ptr,
     img: F32Ptr,
@@ -229,16 +260,28 @@ def _launch_insert_forward[
 ) raises:
     var dp = p.to_device(p.n)
     var compiled = ctx.compile_function[_insert_forward_kernel[ndim, interp]]()
-    stream.enqueue_function(
-        compiled,
-        values,
-        coords,
-        img,
-        wimg,
-        dp,
-        grid_dim=ceildiv(p.n, BLOCK),
-        block_dim=BLOCK,
-    )
+    if stream:
+        stream.value().enqueue_function(
+            compiled,
+            values,
+            coords,
+            img,
+            wimg,
+            dp,
+            grid_dim=ceildiv(p.n, BLOCK),
+            block_dim=BLOCK,
+        )
+    else:  # Metal: the context's own queue
+        ctx.enqueue_function(
+            compiled,
+            values,
+            coords,
+            img,
+            wimg,
+            dp,
+            grid_dim=ceildiv(p.n, BLOCK),
+            block_dim=BLOCK,
+        )
 
 
 @always_inline
@@ -246,7 +289,7 @@ def _enqueue_insert_backward[
     ndim: Int, interp: Int, grad_values: Bool, grad_coords: Bool
 ](
     ctx: DeviceContext,
-    stream: DeviceStream,
+    stream: Optional[DeviceStream],
     values: F32Ptr,
     coords: F32Ptr,
     gimg: F32Ptr,
@@ -258,18 +301,32 @@ def _enqueue_insert_backward[
     var compiled = ctx.compile_function[
         _insert_backward_kernel[ndim, interp, grad_values, grad_coords]
     ]()
-    stream.enqueue_function(
-        compiled,
-        values,
-        coords,
-        gimg,
-        gwimg,
-        gvalues,
-        gcoords,
-        dp,
-        grid_dim=ceildiv(Int(dp.total), BLOCK),
-        block_dim=BLOCK,
-    )
+    if stream:
+        stream.value().enqueue_function(
+            compiled,
+            values,
+            coords,
+            gimg,
+            gwimg,
+            gvalues,
+            gcoords,
+            dp,
+            grid_dim=ceildiv(Int(dp.total), BLOCK),
+            block_dim=BLOCK,
+        )
+    else:  # Metal: the context's own queue
+        ctx.enqueue_function(
+            compiled,
+            values,
+            coords,
+            gimg,
+            gwimg,
+            gvalues,
+            gcoords,
+            dp,
+            grid_dim=ceildiv(Int(dp.total), BLOCK),
+            block_dim=BLOCK,
+        )
 
 
 @always_inline
@@ -277,7 +334,7 @@ def _launch_insert_backward[
     ndim: Int, interp: Int
 ](
     ctx: DeviceContext,
-    stream: DeviceStream,
+    stream: Optional[DeviceStream],
     values: F32Ptr,
     coords: F32Ptr,
     gimg: F32Ptr,

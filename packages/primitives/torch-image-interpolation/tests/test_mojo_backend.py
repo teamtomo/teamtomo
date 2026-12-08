@@ -255,23 +255,29 @@ def test_unsupported_dtype_falls_back_in_auto_and_raises_in_mojo():
         sample_image_2d(image, coords)
 
 
-@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no MPS device")
-def test_mps_falls_back_in_auto_and_raises_in_mojo():
-    """Temporary: the GPU kernels don't run on Metal yet, so auto uses torch.
+@pytest.mark.skipif(
+    _GPU != "mps" or not _GPU_KERNELS, reason="needs MPS and the Mojo GPU kernels"
+)
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+def test_mps_runs_the_mojo_kernels(ndim):
+    """``auto`` takes the Metal kernels, as ``mojo`` does (which would raise if
+    it couldn't), and matches the torch backend on the CPU.
 
-    3D, since torch's own 1D / 2D sampling (grid_sample's border padding) doesn't
-    run on MPS either.
+    In 1D and 2D that is also what lets ``auto`` sample on MPS at all: torch's
+    own path (grid_sample's border padding) doesn't run there.
     """
-    image = torch.rand(SHAPES[3], device="mps")
-    coords = _coords(3).to("mps")
-    assert not tii.mojo_available("mps")
+    image = _image(ndim, torch.float32, 2)
+    coords = _coords(ndim, n=(40, 30))
+    assert tii.mojo_available("mps")
+    with use_backend("mojo"):
+        out = SAMPLE[ndim](image.to("mps"), coords.to("mps"))
     with use_backend("auto"):
-        out = sample_image_3d(image, coords)
+        auto = SAMPLE[ndim](image.to("mps"), coords.to("mps"))
     with use_backend("torch"):
-        ref = sample_image_3d(image, coords)
-    assert torch.equal(out, ref)
-    with use_backend("mojo"), pytest.raises(RuntimeError, match="Metal"):
-        sample_image_3d(image, coords)
+        ref = SAMPLE[ndim](image, coords)
+    assert out.device.type == "mps"
+    assert torch.equal(auto.cpu(), out.cpu())
+    _close(ref, out.cpu())
 
 
 def test_float64_weights_fall_back_to_torch():
