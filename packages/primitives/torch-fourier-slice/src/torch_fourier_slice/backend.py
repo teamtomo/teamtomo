@@ -134,7 +134,10 @@ def _unusable_reason(tensors: tuple[torch.Tensor | None, ...]) -> str | None:
             return "the Mojo kernels don't support torch.func transforms"
         if _in_forward_ad(tensor):
             return "the Mojo kernels don't support forward-mode autodiff"
-        on_gpu = on_gpu or tensor.device.type != "cpu"
+        device_type = tensor.device.type
+        if device_type not in ("cpu", "cuda", "mps"):
+            return f"the Mojo kernels don't support {device_type!r} tensors"
+        on_gpu = on_gpu or device_type != "cpu"
     if on_gpu and not _loader.gpu_kernels_available():
         return (
             "the Mojo kernels were built without GPU support (the mojo "
