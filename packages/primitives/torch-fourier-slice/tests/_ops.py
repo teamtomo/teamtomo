@@ -43,6 +43,33 @@ requires_mojo = pytest.mark.skipif(
     not torch_fourier_slice.mojo_kernels_available(),
     reason="mojo package not installed / kernels failed to compile",
 )
+
+
+def mojo_gpu_device() -> str | None:
+    """The GPU device (``"mps"`` or ``"cuda"``) the Mojo GPU kernels run on, or None.
+
+    None also where the build has no GPU entry points (the compiler found no
+    GPU it can target): a GPU tensor then runs the torch reference, and a test
+    of the GPU kernels would compare that instead.
+    """
+    if torch.backends.mps.is_available():
+        device = "mps"
+    elif torch.cuda.is_available():
+        device = "cuda"
+    else:
+        return None
+    from torch_fourier_slice._backend import _loader
+
+    if not (
+        torch_fourier_slice.mojo_kernels_available() and _loader.gpu_kernels_available()
+    ):
+        return None
+    return device
+
+
+requires_mojo_gpu = pytest.mark.skipif(
+    mojo_gpu_device() is None, reason="needs the Mojo GPU kernels and a GPU"
+)
 DEVICES = [
     "cpu",
     pytest.param(

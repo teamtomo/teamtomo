@@ -11,6 +11,7 @@ density-compensated proj/backproj round trip.
 
 import pytest
 import torch
+from _ops import mojo_gpu_device, requires_mojo_gpu
 
 from torch_fourier_slice import (
     extract_central_lines_rfft_3d,
@@ -80,28 +81,6 @@ def _herm_lines(n, box, seed):
     """A valid (Hermitian) line stack: the rfft of a real 1D signal per node."""
     g = torch.Generator().manual_seed(seed)
     return torch.fft.rfft(torch.randn(n, box, generator=g), dim=-1).contiguous()
-
-
-def _gpu_device() -> str | None:
-    if torch.backends.mps.is_available():
-        return "mps"
-    if torch.cuda.is_available():
-        return "cuda"
-    return None
-
-
-def _gpu_usable() -> bool:
-    dev = _gpu_device()
-    if dev is None:
-        return False
-    try:
-        rfft = _rfft(torch.randn(8, 8, 8))
-        extract_central_lines_rfft_3d(
-            rfft.to(dev), directions=torch.tensor([0.0, 0.0, 1.0]), zyx_directions=True
-        )
-    except Exception:
-        return False
-    return True
 
 
 # ---------------------------------------------------------------------------
@@ -481,12 +460,12 @@ def test_line_output_length():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(not _gpu_usable(), reason="no usable Mojo GPU device")
+@requires_mojo_gpu
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
 @pytest.mark.parametrize("d", [48, 47])
 def test_gpu_line_matches_cpu(interp, d):
     """The GPU line kernels reproduce the CPU result and stay on device."""
-    dev = _gpu_device()
+    dev = mojo_gpu_device()
     torch.manual_seed(0)
     P = 10
     dh = d // 2 + 1
@@ -527,11 +506,11 @@ def test_gpu_line_matches_cpu(interp, d):
     assert torch.allclose(gw.cpu(), cw, atol=1e-4)
 
 
-@pytest.mark.skipif(not _gpu_usable(), reason="no usable Mojo GPU device")
+@requires_mojo_gpu
 @pytest.mark.parametrize("d", [24, 23])
 def test_gpu_line_pose_weight_gradients_match_cpu(d):
     """The GPU direction/shift/weight backward kernels reproduce the CPU grads."""
-    dev = _gpu_device()
+    dev = mojo_gpu_device()
     torch.manual_seed(0)
     P = 4
     dh = d // 2 + 1
