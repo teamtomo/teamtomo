@@ -35,7 +35,7 @@ _SUPPORTED_DTYPES = (torch.float32, torch.complex64)
 _SAMPLE_COORDINATE_DTYPES = (torch.float32, torch.int64, torch.int32)
 
 # True while any torch.func / functorch transform (grad, vmap, jvp, ...) is
-# running -- the test `torch.autograd.Function.apply` itself uses to switch to
+# running -- the check `torch.autograd.Function.apply` itself uses to switch to
 # its functorch code path.
 _functorch_transforms_active = getattr(
     torch._C, "_are_functorch_transforms_active", lambda: False
@@ -54,11 +54,6 @@ def _has_tangent(*tensors: torch.Tensor | None) -> bool:
 
 
 _NEAREST, _LINEAR, _CUBIC = 0, 1, 2
-# Kernel interpolation code of each name, per operation and rank: exactly the
-# names the torch path documents for that function. The kernels are generic
-# over rank and kind, but any other name must reach the torch path so that it
-# behaves there as it always did (most raise; a few undocumented aliases, like
-# "bilinear" for a 3D sample, happen to work).
 _INTERP_CODES: dict[tuple[str, int], dict[str, int]] = {
     ("sample", 1): {"nearest": _NEAREST, "linear": _LINEAR, "cubic": _CUBIC},
     ("sample", 2): {"nearest": _NEAREST, "bilinear": _LINEAR, "bicubic": _CUBIC},

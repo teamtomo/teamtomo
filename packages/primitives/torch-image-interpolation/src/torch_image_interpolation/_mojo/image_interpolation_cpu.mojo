@@ -48,26 +48,17 @@ from _interp import (
 comptime CHUNK = 1024
 # Fewest samples a worker is given. A launch with fewer than twice this many
 # runs on the calling thread and never touches the thread pool: waking the
-# pool costs tens of microseconds and its workers then spin for a while, so a
-# process issuing many small launches kept every core busy for nothing (12
-# processes on 12 cores, each sampling 3000 points per call, ran ~50x slower
-# than they do serially). Measured on a 32-core EPYC 9354, with the pool
-# already awake: at this many samples per worker two workers are 60% (1D
-# nearest, ~3 ns / sample) to 85% (3D trilinear, ~13 ns / sample) efficient,
-# and 100k samples still get 12 workers.
+# pool costs tens of microseconds and its workers then spin for a while, so
+# many small launches would keep every core busy for nothing.
 comptime MIN_SAMPLES_PER_WORKER = 8192
 
 # The partitioned scatter (below) trades the serial loop's random writes for
 # local ones, at the price of bucketing the samples and reading them out of
-# order. That only pays when the random writes miss the cache. For a target
-# (image + weights) of at most this many bytes they don't, and the serial loop
-# (~10 ns / sample) beat 2-8 partitioned workers by 1.3-2x at every `n`
-# measured (512**2 ... 1448**2, 64**3 ... 128**3); from 32 MB up the serial
-# loop costs 40-100 ns / sample and two workers already halve it.
+# order. That only pays when the random writes miss the cache, which for a
+# target (image + weights) of at most this many bytes they don't.
 comptime CACHED_TARGET_BYTES = 16 * 1024 * 1024
 # So into a cached target the scatter stays serial unless it can use at least
-# this many workers on this many samples each -- where it measured on par
-# with the serial loop on 12 threads and up to ~3x faster on 32.
+# this many workers on this many samples each.
 comptime CACHED_SCATTER_MIN_WORKERS = 8
 comptime CACHED_SCATTER_SAMPLES_PER_WORKER = 65536
 

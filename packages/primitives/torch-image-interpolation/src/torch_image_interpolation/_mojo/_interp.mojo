@@ -6,8 +6,8 @@ compile-time parameters, and every loop over axes or stencil taps is a
 `comptime for`: the tap loops are unrolled and the small per-sample arrays are
 only ever indexed by compile-time constants, so they stay in registers. (A
 runtime-indexed `InlineArray` is lowered to per-thread *local* memory on the
-GPU -- ~1 of every 32 bytes fetched per sector is used -- which ncu showed
-doubling the time of the trilinear gather.)
+GPU -- ~1 of every 32 bytes fetched per sector is used -- which roughly
+doubles the time of the trilinear gather.)
 
 The interpolation is separable: per axis a stencil of `T` taps (1, 2 or 4) with
 weights `w[a][k]` and derivatives `dw[a][k]`; a sample touches the `T ** ndim`

@@ -40,13 +40,10 @@ _OFFSETS = {"linear": (0, 1), "cubic": (-1, 0, 1, 2)}
 # intermediates are a few arrays of this many elements, which bounds the peak
 # memory: large enough to amortise the per-chunk overhead (a GPU's launches
 # above all), small enough on the CPU to stay near the last-level cache.
-# Measured on 12 cores of an EPYC 9354 (2**21 to 2**23 within ~15% of each
-# other) and an RTX 6000 Ada (linear stencils are fastest near 2**23, cubic
-# ones, with one pose of a 512 slice at 2**23 taps, near 2**25).
 _TAPS_PER_CHUNK_CPU = 1 << 22
 _TAPS_PER_CHUNK_GPU = 1 << 24
-# Samples whose taps are adjacent in the index (see `_blocked`): 256 to 4096
-# measure alike; without blocks the CPU's gather and accumulation are 2-3x slower.
+# Samples whose taps are adjacent in the index (see `_blocked`), which keeps the
+# CPU's gather and accumulation cache-local.
 _SAMPLES_PER_BLOCK = 1024
 
 
@@ -201,7 +198,7 @@ def _select_parts(array: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
 
     ``array`` is the real view ``(size, 2)`` of a complex array. ``index_select``
     is the fastest everywhere, but on the CPU its gradient (``index_add_`` of
-    rows) is some 20x slower than that of an advanced index (``index_put_``),
+    rows) is much slower than that of an advanced index (``index_put_``),
     which is used there when the array may get a gradient; the parts are then
     copied apart, so that their gradient comes back as contiguous rows.
     """
