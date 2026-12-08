@@ -20,10 +20,9 @@ roughly triples the register footprint, and a kernel's register allocation
 covers every path in its body, so a runtime branch would cost occupancy in
 both. The voxel width (1 real / 2 complex, `_interp.mojo`'s `W`) is NOT
 specialised, deliberately: kernels built for a fixed `W` came out with the
-same registers and occupancy but a lower L1 hit rate and ran 15-35% slower on
-every multi-tap gather (ncu, RTX 6000 Ada: 3D trilinear complex gather 60 vs
-52 us, its insert-backward twin 60 vs 44 us, bicubic 113 vs 103 us) -- ptxas
-schedules the tap loads differently for the smaller body. The uniform runtime
+same registers and occupancy but a lower L1 hit rate and ran slower on every
+multi-tap gather: ptxas schedules the tap loads differently for the smaller
+body. The uniform runtime
 branch on `p.inner` is free, so the cores take it.
 """
 

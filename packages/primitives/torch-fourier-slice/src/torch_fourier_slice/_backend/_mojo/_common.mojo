@@ -44,12 +44,11 @@ comptime CUBIC = 1
 # for weights), so hiding that latency by giving a thread more independent atomics
 # in flight matters more than for the read-only gather kernels -- but only once
 # there's *enough* per-pixel atomic work to amortise the coarsening loop's overhead
-# and the smaller resulting grid (fewer resident blocks across this GPU's few SMs).
+# and the smaller resulting grid (fewer resident blocks).
 #
-# Measured on an RTX A500 (16 SMs) inserting central slices/lines: tricubic 3D
-# (4x4x4 = 64 corners/pixel) is ~40-50% faster at coarsen=2 (box=256); trilinear 3D
-# (2x2x2 = 8 corners) and bicubic 2D-line (4x4 = 16 corners) are both ~15-50%
-# *slower* at coarsen=2 -- too little work per pixel to amortise against. So only
+# Tricubic 3D (4x4x4 = 64 corners/pixel) gains from coarsen=2; trilinear 3D
+# (2x2x2 = 8 corners) and bicubic 2D-line (4x4 = 16 corners) have too little work
+# per pixel to amortise it and run slower. So only
 # the two 3D kernels (slice + 3D line, both tricubic at CUBIC) coarsen, gated on
 # the comptime `interp` each is already specialised on; the 2D-line kernel always
 # uses `SCATTER_COARSEN_LINEAR` directly (see `_launch_insert_line_2d`). Mirrors the

@@ -96,7 +96,9 @@ def device_index(device: torch.device) -> int:
     CUDA: the device's own index, or torch's current device for a bare
     ``"cuda"``. torch and Mojo both enumerate the devices as the CUDA driver
     does, so the index means the same GPU to both (also under
-    ``CUDA_VISIBLE_DEVICES``). Metal has a single device, index 0.
+    ``CUDA_VISIBLE_DEVICES``). ROCm builds of torch also report AMD GPUs as
+    ``"cuda"``, so their indexes pass through the same way (untested on AMD
+    hardware). Metal has a single device, index 0.
     """
     if device.type != "cuda":
         return 0
@@ -109,6 +111,7 @@ def device_index(device: torch.device) -> int:
 # (``CU_STREAM_LEGACY``). torch reports the default stream's ``CUstream`` as 0
 # (the NULL stream), which the Mojo entry points reserve for "no external
 # stream" (Metal), so the default stream is passed under this alias instead.
+# Whether HIP accepts this alias on AMD GPUs is untested.
 _CU_STREAM_LEGACY = 0x1
 
 
@@ -132,11 +135,7 @@ def stream_address(device: torch.device) -> int:
 if hasattr(torch._C, "_cuda_getCurrentRawStream"):
 
     def _cuda_raw_stream(device: torch.device) -> int:
-        """Current ``CUstream`` of ``device`` via torch's C accessor (~0.1us).
-
-        ``torch.cuda.current_stream(device).cuda_stream`` builds a Python
-        ``Stream`` object on every call (~4us -- a tenth of a small launch).
-        """
+        """Current ``CUstream`` of ``device`` via torch's C accessor."""
         return torch._C._cuda_getCurrentRawStream(device_index(device))
 
 else:  # pragma: no cover  (older torch)
@@ -149,12 +148,12 @@ else:  # pragma: no cover  (older torch)
 # Metal heap residency + queue sync
 # ---------------------------------------------------------------------------
 
-# macOS evicts idle GPU memory after ~1-1.5s (measured on M-series; matches
+# macOS evicts idle GPU memory after about a second (see
 # ggml-org/llama.cpp#10119). Touching each heap at least this often keeps it
 # comfortably resident while a steady loop pays almost nothing.
 _REVIVE_WINDOW_S = 0.35
-# Per-storage last-revival stamps, keyed on t.data_ptr() (the fast C accessor;
-# untyped_storage() costs ~15us/call, data_ptr ~1us). Keyed per pointer, not a
+# Per-storage last-revival stamps, keyed on t.data_ptr() (much cheaper than
+# untyped_storage()). Keyed per pointer, not a
 # single global stamp: a call inside the window may still introduce a tensor
 # whose heap has been idle for minutes, which must force a revival.
 _revive_stamp: dict[int, float] = {}

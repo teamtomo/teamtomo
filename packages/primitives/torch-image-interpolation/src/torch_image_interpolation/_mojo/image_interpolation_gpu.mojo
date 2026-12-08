@@ -15,8 +15,8 @@ buffers are allocated (and, where accumulated into, zeroed) by the caller.
 A non-zero stream address is torch's current CUDA stream: kernels are enqueued
 on it, so they are ordered with the surrounding torch ops without any device
 synchronisation. The `DeviceStream` wrapping it is created once and cached on
-the session -- wrapping it per call was measured (nsys) to issue a
-`cuStreamSynchronize` per launch when the wrapper is torn down, which
+the session -- wrapping it per call issues a `cuStreamSynchronize` per launch
+when the wrapper is torn down, which
 serialises the host with the GPU and leaves the device idle between kernels.
 A zero address (Metal) launches on the `DeviceContext` itself, with no
 `DeviceStream` (MAX has none on Metal), and the entry point synchronises the

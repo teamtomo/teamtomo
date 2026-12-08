@@ -849,7 +849,7 @@ def _launch_insert_line_2d[
     p: LineParams,
     stream_addr: Int,
 ) raises:
-    # Bicubic 2D-line splat is only 4x4 = 16 corners/pixel -- measured slower with
+    # Bicubic 2D-line splat is only 4x4 = 16 corners/pixel -- too few to gain from
     # coarsening (see the SCATTER_COARSEN comment in _common.mojo), unlike tricubic
     # 3D's 64 corners. Always use the uncoarsened setting here, regardless of interp.
     comptime coarsen = SCATTER_COARSEN_LINEAR

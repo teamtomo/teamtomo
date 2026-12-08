@@ -282,12 +282,12 @@ def PyInit_fourier_slice_kernels() abi("C") -> PythonObject:
 # CPU work sharing
 # ===========================================================================
 
-comptime CPU_GRAIN = 4096
-"""Pixels of work (see `_cpu_workers`) each worker of a CPU call must have.
+# A CPU call shares its units of work -- the rows of a slice extraction, the
+# poses of every other entry point -- between workers: `_cpu_workers` decides
+# how many, `_run_cpu` how they split the units.
 
-A trilinear pixel takes 25 to 60 ns on one core (gather to scatter; EPYC 9354),
-so this is 0.1 to 0.25 ms of work per worker.
-"""
+comptime CPU_GRAIN = 4096
+"""Pixels of work (see `_cpu_workers`) each worker of a CPU call must have."""
 
 comptime CPU_CUBIC_WORK = 8
 """Work of a cubic-interpolated pixel, in linear ones (4^3 voxels against 2^3)."""
@@ -311,9 +311,8 @@ def _cpu_workers(
       its CPU affinity);
     - the units;
     - the pixels of work per `CPU_GRAIN`, a cubic pixel counting as
-      `CPU_CUBIC_WORK`: handing work to the pool costs tens of microseconds
-      (two workers only beat one from about 40 us of work), so each worker must
-      have a multiple of that to do. A small call gets 1 and runs on the
+      `CPU_CUBIC_WORK`: handing work to the pool costs tens of microseconds,
+      so each worker must have a multiple of that to do. A small call gets 1 and runs on the
       calling thread alone (see `_run_cpu`).
     """
     var work = units * pixels_per_unit
@@ -326,8 +325,8 @@ def _cpu_workers(
 def cpu_worker_count(
     params_obj: PythonObject, units: PythonObject, pixels_per_unit: PythonObject
 ) raises -> PythonObject:
-    """`_cpu_workers` for a `KernelParams` (its `num_threads` and `interp`), as
-    Python can call it: what the tests of the work sharing check."""
+    """`_cpu_workers` for a `KernelParams` (its `num_threads` and `interp`),
+    callable from Python."""
     return PythonObject(
         _cpu_workers(
             params_obj,
@@ -344,9 +343,8 @@ def _run_cpu[func: def(Int) capturing[_] -> None](units: Int, workers: Int):
 
     With one worker the loop runs here, on the calling thread, and no other
     thread is woken. `parallelize` wakes one thread of the runtime's pool per
-    worker asked for, with or without work for it (a single-pose 16^3 call
-    given every core cost 2 ms of CPU time for 0.01 ms of work), and, called
-    from Python, leaves the calling thread waiting for them.
+    worker asked for, with or without work for it, and, called from Python,
+    leaves the calling thread waiting for them.
 
     With several, each worker takes the next of `CPU_CHUNKS_PER_WORKER` times
     as many contiguous chunks of units until none is left, rather than one
