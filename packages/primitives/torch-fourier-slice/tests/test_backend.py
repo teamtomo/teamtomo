@@ -215,6 +215,24 @@ def test_gpu_tensor_with_a_cpu_only_build_falls_back(monkeypatch):
         backend.use_mojo(OnGpu())
 
 
+def test_other_device_types_fall_back(monkeypatch):
+    """Only CUDA (incl. ROCm, which torch also calls cuda) and mps reach the kernels."""
+    monkeypatch.setattr(_loader, "load_error", lambda: None)
+    monkeypatch.setattr(_loader, "gpu_kernels_available", lambda: True)
+
+    class OnXpu:
+        device = torch.device("xpu:1")
+
+    monkeypatch.setattr(
+        torch._C._functorch, "is_functorch_wrapped_tensor", lambda tensor: False
+    )
+    monkeypatch.setattr(backend, "_in_forward_ad", lambda tensor: False)
+
+    assert not backend.use_mojo(OnXpu())
+    with tfs.use_backend("mojo"), pytest.raises(RuntimeError, match="'xpu'"):
+        backend.use_mojo(OnXpu())
+
+
 def test_torch_func_transforms_run_on_the_torch_backend():
     """The kernels' autograd functions don't support torch.func; auto mode
     must keep working as the torch implementation does."""
