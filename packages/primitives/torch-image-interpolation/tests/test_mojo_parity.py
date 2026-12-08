@@ -10,6 +10,8 @@ exception type. Where ``"auto"`` gets there by falling back to torch,
 
 import contextlib
 import itertools
+import math
+import sys
 import time
 
 import pytest
@@ -538,6 +540,16 @@ def test_sample_nonfinite_coordinates(device, ndim, bad):
             # outside coordinate; the valid samples agree.
             assert ref[mask].isnan().all()
             _assert_same(ref[~mask], out[~mask])
+        elif (
+            sys.platform == "darwin"
+            and device == "cpu"
+            and math.isnan(bad)
+            and mode in ("linear", "bilinear")
+        ):
+            # The same for a NaN coordinate in macOS's CPU grid_sample, linear
+            # and bilinear; elsewhere it returns 0.
+            assert ref[mask].isnan().all()
+            _assert_same(ref[~mask], out[~mask])
         else:
             _assert_same(ref, out)
 
@@ -757,10 +769,10 @@ def test_insert_under_inference_mode():
 
 
 # torch's first `make_dual` loads its jvp decompositions through torch.jit.script,
-# which torch >= 2.10 deprecates: not ours to fix, and an error under this
-# package's `filterwarnings = error`
+# which torch >= 2.10 deprecates (and, on Python 3.14, warns is unsupported): not
+# ours to fix, and an error under this package's `filterwarnings = error`
 _ignore_jit_deprecation = pytest.mark.filterwarnings(
-    "ignore:.torch.jit.script. is deprecated:DeprecationWarning"
+    "ignore:.torch.jit.script. is (deprecated|not supported):DeprecationWarning"
 )
 
 
