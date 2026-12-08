@@ -89,12 +89,25 @@ def _kept_pixels(mask: torch.Tensor) -> torch.Tensor | None:
     return mask.nonzero().squeeze(1)
 
 
+def _gather_last(x: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
+    """``x[..., index]`` for a 1D ``index``, real or complex ``x``.
+
+    ``gather`` rather than ``index_select``, which is slow along a last dim on
+    the CPU. A complex ``x`` is gathered through its real view, as MPS has no
+    complex ``gather``.
+    """
+    if not x.is_complex():
+        return torch.gather(x, -1, index.expand(*x.shape[:-1], -1))
+    real = torch.view_as_real(x.resolve_conj())
+    picked = torch.gather(real, -2, index[:, None].expand(*real.shape[:-2], -1, 2))
+    return torch.view_as_complex(picked)
+
+
 def _select_pixels(x: torch.Tensor, keep: torch.Tensor | None) -> torch.Tensor:
     """The kept pixels of ``x (..., n_pixels)``, as ``(..., n_kept)``."""
     if keep is None:
         return x
-    # `gather` rather than `index_select`, which is slow along a last dim on the CPU
-    return torch.gather(x, -1, keep.expand(*x.shape[:-1], -1))
+    return _gather_last(x, keep)
 
 
 def _restore_index(keep: torch.Tensor | None, n_pixels: int) -> torch.Tensor | None:
@@ -119,9 +132,7 @@ def _restore_pixels(x: torch.Tensor, source: torch.Tensor | None) -> torch.Tenso
     if source is None:
         return x
     zero = x.new_zeros((*x.shape[:-1], 1))
-    return torch.gather(
-        torch.cat([x, zero], dim=-1), -1, source.expand(*x.shape[:-1], -1)
-    )
+    return _gather_last(torch.cat([x, zero], dim=-1), source)
 
 
 def _rotate(rotations: torch.Tensor, s: torch.Tensor) -> torch.Tensor:
