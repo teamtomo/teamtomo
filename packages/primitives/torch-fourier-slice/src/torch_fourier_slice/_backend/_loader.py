@@ -97,10 +97,7 @@ def kernels() -> ModuleType:
 
 
 def mojo_kernels_available() -> bool:
-    """Return True if the Mojo kernels compiled and loaded in this process.
-
-    The first call builds (unless a build is cached) and loads them.
-    """
+    """Return True if the Mojo kernels compiled and loaded in this process."""
     return load_error() is None
 
 

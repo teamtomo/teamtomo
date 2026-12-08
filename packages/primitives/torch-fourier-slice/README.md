@@ -136,11 +136,15 @@ pip install torch torch-grid-utils torch-ctf
 
 The torch backend then runs.
 
-`mojo` and `max` are not open source, and this package's BSD license does not
-cover them. Modular distributes them under its own terms, the Modular Community
-License, which sets conditions on commercial and production use. The text ships
-with the `max` package (`max-*.dist-info/LICENSE`); read it before you deploy
-software that installs them.
+On macOS the GPU kernels are compiled with Apple's Metal Toolchain, which Xcode
+26 and newer download separately:
+
+```bash
+xcodebuild -downloadComponent MetalToolchain
+```
+
+Without it the kernels fail to build on a Mac whose GPU Mojo targets, and every
+call uses the torch backend, with a `MojoFallbackWarning`.
 
 ## Usage
 

@@ -80,10 +80,11 @@ uv run pytest -rs packages/primitives/torch-image-interpolation
   `cuda:1`. They skip with "needs ... two CUDA devices" otherwise, so check
   the skip summary.
 * **Apple Silicon (Metal).** Run the two commands on a Mac with an `mps`
-  device. `torch-image-interpolation` does not use its GPU kernels on `mps`
-  yet and falls back to torch there.
+  device. With Xcode 26 or newer, first install the Metal Toolchain
+  (`xcodebuild -downloadComponent MetalToolchain`); without it every Metal
+  build fails.
 * **No GPU, no Mojo.** The torch backends are what Windows, Intel macOS and
-  older Linux systems run. CI runs the dependent packages this way; locally:
+  older Linux systems run. To check that the dependent packages work on them:
 
   ```bash
   TORCH_FOURIER_SLICE_BACKEND=torch TORCH_IMAGE_INTERPOLATION_BACKEND=torch \

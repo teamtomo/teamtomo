@@ -14,7 +14,7 @@ pinned to the torch backend.
 
 Each function follows its input tensor's device: a CPU tensor runs the
 multithreaded CPU kernel, an ``mps`` / ``cuda`` tensor runs the GPU kernel on
-that device, and the output comes back on it.
+that device. Output is returned on that device.
 
 **Real-space layer**: real volumes and images in and out. These handle the
 padding, the FFTs and the gridding correction:

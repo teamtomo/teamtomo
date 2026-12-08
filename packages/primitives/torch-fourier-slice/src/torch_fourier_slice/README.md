@@ -9,8 +9,8 @@ kept as a test oracle (`tests/_classic`, "the classic functions" below).
 This README is written for a **PyTorch/Python programmer with some interest in
 HPC** who has not written GPU kernels before. It explains what the backend does,
 how the CPU and GPU paths relate, how data crosses the Python↔Mojo boundary, and
-why shipping *Mojo source that compiles on first use* beats shipping per-platform
-CUDA/Metal binaries.
+why the kernels ship as *Mojo source that compiles on first use*. How the
+kernels are built, cached and launched is in [DEVELOPERS.md](../../DEVELOPERS.md).
 
 ---
 
@@ -27,7 +27,7 @@ It runs in three places from that single source:
              ┌────────────────────────┼─
              ▼                        ▼            
    CPU: threads share the    GPU (CUDA/AMD/Apple Silicon): one thread
-   poses (`parallelize`)     per rfft pixel        
+   poses or rows             per rfft pixel        
              │                        │            
    reads host memory         reads torch DEVICE memory in place (zero-copy)
 ```
@@ -41,9 +41,9 @@ for distribution.
 
 ## 2. Quick start
 
-The backend **follows the input tensor's device**. 
+The backend **follows the input tensor's device**.
 A CPU tensor runs the CPU kernel; an `mps`/`cuda` tensor runs the GPU
-kernel; the output comes back on the input's device.
+kernel. Output is returned on the input's device.
 
 There are two layers. Reach for the **real-space** one unless you have a reason
 not to — it handles padding, the FFTs and the gridding correction (§7) for you.
@@ -167,7 +167,7 @@ Python side (`src/torch_fourier_slice/`):
 | `_backend/_validation.py` | shape checks, `prep_*`, `interp_code`, the **`KernelParams`** carrier |
 | `_backend/_device.py` | device addresses (CUDA VA / Metal `gpuAddress`), Metal heap residency, launch prep |
 | `_backend/_loader.py` | loads the Mojo module (once per process, on first use); `mojo_kernels_available()`; one GPU `DeviceSession` per device |
-| `_backend/_mojo_build.py` | builds the module with `mojo build`, caches the build and loads it (§8). Shared by copy with torch-image-interpolation |
+| `_backend/_mojo_build.py` | builds the module with `mojo build`, caches the build and loads it (§8, DEVELOPERS.md). Shared by copy with torch-image-interpolation |
 | `backend.py` | backend selection (`auto` / `mojo` / `torch`): decides per call whether the kernels or the torch reference run (§12) |
 | `reference/` | the same operations in plain torch (`_rfft.py`, `_slice.py`, `_line.py`): the torch backend, and the reference the kernels are tested against (§12) |
 | `_removed.py`, `slice_extraction.py`, `slice_insertion.py`, `experimental.py` | names removed in 0.7.0, which raise with what replaced them |
@@ -205,15 +205,15 @@ bug in the interpolation, both devices get the fix — there is no second copy.
 
 | | CPU (`fourier_slice_kernels.mojo`) | GPU (`_device.mojo`) |
 |---|---|---|
-| parallel unit | **a projection (pose)**: Mojo `parallelize` shares the poses among workers, each looping over a pose's pixels. A slice extraction with fewer poses than workers shares rows instead. At most `torch.get_num_threads()` workers, and fewer for little work (`_cpu_workers`): a small call runs on the calling thread | **one thread per rfft output pixel** via a `DeviceContext` kernel launch (`grid_dim × block_dim`) |
+| parallel unit | **a row of a slice** (slice extraction) or **a pose** (insertions and gradients): Mojo `parallelize` workers take contiguous chunks of these units until none is left. At most `torch.get_num_threads()` workers, and fewer for little work (`_cpu_workers`, `CPU_GRAIN`): a small call runs on the calling thread | **one thread per rfft output pixel** via a `DeviceContext` kernel launch (`grid_dim × block_dim`) |
 | memory | host tensors, pointer from `data_ptr()` (`_ptr`) | torch **device** tensors, read/written **in place** via raw device addresses (`_dptr`) — no host round-trip |
 | scatter safety | atomic adds (poses write overlapping voxels) | atomic adds (adjacent pixels write overlapping voxels) |
 | params on device | `SliceParams` / `LineParams` used directly | they aren't `DevicePassable`, so the kernel takes a fixed-width `DeviceSliceParams` / `DeviceLineParams` and **rebuilds** them on-device |
 
-Why thread-per-pose on CPU but thread-per-pixel on GPU? A CPU has ~10s of fat
-cores that like coarse, cache-friendly chunks of work (a whole pose); a GPU has
-~1000s of thin lanes that want the finest independent unit (one pixel) to stay
-occupied. Same math, mapped to the hardware's grain.
+Why rows and poses on CPU but thread-per-pixel on GPU? A CPU has ~10s of fat
+cores that like coarse, cache-friendly chunks of work; a GPU has ~1000s of thin
+lanes that want the finest independent unit (one pixel) to stay occupied. Same
+math, mapped to the hardware's grain.
 
 ---
 
@@ -277,88 +277,22 @@ the error instead of removing it.
 
 ---
 
-## 8. Why Mojo-compiled-on-first-use beats shipping CUDA/Metal binaries
+## 8. Compiled on first use
 
-This is the part most relevant to a Python/torch author who has fought
-`pip install`.
+The package ships the kernels as Mojo source, not as compiled binaries. The first
+time a function needs them, they are compiled for the machine they run on: its
+CPU, and its GPU (NVIDIA, AMD or Apple) where Mojo can target it. The build is
+cached, so this costs about half a minute once. One source gives the CPU, CUDA
+and Metal paths, with no per-platform or per-CUDA-version wheels to publish and
+no CUDA index URL for users to match.
 
-**The traditional way** to ship a GPU-accelerated Python package is to write the
-kernels in CUDA C++ (`.cu`) — and, for Apple, again in Metal — plus C++/pybind
-glue, then **precompile binaries** and publish wheels. The problem is the binary
-matrix:
-
-```
-{CUDA 11.8, 12.1, 12.4, 12.6, 12.8, 13.0, …}   (must match the user's DRIVER)
-        ×  {linux x86_64, aarch64, macOS arm64, win}   (manylinux, etc.)
-        ×  {py3.9 … 3.13}   ×   ABI
-```
-
-That is why torch has a **CUDA-specific index URL** (`pip install torch
---index-url https://download.pytorch.org/whl/cu128`), and why picking the wrong
-one silently fails: a wheel built for CUDA 13.0 won't initialize on a machine
-whose driver only supports 12.8. (We hit exactly this during development — the
-default wheel pulled `cu130`, the box driver capped at 12.8, and it reported
-`cuda: False` until we forced the `cu128` build.) You, the package author, own
-that whole build+test+publish matrix forever, and your users own the
-index-URL-matching ritual.
-
-**The Mojo way:** ship **source** (the `.mojo` text). The first time a function
-needs the kernels, `_backend/_mojo_build.py` runs `mojo build --emit shared-lib`
-and compiles them **for the exact machine they're on** — targeting whatever GPU
-is present (NVIDIA PTX / AMD / Apple Metal) and whatever CUDA toolkit is
-installed — then caches the `.so` under `_mojo/__mojocache__/` (gitignored; the
-user cache when the package directory is read-only). The cache key covers
-everything a build depends on: every `.mojo` source, the Mojo and MAX versions,
-the Python environment (a build links the Mojo runtime by its path there) and
-the compiler's build target, i.e. the CPU model with its features and the GPU
-architecture. Machines sharing one environment each get their own build. The
-build is written to a temporary file and renamed into place, so concurrent
-first uses can't load a partial library. Concretely:
-
-- **No binary matrix.** One text source, compiled locally to the actual target.
-  No `cuXXX` wheels, no manylinux, no per-arch/per-Python builds to publish.
-- **No driver/toolkit version roulette.** It compiles against the local toolchain,
-  so it targets the CUDA that's actually there — no index-URL to match.
-- **Portable from one codebase.** The *same* `.mojo` produces the CPU path, the
-  Metal path, and the CUDA path. This package was developed on Apple Silicon and
-  runs unchanged on an A100 — no `#ifdef __CUDACC__` fork.
-- **Readable & hackable.** The "kernel" is Python-like Mojo you can open, read,
-  and edit — not opaque `.cu`/PTX. A newcomer can change the interpolation or add
-  an op and just re-import. (Contrast: patch a CUDA kernel → rebuild the wheel
-  matrix → republish.)
-- **One language across the host/device seam.** No Python↔C++↔CUDA FFI layers to
-  keep in sync; host orchestration and device kernels are both Mojo.
-
-**Costs, honestly:** the first use pays a one-time compile (about half a minute;
-cached after); the `mojo` + `max` toolchain must be present -- a regular dependency
-of torch-fourier-slice on Linux and Apple Silicon macOS, the platforms with
-wheels (elsewhere the torch reference backend runs instead) -- GPU support
-(Mojo's `DeviceContext`, `parallelize`, etc.) moved out of `mojo` into the
-separate `max` package as of Mojo 1.0.0; Mojo is early/beta; and on some setups
-the NVIDIA PTX assembler path must be pointed at `ptxas`
-(`export MODULAR_NVPTX_COMPILER_PATH=$(command -v ptxas)`) before the CUDA build
-succeeds. For a research backend that wants to run on a laptop *and* a cloud
-A100 without a release-engineering department, the trade is very favorable.
+`mojo` and `max` are dependencies on Linux and Apple Silicon macOS, where they
+have wheels; elsewhere the torch backend runs (§12).
 
 ```bash
 pip install torch-fourier-slice    # brings mojo + max where wheels exist
 python -c "from torch_fourier_slice import mojo_kernels_available as a; print(a())"
 ```
-
-> Editing any `.mojo` file changes the cache key, so the next use rebuilds. Builds
-> for other sources are removed once nothing has loaded them for a month;
-> `_mojo/__mojocache__/` is always safe to delete.
-
-Two things the Mojo runtime does to its host process shape the loader:
-
-- Loading it sets `PYTHONEXECUTABLE` and `PYTHONPATH` in the C environment (to
-  the first `python3` on `PATH`), which child processes inherit. The loader puts
-  both back.
-- Its worker threads don't survive `fork()`. A process forked after the kernels
-  were loaded would hang in its first kernel call, so the loader reports the
-  kernels as unavailable there and the torch backend runs (§12). Loading on
-  first use, not at import, keeps workers forked from a parent that only
-  imported the package on the kernels.
 
 ---
 
@@ -395,22 +329,9 @@ Mojo entry point:  _dptr(addr) → build a per-kernel buffer struct (ExtractSlic
                    → one GPU thread per rfft pixel → _extract_slice_3d_pixel[interp]
 ```
 
-Two device-specific wrinkles handled in `_backend/_device.py`:
-
-- **Metal heap residency.** macOS evicts idle GPU heaps after ~1–1.5 s, and Mojo
-  doesn't declare foreign (torch-owned) buffers to its command encoder — a kernel
-  pointing at an evicted heap silently reads zeros. `revive_heaps()` touches each
-  tensor with a tiny torch op right before dispatch to keep it resident.
-- **One `DeviceContext` per device.** A cached `DeviceSession` per GPU index
-  holds that device's `DeviceContext`, and a launch uses the one of the device
-  its tensors are on: the raw addresses and the stream handle are only valid in
-  that device's context. Constructing a context per call leaks the underlying
-  Metal command queue and crashes long loops after ~1000 steps.
-- **CUDA streams.** A launch is enqueued on torch's current stream, so it is
-  ordered with the surrounding torch ops without any synchronisation and returns
-  before the kernel has run. torch reports its default stream as 0, which is
-  passed as the driver's `CU_STREAM_LEGACY` alias (`0x1`): the entry points
-  read 0 as "Metal: use the context's own stream and synchronise".
+A GPU launch also has to keep Metal buffers resident, use the `DeviceContext`
+of the tensors' device and enqueue on torch's CUDA stream: see "GPU launches" in
+[DEVELOPERS.md](../../DEVELOPERS.md#gpu-launches).
 
 ---
 
