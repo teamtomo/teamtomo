@@ -10,6 +10,7 @@ data gradients, by a disk projection-slice check, and an inverse-Radon round tri
 import numpy as np
 import pytest
 import torch
+from _ops import mojo_gpu_device, requires_mojo_gpu
 
 from torch_fourier_slice import (
     extract_central_lines_rfft_2d,
@@ -52,28 +53,6 @@ def _rand_dirs(n, seed):
     g = torch.Generator().manual_seed(seed)
     u = torch.randn(n, 2, generator=g)
     return (u / u.norm(dim=-1, keepdim=True)).contiguous()
-
-
-def _gpu_device():
-    if torch.backends.mps.is_available():
-        return "mps"
-    if torch.cuda.is_available():
-        return "cuda"
-    return None
-
-
-def _gpu_usable():
-    dev = _gpu_device()
-    if dev is None:
-        return False
-    try:
-        r = _img_rfft(torch.randn(16, 16))
-        extract_central_lines_rfft_2d(
-            r.to(dev), torch.tensor([0.0, 1.0]), yx_directions=True
-        )
-    except Exception:
-        return False
-    return True
 
 
 # ---------------------------------------------------------------------------
@@ -373,11 +352,11 @@ def test_2d_line_rank_single_and_multichannel():
     assert v.grad is not None and v.grad.shape == imgs[0].shape
 
 
-@pytest.mark.skipif(not _gpu_usable(), reason="no usable Mojo GPU device")
+@requires_mojo_gpu
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
 @pytest.mark.parametrize("H", [96, 95])
 def test_gpu_2d_line_matches_cpu(interp, H):
-    dev = _gpu_device()
+    dev = mojo_gpu_device()
     torch.manual_seed(0)
     P = 8
     Hh = H // 2 + 1
@@ -418,11 +397,11 @@ def test_gpu_2d_line_matches_cpu(interp, H):
     assert torch.allclose(gw.cpu(), cw, atol=1e-4)
 
 
-@pytest.mark.skipif(not _gpu_usable(), reason="no usable Mojo GPU device")
+@requires_mojo_gpu
 @pytest.mark.parametrize("H", [48, 47])
 def test_gpu_2d_line_grads_match_cpu(H):
     """GPU direction / weight backward kernels reproduce the CPU grads."""
-    dev = _gpu_device()
+    dev = mojo_gpu_device()
     torch.manual_seed(0)
     P = 4
     Hh = H // 2 + 1

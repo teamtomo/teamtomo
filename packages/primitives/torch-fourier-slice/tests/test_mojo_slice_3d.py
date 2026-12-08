@@ -16,6 +16,7 @@ from _classic import (
 from _classic import (
     insert_central_slices_rfft_3d as canonical_insert_central_slices_rfft_3d,
 )
+from _ops import mojo_gpu_device, requires_mojo_gpu
 
 from torch_fourier_slice import (
     extract_central_slices_rfft_3d,
@@ -141,40 +142,13 @@ def test_shifts_apply_phase_ramp():
     assert torch.allclose(with_shift[0], no_shift[0] * ramp, atol=1e-4)
 
 
-def _gpu_device() -> str | None:
-    """A torch GPU device string to dispatch the Mojo GPU kernel, or None."""
-    if torch.backends.mps.is_available():
-        return "mps"
-    if torch.cuda.is_available():
-        return "cuda"
-    return None
-
-
-def _gpu_usable() -> bool:
-    """True if a GPU device is present and a tiny device-dispatched projection runs."""
-    dev = _gpu_device()
-    if dev is None:
-        return False
-    try:
-        vol = torch.randn(8, 8, 8)
-        rfft, _ = _rfft_layouts(vol)
-        extract_central_slices_rfft_3d(
-            rfft.to(dev),
-            zyx_matrices=True,
-            rotation_matrices=torch.eye(3).reshape(1, 3, 3),
-        )
-    except Exception:
-        return False
-    return True
-
-
-@pytest.mark.skipif(not _gpu_usable(), reason="no usable Mojo GPU device")
+@requires_mojo_gpu
 @pytest.mark.parametrize("d", [48, 47])
 def test_gpu_matches_cpu(d):
     """A GPU-device input reproduces the CPU result and returns on that device."""
     from scipy.spatial.transform import Rotation
 
-    dev = _gpu_device()
+    dev = mojo_gpu_device()
     torch.manual_seed(0)
     volume = torch.randn(d, d, d, dtype=torch.float32)
     rfft, _ = _rfft_layouts(volume)
@@ -207,7 +181,7 @@ def test_gpu_matches_cpu(d):
     assert torch.allclose(gpu_s.cpu(), cpu_s, atol=1e-3)
 
 
-@pytest.mark.skipif(not _gpu_usable(), reason="no usable Mojo GPU device")
+@requires_mojo_gpu
 def test_gpu_repeated_and_inplace():
     """Zero-copy: repeated projection matches CPU and reflects in-place edits.
 
@@ -215,7 +189,7 @@ def test_gpu_repeated_and_inplace():
     so projecting the same tensor twice is consistent and an in-place ``mul_``
     is picked up on the next call with no invalidation step.
     """
-    dev = _gpu_device()
+    dev = mojo_gpu_device()
     torch.manual_seed(0)
     d = 32
     volume = torch.randn(d, d, d, dtype=torch.float32)
@@ -413,7 +387,7 @@ def test_rfft_layer_rank_single_and_multichannel():
     assert v.grad is not None and v.grad.shape == vols[0].shape
 
 
-@pytest.mark.skipif(not _gpu_usable(), reason="no usable Mojo GPU device")
+@requires_mojo_gpu
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
 @pytest.mark.parametrize("d", [24, 23])
 def test_gpu_scatter_matches_cpu(interp, d):
@@ -425,7 +399,7 @@ def test_gpu_scatter_matches_cpu(interp, d):
     """
     from scipy.spatial.transform import Rotation
 
-    dev = _gpu_device()
+    dev = mojo_gpu_device()
     torch.manual_seed(0)
     P = 8
     dh = d // 2 + 1
@@ -873,11 +847,11 @@ def test_shifts_3d_gradients(interp):
     assert _fd_ratio(lambda s: data_loss(rot0, s), s3vb, eps=3e-3) < 3e-2
 
 
-@pytest.mark.skipif(not _gpu_usable(), reason="no usable Mojo GPU device")
+@requires_mojo_gpu
 @pytest.mark.parametrize("d", [24, 23])
 def test_gpu_pose_weight_gradients_match_cpu(d):
     """The GPU rotation/shift/weight backward kernels reproduce the CPU grads."""
-    dev = _gpu_device()
+    dev = mojo_gpu_device()
     torch.manual_seed(0)
     P = 4
     dh = d // 2 + 1
@@ -946,7 +920,7 @@ def test_gpu_pose_weight_gradients_match_cpu(d):
     assert torch.allclose(gr, cr, atol=1e-3 * cr.abs().max())
 
 
-@pytest.mark.skipif(not _gpu_usable(), reason="no usable Mojo GPU device")
+@requires_mojo_gpu
 @pytest.mark.parametrize("ewald", [False, True])
 @pytest.mark.parametrize("d", [24, 23])
 def test_gpu_transform_matrix_gradient_matches_cpu(d, ewald):
@@ -959,7 +933,7 @@ def test_gpu_transform_matrix_gradient_matches_cpu(d, ewald):
         extract_central_slices_rfft_3d_multichannel,
     )
 
-    dev = _gpu_device()
+    dev = mojo_gpu_device()
     torch.manual_seed(0)
     vol = torch.randn(2, d, d, d // 2 + 1, dtype=torch.complex64)
     rot = _rand_rot(6, 1).reshape(2, 3, 3, 3)
