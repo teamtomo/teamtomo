@@ -18,7 +18,7 @@ from torch_image_interpolation import (
     sample_image_3d,
     use_backend,
 )
-from torch_image_interpolation._mojo_backend import kernels_available
+from torch_image_interpolation._mojo_backend._kernels import load_error
 
 pytestmark = pytest.mark.skipif(
     not tii.mojo_available("cpu"),
@@ -33,10 +33,11 @@ _GPU = (
     if torch.backends.mps.is_available()
     else None
 )
-# Gated on the GPU kernels loading, not on `mojo_available`: that is False on mps
-# while the kernels don't run on Metal, and these tests should keep failing there
-# until they do.
-DEVICES = ["cpu"] + ([_GPU] if _GPU is not None and kernels_available("gpu") else [])
+# `load_error` rather than `kernels_available`: a GPU build that fails must skip
+# these, not warn (an error under this package's pytest configuration) while the
+# module is collected.
+_GPU_KERNELS = _GPU is not None and load_error("gpu") is None
+DEVICES = ["cpu"] + ([_GPU] if _GPU_KERNELS else [])
 
 SAMPLE = {1: sample_image_1d, 2: sample_image_2d, 3: sample_image_3d}
 INSERT = {1: insert_into_image_1d, 2: insert_into_image_2d, 3: insert_into_image_3d}
