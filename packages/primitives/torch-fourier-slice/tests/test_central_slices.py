@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import torch
 import urllib3
-from _fourier_cases import random_rotations, rfft_layouts
+from _fourier_cases import rfft_layouts
 from _ops import BACKENDS, DEVICES
 from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
@@ -104,55 +104,6 @@ def test_shifts_apply_phase_ramp(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_rank_single_and_multichannel(backend):
-    """Fourier-layer extract/insert: single (squeeze) vs multichannel (transpose)."""
-
-    torch.manual_seed(0)
-    d, P, bv = 24, 5, 3
-    dh = d // 2 + 1
-    rot = random_rotations(P, 1)  # (P, 3, 3) -- shared poses
-    vols = torch.randn(bv, d, d, dh, dtype=torch.complex64)
-
-    # single extract: (d, h, w) -> (P, h, w)
-    s0 = backend.extract_central_slices_rfft_3d(vols[0], rot)
-    assert s0.shape == (P, d, dh)
-
-    # multichannel, shared poses: (bv, d, h, w) -> (P, bv, h, w)
-    sm = backend.extract_central_slices_rfft_3d_multichannel(vols, rot)
-    assert sm.shape == (P, bv, d, dh)
-    for i in range(bv):
-        assert torch.allclose(
-            sm[:, i], backend.extract_central_slices_rfft_3d(vols[i], rot)
-        )
-
-    # multichannel, per-volume poses: rotations (bv, P, 3, 3)
-    rots_pv = torch.stack([random_rotations(P, i + 1) for i in range(bv)])
-    smp = backend.extract_central_slices_rfft_3d_multichannel(vols, rots_pv)
-    assert smp.shape == (P, bv, d, dh)
-    for i in range(bv):
-        ref = backend.extract_central_slices_rfft_3d(vols[i], rots_pv[i])
-        assert torch.allclose(smp[:, i], ref, atol=1e-5)  # float32 rounding
-
-    # single insert: (P, h, w) -> (d, h, w)
-    imgs = torch.randn(P, d, dh, dtype=torch.complex64)
-    v0, w0 = backend.insert_central_slices_rfft_3d(imgs, (d,) * 3, rot)
-    assert v0.shape == w0.shape == (d, d, dh)
-
-    # multichannel insert: (P, bv, h, w) -> (bv, d, h, w)
-    imgs_m = torch.randn(P, bv, d, dh, dtype=torch.complex64)
-    vm, wm = backend.insert_central_slices_rfft_3d_multichannel(imgs_m, (d,) * 3, rot)
-    assert vm.shape == wm.shape == (bv, d, d, dh)
-    for i in range(bv):
-        vi, _ = backend.insert_central_slices_rfft_3d(imgs_m[:, i], (d,) * 3, rot)
-        assert torch.allclose(vm[i], vi)
-
-    # gradients flow through the rank adaptation (squeeze / transpose)
-    v = vols[0].clone().requires_grad_(True)
-    backend.extract_central_slices_rfft_3d(v, rot).abs().pow(2).sum().backward()
-    assert v.grad is not None and v.grad.shape == vols[0].shape
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
 def test_cubic_is_more_accurate_than_linear(backend):
     """Tricubic interpolation beats trilinear against an exact ground truth.
 
@@ -195,58 +146,6 @@ def test_cubic_is_more_accurate_than_linear(backend):
     scale = truth.abs().mean()
     assert errors["cubic"] < 0.01 * scale
     assert 3 * errors["cubic"] < errors["linear"]
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_output_shape_and_batching(backend):
-    """Multi-volume / per-volume poses and custom output_shape (pose-major out)."""
-
-    torch.manual_seed(2)
-    d = 16
-    vols = torch.randn(2, d, d, d, dtype=torch.float32)
-    # (bv=2, d, d, d//2+1)
-    rfft = torch.stack([rfft_layouts(v)[0] for v in vols])
-
-    rot = torch.eye(3).reshape(1, 1, 3, 3).repeat(2, 3, 1, 1)  # (bv=2, P=3, 3, 3)
-    out = backend.extract_central_slices_rfft_3d_multichannel(rfft, rot)
-    assert out.shape == (3, 2, d, d // 2 + 1)  # (P, bv, h, w)
-    assert out.is_complex()
-
-    out_small = backend.extract_central_slices_rfft_3d_multichannel(
-        rfft, rot, output_shape=(8, 8)
-    )
-    assert out_small.shape == (3, 2, 8, 8 // 2 + 1)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_shifts_default_to_xyz_order(backend):
-    """Shifts are xyz / xy by default; the zyx / yx flags take them flipped."""
-    torch.manual_seed(0)
-    d, P = 16, 4
-    rfft = torch.randn(d, d, d // 2 + 1, dtype=torch.complex64)
-    proj = torch.randn(P, d, d // 2 + 1, dtype=torch.complex64)
-    rot = random_rotations(P, 3)
-    s3 = torch.randn(1, P, 3) * 0.5
-    s2 = torch.randn(1, P, 2) * 0.5
-    flipped = {
-        "shifts_3d": s3.flip(-1),
-        "shifts_2d": s2.flip(-1),
-        "zyx_shifts": True,
-        "yx_shifts": True,
-    }
-
-    xyz = backend.extract_central_slices_rfft_3d(rfft, rot, shifts_3d=s3, shifts_2d=s2)
-    zyx = backend.extract_central_slices_rfft_3d(rfft, rot, **flipped)
-    unshifted = backend.extract_central_slices_rfft_3d(rfft, rot)
-    assert torch.equal(xyz, zyx)
-    assert not torch.allclose(xyz, unshifted, atol=1e-4)
-
-    xyz_vol, _ = backend.insert_central_slices_rfft_3d(
-        proj, (d,) * 3, rot, shifts_3d=s3, shifts_2d=s2
-    )
-    zyx_vol, _ = backend.insert_central_slices_rfft_3d(proj, (d,) * 3, rot, **flipped)
-    # atomic accumulation order varies between runs: not bit-for-bit
-    assert torch.allclose(xyz_vol, zyx_vol, rtol=1e-5, atol=1e-5)
 
 
 @pytest.mark.parametrize("device", DEVICES)

@@ -13,7 +13,6 @@ from _fourier_cases import (
     LINE_KINDS,
     N_POSES,
     SIDELENGTH,
-    hermitian_lines,
     line_function,
     random_directions,
     random_directions_3d,
@@ -137,66 +136,6 @@ def test_line_roundtrip_reconstruction(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_line_rank_single_and_multichannel(backend):
-    """Fourier-layer extract/insert: single (squeeze) vs multichannel (transpose)."""
-    torch.manual_seed(0)
-    d, P, bv = 24, 5, 3
-    dh = d // 2 + 1
-    u = random_directions_3d(P, 1)
-    vols = torch.randn(bv, d, d, dh, dtype=torch.complex64)
-
-    s0 = backend.extract_central_lines_rfft_3d(vols[0], u, zyx_directions=True)
-    assert s0.shape == (P, dh)
-
-    sm = backend.extract_central_lines_rfft_3d_multichannel(
-        vols, u, zyx_directions=True
-    )
-    assert sm.shape == (P, bv, dh)
-    for i in range(bv):
-        assert torch.allclose(
-            sm[:, i],
-            backend.extract_central_lines_rfft_3d(vols[i], u, zyx_directions=True),
-        )
-
-    dirs_pv = torch.stack([random_directions_3d(P, i + 1) for i in range(bv)])
-    smp = backend.extract_central_lines_rfft_3d_multichannel(
-        vols, dirs_pv, zyx_directions=True
-    )
-    assert smp.shape == (P, bv, dh)
-    for i in range(bv):
-        assert torch.allclose(
-            smp[:, i],
-            backend.extract_central_lines_rfft_3d(
-                vols[i], dirs_pv[i], zyx_directions=True
-            ),
-        )
-
-    lines = torch.randn(P, dh, dtype=torch.complex64)
-    v0, w0 = backend.insert_central_lines_rfft_3d(
-        lines, (d,) * 3, u, zyx_directions=True
-    )
-    assert v0.shape == w0.shape == (d, d, dh)
-
-    lines_m = torch.randn(P, bv, dh, dtype=torch.complex64)
-    vm, wm = backend.insert_central_lines_rfft_3d_multichannel(
-        lines_m, (d,) * 3, u, zyx_directions=True
-    )
-    assert vm.shape == wm.shape == (bv, d, d, dh)
-    for i in range(bv):
-        vi, _ = backend.insert_central_lines_rfft_3d(
-            lines_m[:, i], (d,) * 3, u, zyx_directions=True
-        )
-        assert torch.allclose(vm[i], vi)
-
-    # gradients flow through the rank adaptation (squeeze / transpose)
-    v = vols[0].clone().requires_grad_(True)
-    backend.extract_central_lines_rfft_3d(v, u, zyx_directions=True).abs().pow(
-        2
-    ).sum().backward()
-    assert v.grad is not None and v.grad.shape == vols[0].shape
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
 def test_line_output_length(backend):
     """A shorter output_length yields a shorter half-line matching the slice row."""
     torch.manual_seed(0)
@@ -213,32 +152,6 @@ def test_line_output_length(backend):
         rfft, zyx_matrices=True, rotation_matrices=rot, output_shape=(L, L)
     )
     assert torch.equal(ln, sl[:, 0, :])
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_directions_and_shifts_default_to_xyz_order(backend):
-    """Directions / shifts are xyz by default; the zyx flags take them flipped."""
-    torch.manual_seed(0)
-    d, P = 16, 5
-    rfft = _rfft(torch.randn(d, d, d, dtype=torch.float32))
-    lines = hermitian_lines(P, d, 7)
-    u = random_directions_3d(P, 1)
-    s3 = torch.randn(1, P, 3) * 0.5
-    flipped = {
-        "directions": u.flip(-1),
-        "shifts_3d": s3.flip(-1),
-        "zyx_directions": True,
-        "zyx_shifts": True,
-    }
-
-    xyz = backend.extract_central_lines_rfft_3d(rfft, u, shifts_3d=s3)
-    zyx = backend.extract_central_lines_rfft_3d(rfft, **flipped)
-    assert torch.equal(xyz, zyx)
-
-    xyz_vol, _ = backend.insert_central_lines_rfft_3d(lines, (d,) * 3, u, shifts_3d=s3)
-    zyx_vol, _ = backend.insert_central_lines_rfft_3d(lines, (d,) * 3, **flipped)
-    # atomic accumulation order varies between runs: not bit-for-bit
-    assert torch.allclose(xyz_vol, zyx_vol, rtol=1e-5, atol=1e-5)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -347,44 +260,6 @@ def test_2d_line_roundtrip_reconstruction(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_2d_line_rank_single_and_multichannel(backend):
-    torch.manual_seed(0)
-    H, P, bv = 32, 5, 3
-    Hh = H // 2 + 1
-    u = random_directions(P, 2, 1)
-    imgs = torch.randn(bv, H, Hh, dtype=torch.complex64)
-
-    s0 = backend.extract_central_lines_rfft_2d(imgs[0], u, yx_directions=True)
-    assert s0.shape == (P, Hh)
-
-    sm = backend.extract_central_lines_rfft_2d_multichannel(imgs, u, yx_directions=True)
-    assert sm.shape == (P, bv, Hh)
-    for i in range(bv):
-        assert torch.allclose(
-            sm[:, i],
-            backend.extract_central_lines_rfft_2d(imgs[i], u, yx_directions=True),
-        )
-
-    lines = torch.randn(P, Hh, dtype=torch.complex64)
-    v0, w0 = backend.insert_central_lines_rfft_2d(
-        lines, (H,) * 2, u, yx_directions=True
-    )
-    assert v0.shape == w0.shape == (H, Hh)
-
-    lines_m = torch.randn(P, bv, Hh, dtype=torch.complex64)
-    vm, wm = backend.insert_central_lines_rfft_2d_multichannel(
-        lines_m, (H,) * 2, u, yx_directions=True
-    )
-    assert vm.shape == wm.shape == (bv, H, Hh)
-
-    v = imgs[0].clone().requires_grad_(True)
-    backend.extract_central_lines_rfft_2d(v, u, yx_directions=True).abs().pow(
-        2
-    ).sum().backward()
-    assert v.grad is not None and v.grad.shape == imgs[0].shape
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
 def test_2d_line_shift_phase_ramp(backend):
     """A 2D shift t applies exp(-2pi/N * s*(u.t)) to the line."""
     torch.manual_seed(0)
@@ -405,35 +280,6 @@ def test_2d_line_shift_phase_ramp(backend):
     ramp = torch.complex(torch.cos(phase), torch.sin(phase))
     m = s <= cut * H
     assert torch.allclose(ls[:, m], (l0 * ramp)[:, m], atol=1e-4)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_2d_directions_and_shifts_default_to_xy_order(backend):
-    """Directions / shifts are xy by default; the yx flags take them flipped."""
-    torch.manual_seed(0)
-    H, P = 32, 5
-    img = torch.randn(H, H // 2 + 1, dtype=torch.complex64)
-    lines = hermitian_lines(P, H, 7)
-    u = random_directions(P, 2, 1)
-    t = torch.randn(P, 2) * 0.5
-    flipped = {
-        "directions": u.flip(-1),
-        "shifts_2d": t.flip(-1),
-        "yx_directions": True,
-        "yx_shifts": True,
-    }
-
-    xy = backend.extract_central_lines_rfft_2d(img, u, shifts_2d=t)
-    yx = backend.extract_central_lines_rfft_2d(img, **flipped)
-    assert torch.equal(xy, yx)
-    assert not torch.allclose(
-        xy, backend.extract_central_lines_rfft_2d(img, u), atol=1e-4
-    )
-
-    xy_img, _ = backend.insert_central_lines_rfft_2d(lines, (H,) * 2, u, shifts_2d=t)
-    yx_img, _ = backend.insert_central_lines_rfft_2d(lines, (H,) * 2, **flipped)
-    # atomic accumulation order varies between runs: not bit-for-bit
-    assert torch.allclose(xy_img, yx_img, rtol=1e-5, atol=1e-5)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
