@@ -1,4 +1,4 @@
-"""Hermitian bookkeeping of the insertions (backprojections), on every backend.
+"""Hermitian bookkeeping of the insertions, on every backend.
 
 An rfft stores the kx >= 0 half of a Hermitian spectrum. On the kx = 0 and (even n)
 kx = n/2 planes both voxels of a conjugate pair are stored, since -0 = 0 and -n/2 is
@@ -123,7 +123,7 @@ def _backend_slices(
     return _Insertion(insert, extract, (sidelength,) * 2, volume_shape)
 
 
-# the Mojo rfft-layer functions, by the names `reference` gives them
+# the Mojo Fourier-layer functions, by the names `reference` gives them
 _MOJO = SimpleNamespace(
     **{
         name: getattr(insertion if name.startswith("insert") else extraction, name)
