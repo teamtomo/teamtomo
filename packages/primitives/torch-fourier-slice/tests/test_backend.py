@@ -34,11 +34,12 @@ def auto_backend(monkeypatch):
 
 @pytest.fixture
 def unavailable(monkeypatch):
-    """Make the kernels unavailable for a given reason."""
+    """Make the CPU and GPU kernels unavailable for a given reason."""
 
     def make(error):
-        monkeypatch.setattr(_loader, "_state", (error, os.getpid()))
-        monkeypatch.setattr(backend, "_warned_in_process", None)
+        state = {kind: (error, os.getpid()) for kind in ("cpu", "gpu")}
+        monkeypatch.setattr(_loader, "_state", state)
+        monkeypatch.setattr(backend, "_warned", set())
 
     return make
 
@@ -185,7 +186,7 @@ def test_mojo_backend_raises_instead_of_falling_back(unavailable):
 
 
 def test_torch_backend_never_touches_the_kernels(monkeypatch):
-    def fail():
+    def fail(kind):
         raise AssertionError("the torch backend must not load the Mojo kernels")
 
     monkeypatch.setattr(_loader, "_load", fail)
@@ -196,10 +197,14 @@ def test_torch_backend_never_touches_the_kernels(monkeypatch):
     reference.project_3d_to_2d(torch.randn(8, 8, 8), rotations)
 
 
-def test_gpu_tensor_with_a_cpu_only_build_falls_back(monkeypatch):
-    """A build made where the compiler found no GPU has no GPU entry points."""
-    monkeypatch.setattr(_loader, "load_error", lambda: None)
-    monkeypatch.setattr(_loader, "gpu_kernels_available", lambda: False)
+def test_a_failed_gpu_build_leaves_the_cpu_kernels(monkeypatch):
+    """The GPU kernels are their own build: when it fails (e.g. no Metal
+    Toolchain), GPU tensors fall back to torch and CPU tensors keep the kernels."""
+    gpu_error = _mojo_build.MojoBuildError("Metal Compiler failed to compile metallib")
+    monkeypatch.setattr(
+        _loader, "load_error", lambda kind="cpu": gpu_error if kind == "gpu" else None
+    )
+    monkeypatch.setattr(backend, "_warned", set())
 
     class OnGpu:
         device = torch.device("cuda:0")
@@ -209,16 +214,19 @@ def test_gpu_tensor_with_a_cpu_only_build_falls_back(monkeypatch):
     )
     monkeypatch.setattr(backend, "_in_forward_ad", lambda tensor: False)
 
-    assert not backend.use_mojo(OnGpu())
+    with pytest.warns(tfs.MojoFallbackWarning, match=r"gpu kernels.*metallib"):
+        assert not backend.use_mojo(OnGpu())
     assert backend.use_mojo(torch.zeros(1))
-    with tfs.use_backend("mojo"), pytest.raises(RuntimeError, match="GPU support"):
+    with (
+        tfs.use_backend("mojo"),
+        pytest.raises(RuntimeError, match=r"gpu kernels are unavailable.*metallib"),
+    ):
         backend.use_mojo(OnGpu())
 
 
 def test_other_device_types_fall_back(monkeypatch):
     """Only CUDA (incl. ROCm, which torch also calls cuda) and mps reach the kernels."""
-    monkeypatch.setattr(_loader, "load_error", lambda: None)
-    monkeypatch.setattr(_loader, "gpu_kernels_available", lambda: True)
+    monkeypatch.setattr(_loader, "load_error", lambda kind="cpu": None)
 
     class OnXpu:
         device = torch.device("xpu:1")

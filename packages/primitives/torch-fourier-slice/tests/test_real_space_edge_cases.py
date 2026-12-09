@@ -2,6 +2,7 @@
 
 import pytest
 import torch
+from _ops import MOJO
 
 import torch_fourier_slice as tfs
 from torch_fourier_slice import mojo_kernels_available
@@ -16,11 +17,24 @@ BACKENDS = [
     ),
     "torch",
 ]
-DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
+# skipped with the reason where there is no CUDA device, so that the `-rs`
+# summary shows what a run left out
+DEVICES = [
+    "cpu",
+    pytest.param(
+        "cuda",
+        marks=pytest.mark.skipif(
+            not torch.cuda.is_available(), reason="no CUDA device"
+        ),
+    ),
+]
 
 
 @pytest.fixture(params=BACKENDS)
 def backend(request):
+    device = request.node.callspec.params.get("device", "cpu")
+    if request.param == "mojo" and (reason := MOJO.skip_reason(device)):
+        pytest.skip(reason)
     with tfs.use_backend(request.param):
         yield request.param
 

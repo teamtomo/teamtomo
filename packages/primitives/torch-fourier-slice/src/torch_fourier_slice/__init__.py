@@ -48,7 +48,7 @@ except PackageNotFoundError:
 __author__ = "Alister Burt"
 __email__ = "alisterburt@gmail.com"
 
-from ._backend._loader import kernels, mojo_kernels_available
+from ._backend._loader import mojo_kernels_available
 
 # names removed in 0.7.0: importable, and raise with the replacement when called
 from ._removed import (
@@ -112,7 +112,6 @@ __all__ = [
     "insert_central_lines_rfft_3d_multichannel",
     "insert_central_slices_rfft_3d",
     "insert_central_slices_rfft_3d_multichannel",
-    "kernels",
     "mojo_kernels_available",
     "project_2d_to_1d",
     "project_2d_to_1d_multichannel",

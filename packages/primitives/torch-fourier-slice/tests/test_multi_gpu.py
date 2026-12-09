@@ -10,6 +10,7 @@ import types
 
 import pytest
 import torch
+from _ops import MOJO
 
 import torch_fourier_slice as tfs
 from torch_fourier_slice import reference
@@ -27,7 +28,7 @@ class _DummySession:
 def dummy_sessions(monkeypatch):
     """Make the loader build `_DummySession`s, and forget them afterwards."""
     fake_kernels = types.SimpleNamespace(DeviceSession=_DummySession)
-    monkeypatch.setattr(_loader, "kernels", lambda: fake_kernels)
+    monkeypatch.setattr(_loader, "gpu_kernels", lambda: fake_kernels)
     _loader._device_session.cache_clear()
     yield
     _loader._device_session.cache_clear()
@@ -63,10 +64,7 @@ def test_mps_is_device_zero(dummy_sessions):
 # the real kernels on a second GPU
 # ---------------------------------------------------------------------------
 
-needs_two_gpus = pytest.mark.skipif(
-    not tfs.mojo_kernels_available() or torch.cuda.device_count() < 2,
-    reason="needs the Mojo kernels and two CUDA devices",
-)
+needs_two_gpus = MOJO.requires_cuda_devices(2)
 
 
 def _volume_rfft_and_rotations(device):

@@ -10,7 +10,7 @@ data gradients, by a disk projection-slice check, and an inverse-Radon round tri
 import numpy as np
 import pytest
 import torch
-from _ops import mojo_gpu_device, requires_mojo_gpu
+from _ops import GPU_DEVICES
 
 from torch_fourier_slice import (
     extract_central_lines_rfft_2d,
@@ -352,11 +352,11 @@ def test_2d_line_rank_single_and_multichannel():
     assert v.grad is not None and v.grad.shape == imgs[0].shape
 
 
-@requires_mojo_gpu
+@pytest.mark.parametrize("gpu", GPU_DEVICES)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
 @pytest.mark.parametrize("H", [96, 95])
-def test_gpu_2d_line_matches_cpu(interp, H):
-    dev = mojo_gpu_device()
+def test_gpu_2d_line_matches_cpu(interp, H, gpu):
+    dev = gpu
     torch.manual_seed(0)
     P = 8
     Hh = H // 2 + 1
@@ -397,11 +397,11 @@ def test_gpu_2d_line_matches_cpu(interp, H):
     assert torch.allclose(gw.cpu(), cw, atol=1e-4)
 
 
-@requires_mojo_gpu
+@pytest.mark.parametrize("gpu", GPU_DEVICES)
 @pytest.mark.parametrize("H", [48, 47])
-def test_gpu_2d_line_grads_match_cpu(H):
+def test_gpu_2d_line_grads_match_cpu(H, gpu):
     """GPU direction / weight backward kernels reproduce the CPU grads."""
-    dev = mojo_gpu_device()
+    dev = gpu
     torch.manual_seed(0)
     P = 4
     Hh = H // 2 + 1

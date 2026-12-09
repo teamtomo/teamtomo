@@ -12,7 +12,7 @@ error directly measurable.
 import pytest
 import torch
 from _classic import project_2d_to_1d as canonical_project_2d_to_1d
-from _ops import mojo_gpu_device, requires_mojo_gpu
+from _ops import GPU_DEVICES
 from scipy.spatial.transform import Rotation
 
 from torch_fourier_slice import (
@@ -298,11 +298,11 @@ def test_real_space_layer_is_differentiable():
     assert torch.isfinite(images.grad).all()
 
 
-@requires_mojo_gpu
+@pytest.mark.parametrize("gpu", GPU_DEVICES)
 @pytest.mark.parametrize("d", [32, 31])
-def test_gpu_matches_cpu(d):
+def test_gpu_matches_cpu(d, gpu):
     """The real-space layer follows the input device and agrees with the CPU."""
-    device = mojo_gpu_device()
+    device = gpu
     volume = _blob(d, sigma=3.0)
     rotations = _rotations(6)
 

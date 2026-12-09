@@ -11,8 +11,10 @@ from typing import NamedTuple
 
 import pytest
 import torch
+from _gpu_devices import MojoDevices
 
 import torch_fourier_slice
+from torch_fourier_slice._backend import _loader
 
 N = 12  # real-space side of every volume, image and line
 W = N // 2 + 1  # its rfft width
@@ -45,40 +47,10 @@ requires_mojo = pytest.mark.skipif(
 )
 
 
-def mojo_gpu_device() -> str | None:
-    """The GPU device (``"mps"`` or ``"cuda"``) the Mojo GPU kernels run on, or None.
-
-    None also where the build has no GPU entry points (the compiler found no
-    GPU it can target): a GPU tensor then runs the torch reference, and a test
-    of the GPU kernels would compare that instead.
-    """
-    if torch.backends.mps.is_available():
-        device = "mps"
-    elif torch.cuda.is_available():
-        device = "cuda"
-    else:
-        return None
-    from torch_fourier_slice._backend import _loader
-
-    if not (
-        torch_fourier_slice.mojo_kernels_available() and _loader.gpu_kernels_available()
-    ):
-        return None
-    return device
-
-
-requires_mojo_gpu = pytest.mark.skipif(
-    mojo_gpu_device() is None, reason="needs the Mojo GPU kernels and a GPU"
-)
-DEVICES = [
-    "cpu",
-    pytest.param(
-        "cuda",
-        marks=pytest.mark.skipif(
-            not torch.cuda.is_available(), reason="no CUDA device"
-        ),
-    ),
-]
+# the Mojo kernels on each device, skipped with the reason where they can't run
+MOJO = MojoDevices(_loader.load_error)
+DEVICES = ["cpu", MOJO.param("cuda")]
+GPU_DEVICES = [MOJO.param("cuda"), MOJO.param("mps")]
 
 
 def _complex(generator: torch.Generator, *shape: int) -> torch.Tensor:
@@ -196,11 +168,11 @@ def record_kernel_calls(monkeypatch) -> list[KernelCall]:
     calls: list[KernelCall] = []
 
     class Recording:
-        def __init__(self, module):
-            self._module = module
+        def __init__(self, load):
+            self._load = load  # the module is loaded on first use
 
         def __getattr__(self, name: str):
-            function = getattr(self._module, name)
+            function = getattr(self._load(), name)
 
             def call(*args):
                 bufs, params = args[1:3] if name.endswith("_gpu") else args[:2]
@@ -210,10 +182,11 @@ def record_kernel_calls(monkeypatch) -> list[KernelCall]:
             return call
 
     for backend_module in (_slice_3d, _line_3d, _line_2d):
-        recording = Recording(backend_module.kernels())
-        monkeypatch.setattr(
-            backend_module, "kernels", lambda recording=recording: recording
-        )
+        for getter in ("cpu_kernels", "gpu_kernels"):
+            recording = Recording(getattr(backend_module, getter))
+            monkeypatch.setattr(
+                backend_module, getter, lambda recording=recording: recording
+            )
     return calls
 
 

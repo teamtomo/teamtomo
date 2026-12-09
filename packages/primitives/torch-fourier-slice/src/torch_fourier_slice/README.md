@@ -166,14 +166,16 @@ Python side (`src/torch_fourier_slice/`):
 | `_backend/_common.py` | helpers shared by the families |
 | `_backend/_validation.py` | shape checks, `prep_*`, `interp_code`, the **`KernelParams`** carrier |
 | `_backend/_device.py` | device addresses (CUDA VA / Metal `gpuAddress`), Metal heap residency, launch prep |
-| `_backend/_loader.py` | loads the Mojo module (once per process, on first use); `mojo_kernels_available()`; one GPU `DeviceSession` per device |
+| `_backend/_loader.py` | loads the CPU and the GPU Mojo module (each once per process, on first use); `mojo_kernels_available(device)`; one GPU `DeviceSession` per device |
 | `_backend/_mojo_build.py` | builds the module with `mojo build`, caches the build and loads it (§8, DEVELOPERS.md). Shared by copy with torch-image-interpolation |
 | `backend.py` | backend selection (`auto` / `mojo` / `torch`): decides per call whether the kernels or the torch reference run (§12) |
 | `reference/` | the same operations in plain torch (`_rfft.py`, `_slice.py`, `_line.py`): the torch backend, and the reference the kernels are tested against (§12) |
 | `_removed.py`, `slice_extraction.py`, `slice_insertion.py`, `experimental.py` | names removed in 0.7.0, which raise with what replaced them |
 
-Mojo kernels (`_backend/_mojo/`) — one extension module split into grouped
-files, all compiled together on first use:
+Mojo kernels (`_backend/_mojo/`) — two extension modules, `fourier_slice_cpu` and
+`fourier_slice_gpu`, each compiled on first use, sharing grouped files. They are
+separate so that a broken GPU compiler (e.g. no Metal Toolchain) leaves the CPU
+kernels usable:
 
 | file | contents |
 |------|----------|
@@ -185,13 +187,16 @@ files, all compiled together on first use:
 | `_slice_3d_grad.mojo` | per-pixel rotation/shift/magnification/weight gradient ops (shared CPU/GPU) |
 | `_line_3d.mojo`, `_line_3d_grad.mojo` | the 3D↔1D central-line per-pixel ops and their direction/shift/weight gradients |
 | `_line_2d.mojo`, `_line_2d_grad.mojo` | the same, one dimension lower (2D image ↔ 1D line) |
+| `_params.mojo` | `SliceParams` / `LineParams` read from an entry point's Python arguments (shared CPU/GPU) |
 | `_device.mojo` | GPU kernels (one thread per pixel) + their launchers |
-| `fourier_slice_kernels.mojo` | Python-facing entry points (CPU + GPU) + `PyInit_fourier_slice_kernels` + `DeviceSession` |
+| `fourier_slice_cpu.mojo` | the CPU entry points + `PyInit_fourier_slice_cpu` |
+| `fourier_slice_gpu.mojo` | the GPU entry points + `PyInit_fourier_slice_gpu` + `DeviceSession` |
 
 **The numeric core is `_gather` / `_scatter` / `_slice_3d` / `_slice_3d_grad` (plus the
 `_line_3d*` / `_line_2d*` analogues).** Those files never mention CPU or GPU — they are just math
-over pointers and indices. `fourier_slice_kernels.mojo` (CPU) and `_device.mojo`
-(GPU) are the two *drivers* that call into that core.
+over pointers and indices. `fourier_slice_cpu.mojo` (CPU) and `_device.mojo`
+(GPU, launched from `fourier_slice_gpu.mojo`) are the two *drivers* that call into
+that core.
 
 ---
 
@@ -203,7 +208,7 @@ bug in the interpolation, both devices get the fix — there is no second copy.
 
 **What differs is the parallelism model and where memory lives:**
 
-| | CPU (`fourier_slice_kernels.mojo`) | GPU (`_device.mojo`) |
+| | CPU (`fourier_slice_cpu.mojo`) | GPU (`_device.mojo`) |
 |---|---|---|
 | parallel unit | **a row of a slice** (slice extraction) or **a pose** (insertions and gradients): Mojo `parallelize` workers take contiguous chunks of these units until none is left. At most `torch.get_num_threads()` workers, and fewer for little work (`_cpu_workers`, `CPU_GRAIN`): a small call runs on the calling thread | **one thread per rfft output pixel** via a `DeviceContext` kernel launch (`grid_dim × block_dim`) |
 | memory | host tensors, pointer from `data_ptr()` (`_ptr`) | torch **device** tensors, read/written **in place** via raw device addresses (`_dptr`) — no host round-trip |
@@ -280,9 +285,10 @@ the error instead of removing it.
 ## 8. Compiled on first use
 
 The package ships the kernels as Mojo source, not as compiled binaries. The first
-time a function needs them, they are compiled for the machine they run on: its
-CPU, and its GPU (NVIDIA, AMD or Apple) where Mojo can target it. The build is
-cached, so this costs about half a minute once. One source gives the CPU, CUDA
+time a function needs them, they are compiled for the machine they run on: the
+CPU kernels on the first call with CPU tensors, the GPU kernels (NVIDIA, AMD or
+Apple) on the first call with GPU tensors. The builds are cached, so this costs
+about half a minute once. One source gives the CPU, CUDA
 and Metal paths, with no per-platform or per-CUDA-version wheels to publish and
 no CUDA index URL for users to match.
 

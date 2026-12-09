@@ -57,7 +57,8 @@ small inputs, which run on the calling thread.
 ```python
 import torch_fourier_slice as tfs
 
-tfs.mojo_kernels_available()  # True if the kernels built and loaded
+tfs.mojo_kernels_available()  # True if the CPU kernels built and loaded
+tfs.mojo_kernels_available("mps")  # the same for the GPU kernels ("cuda" or "mps")
 tfs.set_backend("torch")  # "auto" (default), "mojo" or "torch", process-wide
 with tfs.use_backend("mojo"):  # for this block and thread; raises instead of falling back
     ...
@@ -143,8 +144,8 @@ On macOS the GPU kernels are compiled with Apple's Metal Toolchain, which Xcode
 xcodebuild -downloadComponent MetalToolchain
 ```
 
-Without it the kernels fail to build on a Mac whose GPU Mojo targets, and every
-call uses the torch backend, with a `MojoFallbackWarning`.
+Without it the CPU kernels still run, and tensors on `mps` use the torch
+backend, with a `MojoFallbackWarning`.
 
 ## Usage
 

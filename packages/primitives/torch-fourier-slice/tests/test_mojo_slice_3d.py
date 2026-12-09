@@ -16,7 +16,7 @@ from _classic import (
 from _classic import (
     insert_central_slices_rfft_3d as canonical_insert_central_slices_rfft_3d,
 )
-from _ops import mojo_gpu_device, requires_mojo_gpu
+from _ops import GPU_DEVICES
 
 from torch_fourier_slice import (
     extract_central_slices_rfft_3d,
@@ -142,13 +142,13 @@ def test_shifts_apply_phase_ramp():
     assert torch.allclose(with_shift[0], no_shift[0] * ramp, atol=1e-4)
 
 
-@requires_mojo_gpu
+@pytest.mark.parametrize("gpu", GPU_DEVICES)
 @pytest.mark.parametrize("d", [48, 47])
-def test_gpu_matches_cpu(d):
+def test_gpu_matches_cpu(d, gpu):
     """A GPU-device input reproduces the CPU result and returns on that device."""
     from scipy.spatial.transform import Rotation
 
-    dev = mojo_gpu_device()
+    dev = gpu
     torch.manual_seed(0)
     volume = torch.randn(d, d, d, dtype=torch.float32)
     rfft, _ = _rfft_layouts(volume)
@@ -181,15 +181,15 @@ def test_gpu_matches_cpu(d):
     assert torch.allclose(gpu_s.cpu(), cpu_s, atol=1e-3)
 
 
-@requires_mojo_gpu
-def test_gpu_repeated_and_inplace():
+@pytest.mark.parametrize("gpu", GPU_DEVICES)
+def test_gpu_repeated_and_inplace(gpu):
     """Zero-copy: repeated projection matches CPU and reflects in-place edits.
 
     The GPU kernel reads the volume's device memory in place (no upload/cache),
     so projecting the same tensor twice is consistent and an in-place ``mul_``
     is picked up on the next call with no invalidation step.
     """
-    dev = mojo_gpu_device()
+    dev = gpu
     torch.manual_seed(0)
     d = 32
     volume = torch.randn(d, d, d, dtype=torch.float32)
@@ -387,10 +387,10 @@ def test_rfft_layer_rank_single_and_multichannel():
     assert v.grad is not None and v.grad.shape == vols[0].shape
 
 
-@requires_mojo_gpu
+@pytest.mark.parametrize("gpu", GPU_DEVICES)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
 @pytest.mark.parametrize("d", [24, 23])
-def test_gpu_scatter_matches_cpu(interp, d):
+def test_gpu_scatter_matches_cpu(interp, d, gpu):
     """The GPU scatter (backprojection) reproduces the CPU kernel + grad on device.
 
     Parametrized over interpolation since the GPU scatter kernels use different
@@ -399,7 +399,7 @@ def test_gpu_scatter_matches_cpu(interp, d):
     """
     from scipy.spatial.transform import Rotation
 
-    dev = mojo_gpu_device()
+    dev = gpu
     torch.manual_seed(0)
     P = 8
     dh = d // 2 + 1
@@ -847,11 +847,11 @@ def test_shifts_3d_gradients(interp):
     assert _fd_ratio(lambda s: data_loss(rot0, s), s3vb, eps=3e-3) < 3e-2
 
 
-@requires_mojo_gpu
+@pytest.mark.parametrize("gpu", GPU_DEVICES)
 @pytest.mark.parametrize("d", [24, 23])
-def test_gpu_pose_weight_gradients_match_cpu(d):
+def test_gpu_pose_weight_gradients_match_cpu(d, gpu):
     """The GPU rotation/shift/weight backward kernels reproduce the CPU grads."""
-    dev = mojo_gpu_device()
+    dev = gpu
     torch.manual_seed(0)
     P = 4
     dh = d // 2 + 1
@@ -920,10 +920,10 @@ def test_gpu_pose_weight_gradients_match_cpu(d):
     assert torch.allclose(gr, cr, atol=1e-3 * cr.abs().max())
 
 
-@requires_mojo_gpu
+@pytest.mark.parametrize("gpu", GPU_DEVICES)
 @pytest.mark.parametrize("ewald", [False, True])
 @pytest.mark.parametrize("d", [24, 23])
-def test_gpu_transform_matrix_gradient_matches_cpu(d, ewald):
+def test_gpu_transform_matrix_gradient_matches_cpu(d, ewald, gpu):
     """The GPU magnification gradient (warp-reduced per pose) matches the CPU's.
 
     A pose's d * (d // 2 + 1) pixels aren't a whole number of warps, so warps
@@ -933,7 +933,7 @@ def test_gpu_transform_matrix_gradient_matches_cpu(d, ewald):
         extract_central_slices_rfft_3d_multichannel,
     )
 
-    dev = mojo_gpu_device()
+    dev = gpu
     torch.manual_seed(0)
     vol = torch.randn(2, d, d, d // 2 + 1, dtype=torch.complex64)
     rot = _rand_rot(6, 1).reshape(2, 3, 3, 3)

@@ -16,7 +16,7 @@ device, dispatches to the CPU or GPU kernel, and returns tensors on that device.
 The GPU kernels read and write the memory backing torch device tensors directly
 -- no host round-trip. Every buffer (inputs *and* pre-zeroed outputs) is placed
 on the compute device, and its raw device address is handed to Mojo via the
-``addrs`` tuple (see ``_device.prepare_launch`` / ``fourier_slice_kernels.mojo``).
+``addrs`` tuple (see ``_device.prepare_launch`` / ``fourier_slice_gpu.mojo``).
 Output buffers are allocated and zeroed on the device up front because the
 kernels either leave radius-cut pixels untouched (gathers) or atomically
 accumulate (scatters / gradients).

@@ -2,6 +2,7 @@
 
 import pytest
 import torch
+from _ops import MOJO
 
 import torch_fourier_slice as tfs
 from torch_fourier_slice._backend import _device
@@ -26,13 +27,7 @@ def test_metal_has_no_stream_handoff():
     assert _device.stream_address(torch.device("mps")) == 0
 
 
-needs_cuda_kernels = pytest.mark.skipif(
-    not tfs.mojo_kernels_available() or not torch.cuda.is_available(),
-    reason="needs the Mojo kernels and a CUDA device",
-)
-
-
-@needs_cuda_kernels
+@MOJO.requires("cuda")
 @pytest.mark.parametrize("stream", ["default", "user"])
 def test_launches_are_ordered_with_surrounding_torch_ops(stream):
     """A kernel must see the torch write queued just before it, and the torch

@@ -6,7 +6,7 @@ each launcher packs them into one `DeviceSliceParams` / `DeviceLineParams` (see
 `_common.mojo`) and every kernel takes that as its single params argument,
 unpacking it back on entry -- the per-pixel math is shared with the CPU
 path unchanged. The kernels read and write torch device memory in place --
-the Python caller passes raw device addresses (see `fourier_slice_kernels.mojo`
+the Python caller passes raw device addresses (see `fourier_slice_gpu.mojo`
 / `_backend/_device.py`), so there is no host<->device staging here.
 """
 

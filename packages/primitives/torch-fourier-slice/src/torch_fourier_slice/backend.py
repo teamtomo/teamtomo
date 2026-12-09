@@ -92,22 +92,23 @@ class MojoFallbackWarning(RuntimeWarning):
     """The Mojo kernels are installed but unusable; the torch backend runs."""
 
 
-_warned_in_process: int | None = None
+# (kernel kind, process) pairs that have been warned about
+_warned: set[tuple[str, int]] = set()
 
 
-def _warn_fallback(error: ImportError) -> None:
-    """Say once per process why the kernels aren't used.
+def _warn_fallback(kind: _loader.Kind, error: ImportError) -> None:
+    """Say once per process and kernel kind (CPU or GPU) why they aren't used.
 
     Not for a missing ``mojo`` package: that is the normal state of platforms
     without wheels for it.
     """
-    global _warned_in_process
-    if isinstance(error, MojoNotInstalledError) or _warned_in_process == os.getpid():
+    key = (kind, os.getpid())
+    if isinstance(error, MojoNotInstalledError) or key in _warned:
         return
-    _warned_in_process = os.getpid()
+    _warned.add(key)
     warnings.warn(
         "torch-fourier-slice is using its slower torch backend, because the "
-        f"Mojo kernels are unavailable: {error}",
+        f"Mojo {kind} kernels are unavailable: {error}",
         MojoFallbackWarning,
         stacklevel=5,
     )
@@ -122,10 +123,6 @@ def _in_forward_ad(tensor: torch.Tensor) -> bool:
 
 def _unusable_reason(tensors: tuple[torch.Tensor | None, ...]) -> str | None:
     """Why the Mojo kernels can't run this call, or None if they can."""
-    error = _loader.load_error()
-    if error is not None:
-        _warn_fallback(error)
-        return f"the Mojo kernels are unavailable: {error}"
     on_gpu = False
     for tensor in tensors:
         if tensor is None:
@@ -138,11 +135,11 @@ def _unusable_reason(tensors: tuple[torch.Tensor | None, ...]) -> str | None:
         if device_type not in ("cpu", "cuda", "mps"):
             return f"the Mojo kernels don't support {device_type!r} tensors"
         on_gpu = on_gpu or device_type != "cpu"
-    if on_gpu and not _loader.gpu_kernels_available():
-        return (
-            "the Mojo kernels were built without GPU support (the mojo "
-            "compiler found no GPU to target on this machine)"
-        )
+    kind: _loader.Kind = "gpu" if on_gpu else "cpu"
+    error = _loader.load_error(kind)
+    if error is not None:
+        _warn_fallback(kind, error)
+        return f"the Mojo {kind} kernels are unavailable: {error}"
     return None
 
 
