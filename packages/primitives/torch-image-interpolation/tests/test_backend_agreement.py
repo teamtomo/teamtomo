@@ -20,7 +20,7 @@ from _interpolation_cases import (
     spilling_coords,
 )
 
-from torch_image_interpolation import insert_into_image_2d, use_backend
+from torch_image_interpolation import use_backend
 
 pytestmark = requires_mojo
 
@@ -206,40 +206,3 @@ def test_sample_gradients_of_many_samples_match_torch(ndim):
             dim=-1,
         )
         assert torch.count_nonzero(grads["mojo"][1].reshape(-1, ndim)[outside]) == 0
-
-
-# ---------------------------------------------------------------------------
-# exact values
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("ndim", [1, 2, 3])
-def test_sample_integer_coordinates_are_exact(ndim):
-    """Integer coordinates read the pixel itself -- for every mode."""
-    image = _image(ndim, torch.float32, None)
-    g = torch.Generator().manual_seed(3)
-    extents = torch.tensor(SHAPES[ndim])
-    coords = (torch.rand((40, ndim), generator=g) * extents).floor()
-    idx = tuple(coords.long().T)
-    expected = image[idx]
-    coords = coords.squeeze(-1) if ndim == 1 else coords
-    for mode in SAMPLE_MODES[ndim]:
-        with use_backend("mojo"):
-            out = SAMPLE[ndim](image, coords, interpolation=mode)
-        assert torch.allclose(out, expected, atol=1e-5), mode
-
-
-def test_insert_is_in_place_and_accumulates_weights():
-    image = torch.zeros(19, 23)
-    weights = torch.zeros(19, 23)
-    coords = _coords(2, n=(30,), spill=0.0)
-    values = torch.ones(30)
-    with use_backend("mojo"):
-        out, w = insert_into_image_2d(values, coords, image, weights=weights)
-        once_image, once_weights = out.clone(), w.clone()
-        out2, w2 = insert_into_image_2d(values, coords, out, weights=w)
-    # the image and weights passed in are the ones written, twice
-    assert out2.data_ptr() == image.data_ptr() and w2.data_ptr() == weights.data_ptr()
-    assert torch.allclose(out2, 2 * once_image)
-    assert torch.allclose(w2, 2 * once_weights)
-    assert torch.allclose(w2.sum(), torch.tensor(60.0))

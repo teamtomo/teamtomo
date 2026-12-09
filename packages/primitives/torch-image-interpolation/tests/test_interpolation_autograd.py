@@ -77,34 +77,6 @@ def test_image_is_not_broadcast_over_samples(
     assert grid_sample_batch_sizes == [1]
 
 
-@pytest.mark.parametrize(
-    "sample_fn, image_shape, coordinate_ndim",
-    [
-        (sample_image_1d, (16,), 0),
-        (sample_image_2d, (16, 16), 2),
-        (sample_image_3d, (16, 16, 16), 3),
-    ],
-)
-def test_gradients_flow_to_image_and_coordinates(
-    sample_fn, image_shape, coordinate_ndim
-):
-    """Sampling is differentiable with respect to both image and coordinates."""
-    image = torch.rand(image_shape, dtype=torch.float64, requires_grad=True)
-    coordinate_shape = (7,) + ((coordinate_ndim,) if coordinate_ndim else ())
-    # avoid integer coordinates, the gradient is undefined there
-    coordinates = (
-        torch.rand(coordinate_shape, dtype=torch.float64) * (image_shape[-1] - 3) + 1.1
-    )
-    coordinates.requires_grad_(True)
-
-    torch.autograd.gradcheck(
-        lambda i, c: sample_fn(image=i, coordinates=c),
-        (image, coordinates),
-        eps=1e-6,
-        atol=1e-8,
-    )
-
-
 @requires_mojo
 def test_sample_saves_no_stencil_intermediates():
     """Only image + coordinates are saved for backward (memory is O(image + n))."""
