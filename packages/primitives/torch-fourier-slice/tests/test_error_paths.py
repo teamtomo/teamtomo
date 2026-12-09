@@ -12,20 +12,13 @@ The messages name the public argument, what was expected and what was passed.
 import pytest
 import torch
 from _fourier_cases import (
-    LINE_KINDS,
     N_POSES,
     SIDELENGTH,
     VOLUME_SHAPE,
-    line_function,
-    random_directions,
     random_image_rfft,
-    random_lines_rfft,
     random_rotations,
-    random_volume_rfft,
-    rfft_layouts,
 )
-from _ops import BACKENDS, DEVICES, requires_mojo
-from scipy.spatial.transform import Rotation
+from _ops import BACKENDS, requires_mojo
 
 from torch_fourier_slice._backend import _validation
 
@@ -204,7 +197,7 @@ RANK_CASES = [
     ),
     _case(
         "project_3d_to_2d",
-        r"volume must be \(d, d, d\)",
+        r"volume must be \(d, d, d\); use project_3d_to_2d_multichannel",
         "batched",
         volume=_real(BV, N, N, N),
     ),
@@ -216,7 +209,7 @@ RANK_CASES = [
     ),
     _case(
         "project_2d_to_1d",
-        r"image must be \(d, d\)",
+        r"image must be \(d, d\); use project_2d_to_1d_multichannel",
         "batched",
         image=_real(BV, N, N),
     ),
@@ -228,7 +221,7 @@ RANK_CASES = [
     ),
     _case(
         "backproject_2d_to_3d",
-        r"images must be \(bp, d, d\)",
+        r"images must be \(bp, d, d\); use backproject_2d_to_3d_multichannel",
         "batched",
         images=_real(BP, BV, N, N),
     ),
@@ -594,10 +587,75 @@ POSE_CASES = [
 ]
 
 
+# an rfft volume that is not a cube's: the wrong rfft width, or d != h
+VOLUME_CASES = [
+    *[
+        _case(
+            "extract_central_slices_rfft_3d",
+            "rfft width",
+            f"rfft-width-{w}",
+            volume_rfft=_complex(N, N, w),
+        )
+        for w in (W - 1, W + 1)
+    ],
+    *[
+        _case(name, "cubic volume", f"depth-{d}", volume_rfft=_complex(*bv, d, N, W))
+        for name, bv in [
+            ("extract_central_slices_rfft_3d", ()),
+            ("extract_central_slices_rfft_3d_multichannel", (BV,)),
+            ("extract_central_lines_rfft_3d", ()),
+        ]
+        for d in (N - 1, N + 1)
+    ],
+    # weights of the wrong rank used to fail in a transpose, with an IndexError
+    _case(
+        "insert_central_slices_rfft_3d_multichannel",
+        "weights must have the shape of image_rfft",
+        "weights-rank",
+        weights=_real(W),
+    ),
+    *_cases_for(
+        _multichannel(["insert_central_lines_rfft_3d", "insert_central_lines_rfft_2d"]),
+        "weights must have the shape of lines",
+        "weights-rank",
+        weights=_real(W),
+    ),
+]
+
+# the other arguments: the interpolation, the magnification, the line length
+ARGUMENT_CASES = [
+    *_cases_for(
+        ALL_FUNCTIONS,
+        r"interpolation must be one of \['cubic', 'linear'\], got 'nope'",
+        "interpolation",
+        interpolation="nope",
+    ),
+    *_cases_for(
+        ["extract_central_slices_rfft_3d", "project_3d_to_2d"],
+        "transform_matrix must be",
+        "transform-matrix-3x3",
+        transform_matrix=torch.eye(3),
+    ),
+    *_cases_for(
+        ["extract_central_slices_rfft_3d", "project_3d_to_2d"],
+        "transform_matrix must be invertible",
+        "transform-matrix-singular",
+        transform_matrix=torch.zeros(2, 2),
+    ),
+    # a length of 2m or 2m + 1 has m + 1 rfft samples: N + 1 fits, N + 2 doesn't
+    *_cases_for(
+        ["insert_central_lines_rfft_3d", "insert_central_lines_rfft_2d"],
+        "line_length",
+        "line-length",
+        line_length=N + 2,
+    ),
+]
+
+
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     ("name", "overrides", "match"),
-    RANK_CASES + DATA_CASES + OUTPUT_CASES + POSE_CASES,
+    RANK_CASES + DATA_CASES + OUTPUT_CASES + POSE_CASES + VOLUME_CASES + ARGUMENT_CASES,
 )
 def test_bad_input_raises(backend, name, overrides, match):
     with pytest.raises(ValueError, match=match):
@@ -634,98 +692,6 @@ def test_mojo_insert_slices_real_input():
         run_insert_slices_3d(_real(1, BP, N, W), _rotations(BP), (N, N, W))
 
 
-def _rotations_realspace(n: int, seed: int = 7) -> torch.Tensor:
-    """Random rotation matrices."""
-    xyz = torch.tensor(
-        Rotation.random(n, random_state=seed).as_matrix(), dtype=torch.float32
-    )
-    return torch.flip(xyz, dims=(-2, -1)).contiguous()
-
-
-@pytest.mark.parametrize("volume_rfft_shape", [(16, 16, 10), (16, 16, 8)])
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_extract_central_slices_rfft_3d_rejects_non_cubic_volume(
-    backend, volume_rfft_shape
-):
-    """The rfft width must be h // 2 + 1, as for a cube: raise otherwise."""
-    volume_rfft = torch.zeros(volume_rfft_shape, dtype=torch.complex64)
-    with pytest.raises(ValueError, match="rfft width"):
-        backend.extract_central_slices_rfft_3d(
-            volume_rfft=volume_rfft, rotation_matrices=torch.eye(3)[None]
-        )
-
-
-@pytest.mark.parametrize("volume_rfft_shape", [(15, 16, 9), (17, 16, 9)])
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_extract_central_slices_rfft_3d_rejects_depth_not_height(
-    backend, volume_rfft_shape
-):
-    """A volume with d != h is not cubic, even when (h, w_rfft) is square."""
-    volume_rfft = torch.zeros(volume_rfft_shape, dtype=torch.complex64)
-    with pytest.raises(ValueError, match="cubic volume"):
-        backend.extract_central_slices_rfft_3d(
-            volume_rfft=volume_rfft, rotation_matrices=torch.eye(3)[None]
-        )
-    with pytest.raises(ValueError, match="cubic volume"):
-        backend.extract_central_slices_rfft_3d_multichannel(
-            volume_rfft=volume_rfft.unsqueeze(0), rotation_matrices=torch.eye(3)[None]
-        )
-
-
-@pytest.mark.parametrize("volume_rfft_shape", [(15, 16, 9), (17, 16, 9)])
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_extract_central_lines_rfft_3d_rejects_depth_not_height(
-    backend, volume_rfft_shape
-):
-    """The central lines read the same volumes as the slices."""
-    volume_rfft = torch.zeros(volume_rfft_shape, dtype=torch.complex64)
-    with pytest.raises(ValueError, match="cubic volume"):
-        backend.extract_central_lines_rfft_3d(
-            volume_rfft, torch.tensor([[0.0, 0.0, 1.0]])
-        )
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_invalid_interpolation_raises(backend):
-    """An unknown interpolation name is rejected."""
-    vol = torch.randn(8, 8, 8)
-    rfft, _ = rfft_layouts(vol)
-    with pytest.raises(ValueError, match="interpolation"):
-        backend.extract_central_slices_rfft_3d(
-            rfft,
-            zyx_matrices=True,
-            rotation_matrices=torch.eye(3).reshape(1, 3, 3),
-            interpolation="nope",
-        )
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_rank_errors(backend):
-    """Passing the wrong rank names the function that does handle it."""
-    rotations = _rotations_realspace(2)
-    with pytest.raises(ValueError, match="project_3d_to_2d_multichannel"):
-        backend.project_3d_to_2d(torch.randn(2, 8, 8, 8), rotations)
-    with pytest.raises(ValueError, match="backproject_2d_to_3d_multichannel"):
-        backend.backproject_2d_to_3d(torch.randn(2, 3, 8, 8), rotations)
-    with pytest.raises(ValueError, match="pad_factor"):
-        backend.project_3d_to_2d(torch.randn(8, 8, 8), rotations, pad_factor=0.5)
-    with pytest.raises(ValueError, match="project_2d_to_1d_multichannel"):
-        backend.project_2d_to_1d(torch.randn(2, 8, 8), torch.tensor([1.0, 0.0]))
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize(
-    "matrix", [torch.eye(3), torch.zeros(2, 2)], ids=["not-2x2", "singular"]
-)
-def test_transform_matrix_must_be_an_invertible_2x2(backend, matrix):
-    with pytest.raises(ValueError, match="transform_matrix"):
-        backend.extract_central_slices_rfft_3d(
-            random_volume_rfft(),
-            random_rotations(N_POSES, seed=4),
-            transform_matrix=matrix,
-        )
-
-
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     "target", ["insert_central_slices_rfft_3d", "backproject_2d_to_3d"]
@@ -744,60 +710,3 @@ def test_transform_matrix_that_requires_grad_raises_on_insertion(target, backend
         function(*args, transform_matrix=matrix)
     with torch.no_grad():  # no gradient asked for: fine
         function(*args, transform_matrix=matrix)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("kind", LINE_KINDS)
-def test_line_length_must_fit_the_lines(backend, kind):
-    """A length of 2m or 2m + 1 has m + 1 rfft samples; any other is an error."""
-    ndim = LINE_KINDS[kind]["ndim"]
-    lines = random_lines_rfft(N_POSES)  # SIDELENGTH // 2 + 1 samples
-    args = (lines, (SIDELENGTH,) * ndim, random_directions(N_POSES, ndim, seed=4))
-    insert = line_function(backend, "insert", kind)
-    insert(*args, line_length=SIDELENGTH + 1)
-    with pytest.raises(ValueError, match="line_length"):
-        insert(*args, line_length=SIDELENGTH + 2)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_backprojection_says_that_images_must_be_square(backend):
-    """The message used to be about ``image_rfft``, which the caller never saw."""
-    with pytest.raises(ValueError, match=r"images must be square.*\(2, 12, 10\)"):
-        backend.backproject_2d_to_3d(
-            torch.zeros(2, 12, 10), torch.eye(3).expand(2, 3, 3)
-        )
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_multichannel_weights_of_the_wrong_rank_raise_a_value_error(backend):
-    """They used to fail in a transpose, with an IndexError."""
-    slices = torch.zeros(2, 3, 8, 5, dtype=torch.complex64)
-    lines = torch.zeros(2, 3, 5, dtype=torch.complex64)
-    rotations = torch.eye(3).expand(2, 3, 3)
-
-    with pytest.raises(ValueError, match="weights must have the shape of image_rfft"):
-        backend.insert_central_slices_rfft_3d_multichannel(
-            slices, (8, 8, 8), rotations, weights=torch.ones(5)
-        )
-    with pytest.raises(ValueError, match="weights must have the shape of lines"):
-        backend.insert_central_lines_rfft_3d_multichannel(
-            lines, (8, 8, 8), rotations[:, 0], weights=torch.ones(5)
-        )
-    with pytest.raises(ValueError, match="weights must have the shape of lines"):
-        backend.insert_central_lines_rfft_2d_multichannel(
-            lines, (8, 8), rotations[:, 0, :2], weights=torch.ones(5)
-        )
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize(
-    "device",
-    DEVICES,
-)
-def test_rotation_matrices_take_no_leading_dims(backend, cube, device):
-    # the poses are (b, 3, 3): one batch dimension, no arbitrary leading ones
-    rotation_matrices = torch.rand((4, 5, 3, 3), device=device)
-    with pytest.raises(ValueError, match=r"rotation_matrices .* leading batch of 4"):
-        backend.project_3d_to_2d(
-            volume=cube.to(device), rotation_matrices=rotation_matrices
-        )
