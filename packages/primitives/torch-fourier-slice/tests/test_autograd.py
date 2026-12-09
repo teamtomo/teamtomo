@@ -3,27 +3,17 @@
 import pytest
 import torch
 from _ops import (
+    BACKENDS,
     DATA_INPUT,
     DEVICES,
     INSERTIONS,
+    MOJO_BACKEND,
     OPS,
     assert_close,
     op_inputs,
+    requires_mojo,
     run_op,
 )
-
-import torch_fourier_slice
-
-requires_mojo = pytest.mark.skipif(
-    not torch_fourier_slice.mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
-
-# the functions run on the Mojo kernels or the torch reference
-BACKENDS = [
-    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
-    pytest.param(torch_fourier_slice.reference, id="reference"),
-]
 
 
 def _rfft_volume(n: int = 16, n_channels: int | None = None) -> torch.Tensor:
@@ -132,7 +122,7 @@ def test_modifying_the_data_in_place_before_backward_raises(name, device):
     leaves = {
         key: value.clone().requires_grad_(key != data) for key, value in tensors.items()
     }
-    outputs = run_op(torch_fourier_slice, name, leaves, static)
+    outputs = run_op(MOJO_BACKEND, name, leaves, static)
     leaves[data].mul_(0.0)
 
     with pytest.raises(RuntimeError, match="modified by an inplace operation"):
@@ -149,7 +139,7 @@ def test_modifying_the_weights_in_place_before_backward_raises(name, device):
         key: value.clone().requires_grad_(key != "weights")
         for key, value in tensors.items()
     }
-    outputs = run_op(torch_fourier_slice, name, leaves, static)
+    outputs = run_op(MOJO_BACKEND, name, leaves, static)
     leaves["weights"].zero_()
 
     with pytest.raises(RuntimeError, match="modified by an inplace operation"):
@@ -165,7 +155,7 @@ def test_modifying_the_data_in_place_after_backward_is_fine(name):
     leaves = {
         key: value.clone().requires_grad_(key != data) for key, value in tensors.items()
     }
-    _squared_norm(run_op(torch_fourier_slice, name, leaves, static)).backward()
+    _squared_norm(run_op(MOJO_BACKEND, name, leaves, static)).backward()
     leaves[data].mul_(0.0)
 
     for key, leaf in leaves.items():
@@ -196,7 +186,7 @@ def test_second_order_gradient_raises(name, loss, device):
     """
     tensors, static = op_inputs(name, device)
     leaves = _leaves(tensors)
-    outputs = run_op(torch_fourier_slice, name, leaves, static)
+    outputs = run_op(MOJO_BACKEND, name, leaves, static)
     grads = torch.autograd.grad(loss(outputs), list(leaves.values()), create_graph=True)
 
     with pytest.raises(RuntimeError, match="once_differentiable"):
@@ -211,7 +201,7 @@ def test_first_order_gradient_with_create_graph(name):
     gradients = []
     for create_graph in (False, True):
         leaves = _leaves(tensors)
-        outputs = run_op(torch_fourier_slice, name, leaves, static)
+        outputs = run_op(MOJO_BACKEND, name, leaves, static)
         gradients.append(
             torch.autograd.grad(
                 _squared_norm(outputs), list(leaves.values()), create_graph=create_graph

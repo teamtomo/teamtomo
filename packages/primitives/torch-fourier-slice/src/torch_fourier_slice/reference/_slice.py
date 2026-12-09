@@ -69,7 +69,7 @@ def _slice_coordinates(
     if mag_params is None:
         sy, sx = coord_y * scale, coord_x * scale
     else:
-        m = mag_params.to(device, torch.float32)
+        m = mag_params.to(torch.float32).to(device)
         sy = (m[0] * coord_y + m[1] * coord_x) * scale
         sx = (m[2] * coord_y + m[3] * coord_x) * scale
     sz = ewald_curvature * (sx * sx + sy * sy)
@@ -234,7 +234,7 @@ def extract_slices_3d(
             values = values * torch.complex(torch.cos(phase), torch.sin(phase))
         if mag_params is not None:
             # the DFT of the image at A r carries 1 / |det A|
-            values = values * mag_params[4].to(device, torch.float32)
+            values = values * mag_params[4].to(torch.float32).to(device)
         chunks.append(_restore_pixels(values, source))
     slices = chunks[0] if len(chunks) == 1 else torch.cat(chunks, dim=1)
     return slices.reshape(bv, bp, *shape)
@@ -295,7 +295,7 @@ def insert_slices_3d(
     keep = _kept_pixels(inside & (scale != 0))
     scale = _select_pixels(scale.reshape(-1), keep)
     if mag_params is not None:
-        scale = scale * mag_params[4].to(device, torch.float32)
+        scale = scale * mag_params[4].to(torch.float32).to(device)
     coord_y = _select_pixels(coord_y.reshape(-1), keep)
     coord_x = _select_pixels(coord_x.reshape(-1), keep)
     s = s.reshape(-1, 3)

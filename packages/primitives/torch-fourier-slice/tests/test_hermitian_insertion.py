@@ -1,4 +1,4 @@
-"""Hermitian bookkeeping of the insertions (backprojections), on every backend.
+"""Hermitian bookkeeping of the insertions, on every backend.
 
 An rfft stores the kx >= 0 half of a Hermitian spectrum. On the kx = 0 and (even n)
 kx = n/2 planes both voxels of a conjugate pair are stored, since -0 = 0 and -n/2 is
@@ -9,33 +9,19 @@ sample is weighted to count its pair once (see `_input_pixel_scale`).
 Done right, an insertion is the exact adjoint of the matching extraction as a map
 between real arrays, with no radius cutoff and without excluding any boundary
 frequency. That is what these tests check, plus that the weights follow the data
-and that the autograd backward passes are exact transposes. They run on the classic
-torch implementation, the Mojo kernels and their torch reference.
+and that the autograd backward passes are exact transposes. They run on the Mojo
+kernels and the torch reference.
 """
 
 import itertools
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
-from _classic import (
-    extract_central_slices_rfft_3d,
-    insert_central_slices_rfft_3d,
-)
+from _ops import BACKENDS, MOJO_BACKEND, requires_mojo
 from scipy.spatial.transform import Rotation
 
-from torch_fourier_slice import (
-    extraction,
-    insertion,
-    mojo_kernels_available,
-    reference,
-)
-
-requires_mojo = pytest.mark.skipif(
-    not mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
+from torch_fourier_slice import reference
 
 N_POSES = 8
 # a `cutoff` that leaves `fftfreq_max` at its default, the Nyquist radius
@@ -66,27 +52,6 @@ class _Insertion:
         self.extract = extract
         self.input_shape = input_shape
         self.output_shape = output_shape
-
-
-def _torch_slices(sidelength: int, rotations: torch.Tensor) -> _Insertion:
-    shape = (sidelength,) * 3
-
-    def insert(slices, weights=None):
-        data, weight = insert_central_slices_rfft_3d(
-            torch.fft.fftshift(slices, dim=-2), shape, rotations, zyx_matrices=True
-        )
-        return (
-            torch.fft.ifftshift(data, dim=(-3, -2)),
-            torch.fft.ifftshift(weight, dim=(-3, -2)),
-        )
-
-    def extract(volume):
-        slices = extract_central_slices_rfft_3d(
-            torch.fft.fftshift(volume, dim=(-3, -2)), rotations, zyx_matrices=True
-        )
-        return torch.fft.ifftshift(slices, dim=-2)
-
-    return _Insertion(insert, extract, (sidelength,) * 2, shape)
 
 
 def _backend_slices(
@@ -134,18 +99,8 @@ def _backend_slices(
     return _Insertion(insert, extract, (sidelength,) * 2, volume_shape)
 
 
-# the Mojo rfft-layer functions, by the names `reference` gives them
-_MOJO = SimpleNamespace(
-    **{
-        name: getattr(insertion if name.startswith("insert") else extraction, name)
-        for name in reference.__all__
-        if name.startswith(("extract_central", "insert_central"))
-    }
-)
-
-
 def _mojo_slices(*args, **kwargs) -> _Insertion:
-    return _backend_slices(_MOJO, *args, **kwargs)
+    return _backend_slices(MOJO_BACKEND, *args, **kwargs)
 
 
 def _reference_slices(*args, **kwargs) -> _Insertion:
@@ -204,17 +159,14 @@ def _backend_lines(
 
 
 def _mojo_lines(*args, **kwargs) -> _Insertion:
-    return _backend_lines(_MOJO, *args, **kwargs)
+    return _backend_lines(MOJO_BACKEND, *args, **kwargs)
 
 
 def _reference_lines(*args, **kwargs) -> _Insertion:
     return _backend_lines(reference, *args, **kwargs)
 
 
-CASES = [
-    pytest.param(lambda: _torch_slices(16, _rotations()), id="torch-slices-even"),
-    pytest.param(lambda: _torch_slices(15, _rotations()), id="torch-slices-odd"),
-]
+CASES = []
 for _interpolation, _n in itertools.product(("linear", "cubic"), (16, 15)):
     _parity = "even" if _n % 2 == 0 else "odd"
     CASES += [
@@ -443,9 +395,7 @@ def test_weights_follow_the_data(make_case):
     assert torch.allclose(data, weights.to(data.dtype), atol=1e-6 * scale)
 
 
-@pytest.mark.parametrize(
-    "make_case", [case for case in CASES if not case.id.startswith("torch")]
-)
+@pytest.mark.parametrize("make_case", CASES)
 def test_omitted_weights_are_unit_weights(make_case):
     """Without ``weights`` the insertion still returns weights: those of ones.
 
@@ -466,8 +416,12 @@ def test_insertion_is_hermitian(make_case):
     case = make_case()
     inputs = _random_real((N_POSES, *case.input_shape), seed=0)
     data, _ = case.insert(_rfft(inputs, len(case.input_shape)))
+    _assert_hermitian_planes(data, case.output_shape[-1])
+
+
+def _assert_hermitian_planes(data, n):
+    """The kx = 0 and (even n) kx = n/2 planes hold Friedel mirrors as conjugates."""
     full_dims = tuple(range(data.dim() - 1))
-    n = case.output_shape[-1]
     for x in (0, n // 2) if n % 2 == 0 else (0,):
         plane = data[..., x]
         mirror = plane.flip(dims=full_dims).roll(
@@ -476,10 +430,33 @@ def test_insertion_is_hermitian(make_case):
         assert torch.allclose(plane, mirror.conj(), atol=1e-5 * data.abs().max())
 
 
+# an exact 0 / 180 degree pair, and right angles about y and z: slices that lie
+# in the kx = 0 plane, or are each other's mirror there
+_AXIS_ALIGNED = torch.tensor(
+    [
+        [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        [[-1, 0, 0], [0, -1, 0], [0, 0, 1]],
+        [[0, 0, 1], [0, 1, 0], [-1, 0, 0]],
+        [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+    ],
+    dtype=torch.float32,
+)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("sidelength", [16, 15])
+def test_axis_aligned_slices_keep_the_planes_hermitian(backend, sidelength):
+    """Slices that lie in the kx = 0 plane, among random ones."""
+    rotations = torch.cat([_AXIS_ALIGNED, _rotations()])
+    case = _backend_slices(backend, sidelength, rotations)
+    inputs = _random_real((len(rotations), *case.input_shape), seed=0)
+    data, _ = case.insert(_rfft(inputs, 2))
+    _assert_hermitian_planes(data, sidelength)
+
+
 @pytest.mark.parametrize(
     "make_case",
     [
-        pytest.param(lambda r: _torch_slices(8, r), id="torch"),
         pytest.param(lambda r: _mojo_slices(8, r), id="mojo", marks=requires_mojo),
         pytest.param(lambda r: _reference_slices(8, r), id="reference"),
     ],
@@ -519,12 +496,7 @@ def _linear_backward_ok(loss_fn, param, n=4, scale=0.05, tol=1e-3):
     return True
 
 
-EXPERIMENTAL_CASES = [
-    case for case in CASES + OPTION_CASES if not case.id.startswith("torch")
-]
-
-
-@pytest.mark.parametrize("make_case", EXPERIMENTAL_CASES)
+@pytest.mark.parametrize("make_case", CASES + OPTION_CASES)
 def test_insertion_backward_is_exact_transpose(make_case):
     """The data and weight gradients of the insertion, with no radius cutoff."""
     case = make_case()

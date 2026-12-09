@@ -1,5 +1,6 @@
 """Backend selection: auto / torch / mojo, and when auto falls back to torch."""
 
+import inspect
 import os
 import subprocess
 import sys
@@ -9,15 +10,14 @@ import warnings
 
 import pytest
 import torch
+from _ops import requires_mojo
 
 import torch_fourier_slice as tfs
-from torch_fourier_slice import backend, reference
-from torch_fourier_slice._backend import _loader, _mojo_build
-
-requires_mojo = pytest.mark.skipif(
-    not tfs.mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
+from torch_fourier_slice import (
+    backend,
+    reference,
 )
+from torch_fourier_slice._backend import _loader, _mojo_build
 
 
 def _volume_rfft_and_rotations():
@@ -145,18 +145,6 @@ def test_reference_and_torch_backend_agree_and_differ_from_mojo():
 # ---------------------------------------------------------------------------
 # falling back
 # ---------------------------------------------------------------------------
-
-
-def test_missing_mojo_falls_back_silently(unavailable, recwarn):
-    unavailable(_mojo_build.MojoNotInstalledError("the kernels need mojo and max"))
-    volume_rfft, rotations = _volume_rfft_and_rotations()
-
-    slices = tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
-
-    assert torch.equal(
-        slices, reference.extract_central_slices_rfft_3d(volume_rfft, rotations)
-    )
-    assert not recwarn.list
 
 
 def test_broken_kernels_fall_back_with_one_warning(unavailable):
@@ -399,3 +387,45 @@ def test_child_pythons_start_when_another_python3_is_first_on_path(tmp_path):
         env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
     )
     assert result.returncode == 0 and "ok" in result.stdout, result.stderr
+
+
+def test_fftfreq_max_defaults_to_nyquist():
+    """Every cutoff defaults to 0.5; ``None`` keeps every frequency, as in the
+    classic functions. (The signatures above pin the Mojo functions to these.)"""
+    defaults = {
+        name: parameter.default
+        for name in reference.__all__
+        if (
+            parameter := inspect.signature(getattr(reference, name)).parameters.get(
+                "fftfreq_max"
+            )
+        )
+    }
+    assert defaults
+    assert all(default == 0.5 for default in defaults.values()), defaults
+
+
+def test_falls_back_to_torch_without_mojo():
+    """Where the mojo package isn't installed, every function runs on the torch
+    backend, silently: that is the normal state of such a platform."""
+    code = (
+        "import sys, warnings\n"
+        "warnings.simplefilter('error')\n"
+        "sys.modules['mojo'] = None\n"  # make `import mojo` fail
+        "import torch\n"
+        "import torch_fourier_slice as tfs\n"
+        "assert not tfs.mojo_kernels_available()\n"
+        "volume = torch.randn(8, 8, 8)\n"
+        "rotations = torch.eye(3)[None]\n"
+        "images = tfs.project_3d_to_2d(volume, rotations)\n"
+        "expected = tfs.reference.project_3d_to_2d(volume, rotations)\n"
+        "assert torch.equal(images, expected)\n"
+        "try:\n"
+        "    with tfs.use_backend('mojo'):\n"
+        "        tfs.project_3d_to_2d(volume, rotations)\n"
+        "except RuntimeError as error:\n"
+        "    assert 'mojo and max' in str(error), error\n"
+        "else:\n"
+        "    raise AssertionError('the mojo backend must raise without mojo')\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

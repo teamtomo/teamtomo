@@ -12,6 +12,8 @@ import torch
 from _ops import (
     DATA_INPUT,
     DEVICES,
+    GPU_DEVICES,
+    MOJO_BACKEND,
     OPS,
     assert_close,
     gradients,
@@ -21,7 +23,6 @@ from _ops import (
     targets_like,
 )
 
-import torch_fourier_slice
 from torch_fourier_slice import reference
 
 pytestmark = requires_mojo
@@ -43,7 +44,7 @@ def _cross_correlation(outputs, targets) -> torch.Tensor:
     )
 
 
-@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("device", ["cpu", *GPU_DEVICES])
 @pytest.mark.parametrize("name", OPS)
 def test_lazily_conjugated_input(name, device):
     """A ``.conj()`` view as the complex input gives the reference's result."""
@@ -53,10 +54,10 @@ def test_lazily_conjugated_input(name, device):
     assert lazy[key].is_conj()
     resolved = {**tensors, key: tensors[key].conj().resolve_conj()}
 
-    outputs = run_op(torch_fourier_slice, name, lazy, static)
+    outputs = run_op(MOJO_BACKEND, name, lazy, static)
     for out, same, expected in zip(
         outputs,
-        run_op(torch_fourier_slice, name, resolved, static),
+        run_op(MOJO_BACKEND, name, resolved, static),
         run_op(reference, name, lazy, static),
         strict=True,
     ):
@@ -68,7 +69,7 @@ def test_lazily_conjugated_input(name, device):
             assert_close(out, same, rtol=1e-5)
 
 
-@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("device", ["cpu", *GPU_DEVICES])
 @pytest.mark.parametrize("name", OPS)
 def test_lazily_conjugated_cotangent(name, device):
     """Backward of a cross-correlation loss: every gradient equals the reference's."""
@@ -79,11 +80,12 @@ def test_lazily_conjugated_cotangent(name, device):
         return _cross_correlation(outputs, targets)
 
     expected = gradients(reference, name, tensors, static, loss)
-    actual = gradients(torch_fourier_slice, name, tensors, static, loss)
+    actual = gradients(MOJO_BACKEND, name, tensors, static, loss)
     for key in tensors:
         assert_close(actual[key], expected[key], rtol=1e-4)
 
 
+# not MPS: torch builds a wrong negative-bit view there (see `_lazy_negative`)
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("name", OPS)
 def test_lazily_negated_real_inputs(name, device):
@@ -94,7 +96,7 @@ def test_lazily_negated_real_inputs(name, device):
         for key, value in tensors.items()
     }
     for out, expected in zip(
-        run_op(torch_fourier_slice, name, lazy, static),
+        run_op(MOJO_BACKEND, name, lazy, static),
         run_op(reference, name, tensors, static),
         strict=True,
     ):

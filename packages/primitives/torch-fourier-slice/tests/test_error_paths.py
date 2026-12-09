@@ -11,20 +11,16 @@ The messages name the public argument, what was expected and what was passed.
 
 import pytest
 import torch
-
-import torch_fourier_slice
-from torch_fourier_slice import reference
-from torch_fourier_slice._backend import _validation
-
-requires_mojo = pytest.mark.skipif(
-    not torch_fourier_slice.mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
+from _fourier_cases import (
+    N_POSES,
+    SIDELENGTH,
+    VOLUME_SHAPE,
+    random_image_rfft,
+    random_rotations,
 )
+from _ops import BACKENDS, requires_mojo
 
-BACKENDS = [
-    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
-    pytest.param(reference, id="reference"),
-]
+from torch_fourier_slice._backend import _validation
 
 N = 8  # real-space side of every volume and image
 W = N // 2 + 1  # its rfft width
@@ -201,7 +197,7 @@ RANK_CASES = [
     ),
     _case(
         "project_3d_to_2d",
-        r"volume must be \(d, d, d\)",
+        r"volume must be \(d, d, d\); use project_3d_to_2d_multichannel",
         "batched",
         volume=_real(BV, N, N, N),
     ),
@@ -213,7 +209,7 @@ RANK_CASES = [
     ),
     _case(
         "project_2d_to_1d",
-        r"image must be \(d, d\)",
+        r"image must be \(d, d\); use project_2d_to_1d_multichannel",
         "batched",
         image=_real(BV, N, N),
     ),
@@ -225,7 +221,7 @@ RANK_CASES = [
     ),
     _case(
         "backproject_2d_to_3d",
-        r"images must be \(bp, d, d\)",
+        r"images must be \(bp, d, d\); use backproject_2d_to_3d_multichannel",
         "batched",
         images=_real(BP, BV, N, N),
     ),
@@ -591,10 +587,75 @@ POSE_CASES = [
 ]
 
 
+# an rfft volume that is not a cube's: the wrong rfft width, or d != h
+VOLUME_CASES = [
+    *[
+        _case(
+            "extract_central_slices_rfft_3d",
+            "rfft width",
+            f"rfft-width-{w}",
+            volume_rfft=_complex(N, N, w),
+        )
+        for w in (W - 1, W + 1)
+    ],
+    *[
+        _case(name, "cubic volume", f"depth-{d}", volume_rfft=_complex(*bv, d, N, W))
+        for name, bv in [
+            ("extract_central_slices_rfft_3d", ()),
+            ("extract_central_slices_rfft_3d_multichannel", (BV,)),
+            ("extract_central_lines_rfft_3d", ()),
+        ]
+        for d in (N - 1, N + 1)
+    ],
+    # weights of the wrong rank used to fail in a transpose, with an IndexError
+    _case(
+        "insert_central_slices_rfft_3d_multichannel",
+        "weights must have the shape of image_rfft",
+        "weights-rank",
+        weights=_real(W),
+    ),
+    *_cases_for(
+        _multichannel(["insert_central_lines_rfft_3d", "insert_central_lines_rfft_2d"]),
+        "weights must have the shape of lines",
+        "weights-rank",
+        weights=_real(W),
+    ),
+]
+
+# the other arguments: the interpolation, the magnification, the line length
+ARGUMENT_CASES = [
+    *_cases_for(
+        ALL_FUNCTIONS,
+        r"interpolation must be one of \['cubic', 'linear'\], got 'nope'",
+        "interpolation",
+        interpolation="nope",
+    ),
+    *_cases_for(
+        ["extract_central_slices_rfft_3d", "project_3d_to_2d"],
+        "transform_matrix must be",
+        "transform-matrix-3x3",
+        transform_matrix=torch.eye(3),
+    ),
+    *_cases_for(
+        ["extract_central_slices_rfft_3d", "project_3d_to_2d"],
+        "transform_matrix must be invertible",
+        "transform-matrix-singular",
+        transform_matrix=torch.zeros(2, 2),
+    ),
+    # a length of 2m or 2m + 1 has m + 1 rfft samples: N + 1 fits, N + 2 doesn't
+    *_cases_for(
+        ["insert_central_lines_rfft_3d", "insert_central_lines_rfft_2d"],
+        "line_length",
+        "line-length",
+        line_length=N + 2,
+    ),
+]
+
+
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     ("name", "overrides", "match"),
-    RANK_CASES + DATA_CASES + OUTPUT_CASES + POSE_CASES,
+    RANK_CASES + DATA_CASES + OUTPUT_CASES + POSE_CASES + VOLUME_CASES + ARGUMENT_CASES,
 )
 def test_bad_input_raises(backend, name, overrides, match):
     with pytest.raises(ValueError, match=match):
@@ -629,3 +690,23 @@ def test_mojo_insert_slices_real_input():
 
     with pytest.raises(ValueError, match="slices must be complex"):
         run_insert_slices_3d(_real(1, BP, N, W), _rotations(BP), (N, N, W))
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize(
+    "target", ["insert_central_slices_rfft_3d", "backproject_2d_to_3d"]
+)
+def test_transform_matrix_that_requires_grad_raises_on_insertion(target, backend):
+    """The insertion and backprojection give the matrix no gradient, so asking
+    for one raises rather than drops it."""
+    function = getattr(backend, target)
+    rotations = random_rotations(N_POSES, seed=4)
+    if target == "insert_central_slices_rfft_3d":
+        args = (random_image_rfft(N_POSES), VOLUME_SHAPE, rotations)
+    else:
+        args = (torch.randn(N_POSES, SIDELENGTH, SIDELENGTH), rotations)
+    matrix = torch.tensor([[1.1, 0.0], [0.0, 0.95]], requires_grad=True)
+    with pytest.raises(NotImplementedError, match="transform_matrix"):
+        function(*args, transform_matrix=matrix)
+    with torch.no_grad():  # no gradient asked for: fine
+        function(*args, transform_matrix=matrix)

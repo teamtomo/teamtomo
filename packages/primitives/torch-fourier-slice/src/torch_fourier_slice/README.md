@@ -419,13 +419,14 @@ It has two jobs:
   after they were loaded, or an input belongs to a `torch.func` transform or to
   forward-mode autodiff. `set_backend("torch")` selects it outright, and
   `torch_fourier_slice.reference` is every public function pinned to it.
-- **Reference.** `tests/test_reference.py` checks that each reference
-  function gives the same values and gradients as the Mojo kernels. It also checks the reference's pose and shift gradients against
-  finite differences, which needs no Mojo. CI runs all of these with the Mojo
-  CPU kernels. It has no GPU: the GPU kernels are tested by hand, as the
-  repository's CONTRIBUTING guide describes. The Nyquist-edge and
-  Hermitian-insertion tests (`test_nyquist_edge.py`,
-  `test_hermitian_insertion.py`) run on the reference as well as on Mojo.
+- **Reference.** The tests against the classic functions, analytic ground
+  truths, finite differences, the Nyquist edge and the Hermitian bookkeeping
+  run on both backends, so the reference is checked without Mojo too.
+  `tests/test_reference_agreement.py` checks that the Mojo kernels on every
+  device, and the reference on a GPU, give the reference's values and gradients
+  on the CPU. CI runs all of these with the Mojo CPU kernels. It has no GPU: the
+  GPU kernels are tested by hand, as the repository's CONTRIBUTING guide
+  describes.
 
 ---
 

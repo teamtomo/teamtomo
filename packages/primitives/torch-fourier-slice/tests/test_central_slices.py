@@ -1,27 +1,22 @@
-"""Unit tests pertaining to the 'extract_central_slices_rfft_3d' function."""
+"""Extraction and insertion of central slices, on both backends.
+
+Against the classic functions (the package's own before 0.7.0, which take the
+rfft fftshifted along its non-redundant axes) inside the Nyquist circle, and
+against what a central slice is: the identity's slice is the kz = 0 plane, a
+shift is a phase ramp, slices of symmetry-related poses are conjugates.
+"""
 
 import os
 
+import numpy as np
 import pytest
 import torch
 import urllib3
-from _ops import DEVICES
+from _fourier_cases import rfft_layouts
+from _ops import BACKENDS, DEVICES
 from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
 from ttsim3d.models import Simulator, SimulatorConfig
-
-import torch_fourier_slice
-
-requires_mojo = pytest.mark.skipif(
-    not torch_fourier_slice.mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
-
-# the functions run on the Mojo kernels or the torch reference
-BACKENDS = [
-    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
-    pytest.param(torch_fourier_slice.reference, id="reference"),
-]
 
 # NOTE: These are sets of ZYZ Euler angles, in degrees, which should produce mirrored
 # projections (i.e. are 180 degrees apart in orientation space) *and* have ambiguous
@@ -77,6 +72,82 @@ def setup_slice_volume(
     return sim.run()
 
 
+# Even and odd sizes. In float32, `fftfreq(n) * n` lands just outside the array for
+# the edge samples of some odd sizes (7, 51, 105, ...): the most negative frequency
+# just below index 0 and the highest rfft frequency just above index n // 2.
+IDENTITY_SIDELENGTHS = [7, 20, 21, 51, 96, 97, 105, 112]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_shifts_apply_phase_ramp(backend):
+    """A 2D shift must apply the expected Fourier phase ramp."""
+    torch.manual_seed(1)
+    d = 16
+    volume = torch.randn(d, d, d, dtype=torch.float32)
+    rfft, _ = rfft_layouts(volume)
+    rot = torch.eye(3).reshape(1, 3, 3)
+
+    no_shift = backend.extract_central_slices_rfft_3d(
+        rfft, zyx_matrices=True, rotation_matrices=rot
+    )
+    shift = torch.tensor([[[2.0, -3.0]]])  # (1, 1, 2) xy
+    with_shift = backend.extract_central_slices_rfft_3d(
+        rfft, zyx_matrices=True, rotation_matrices=rot, shifts_2d=shift, yx_shifts=True
+    )
+
+    # Build the expected phase ramp: phase = -2pi/box * (ky*sx + kx*sy)
+    ky = torch.fft.fftfreq(d)[:, None] * d  # rfft-ordered cycles (DC at origin)
+    kx = torch.fft.rfftfreq(d)[None, :] * d
+    phase = -2.0 * np.pi / d * (ky * shift[0, 0, 0] + kx * shift[0, 0, 1])
+    ramp = torch.complex(torch.cos(phase), torch.sin(phase))
+    assert torch.allclose(with_shift[0], no_shift[0] * ramp, atol=1e-4)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_cubic_is_more_accurate_than_linear(backend):
+    """Tricubic interpolation beats trilinear against an exact ground truth.
+
+    The rfft of an isotropic blob is itself isotropic, so its exact central slice
+    is the *same* for every rotation -- and the identity rotation samples the
+    volume on integer coordinates, i.e. with no interpolation at all. That makes
+    the identity slice an exact reference, and any deviation of a rotated slice
+    from it pure interpolation error.
+    """
+    from scipy.spatial.transform import Rotation
+
+    d = 48
+    axis = torch.arange(d, dtype=torch.float32) - d // 2
+    zz, yy, xx = torch.meshgrid(axis, axis, axis, indexing="ij")
+    volume = torch.exp(-(zz**2 + yy**2 + xx**2) / (2 * 3.0**2))
+    rfft, _ = rfft_layouts(volume)
+    cutoff = 0.25  # stay well inside the band, away from the boundary clamp
+
+    truth = backend.extract_central_slices_rfft_3d(
+        rfft,
+        zyx_matrices=True,
+        rotation_matrices=torch.eye(3).reshape(1, 3, 3),
+        fftfreq_max=cutoff,
+    )[0]
+    rotations = torch.tensor(
+        Rotation.random(8, random_state=5).as_matrix(), dtype=torch.float32
+    )
+
+    errors = {}
+    for interpolation in ("linear", "cubic"):
+        out = backend.extract_central_slices_rfft_3d(
+            rfft,
+            zyx_matrices=True,
+            rotation_matrices=rotations,
+            fftfreq_max=cutoff,
+            interpolation=interpolation,
+        )
+        errors[interpolation] = (out - truth[None]).abs().mean()
+
+    scale = truth.abs().mean()
+    assert errors["cubic"] < 0.01 * scale
+    assert 3 * errors["cubic"] < errors["linear"]
+
+
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_extract_central_slices_rfft_3d(backend, device: str):
@@ -112,12 +183,6 @@ def test_extract_central_slices_rfft_3d(backend, device: str):
     assert torch.allclose(slice_half, slice_conj_half, atol=atol), (
         "Extracted slices do not obey Friedel symmetry along x=0 (expected for rfft)."
     )
-
-
-# Even and odd sizes. In float32, `fftfreq(n) * n` lands just outside the array for
-# the edge samples of some odd sizes (7, 51, 105, ...): the most negative frequency
-# just below index 0 and the highest rfft frequency just above index n // 2.
-IDENTITY_SIDELENGTHS = [7, 20, 21, 51, 96, 97, 105, 112]
 
 
 @pytest.mark.parametrize("multichannel", [False, True])
@@ -273,3 +338,35 @@ def test_extract_central_slices_rfft_3d_symmetry_random_angles(backend, device: 
         assert torch.allclose(left_slice, torch.conj(right_slice), atol=atol), (
             "Slices are not conjugates."
         )
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("multichannel", [False, True])
+@pytest.mark.parametrize("sidelength", [7, 20, 21, 51, 96, 97, 105, 112])
+def test_insert_central_slices_rfft_3d_identity_fills_central_plane(
+    backend, sidelength, multichannel
+):
+    """At the identity, every sample of the slice lands on the z = 0 plane.
+
+    Covers the edge samples which float32 places just outside the array for some odd
+    sizes (7, 51, 105, ...), and, for even sizes, the -Nyquist sample on the x = 0
+    line, which is its own Friedel mate and must not be dropped as redundant.
+    """
+    n = sidelength
+    image = torch.randn((n, n), generator=torch.Generator().manual_seed(n))
+    image_rfft = torch.fft.rfftn(torch.fft.ifftshift(image), dim=(-2, -1))
+
+    # every frequency: the default cutoff (0.5) leaves out the slice's corners
+    if multichannel:
+        dft, weights = backend.insert_central_slices_rfft_3d_multichannel(
+            image_rfft[None, None], (n, n, n), torch.eye(3)[None], fftfreq_max=None
+        )
+        dft, weights = dft[0], weights[0]
+    else:
+        dft, weights = backend.insert_central_slices_rfft_3d(
+            image_rfft[None], (n, n, n), torch.eye(3)[None], fftfreq_max=None
+        )
+
+    assert torch.all(weights[0] > 0)
+    atol = 1e-5 * image_rfft.abs().max().item()
+    torch.testing.assert_close(dft[0] / weights[0], image_rfft, rtol=1e-4, atol=atol)
