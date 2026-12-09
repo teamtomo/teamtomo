@@ -116,7 +116,8 @@ def test_insert_nonfinite_coordinates_are_dropped(device, ndim, bad, n):
 @pytest.mark.parametrize("bad", NONFINITE)
 @pytest.mark.parametrize("n", [_N_SERIAL, _N_PARALLEL])
 def test_sample_backward_nonfinite_coordinates(device, ndim, bad, n):
-    """Gradients are those of a plainly-outside coordinate: none.
+    """A NaN or inf coordinate gets the gradients of a coordinate outside the
+    image: zero for the coordinate, and nothing added to the image gradient.
 
     Bicubic backward over a few thousand samples with one NaN used to abort
     the process on the CPU (the slab index of `Int(floor(NaN)) - 1` wrapped).
@@ -184,7 +185,13 @@ def test_insert_backward_nonfinite_coordinates(device, ndim, bad):
 
 
 def _rounding_probes(size):
-    """Coordinates around every kind of rounding boundary below `size`."""
+    """Coordinates where rounding to the nearest integer can go wrong.
+
+    Each is a .5 tie (after an even and after an odd integer), the float32
+    values just either side of it, or an integer: near 0, 2**20, 2**22 and
+    2**23, where float32's spacing grows to 0.5 and then 1, and the integers
+    just past 2**23. All are below `size`.
+    """
     probes = []
     for k in (0, 1, 2, 3, 6, 7, 2**20, 2**22 - 2, 2**22 - 1, 2**23 - 6, 2**23 - 5):
         centre = torch.tensor(k + 0.5)  # a tie: to k if k is even, else to k + 1

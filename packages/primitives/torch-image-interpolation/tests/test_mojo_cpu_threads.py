@@ -91,7 +91,9 @@ def test_partitioned_insert_matches_torch(ndim, bad):
 @pytest.mark.parametrize("ndim", [1, 2, 3])
 @pytest.mark.parametrize("bad", [None, *NONFINITE])
 def test_partitioned_image_gradient_matches_serial(num_threads, ndim, bad):
-    """The scatter of a sample's backward (complex: 2 floats per voxel written).
+    """The image gradient of a sample is the same from the multi-threaded
+    scatter as from the single-threaded one. The image is complex, so that each
+    write to a voxel is two floats.
 
     With a NaN coordinate this aborted the process for bicubic. The reference
     is the single-threaded kernel (itself compared with torch on small images

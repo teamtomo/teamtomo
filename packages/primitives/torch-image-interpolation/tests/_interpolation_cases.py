@@ -29,9 +29,9 @@ requires_mojo = pytest.mark.skipif(
 
 MOJO = MojoDevices(load_error)
 
-# Where the torch backend runs too, so that a test can compare the backends on
-# one device: the CPU, and CUDA where the GPU kernels built. Not MPS, where
-# torch's own sampling doesn't run.
+# The devices on which both backends run, so that a test can compare them on
+# the same device: the CPU, and CUDA (skipped where the GPU kernels didn't
+# build). MPS is left out because the torch backend's sampling doesn't run there.
 TORCH_DEVICES = ["cpu", MOJO.param("cuda")]
 
 # Every device the Mojo kernels run on, skipped (with the reason) where it is

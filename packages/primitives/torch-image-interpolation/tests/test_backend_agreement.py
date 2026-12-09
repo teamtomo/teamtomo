@@ -43,7 +43,11 @@ def _cpu(g):
 
 
 def _tolerance(device):
-    """The CPU kernels sum like torch's; a GPU's atomic adds in another order."""
+    """How closely the Mojo kernels match the torch backend on ``device``.
+
+    On the CPU the kernels add up their terms in a fixed order. On a GPU the
+    atomic adds happen in a random order, so the rounding differs more.
+    """
     return (
         {"rtol": 1e-4, "atol": 1e-4}
         if device == "cpu"
