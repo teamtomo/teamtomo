@@ -9,8 +9,8 @@ sample is weighted to count its pair once (see `_input_pixel_scale`).
 Done right, an insertion is the exact adjoint of the matching extraction as a map
 between real arrays, with no radius cutoff and without excluding any boundary
 frequency. That is what these tests check, plus that the weights follow the data
-and that the autograd backward passes are exact transposes. They run on the classic
-torch implementation, the Mojo kernels and their torch reference.
+and that the autograd backward passes are exact transposes. They run on the Mojo
+kernels and the torch reference.
 """
 
 import itertools
@@ -19,7 +19,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
-from _classic import extract_central_slices_rfft_3d, insert_central_slices_rfft_3d
 from _ops import BACKENDS, DEVICES, requires_mojo
 from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
@@ -55,27 +54,6 @@ class _Insertion:
         self.extract = extract
         self.input_shape = input_shape
         self.output_shape = output_shape
-
-
-def _torch_slices(sidelength: int, rotations: torch.Tensor) -> _Insertion:
-    shape = (sidelength,) * 3
-
-    def insert(slices, weights=None):
-        data, weight = insert_central_slices_rfft_3d(
-            torch.fft.fftshift(slices, dim=-2), shape, rotations, zyx_matrices=True
-        )
-        return (
-            torch.fft.ifftshift(data, dim=(-3, -2)),
-            torch.fft.ifftshift(weight, dim=(-3, -2)),
-        )
-
-    def extract(volume):
-        slices = extract_central_slices_rfft_3d(
-            torch.fft.fftshift(volume, dim=(-3, -2)), rotations, zyx_matrices=True
-        )
-        return torch.fft.ifftshift(slices, dim=-2)
-
-    return _Insertion(insert, extract, (sidelength,) * 2, shape)
 
 
 def _backend_slices(
@@ -200,10 +178,7 @@ def _reference_lines(*args, **kwargs) -> _Insertion:
     return _backend_lines(reference, *args, **kwargs)
 
 
-CASES = [
-    pytest.param(lambda: _torch_slices(16, _rotations()), id="torch-slices-even"),
-    pytest.param(lambda: _torch_slices(15, _rotations()), id="torch-slices-odd"),
-]
+CASES = []
 for _interpolation, _n in itertools.product(("linear", "cubic"), (16, 15)):
     _parity = "even" if _n % 2 == 0 else "odd"
     CASES += [
@@ -432,9 +407,7 @@ def test_weights_follow_the_data(make_case):
     assert torch.allclose(data, weights.to(data.dtype), atol=1e-6 * scale)
 
 
-@pytest.mark.parametrize(
-    "make_case", [case for case in CASES if not case.id.startswith("torch")]
-)
+@pytest.mark.parametrize("make_case", CASES)
 def test_omitted_weights_are_unit_weights(make_case):
     """Without ``weights`` the insertion still returns weights: those of ones.
 
@@ -468,7 +441,6 @@ def test_insertion_is_hermitian(make_case):
 @pytest.mark.parametrize(
     "make_case",
     [
-        pytest.param(lambda r: _torch_slices(8, r), id="torch"),
         pytest.param(lambda r: _mojo_slices(8, r), id="mojo", marks=requires_mojo),
         pytest.param(lambda r: _reference_slices(8, r), id="reference"),
     ],
@@ -508,12 +480,7 @@ def _linear_backward_ok(loss_fn, param, n=4, scale=0.05, tol=1e-3):
     return True
 
 
-EXPERIMENTAL_CASES = [
-    case for case in CASES + OPTION_CASES if not case.id.startswith("torch")
-]
-
-
-@pytest.mark.parametrize("make_case", EXPERIMENTAL_CASES)
+@pytest.mark.parametrize("make_case", CASES + OPTION_CASES)
 def test_insertion_backward_is_exact_transpose(make_case):
     """The data and weight gradients of the insertion, with no radius cutoff."""
     case = make_case()

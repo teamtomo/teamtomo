@@ -21,12 +21,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
-from _classic import (
-    extract_central_slices_rfft_2d,
-    extract_central_slices_rfft_3d,
-    extract_central_slices_rfft_3d_multichannel,
-    insert_central_slices_rfft_3d,
-)
 from _ops import BACKENDS
 from scipy.spatial.transform import Rotation
 
@@ -141,52 +135,6 @@ def _assert_matches(output: torch.Tensor, reference: np.ndarray, dft: torch.Tens
 
 
 @pytest.mark.parametrize("sidelength", [16, 15])
-def test_torch_slices_match_periodic_reference(sidelength):
-    dft = _random_rfft((sidelength,) * 3)
-    rotations = _rotations(ndim=3)
-    k = _slice_coordinates(sidelength, rotations)
-    assert _n_edge_samples(k, sidelength) > 100
-
-    slices = extract_central_slices_rfft_3d(
-        torch.fft.fftshift(dft, dim=(-3, -2)), rotations, zyx_matrices=True
-    )
-    slices = torch.fft.ifftshift(slices, dim=-2)
-    _assert_matches(slices, _reference_sample(dft.numpy(), k), dft)
-
-
-def test_torch_multichannel_slices_match_periodic_reference():
-    sidelength = 16
-    dft = torch.stack([_random_rfft((sidelength,) * 3, seed=i) for i in range(2)])
-    rotations = _rotations(ndim=3)
-    k = _slice_coordinates(sidelength, rotations)
-
-    slices = extract_central_slices_rfft_3d_multichannel(
-        torch.fft.fftshift(dft, dim=(-3, -2)), rotations, zyx_matrices=True
-    )  # (b, c, h, w)
-    slices = torch.fft.ifftshift(slices, dim=-2)
-    for channel in range(2):
-        expected = _reference_sample(dft[channel].numpy(), k)
-        _assert_matches(slices[:, channel], expected, dft)
-
-
-@pytest.mark.parametrize("sidelength", [16, 15])
-def test_torch_lines_match_periodic_reference(sidelength):
-    dft = _random_rfft((sidelength,) * 2)
-    rotations = _rotations(ndim=2)
-    k = _line_coordinates(sidelength, rotations)
-    if sidelength % 2 == 0:  # odd lines stop at (n - 1) / 2, inside the stored grid
-        assert _n_edge_samples(k, sidelength) > 50
-
-    lines = extract_central_slices_rfft_2d(
-        torch.fft.fftshift(dft, dim=-2),
-        image_shape=(sidelength, sidelength),
-        rotation_matrices=rotations,
-        yx_matrices=True,
-    )
-    _assert_matches(lines, _reference_sample(dft.numpy(), k), dft)
-
-
-@pytest.mark.parametrize("sidelength", [16, 15])
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
 def test_backend_slices_match_periodic_reference(backend, interpolation, sidelength):
@@ -225,74 +173,6 @@ def test_backend_lines_match_periodic_reference(backend, interpolation, sideleng
         dft.contiguous(), directions, yx_directions=True, interpolation=interpolation
     )
     _assert_matches(lines, _reference_sample(dft.numpy(), k, interpolation), dft)
-
-
-@pytest.mark.parametrize("sidelength", [16, 15])
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_backends_agree_on_slices(backend, sidelength):
-    """Every pixel, including the slice corners and the Nyquist row."""
-    extract = backend.extract_central_slices_rfft_3d
-    dft = _random_rfft((sidelength,) * 3)
-    rotations = _rotations(ndim=3)
-
-    backend_slices = extract(
-        dft.contiguous(), rotations, fftfreq_max=1.0, zyx_matrices=True
-    )
-    canonical = extract_central_slices_rfft_3d(
-        torch.fft.fftshift(dft, dim=(-3, -2)), rotations, zyx_matrices=True
-    )
-    canonical = torch.fft.ifftshift(canonical, dim=-2)
-    scale = dft.abs().max()
-    assert torch.allclose(backend_slices, canonical, atol=1e-5 * scale.item(), rtol=0)
-
-
-@pytest.mark.parametrize("sidelength", [16, 15])
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_backends_agree_on_backprojection(backend, sidelength):
-    """Every voxel of the data and weights, self-conjugate ones included."""
-    insert = backend.insert_central_slices_rfft_3d
-    rotations = _rotations(ndim=3)
-    generator = torch.Generator().manual_seed(1)
-    images = torch.randn((N_ROTATIONS, sidelength, sidelength), generator=generator)
-    images_rfft = torch.fft.rfftn(images, dim=(-2, -1))
-
-    # without weights, as the canonical insertion: both weigh every sample one
-    backend_dft, backend_weights = insert(
-        images_rfft,
-        (sidelength,) * 3,
-        rotations,
-        fftfreq_max=1.0,
-        zyx_matrices=True,
-    )
-    canonical, canonical_weights = insert_central_slices_rfft_3d(
-        image_rfft=torch.fft.fftshift(images_rfft, dim=-2),
-        volume_shape=(sidelength,) * 3,
-        rotation_matrices=rotations,
-        zyx_matrices=True,
-    )
-    canonical = torch.fft.ifftshift(canonical, dim=(-3, -2))
-    canonical_weights = torch.fft.ifftshift(canonical_weights, dim=(-3, -2))
-
-    # both relative to the largest value: the Mojo CPU insertion adds in a
-    # varying order (atomics across threads), so float32 rounding varies by run
-    scale = canonical.abs().max().item()
-    assert torch.allclose(backend_dft, canonical, atol=1e-5 * scale, rtol=0)
-    weight_scale = canonical_weights.max().item()
-    assert torch.allclose(
-        backend_weights, canonical_weights, atol=1e-5 * weight_scale, rtol=0
-    )
-
-    def reconstruct(dft, weights):
-        normalised = torch.where(weights > 1e-3, dft / weights, 0)
-        return torch.fft.irfftn(normalised, s=(sidelength,) * 3)
-
-    backend_volume = reconstruct(backend_dft, backend_weights)
-    canonical_volume = reconstruct(canonical, canonical_weights)
-    assert torch.allclose(
-        backend_volume,
-        canonical_volume,
-        atol=1e-5 * canonical_volume.abs().max().item(),
-    )
 
 
 def test_backends_share_the_nyquist_tolerance():

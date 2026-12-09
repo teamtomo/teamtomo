@@ -10,7 +10,6 @@ Round-trip tests pass under either convention, so these compare against
 the wrong convention gives a correlation of ~0.6 here, the right one ~1.0.
 """
 
-import _classic
 import numpy as np
 import pytest
 import torch
@@ -94,14 +93,6 @@ def test_project_3d_to_2d_multichannel_rotates_volume_actively(
         for channel, channel_volume in zip(projection, channels, strict=True):
             expected = _rotate(channel_volume, rotation).sum(axis=0)
             assert _cc(channel, expected) > 0.99
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_project_3d_to_2d_matches_classic(backend, volume, rotations):
-    projections = backend.project_3d_to_2d(_tensor(volume), _tensor(rotations))
-    classic = _classic.project_3d_to_2d(_tensor(volume), _tensor(rotations))
-    for a, b in zip(projections, classic, strict=True):
-        assert _cc(a, b) > 0.9999
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

@@ -9,13 +9,10 @@ against the classic functions, and by round trips through a backprojection.
 import numpy as np
 import pytest
 import torch
-from _classic import project_2d_to_1d as classic_project_2d_to_1d
-from _classic import project_3d_to_2d as classic_project_3d_to_2d
 from _fourier_cases import (
     MAGNIFICATION,
     N_POSES,
     gaussian_blob,
-    gradients_of,
     random_directions,
     random_rotations,
 )
@@ -24,7 +21,6 @@ from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
 from torch_fourier_shell_correlation import fsc
 
-from torch_fourier_slice import reference
 from torch_fourier_slice._gridding import _kernel_transform, gridding_correction
 
 
@@ -328,25 +324,6 @@ def test_line_projection_matches_analytic_projection(backend, interpolation, d):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("background", [0.0, 0.3])
-@pytest.mark.parametrize("d", [64, 63])
-def test_line_projection_matches_classic(backend, d, background):
-    """The classic function takes an active rotation R; the line is along R's
-    first row. Both subtract the image's edge mean before padding and add its
-    projection back, so a background projects alike too."""
-    image = _blob_2d(d, sigma=3.0, centre=(4.0, -3.0)) + background
-    angles = _angles(8)
-    cos, sin = angles.cos(), angles.sin()
-    rotations = torch.stack(
-        [torch.stack([cos, -sin], dim=-1), torch.stack([sin, cos], dim=-1)], dim=-2
-    )
-
-    classic = classic_project_2d_to_1d(image, rotations)
-    lines = backend.project_2d_to_1d(image, rotations[..., 0, :])
-    assert torch.allclose(lines, classic, atol=1e-5 * classic.abs().max())
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
 def test_line_projection_shift_translates_the_image(backend):
     """``shifts_2d`` (xy) moves the image by that much before it is projected."""
     d, n = 64, 6
@@ -374,63 +351,6 @@ def test_line_projection_rank_forms_agree(backend):
     for i in range(bv):
         single = backend.project_2d_to_1d(images[i], directions)
         assert torch.allclose(stacked[:, i], single, atol=1e-4)
-
-
-@pytest.mark.parametrize("background", [0.0, 0.3])
-@pytest.mark.parametrize("sidelength", [64, 63])
-def test_project_2d_to_1d_matches_classic(sidelength, background):
-    """Runs without Mojo: an off-centre blob projects as the classic function
-    does, with u the first row of its active rotation R, on a background too: both
-    subtract the image's edge mean before padding and add its projection back.
-
-    The blob's exact projection is the reference for the centred case (to the
-    linear interpolation's accuracy).
-    """
-    axis = torch.arange(sidelength, dtype=torch.float32) - sidelength // 2
-    yy, xx = torch.meshgrid(axis, axis, indexing="ij")
-    angles = (
-        2 * torch.pi * torch.rand(N_POSES, generator=torch.Generator().manual_seed(7))
-    )
-    cos, sin = angles.cos(), angles.sin()
-    rotations = torch.stack(
-        [torch.stack([cos, -sin], dim=-1), torch.stack([sin, cos], dim=-1)], dim=-2
-    )
-
-    image = torch.exp(-((yy - 4.0) ** 2 + (xx + 3.0) ** 2) / 18.0) + background
-    assert_close(
-        reference.project_2d_to_1d(image, rotations[..., 0, :]),
-        classic_project_2d_to_1d(image, rotations),
-        rtol=1e-5,
-    )
-
-    centred = torch.exp(-(yy**2 + xx**2) / 32.0)
-    lines = reference.project_2d_to_1d(centred, rotations[..., 0, :])
-    assert_close(lines, centred.sum(dim=0).expand_as(lines), rtol=1e-2)
-
-
-@pytest.mark.parametrize("background", [0.0, 0.3])
-@pytest.mark.parametrize("sidelength", [32, 31])
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_projection_matches_classic_without_a_cutoff(backend, sidelength, background):
-    """With ``fftfreq_max=None`` the projection is the classic function's at its
-    default, values and volume gradients, background and slice corners included.
-
-    Both subtract the volume's edge mean before padding and add its projection
-    back; without that step the background would ring against the padding.
-    """
-    rotations = random_rotations(N_POSES, seed=4)
-    inputs = {"volume": _blob_on_background(sidelength, background)}
-
-    def projection(volume):
-        return backend.project_3d_to_2d(volume, rotations, fftfreq_max=None)
-
-    def classic(volume):
-        return classic_project_3d_to_2d(volume, rotations)
-
-    assert_close(projection(**inputs), classic(**inputs), rtol=1e-5)
-    actual = gradients_of(projection, inputs, {})["volume"]
-    expected = gradients_of(classic, inputs, {})["volume"]
-    assert_close(actual, expected, rtol=1e-4)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

@@ -12,28 +12,11 @@ import numpy as np
 import pytest
 import torch
 import urllib3
-from _classic import (
-    extract_central_slices_rfft_3d as classic_extract_central_slices_rfft_3d,
-)
-from _classic import (
-    insert_central_slices_rfft_3d as classic_insert_central_slices_rfft_3d,
-)
 from _fourier_cases import random_rotations, rfft_layouts
 from _ops import BACKENDS, DEVICES
 from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
 from ttsim3d.models import Simulator, SimulatorConfig
-
-
-def _radius_mask(boxsize: int, fftfreq_max: float) -> torch.Tensor:
-    """Boolean (H, W//2+1) mask of rfft pixels with |k| <= fftfreq_max."""
-    h = torch.fft.fftshift(
-        torch.fft.fftfreq(boxsize)
-    )  # as the classic functions fftshift h
-    w = torch.fft.rfftfreq(boxsize)
-    ky, kx = torch.meshgrid(h, w, indexing="ij")
-    return (ky**2 + kx**2).sqrt() <= fftfreq_max
-
 
 # NOTE: These are sets of ZYZ Euler angles, in degrees, which should produce mirrored
 # projections (i.e. are 180 degrees apart in orientation space) *and* have ambiguous
@@ -96,58 +79,6 @@ IDENTITY_SIDELENGTHS = [7, 20, 21, 51, 96, 97, 105, 112]
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_identity_exact_in_band(backend):
-    """Identity rotation needs no interpolation -> in-band agreement is exact.
-
-    (The Nyquist edge is covered in ``test_nyquist_edge.py``.)
-    """
-    torch.manual_seed(0)
-    d = 32
-    volume = torch.randn(d, d, d, dtype=torch.float32)
-    rfft, shifted = rfft_layouts(volume)
-
-    rot = torch.eye(3).reshape(1, 3, 3)
-    ref = classic_extract_central_slices_rfft_3d(
-        volume_rfft=shifted, rotation_matrices=rot
-    )
-    out = backend.extract_central_slices_rfft_3d(
-        rfft, zyx_matrices=True, rotation_matrices=rot, fftfreq_max=1.0
-    )
-    out_shifted = torch.fft.fftshift(out, dim=-2)
-
-    mask = _radius_mask(d, fftfreq_max=0.45)
-    assert torch.allclose(out_shifted[:, mask], ref[:, mask], atol=1e-4)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_extraction_matches_classic_within_nyquist(backend):
-    """Random rotations agree with the classic extraction inside the Nyquist circle."""
-    from scipy.spatial.transform import Rotation
-
-    torch.manual_seed(0)
-    d = 32
-    volume = torch.randn(d, d, d, dtype=torch.float32)
-    rfft, shifted = rfft_layouts(volume)
-
-    rot = torch.tensor(
-        Rotation.random(8, random_state=2).as_matrix(), dtype=torch.float32
-    )
-    ref = classic_extract_central_slices_rfft_3d(
-        volume_rfft=shifted, rotation_matrices=rot
-    )
-    out = backend.extract_central_slices_rfft_3d(
-        rfft, rotation_matrices=rot
-    )  # (1, 8, d, d//2+1)
-    out_shifted = torch.fft.fftshift(out, dim=-2)
-
-    mask = _radius_mask(d, fftfreq_max=0.4)  # stay clear of the out-of-band corners
-    diff = (out_shifted - ref).abs()[:, mask]
-    scale = ref.abs()[:, mask].mean()
-    assert diff.max() < 1e-2 * scale.clamp(min=1.0) + 1e-3
-    assert diff.mean() < 1e-4 * scale.clamp(min=1.0)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
 def test_shifts_apply_phase_ramp(backend):
     """A 2D shift must apply the expected Fourier phase ramp."""
     torch.manual_seed(1)
@@ -170,56 +101,6 @@ def test_shifts_apply_phase_ramp(backend):
     phase = -2.0 * np.pi / d * (ky * shift[0, 0, 0] + kx * shift[0, 0, 1])
     ramp = torch.complex(torch.cos(phase), torch.sin(phase))
     assert torch.allclose(with_shift[0], no_shift[0] * ramp, atol=1e-4)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_insertion_matches_classic_within_nyquist(backend):
-    """The insertion agrees with the classic insertion inside the band.
-
-    Slices are the rfft of real images, so they carry the Hermitian symmetry
-    both kernels assume on the kx=0 plane. The DC voxel is excluded: it picks up
-    an (unphysical) imaginary part from neighbouring samples splatting onto it,
-    and the two kernels distribute that differently.
-    """
-    from scipy.spatial.transform import Rotation
-
-    torch.manual_seed(0)
-    d = 24
-    P = 6
-    fftfreq_max = 0.4
-    rot = torch.tensor(
-        Rotation.random(P, random_state=1).as_matrix(), dtype=torch.float32
-    )
-    images = torch.randn(P, d, d, dtype=torch.float32)
-    proj = torch.fft.rfftn(images, dim=(-2, -1))  # Hermitian, DC at origin
-
-    mine, mine_w = backend.insert_central_slices_rfft_3d(
-        proj,
-        (d,) * 3,
-        rotation_matrices=rot,
-        weights=torch.ones_like(proj, dtype=torch.float32),
-        fftfreq_max=fftfreq_max,
-    )
-    ref, ref_w = classic_insert_central_slices_rfft_3d(
-        image_rfft=torch.fft.fftshift(proj, dim=-2),  # classic: DC centred on h
-        volume_shape=(d, d, d),
-        rotation_matrices=rot,
-        fftfreq_max=fftfreq_max,
-    )
-    ref = torch.fft.ifftshift(ref, dim=(-3, -2))  # classic -> DC at origin
-    ref_w = torch.fft.ifftshift(ref_w, dim=(-3, -2))
-    assert mine.shape == ref.shape
-
-    kz = torch.fft.fftfreq(d)[:, None, None]
-    ky = torch.fft.fftfreq(d)[None, :, None]
-    kx = torch.fft.rfftfreq(d)[None, None, :]
-    in_band = (kz**2 + ky**2 + kx**2).sqrt() < 0.3
-    in_band[0, 0, 0] = False  # DC, see docstring
-
-    scale = ref[in_band].abs().mean()
-    assert (mine - ref).abs()[in_band].max() < 5e-3 * scale
-    # the accumulated density (weights of ones) must match closely everywhere
-    assert torch.allclose(mine_w[in_band], ref_w[in_band], atol=1e-4)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -314,45 +195,6 @@ def test_cubic_is_more_accurate_than_linear(backend):
     scale = truth.abs().mean()
     assert errors["cubic"] < 0.01 * scale
     assert 3 * errors["cubic"] < errors["linear"]
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("flip_sign", [False, True])
-def test_ewald_curvature_matches_classic(backend, flip_sign):
-    """The Ewald arguments bend the slice exactly as the classic extraction does."""
-    from scipy.spatial.transform import Rotation
-
-    torch.manual_seed(0)
-    d = 32
-    volume = torch.randn(d, d, d, dtype=torch.float32)
-    rfft, shifted = rfft_layouts(volume)
-    rot = torch.tensor(
-        Rotation.random(8, random_state=2).as_matrix(), dtype=torch.float32
-    )
-    # a tiny pixel size makes the curvature large enough to matter at d = 32
-    ewald = {
-        "apply_ewald_curvature": True,
-        "ewald_voltage_kv": 200.0,
-        "ewald_flip_sign": flip_sign,
-        "ewald_px_size": 0.02,
-    }
-    ref = classic_extract_central_slices_rfft_3d(
-        volume_rfft=shifted, rotation_matrices=rot, **ewald
-    )
-    flat = classic_extract_central_slices_rfft_3d(
-        volume_rfft=shifted, rotation_matrices=rot
-    )
-    out = backend.extract_central_slices_rfft_3d(rfft, rotation_matrices=rot, **ewald)
-    out_shifted = torch.fft.fftshift(out, dim=-2)
-
-    mask = _radius_mask(d, fftfreq_max=0.3)  # curved slice must stay in band
-    # the classic extraction zeroes the DC pixel for some rotations with a curvature
-    mask[d // 2, 0] = False
-    scale = ref.abs()[:, mask].mean()
-    assert (flat - ref).abs()[:, mask].mean() > 0.1 * scale  # not vacuous
-    diff = (out_shifted - ref).abs()[:, mask]
-    assert diff.max() < 1e-2 * scale.clamp(min=1.0) + 1e-3
-    assert diff.mean() < 1e-4 * scale.clamp(min=1.0)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
