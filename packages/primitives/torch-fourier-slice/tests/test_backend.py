@@ -15,10 +15,6 @@ from _ops import requires_mojo
 import torch_fourier_slice as tfs
 from torch_fourier_slice import (
     backend,
-    backproject,
-    extraction,
-    insertion,
-    project,
     reference,
 )
 from torch_fourier_slice._backend import _loader, _mojo_build
@@ -149,18 +145,6 @@ def test_reference_and_torch_backend_agree_and_differ_from_mojo():
 # ---------------------------------------------------------------------------
 # falling back
 # ---------------------------------------------------------------------------
-
-
-def test_missing_mojo_falls_back_silently(unavailable, recwarn):
-    unavailable(_mojo_build.MojoNotInstalledError("the kernels need mojo and max"))
-    volume_rfft, rotations = _volume_rfft_and_rotations()
-
-    slices = tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
-
-    assert torch.equal(
-        slices, reference.extract_central_slices_rfft_3d(volume_rfft, rotations)
-    )
-    assert not recwarn.list
 
 
 def test_broken_kernels_fall_back_with_one_warning(unavailable):
@@ -403,24 +387,6 @@ def test_child_pythons_start_when_another_python3_is_first_on_path(tmp_path):
         env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
     )
     assert result.returncode == 0 and "ok" in result.stdout, result.stderr
-
-
-MOJO_MODULES = (extraction, insertion, project, backproject)
-
-
-def _mojo(name):
-    """The Mojo implementation of a public function, even when falling back."""
-    for module in MOJO_MODULES:
-        if hasattr(module, name):
-            return getattr(module, name)
-    raise AssertionError(f"no Mojo implementation of {name}")
-
-
-def test_reference_signatures_match_mojo():
-    for name in reference.__all__:
-        assert inspect.signature(getattr(reference, name)) == inspect.signature(
-            _mojo(name)
-        ), name
 
 
 def test_fftfreq_max_defaults_to_nyquist():

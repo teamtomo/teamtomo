@@ -279,12 +279,6 @@ def random_directions_3d(n, seed):
     ].contiguous()  # third column of the zyx matrix
 
 
-def hermitian_lines(n, box, seed):
-    """A valid (Hermitian) line stack: the rfft of a real 1D signal per node."""
-    g = torch.Generator().manual_seed(seed)
-    return torch.fft.rfft(torch.randn(n, box, generator=g), dim=-1).contiguous()
-
-
 def rfft_layouts(volume: torch.Tensor):
     """Return (rfft, rfft_shifted) for a real cubic volume.
 
