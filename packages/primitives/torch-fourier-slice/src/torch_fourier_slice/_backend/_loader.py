@@ -1,27 +1,23 @@
 """Loading of the Mojo extension modules, once per process and on first use.
 
-Two extension modules are built from ``_mojo/``:
+Two extension modules are built from ``torch_fourier_slice/_backend/_mojo/``:
 
-* ``fourier_slice_cpu`` -- the CPU kernels (shared between worker threads).
-* ``fourier_slice_gpu`` -- the GPU kernels (one thread per rfft pixel) plus the
-  ``DeviceSession`` holding a device's ``DeviceContext``.
+* ``fourier_slice_cpu`` -- the CPU kernels.
+* ``fourier_slice_gpu`` -- the GPU kernels, plus the ``DeviceSession`` holding a
+  device's ``DeviceContext``.
 
-They are separate on purpose: the GPU module needs a working GPU compiler
-(e.g. Apple's Metal Toolchain), and a failure there must not take the CPU
-kernels down with it. :func:`cpu_kernels` and :func:`gpu_kernels` compile a
-module, cache the build and load it (see :mod:`._mojo_build` for where the
-build is cached and what it is keyed on). The first call does the work; an
-import of ``torch_fourier_slice`` does not.
+Each is compiled, cached and loaded on its first use, not at import (see
+:mod:`._mojo_build` for where a build is cached and what it is keyed on).
 
 When a module can't be had -- the ``mojo`` package is not installed, the build
-fails, the built library can't be loaded -- the error is kept and raised by
-every call for that module as an ``ImportError`` that says what went wrong.
-:func:`load_error` returns it, and :mod:`torch_fourier_slice.backend` falls back
-to the torch reference on it.
+fails, the built library can't be loaded -- the error is kept, and the ``auto``
+backend uses torch instead. A warning says why, once per process and module,
+unless ``mojo`` simply isn't installed (the normal state of platforms without
+wheels).
 
 A process forked after a module was loaded can't use it: the Mojo runtime's
-worker threads don't exist in the child, and the first kernel call would wait
-for them forever. The loader raises :class:`MojoForkedError` there instead. A
+worker threads don't exist in the child, and a kernel call would wait for them
+forever. The module counts as unavailable there (:class:`MojoForkedError`). A
 child forked *before* the first use loads its own runtime and is fine, as is
 one started with the ``spawn`` or ``forkserver`` method.
 """

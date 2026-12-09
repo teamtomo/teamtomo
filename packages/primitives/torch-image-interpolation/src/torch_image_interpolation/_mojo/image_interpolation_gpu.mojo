@@ -1,9 +1,8 @@
 """GPU entry points of the Mojo image-interpolation kernels (Python module).
 
-A separate extension module from the CPU one so that a missing / broken GPU
-compiler (e.g. no Metal Toolchain) leaves the CPU kernels usable. The kernels
-themselves are in `_device.mojo`; the per-sample math in `_interp.mojo` is
-shared with the CPU module.
+The CPU entry points are a separate extension module
+(`image_interpolation_cpu.mojo`). The kernels themselves are in `_device.mojo`;
+the per-sample math in `_interp.mojo` is shared with the CPU module.
 
 Every entry point takes `(session, bufs, params, addrs)`: `session` is the
 process-wide `DeviceSession`, `bufs` the tuple of torch device tensors (used

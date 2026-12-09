@@ -135,8 +135,6 @@ def _unusable_reason(tensors: tuple[torch.Tensor | None, ...]) -> str | None:
         if device_type not in ("cpu", "cuda", "mps"):
             return f"the Mojo kernels don't support {device_type!r} tensors"
         on_gpu = on_gpu or device_type != "cpu"
-    # CPU and GPU kernels are separate builds: a broken GPU compiler (e.g. no
-    # Metal Toolchain) leaves the CPU kernels usable
     kind: _loader.Kind = "gpu" if on_gpu else "cpu"
     error = _loader.load_error(kind)
     if error is not None:

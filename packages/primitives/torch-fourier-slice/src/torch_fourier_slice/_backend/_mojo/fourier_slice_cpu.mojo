@@ -1,9 +1,8 @@
 """CPU entry points of the Mojo Fourier-slice kernels (Python module).
 
-A separate extension module from the GPU one (`fourier_slice_gpu.mojo`), so
-that a missing or broken GPU compiler (e.g. no Metal Toolchain) leaves the CPU
-kernels usable. The Fourier-space math is written **once** and shared by the two
-modules; the implementation is split into grouped files:
+The GPU entry points are a separate extension module (`fourier_slice_gpu.mojo`).
+The Fourier-space math is written **once** and shared by the two modules; the
+implementation is split into grouped files:
 
     _common.mojo        types, constants, params structs, geometry/complex helpers
     _params.mojo        `SliceParams` / `LineParams` read from the Python args

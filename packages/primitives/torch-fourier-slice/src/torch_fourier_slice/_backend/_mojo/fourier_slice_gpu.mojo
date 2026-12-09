@@ -1,10 +1,8 @@
 """GPU entry points of the Mojo Fourier-slice kernels (Python module).
 
-A separate extension module from the CPU one (`fourier_slice_cpu.mojo`, which
-lists the files the implementation is split into), so that a missing or broken
-GPU compiler (e.g. no Metal Toolchain) leaves the CPU kernels usable. The
-kernels themselves are in `_device.mojo`; the per-pixel math is shared with the
-CPU module.
+The CPU entry points are a separate extension module (`fourier_slice_cpu.mojo`,
+which lists the files the implementation is split into). The kernels themselves
+are in `_device.mojo`; the per-pixel math is shared with the CPU module.
 
 One `DeviceContext` thread per rfft pixel reads and writes the memory behind
 torch device tensors **in place** -- no host round-trip. The Python caller

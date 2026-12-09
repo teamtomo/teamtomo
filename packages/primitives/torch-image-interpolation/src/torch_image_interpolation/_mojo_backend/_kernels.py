@@ -1,22 +1,19 @@
-"""Lazy compilation + loading of the Mojo extension modules.
+"""Loading of the Mojo extension modules, once per process and on first use.
 
 Two extension modules are built from ``torch_image_interpolation/_mojo/``:
 
-* ``image_interpolation_cpu`` -- CPU kernels (``parallelize`` over samples).
-* ``image_interpolation_gpu`` -- GPU kernels (one thread per sample) plus the
-  ``DeviceSession`` holding a device's ``DeviceContext``.
+* ``image_interpolation_cpu`` -- the CPU kernels.
+* ``image_interpolation_gpu`` -- the GPU kernels, plus the ``DeviceSession``
+  holding a device's ``DeviceContext``.
 
-They are separate on purpose: the GPU module needs a working GPU compiler
-(e.g. Apple's Metal Toolchain), and a failure there must not take the CPU
-acceleration down with it. Each module is compiled on its first use rather than
-at package import, since this package is a low-level dependency of many others
-and must import cleanly, and quickly, without Mojo. See :mod:`._mojo_build` for
-where a build is cached and what it is keyed on.
+Each is compiled, cached and loaded on its first use, not at import (see
+:mod:`._mojo_build` for where a build is cached and what it is keyed on).
 
 When a module can't be had -- the ``mojo`` package is not installed, the build
 fails, the built library can't be loaded -- the error is kept, and the ``auto``
-backend uses torch instead. A warning says why, once per process, unless
-``mojo`` simply isn't installed (the normal state of platforms without wheels).
+backend uses torch instead. A warning says why, once per process and module,
+unless ``mojo`` simply isn't installed (the normal state of platforms without
+wheels).
 
 A process forked after a module was loaded can't use it: the Mojo runtime's
 worker threads don't exist in the child, and a kernel call would wait for them
