@@ -11,6 +11,7 @@ import torch
 from _ops import (
     DEVICES,
     INSERTIONS,
+    MOJO_BACKEND,
     N,
     assert_close,
     op_inputs,
@@ -19,7 +20,6 @@ from _ops import (
     run_op,
 )
 
-import torch_fourier_slice
 from torch_fourier_slice import reference
 from torch_fourier_slice._backend import _line_2d, _line_3d, _slice_3d
 
@@ -56,7 +56,7 @@ def test_unweighted_scatter_allocates_no_weight_buffers(name, device, monkeypatc
     tensors, static = op_inputs(extraction, device)
     data = next(iter(tensors))  # the volume / image
     leaves = {**tensors, data: tensors[data].clone().requires_grad_(True)}
-    (slices,) = run_op(torch_fourier_slice, extraction, leaves, static)
+    (slices,) = run_op(MOJO_BACKEND, extraction, leaves, static)
     slices.abs().pow(2).sum().backward()
 
     (bufs,) = _scatter_calls(kernel_calls)
@@ -78,7 +78,7 @@ def test_weighted_scatter_gets_full_weight_buffers(name, device, monkeypatch):
     """With weights the kernel reads them and fills a weight volume."""
     kernel_calls = record_kernel_calls(monkeypatch)
     tensors, static = op_inputs(name, device)
-    volume, weight_volume = run_op(torch_fourier_slice, name, tensors, static)
+    volume, weight_volume = run_op(MOJO_BACKEND, name, tensors, static)
 
     (bufs,) = _scatter_calls(kernel_calls)
     assert bufs[1].shape[1:] == tensors["weights"].shape
@@ -114,7 +114,7 @@ def test_slice_weight_gradient_takes_three_buffers(device, monkeypatch):
     name = "insert_central_slices_rfft_3d"
     tensors, static = op_inputs(name, device)
     leaves = {**tensors, "weights": tensors["weights"].clone().requires_grad_(True)}
-    _, weight_volume = run_op(torch_fourier_slice, name, leaves, static)
+    _, weight_volume = run_op(MOJO_BACKEND, name, leaves, static)
     weight_volume.pow(2).sum().backward()
 
     calls = [call.bufs for call in kernel_calls if "weight_grad" in call.name]

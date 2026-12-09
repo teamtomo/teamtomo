@@ -13,6 +13,7 @@ import time
 import pytest
 import torch
 from _ops import (
+    MOJO_BACKEND,
     OPS,
     assert_close,
     op_inputs,
@@ -21,7 +22,6 @@ from _ops import (
     run_op,
 )
 
-import torch_fourier_slice
 from torch_fourier_slice._backend import _loader
 from torch_fourier_slice._backend._slice_3d import (
     run_extract_slices_3d,
@@ -79,8 +79,7 @@ def test_kernel_params_carry_torchs_thread_count(torch_threads, monkeypatch):
             key: value.clone().requires_grad_(True) for key, value in tensors.items()
         }
         sum(
-            o.abs().pow(2).sum()
-            for o in run_op(torch_fourier_slice, name, leaves, static)
+            o.abs().pow(2).sum() for o in run_op(MOJO_BACKEND, name, leaves, static)
         ).backward()
 
     assert len({call.name for call in calls}) == 15  # every CPU entry point
@@ -282,7 +281,7 @@ def test_operators_agree_with_one_thread(name, torch_threads):
         leaves = {
             key: value.clone().requires_grad_(True) for key, value in tensors.items()
         }
-        outputs = run_op(torch_fourier_slice, name, leaves, static)
+        outputs = run_op(MOJO_BACKEND, name, leaves, static)
         sum(output.abs().pow(2).sum() for output in outputs).backward()
         return [*outputs, *(leaf.grad for leaf in leaves.values())]
 

@@ -38,11 +38,9 @@ from _fourier_cases import (
     random_shifts,
     random_volume_rfft,
 )
-from _ops import BACKENDS, MOJO, assert_close, requires_mojo
+from _ops import MOJO, MOJO_BACKEND, assert_close, requires_mojo
 
 from torch_fourier_slice import reference
-
-_MOJO = BACKENDS[0].values[0]
 
 # (backend, device) under test, each skipped with the reason where it can't run
 IMPLEMENTATIONS = [
@@ -78,7 +76,7 @@ def _on(implementation, name):
     """``name`` of ``implementation``: its inputs moved to the device, its outputs
     checked to be there and moved back to the CPU, differentiably."""
     backend, device = implementation
-    function = getattr(_MOJO if backend == "mojo" else reference, name)
+    function = getattr(MOJO_BACKEND if backend == "mojo" else reference, name)
 
     def call(*args, **kwargs):
         args = [_to(a, device) for a in args]

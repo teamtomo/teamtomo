@@ -14,15 +14,14 @@ kernels and the torch reference.
 """
 
 import itertools
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
-from _ops import BACKENDS, requires_mojo
+from _ops import BACKENDS, MOJO_BACKEND, requires_mojo
 from scipy.spatial.transform import Rotation
 
-from torch_fourier_slice import extraction, insertion, reference
+from torch_fourier_slice import reference
 
 N_POSES = 8
 # a `cutoff` that leaves `fftfreq_max` at its default, the Nyquist radius
@@ -100,18 +99,8 @@ def _backend_slices(
     return _Insertion(insert, extract, (sidelength,) * 2, volume_shape)
 
 
-# the Mojo Fourier-layer functions, by the names `reference` gives them
-_MOJO = SimpleNamespace(
-    **{
-        name: getattr(insertion if name.startswith("insert") else extraction, name)
-        for name in reference.__all__
-        if name.startswith(("extract_central", "insert_central"))
-    }
-)
-
-
 def _mojo_slices(*args, **kwargs) -> _Insertion:
-    return _backend_slices(_MOJO, *args, **kwargs)
+    return _backend_slices(MOJO_BACKEND, *args, **kwargs)
 
 
 def _reference_slices(*args, **kwargs) -> _Insertion:
@@ -170,7 +159,7 @@ def _backend_lines(
 
 
 def _mojo_lines(*args, **kwargs) -> _Insertion:
-    return _backend_lines(_MOJO, *args, **kwargs)
+    return _backend_lines(MOJO_BACKEND, *args, **kwargs)
 
 
 def _reference_lines(*args, **kwargs) -> _Insertion:

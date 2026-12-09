@@ -66,9 +66,12 @@ class _MojoBackend:
         return call
 
 
+# the package's public functions, forced onto the Mojo kernels
+MOJO_BACKEND = _MojoBackend()
+
 # the two backends, each as an object with the package's public functions
 BACKENDS = [
-    pytest.param(_MojoBackend(), marks=requires_mojo, id="mojo"),
+    pytest.param(MOJO_BACKEND, marks=requires_mojo, id="mojo"),
     pytest.param(torch_fourier_slice.reference, id="reference"),
 ]
 

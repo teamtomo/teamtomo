@@ -14,6 +14,7 @@ from _ops import (
     BACKENDS,
     DEVICES,
     MOJO,
+    MOJO_BACKEND,
     OPS,
     gradients,
     op_inputs,
@@ -22,7 +23,6 @@ from _ops import (
     run_op,
 )
 
-import torch_fourier_slice
 from torch_fourier_slice import reference
 
 pytestmark = requires_mojo
@@ -54,7 +54,7 @@ def test_no_poses(name, device):
     """Zero poses: the reference's (empty or zero) outputs and gradients."""
     tensors, static = op_inputs(name, device, bp=0)
 
-    outputs = run_op(torch_fourier_slice, name, tensors, static)
+    outputs = run_op(MOJO_BACKEND, name, tensors, static)
     expected = run_op(reference, name, tensors, static)
     for out, exp in zip(outputs, expected, strict=True):
         assert out.shape == exp.shape
@@ -63,7 +63,7 @@ def test_no_poses(name, device):
         assert torch.equal(out, exp)
         assert not out.any()
 
-    actual_grads = gradients(torch_fourier_slice, name, tensors, static, _loss)
+    actual_grads = gradients(MOJO_BACKEND, name, tensors, static, _loss)
     expected_grads = gradients(reference, name, tensors, static, _loss)
     for key in tensors:
         assert actual_grads[key].shape == expected_grads[key].shape
@@ -81,7 +81,7 @@ def test_no_poses_reaches_every_gpu_entry_point(monkeypatch, user_stream):
     def run_all():
         for name in OPS:
             tensors, static = op_inputs(name, "cuda", bp=0)
-            grads = gradients(torch_fourier_slice, name, tensors, static, _loss)
+            grads = gradients(MOJO_BACKEND, name, tensors, static, _loss)
             assert all(not grad.any() for grad in grads.values())
 
     if user_stream:
