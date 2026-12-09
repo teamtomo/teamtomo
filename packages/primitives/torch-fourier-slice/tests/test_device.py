@@ -4,7 +4,7 @@ import pytest
 import torch
 
 import torch_fourier_slice as tfs
-from torch_fourier_slice._backend import _device
+from torch_fourier_slice._backend import _device, _loader
 
 
 def test_default_cuda_stream_is_passed_as_the_legacy_alias(monkeypatch):
@@ -27,8 +27,8 @@ def test_metal_has_no_stream_handoff():
 
 
 needs_cuda_kernels = pytest.mark.skipif(
-    not tfs.mojo_kernels_available() or not torch.cuda.is_available(),
-    reason="needs the Mojo kernels and a CUDA device",
+    not torch.cuda.is_available() or _loader.load_error("gpu") is not None,
+    reason="needs the Mojo GPU kernels and a CUDA device",
 )
 
 

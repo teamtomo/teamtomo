@@ -25,7 +25,7 @@ from ._common import (
     zero_unused_grads,
 )
 from ._device import prepare_launch
-from ._loader import device_session, kernels
+from ._loader import cpu_kernels, device_session, gpu_kernels
 from ._validation import (
     KernelParams,
     complex_buffer,
@@ -85,11 +85,11 @@ def run_extract_lines_3d(
     bufs = (rec_r, dir_t, shifts_3d_t, line_r)
     if use_gpu:
         addrs = prepare_launch(device, bufs)
-        kernels().extract_central_lines_rfft_3d_gpu(
+        gpu_kernels().extract_central_lines_rfft_3d_gpu(
             device_session(device), bufs, params, addrs
         )
     else:
-        kernels().extract_central_lines_rfft_3d(bufs, params)
+        cpu_kernels().extract_central_lines_rfft_3d(bufs, params)
     return torch.view_as_complex(line_r)
 
 
@@ -160,11 +160,11 @@ def run_insert_lines_3d(
     bufs = (lines_r, w_in, dir_t, shifts_3d_t, vol_r, wvol)
     if use_gpu:
         addrs = prepare_launch(device, bufs)
-        kernels().insert_central_lines_rfft_3d_gpu(
+        gpu_kernels().insert_central_lines_rfft_3d_gpu(
             device_session(device), bufs, params, addrs
         )
     else:
-        kernels().insert_central_lines_rfft_3d(bufs, params)
+        cpu_kernels().insert_central_lines_rfft_3d(bufs, params)
 
     out_vol = torch.view_as_complex(vol_r)
     out_weights = wvol if weights is not None else None
@@ -224,15 +224,15 @@ def run_line_3d_pose_grad(
     bufs = (vol_r, dir_t, shifts_3d_t, pix_r, grad_dir, grad_shift_3d)
     if insert:
         fn = (
-            kernels().insert_central_lines_rfft_3d_pose_grad_gpu
+            gpu_kernels().insert_central_lines_rfft_3d_pose_grad_gpu
             if use_gpu
-            else kernels().insert_central_lines_rfft_3d_pose_grad
+            else cpu_kernels().insert_central_lines_rfft_3d_pose_grad
         )
     else:
         fn = (
-            kernels().extract_central_lines_rfft_3d_pose_grad_gpu
+            gpu_kernels().extract_central_lines_rfft_3d_pose_grad_gpu
             if use_gpu
-            else kernels().extract_central_lines_rfft_3d_pose_grad
+            else cpu_kernels().extract_central_lines_rfft_3d_pose_grad
         )
     if use_gpu:
         addrs = prepare_launch(device, bufs)
@@ -282,9 +282,9 @@ def run_line_3d_weight_grad(
     )
     bufs = (gwvol, dir_t, grad_weight)
     fn = (
-        kernels().insert_central_lines_rfft_3d_weight_grad_gpu
+        gpu_kernels().insert_central_lines_rfft_3d_weight_grad_gpu
         if use_gpu
-        else kernels().insert_central_lines_rfft_3d_weight_grad
+        else cpu_kernels().insert_central_lines_rfft_3d_weight_grad
     )
     if use_gpu:
         addrs = prepare_launch(device, bufs)

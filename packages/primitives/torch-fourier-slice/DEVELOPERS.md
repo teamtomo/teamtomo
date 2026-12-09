@@ -8,9 +8,12 @@ testing the kernels on a GPU, see the repository's
 
 ## Building and caching the kernels
 
-`_backend/_mojo_build.py` runs `mojo build --emit shared-lib` on the kernels the
-first time a function needs them, caches the shared library and loads it as a
-Python extension module. torch-image-interpolation carries an identical copy of
+The kernels are two extension modules: `fourier_slice_cpu` and
+`fourier_slice_gpu`. `_backend/_mojo_build.py` runs `mojo build --emit shared-lib`
+on one the first time a function needs it, caches the shared library and loads
+it as a Python extension module. They are built separately, so that a broken GPU
+compiler leaves the CPU kernels usable, and a machine that never puts a tensor on
+a GPU never builds the GPU module. torch-image-interpolation carries an identical copy of
 the file; `tests/test_mojo_build_in_sync.py` at the repository root fails when
 the two differ.
 
@@ -31,8 +34,8 @@ the two differ.
   `export MODULAR_NVPTX_COMPILER_PATH=$(command -v ptxas)`.
 - **Metal.** Since Xcode 26 the Metal Toolchain is a separate download
   (`xcodebuild -downloadComponent MetalToolchain`). Without it every Metal build
-  fails. The CPU and GPU kernels are one module, so on a Mac whose GPU Mojo
-  targets the whole build fails and every call falls back to the torch backend.
+  fails, and calls on `mps` fall back to the torch backend. The CPU kernels are
+  a separate build and still run.
 
 ## What the Mojo runtime does to its host process
 

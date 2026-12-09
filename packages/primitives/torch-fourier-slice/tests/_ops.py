@@ -45,38 +45,67 @@ requires_mojo = pytest.mark.skipif(
 )
 
 
+def _gpu_device() -> str | None:
+    """The GPU device of this machine (``"mps"`` or ``"cuda"``), or None."""
+    if torch.backends.mps.is_available():
+        return "mps"
+    if torch.cuda.is_available():
+        return "cuda"
+    return None
+
+
+def _kernels_unavailable_reason() -> str | None:
+    """Why the Mojo CPU or GPU kernels can't be tested here, or None if they can."""
+    from torch_fourier_slice._backend import _loader
+
+    # `load_error` rather than `mojo_kernels_available`: a GPU build that fails
+    # must skip these, not warn (an error under this package's pytest
+    # configuration) while the module is collected
+    for kind in ("cpu", "gpu"):
+        error = _loader.load_error(kind)
+        if error is not None:
+            summary = str(error).strip().splitlines()[0]
+            return (
+                f"needs the Mojo {kind.upper()} kernels, which are unavailable: "
+                f"{summary}"
+            )
+    return None
+
+
 def mojo_gpu_device() -> str | None:
     """The GPU device (``"mps"`` or ``"cuda"``) the Mojo GPU kernels run on, or None.
 
-    None also where the build has no GPU entry points (the compiler found no
-    GPU it can target): a GPU tensor then runs the torch reference, and a test
-    of the GPU kernels would compare that instead.
+    None also where the CPU or the GPU kernels didn't build or load (e.g. no
+    Metal Toolchain): a GPU tensor then runs the torch reference, and a test of
+    the GPU kernels would compare that instead.
     """
-    if torch.backends.mps.is_available():
-        device = "mps"
-    elif torch.cuda.is_available():
-        device = "cuda"
-    else:
-        return None
-    from torch_fourier_slice._backend import _loader
-
-    if not (
-        torch_fourier_slice.mojo_kernels_available() and _loader.gpu_kernels_available()
-    ):
+    device = _gpu_device()
+    if device is None or _kernels_unavailable_reason() is not None:
         return None
     return device
 
 
-requires_mojo_gpu = pytest.mark.skipif(
-    mojo_gpu_device() is None, reason="needs the Mojo GPU kernels and a GPU"
-)
+def _gpu_skip_reason() -> str | None:
+    if _gpu_device() is None:
+        return "no GPU (CUDA or MPS) device"
+    return _kernels_unavailable_reason()
+
+
+def _cuda_skip_reason() -> str | None:
+    if not torch.cuda.is_available():
+        return "no CUDA device"
+    return _kernels_unavailable_reason()
+
+
+# skipped with the reason, so that the `-rs` summary shows what a run left out
+_GPU_SKIP = _gpu_skip_reason()
+requires_mojo_gpu = pytest.mark.skipif(_GPU_SKIP is not None, reason=_GPU_SKIP or "")
+_CUDA_SKIP = _cuda_skip_reason()
 DEVICES = [
     "cpu",
     pytest.param(
         "cuda",
-        marks=pytest.mark.skipif(
-            not torch.cuda.is_available(), reason="no CUDA device"
-        ),
+        marks=pytest.mark.skipif(_CUDA_SKIP is not None, reason=_CUDA_SKIP or ""),
     ),
 ]
 
@@ -196,11 +225,11 @@ def record_kernel_calls(monkeypatch) -> list[KernelCall]:
     calls: list[KernelCall] = []
 
     class Recording:
-        def __init__(self, module):
-            self._module = module
+        def __init__(self, load):
+            self._load = load  # the module is loaded on first use
 
         def __getattr__(self, name: str):
-            function = getattr(self._module, name)
+            function = getattr(self._load(), name)
 
             def call(*args):
                 bufs, params = args[1:3] if name.endswith("_gpu") else args[:2]
@@ -210,10 +239,11 @@ def record_kernel_calls(monkeypatch) -> list[KernelCall]:
             return call
 
     for backend_module in (_slice_3d, _line_3d, _line_2d):
-        recording = Recording(backend_module.kernels())
-        monkeypatch.setattr(
-            backend_module, "kernels", lambda recording=recording: recording
-        )
+        for getter in ("cpu_kernels", "gpu_kernels"):
+            recording = Recording(getattr(backend_module, getter))
+            monkeypatch.setattr(
+                backend_module, getter, lambda recording=recording: recording
+            )
     return calls
 
 

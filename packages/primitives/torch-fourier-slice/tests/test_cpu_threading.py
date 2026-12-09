@@ -33,7 +33,7 @@ from torch_fourier_slice._backend._validation import KernelParams
 
 pytestmark = requires_mojo
 
-GRAIN = 4096  # CPU_GRAIN in fourier_slice_kernels.mojo
+GRAIN = 4096  # CPU_GRAIN in fourier_slice_cpu.mojo
 CUBIC_WORK = 8  # CPU_CUBIC_WORK
 
 
@@ -63,7 +63,7 @@ def _params(num_threads: int, interpolation: str = "linear") -> KernelParams:
 def _workers(
     num_threads: int, units: int, pixels_per_unit: int, interpolation="linear"
 ):
-    return _loader.kernels().cpu_worker_count(
+    return _loader.cpu_kernels().cpu_worker_count(
         _params(num_threads, interpolation), units, pixels_per_unit
     )
 
@@ -183,7 +183,7 @@ def test_a_small_call_runs_on_the_calling_thread():
     slices = torch.zeros(1, 1, 16, 9, 2)
     bufs = (volume, rotations, shifts_2d, shifts_3d, slices)
     params = _params(num_threads=64)._replace(radius_cutoff_sq=64.0)
-    kernel = _loader.kernels().extract_central_slices_rfft_3d
+    kernel = _loader.cpu_kernels().extract_central_slices_rfft_3d
 
     def many_calls():
         for _ in range(500):

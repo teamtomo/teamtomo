@@ -22,7 +22,7 @@ from ._common import (
     zero_unused_grads,
 )
 from ._device import prepare_launch
-from ._loader import device_session, kernels
+from ._loader import cpu_kernels, device_session, gpu_kernels
 from ._validation import (
     KernelParams,
     complex_buffer,
@@ -91,11 +91,11 @@ def run_extract_slices_3d(
     bufs = (rec_r, rot, shifts_2d_t, shifts_3d_t, proj_r)
     if use_gpu:
         addrs = prepare_launch(device, bufs)
-        kernels().extract_central_slices_rfft_3d_gpu(
+        gpu_kernels().extract_central_slices_rfft_3d_gpu(
             device_session(device), bufs, params, addrs
         )
     else:
-        kernels().extract_central_slices_rfft_3d(bufs, params)
+        cpu_kernels().extract_central_slices_rfft_3d(bufs, params)
     return torch.view_as_complex(proj_r)
 
 
@@ -177,11 +177,11 @@ def run_insert_slices_3d(
     bufs = (slices_r, w_in, rot, shifts_2d_t, shifts_3d_t, vol_r, wvol)
     if use_gpu:
         addrs = prepare_launch(device, bufs)
-        kernels().insert_central_slices_rfft_3d_gpu(
+        gpu_kernels().insert_central_slices_rfft_3d_gpu(
             device_session(device), bufs, params, addrs
         )
     else:
-        kernels().insert_central_slices_rfft_3d(bufs, params)
+        cpu_kernels().insert_central_slices_rfft_3d(bufs, params)
 
     out_vol = torch.view_as_complex(vol_r)
     out_weights = wvol if weights is not None else None
@@ -308,15 +308,15 @@ def run_slice_3d_pose_grad(
         bufs = (*bufs, grad_mag)
     if insert:
         fn = (
-            kernels().insert_central_slices_rfft_3d_pose_grad_gpu
+            gpu_kernels().insert_central_slices_rfft_3d_pose_grad_gpu
             if use_gpu
-            else kernels().insert_central_slices_rfft_3d_pose_grad
+            else cpu_kernels().insert_central_slices_rfft_3d_pose_grad
         )
     else:
         fn = (
-            kernels().extract_central_slices_rfft_3d_pose_grad_gpu
+            gpu_kernels().extract_central_slices_rfft_3d_pose_grad_gpu
             if use_gpu
-            else kernels().extract_central_slices_rfft_3d_pose_grad
+            else cpu_kernels().extract_central_slices_rfft_3d_pose_grad
         )
     if use_gpu:
         addrs = prepare_launch(device, bufs)
@@ -375,9 +375,9 @@ def run_slice_3d_weight_grad(
     )
     bufs = (gwvol, rot, grad_weight)
     fn = (
-        kernels().insert_central_slices_rfft_3d_weight_grad_gpu
+        gpu_kernels().insert_central_slices_rfft_3d_weight_grad_gpu
         if use_gpu
-        else kernels().insert_central_slices_rfft_3d_weight_grad
+        else cpu_kernels().insert_central_slices_rfft_3d_weight_grad
     )
     if use_gpu:
         addrs = prepare_launch(device, bufs)
