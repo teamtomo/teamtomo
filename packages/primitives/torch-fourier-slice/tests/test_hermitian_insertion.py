@@ -23,18 +23,13 @@ from _classic import (
     extract_central_slices_rfft_3d,
     insert_central_slices_rfft_3d,
 )
+from _ops import requires_mojo
 from scipy.spatial.transform import Rotation
 
 from torch_fourier_slice import (
     extraction,
     insertion,
-    mojo_kernels_available,
     reference,
-)
-
-requires_mojo = pytest.mark.skipif(
-    not mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
 )
 
 N_POSES = 8

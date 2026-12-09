@@ -9,15 +9,11 @@ import warnings
 
 import pytest
 import torch
+from _ops import requires_mojo
 
 import torch_fourier_slice as tfs
 from torch_fourier_slice import backend, reference
 from torch_fourier_slice._backend import _loader, _mojo_build
-
-requires_mojo = pytest.mark.skipif(
-    not tfs.mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
 
 
 def _volume_rfft_and_rotations():

@@ -7,6 +7,7 @@ differentiable) and its other arguments, :func:`run_op` calls it.
 
 from __future__ import annotations
 
+import functools
 from typing import NamedTuple
 
 import pytest
@@ -45,6 +46,31 @@ requires_mojo = pytest.mark.skipif(
     not torch_fourier_slice.mojo_kernels_available(),
     reason="mojo package not installed / kernels failed to compile",
 )
+
+
+class _MojoBackend:
+    """The package's public functions, each called under ``use_backend("mojo")``.
+
+    A call the Mojo kernels can't take raises, rather than falling back to the
+    torch reference unnoticed as it would under ``auto``.
+    """
+
+    def __getattr__(self, name: str):
+        function = getattr(torch_fourier_slice, name)
+
+        @functools.wraps(function)
+        def call(*args, **kwargs):
+            with torch_fourier_slice.use_backend("mojo"):
+                return function(*args, **kwargs)
+
+        return call
+
+
+# the two backends, each as an object with the package's public functions
+BACKENDS = [
+    pytest.param(_MojoBackend(), marks=requires_mojo, id="mojo"),
+    pytest.param(torch_fourier_slice.reference, id="reference"),
+]
 
 
 # the Mojo kernels on each device, skipped with the reason where they can't run

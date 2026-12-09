@@ -12,13 +12,12 @@ error directly measurable.
 import pytest
 import torch
 from _classic import project_2d_to_1d as canonical_project_2d_to_1d
-from _ops import GPU_DEVICES
+from _ops import GPU_DEVICES, requires_mojo
 from scipy.spatial.transform import Rotation
 
 from torch_fourier_slice import (
     backproject_2d_to_3d,
     backproject_2d_to_3d_multichannel,
-    mojo_kernels_available,
     project_2d_to_1d,
     project_2d_to_1d_multichannel,
     project_3d_to_2d,
@@ -29,10 +28,7 @@ from torch_fourier_slice._gridding import (
     gridding_correction,
 )
 
-pytestmark = pytest.mark.skipif(
-    not mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
+pytestmark = requires_mojo
 
 
 def _blob(sidelength: int, sigma: float = 4.0) -> torch.Tensor:

@@ -14,24 +14,12 @@ import _classic
 import numpy as np
 import pytest
 import torch
+from _ops import BACKENDS
 from scipy.ndimage import affine_transform
 from scipy.spatial.transform import Rotation
 
-import torch_fourier_slice
-
 SIDELENGTH = 32
 CENTER = SIDELENGTH // 2
-
-requires_mojo = pytest.mark.skipif(
-    not torch_fourier_slice.mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
-
-# the functions run on the Mojo kernels or the torch reference
-BACKENDS = [
-    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
-    pytest.param(torch_fourier_slice.reference, id="reference"),
-]
 
 
 def _gaussian_blobs(ndim: int, n_blobs: int, seed: int = 0) -> np.ndarray:

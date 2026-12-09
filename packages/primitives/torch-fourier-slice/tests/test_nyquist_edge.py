@@ -27,40 +27,13 @@ from _classic import (
     extract_central_slices_rfft_3d_multichannel,
     insert_central_slices_rfft_3d,
 )
+from _ops import BACKENDS
 from scipy.spatial.transform import Rotation
 
 from torch_fourier_slice import (
-    extraction,
-    insertion,
-    mojo_kernels_available,
     reference,
 )
 from torch_fourier_slice._dft_utils import NYQUIST_TOLERANCE
-
-requires_mojo = pytest.mark.skipif(
-    not mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
-
-# the slice functions of both backends: the Mojo kernels and their torch reference,
-# each as a (extract_central_slices_rfft_3d, insert_central_slices_rfft_3d) pair
-BACKEND_SLICES = [
-    pytest.param(
-        (
-            extraction.extract_central_slices_rfft_3d,
-            insertion.insert_central_slices_rfft_3d,
-        ),
-        id="mojo",
-        marks=requires_mojo,
-    ),
-    pytest.param(
-        (
-            reference.extract_central_slices_rfft_3d,
-            reference.insert_central_slices_rfft_3d,
-        ),
-        id="reference",
-    ),
-]
 
 N_ROTATIONS = 24
 # a line only reaches the edge near the axis directions, so use many more
@@ -214,10 +187,10 @@ def test_torch_lines_match_periodic_reference(sidelength):
 
 
 @pytest.mark.parametrize("sidelength", [16, 15])
-@pytest.mark.parametrize("backend", BACKEND_SLICES)
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
 def test_backend_slices_match_periodic_reference(backend, interpolation, sidelength):
-    extract, _ = backend
+    extract = backend.extract_central_slices_rfft_3d
     dft = _random_rfft((sidelength,) * 3)
     rotations = _rotations(ndim=3)
     k = _slice_coordinates(sidelength, rotations)
@@ -235,18 +208,11 @@ def test_backend_slices_match_periodic_reference(backend, interpolation, sidelen
     _assert_matches(slices, expected, dft)
 
 
-@pytest.mark.parametrize(
-    "extract",
-    [
-        pytest.param(
-            extraction.extract_central_lines_rfft_2d, id="mojo", marks=requires_mojo
-        ),
-        pytest.param(reference.extract_central_lines_rfft_2d, id="reference"),
-    ],
-)
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("sidelength", [16, 15])
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
-def test_backend_lines_match_periodic_reference(extract, interpolation, sidelength):
+def test_backend_lines_match_periodic_reference(backend, interpolation, sidelength):
+    extract = backend.extract_central_lines_rfft_2d
     dft = _random_rfft((sidelength,) * 2)
     rotations = _rotations(ndim=2)
     k = _line_coordinates(sidelength, rotations)
@@ -262,10 +228,10 @@ def test_backend_lines_match_periodic_reference(extract, interpolation, sideleng
 
 
 @pytest.mark.parametrize("sidelength", [16, 15])
-@pytest.mark.parametrize("backend", BACKEND_SLICES)
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_backends_agree_on_slices(backend, sidelength):
     """Every pixel, including the slice corners and the Nyquist row."""
-    extract, _ = backend
+    extract = backend.extract_central_slices_rfft_3d
     dft = _random_rfft((sidelength,) * 3)
     rotations = _rotations(ndim=3)
 
@@ -281,10 +247,10 @@ def test_backends_agree_on_slices(backend, sidelength):
 
 
 @pytest.mark.parametrize("sidelength", [16, 15])
-@pytest.mark.parametrize("backend", BACKEND_SLICES)
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_backends_agree_on_backprojection(backend, sidelength):
     """Every voxel of the data and weights, self-conjugate ones included."""
-    _, insert = backend
+    insert = backend.insert_central_slices_rfft_3d
     rotations = _rotations(ndim=3)
     generator = torch.Generator().manual_seed(1)
     images = torch.randn((N_ROTATIONS, sidelength, sidelength), generator=generator)

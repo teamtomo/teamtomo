@@ -3,27 +3,18 @@
 import pytest
 import torch
 from _ops import (
+    BACKENDS,
     DATA_INPUT,
     DEVICES,
     INSERTIONS,
     OPS,
     assert_close,
     op_inputs,
+    requires_mojo,
     run_op,
 )
 
 import torch_fourier_slice
-
-requires_mojo = pytest.mark.skipif(
-    not torch_fourier_slice.mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
-
-# the functions run on the Mojo kernels or the torch reference
-BACKENDS = [
-    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
-    pytest.param(torch_fourier_slice.reference, id="reference"),
-]
 
 
 def _rfft_volume(n: int = 16, n_channels: int | None = None) -> torch.Tensor:

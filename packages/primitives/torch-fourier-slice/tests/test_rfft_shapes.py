@@ -1,18 +1,6 @@
 import pytest
 import torch
-
-import torch_fourier_slice
-
-requires_mojo = pytest.mark.skipif(
-    not torch_fourier_slice.mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
-
-# the functions run on the Mojo kernels or the torch reference
-BACKENDS = [
-    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
-    pytest.param(torch_fourier_slice.reference, id="reference"),
-]
+from _ops import BACKENDS
 
 
 @pytest.mark.parametrize("volume_rfft_shape", [(16, 16, 10), (16, 16, 8)])

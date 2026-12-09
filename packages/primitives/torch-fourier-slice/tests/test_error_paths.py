@@ -11,20 +11,9 @@ The messages name the public argument, what was expected and what was passed.
 
 import pytest
 import torch
+from _ops import BACKENDS, requires_mojo
 
-import torch_fourier_slice
-from torch_fourier_slice import reference
 from torch_fourier_slice._backend import _validation
-
-requires_mojo = pytest.mark.skipif(
-    not torch_fourier_slice.mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
-
-BACKENDS = [
-    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
-    pytest.param(reference, id="reference"),
-]
 
 N = 8  # real-space side of every volume and image
 W = N // 2 + 1  # its rfft width

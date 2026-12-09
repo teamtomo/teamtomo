@@ -5,23 +5,10 @@ import os
 import pytest
 import torch
 import urllib3
-from _ops import DEVICES
+from _ops import BACKENDS, DEVICES
 from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
 from ttsim3d.models import Simulator, SimulatorConfig
-
-import torch_fourier_slice
-
-requires_mojo = pytest.mark.skipif(
-    not torch_fourier_slice.mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
-
-# the functions run on the Mojo kernels or the torch reference
-BACKENDS = [
-    pytest.param(torch_fourier_slice, marks=requires_mojo, id="mojo"),
-    pytest.param(torch_fourier_slice.reference, id="reference"),
-]
 
 # NOTE: These are sets of ZYZ Euler angles, in degrees, which should produce mirrored
 # projections (i.e. are 180 degrees apart in orientation space) *and* have ambiguous

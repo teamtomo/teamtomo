@@ -16,12 +16,11 @@ from _classic import (
 from _classic import (
     insert_central_slices_rfft_3d as canonical_insert_central_slices_rfft_3d,
 )
-from _ops import GPU_DEVICES
+from _ops import GPU_DEVICES, requires_mojo
 
 from torch_fourier_slice import (
     extract_central_slices_rfft_3d,
     insert_central_slices_rfft_3d,
-    mojo_kernels_available,
 )
 
 
@@ -41,10 +40,7 @@ def _linear_grad_ratio_ok(loss_fn, param, n=4, scale=0.05, tol=2e-2):
     return ok
 
 
-pytestmark = pytest.mark.skipif(
-    not mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
+pytestmark = requires_mojo
 
 
 def _rfft_layouts(volume: torch.Tensor):

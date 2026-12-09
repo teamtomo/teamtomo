@@ -16,20 +16,15 @@ import pytest
 import torch
 from _classic import project_2d_to_1d as canonical_project_2d_to_1d
 from _classic import project_3d_to_2d as canonical_project_3d_to_2d
+from _ops import BACKENDS, requires_mojo
 from scipy.spatial.transform import Rotation
 
 from torch_fourier_slice import (
     backproject,
     extraction,
     insertion,
-    mojo_kernels_available,
     project,
     reference,
-)
-
-requires_mojo = pytest.mark.skipif(
-    not mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
 )
 
 SIDELENGTH = 16
@@ -368,11 +363,6 @@ MATRIX_GRADIENT_CASES = {
     "stretch": torch.tensor([[1.04, 0.0], [0.0, 0.97]]),
     "shear": torch.tensor([[1.0, 0.05], [0.02, 1.01]]),
 }
-BACKENDS = ["reference", pytest.param("mojo", marks=requires_mojo)]
-
-
-def _backend(backend, name):
-    return getattr(reference, name) if backend == "reference" else _mojo(name)
 
 
 def _matrix_gradient_inputs(target, sidelength):
@@ -406,7 +396,7 @@ def test_transform_matrix_gradient_matches_finite_differences(
     gradient (rightly) doesn't. With the Ewald curvature on, whose offset moves
     with the magnified coordinate.
     """
-    function = _backend(backend, target)
+    function = getattr(backend, target)
     inputs = _matrix_gradient_inputs(target, sidelength)
     kwargs = {
         "interpolation": "cubic",
@@ -501,7 +491,7 @@ def test_transform_matrix_gradient_only_when_asked():
 def test_transform_matrix_that_requires_grad_raises_on_insertion(target, backend):
     """The insertion and backprojection give the matrix no gradient, so asking
     for one raises rather than drops it."""
-    function = _backend(backend, target)
+    function = getattr(backend, target)
     rotations = _rotations(N_POSES, seed=4)
     if target == "insert_central_slices_rfft_3d":
         args = (_image_rfft(N_POSES), VOLUME_SHAPE, rotations)
@@ -728,12 +718,6 @@ def test_reference_project_2d_to_1d_matches_canonical(sidelength, background):
 
 # --- the canonical defaults: every frequency, and the edge mean -------------------
 
-# the real-space functions: the torch reference, and the Mojo kernels where present
-PROJECTIONS = [
-    pytest.param(reference, id="reference"),
-    pytest.param(project, id="mojo", marks=requires_mojo),
-]
-
 
 def _blob_on_background(sidelength, background, sigma=3.0):
     """An off-centre Gaussian blob on a constant background."""
@@ -745,8 +729,8 @@ def _blob_on_background(sidelength, background, sigma=3.0):
 
 @pytest.mark.parametrize("background", [0.0, 0.3])
 @pytest.mark.parametrize("sidelength", [32, 31])
-@pytest.mark.parametrize("module", PROJECTIONS)
-def test_projection_matches_canonical_without_a_cutoff(module, sidelength, background):
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_projection_matches_canonical_without_a_cutoff(backend, sidelength, background):
     """With ``fftfreq_max=None`` the projection is the canonical function's at its
     default, values and volume gradients, background and slice corners included.
 
@@ -757,7 +741,7 @@ def test_projection_matches_canonical_without_a_cutoff(module, sidelength, backg
     inputs = {"volume": _blob_on_background(sidelength, background)}
 
     def projection(volume):
-        return module.project_3d_to_2d(volume, rotations, fftfreq_max=None)
+        return backend.project_3d_to_2d(volume, rotations, fftfreq_max=None)
 
     def canonical(volume):
         return canonical_project_3d_to_2d(volume, rotations)
@@ -768,8 +752,8 @@ def test_projection_matches_canonical_without_a_cutoff(module, sidelength, backg
     _assert_close(actual, expected, rtol=1e-4)
 
 
-@pytest.mark.parametrize("module", PROJECTIONS)
-def test_default_projection_cuts_the_corners(module):
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_default_projection_cuts_the_corners(backend):
     """The default cutoff, 0.5, leaves the images' DFT corners at zero; ``None``
     keeps them."""
     d = 16
@@ -780,7 +764,7 @@ def test_default_projection_cuts_the_corners(module):
     corners = ky**2 + kx**2 > 0.25
 
     def corner_spectrum(**kwargs):
-        images = module.project_3d_to_2d(volume, rotations, pad_factor=1.0, **kwargs)
+        images = backend.project_3d_to_2d(volume, rotations, pad_factor=1.0, **kwargs)
         return torch.fft.rfftn(torch.fft.ifftshift(images, dim=(-2, -1)))[..., corners]
 
     scale = torch.fft.rfftn(volume).abs().max()
@@ -788,41 +772,41 @@ def test_default_projection_cuts_the_corners(module):
     assert corner_spectrum(fftfreq_max=None).abs().max() > 1e-2 * scale
 
 
-@pytest.mark.parametrize("module", PROJECTIONS)
-def test_multichannel_projection_takes_each_channel_edge_mean(module):
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_multichannel_projection_takes_each_channel_edge_mean(backend):
     """Each channel's own background is subtracted and added back."""
     d = 24
     volumes = torch.stack(
         [_blob_on_background(d, background) for background in (0.0, 0.3, -0.2)]
     )
     rotations = _rotations(N_POSES, seed=4)
-    stacked = module.project_3d_to_2d_multichannel(volumes, rotations)
+    stacked = backend.project_3d_to_2d_multichannel(volumes, rotations)
     for i, volume in enumerate(volumes):
         _assert_close(
-            stacked[:, i], module.project_3d_to_2d(volume, rotations), rtol=1e-5
+            stacked[:, i], backend.project_3d_to_2d(volume, rotations), rtol=1e-5
         )
 
     images = volumes[:, 0]
     directions = _directions(N_POSES, 2, seed=4)
-    lines = module.project_2d_to_1d_multichannel(images, directions)
+    lines = backend.project_2d_to_1d_multichannel(images, directions)
     for i, image in enumerate(images):
         _assert_close(
-            lines[:, i], module.project_2d_to_1d(image, directions), rtol=1e-5
+            lines[:, i], backend.project_2d_to_1d(image, directions), rtol=1e-5
         )
 
 
 @pytest.mark.parametrize("sidelength", [3, 5, 8, 9, 16, 17])
-@pytest.mark.parametrize("module", PROJECTIONS)
-def test_constant_projects_to_its_path_length(module, sidelength):
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_constant_projects_to_its_path_length(backend, sidelength):
     """A constant volume is all edge mean: every pixel is ``c * d``, at any pose,
     magnified or not, in boxes too small for the canonical 4-voxel shell too."""
     c = 0.7
     rotations = _rotations(N_POSES, seed=4)
     volume = torch.full((sidelength,) * 3, c)
     expected = torch.full((N_POSES, sidelength, sidelength), c * sidelength)
-    _assert_close(module.project_3d_to_2d(volume, rotations), expected, rtol=1e-6)
+    _assert_close(backend.project_3d_to_2d(volume, rotations), expected, rtol=1e-6)
     _assert_close(
-        module.project_3d_to_2d(volume, rotations, transform_matrix=MAGNIFICATION),
+        backend.project_3d_to_2d(volume, rotations, transform_matrix=MAGNIFICATION),
         expected,
         rtol=1e-6,
     )
@@ -830,7 +814,7 @@ def test_constant_projects_to_its_path_length(module, sidelength):
     image = torch.full((sidelength,) * 2, c)
     directions = _directions(N_POSES, 2, seed=4)
     _assert_close(
-        module.project_2d_to_1d(image, directions),
+        backend.project_2d_to_1d(image, directions),
         torch.full((N_POSES, sidelength), c * sidelength),
         rtol=1e-6,
     )
@@ -1196,20 +1180,14 @@ def test_odd_lines_match_mojo(kind, sides, interpolation):
     _assert_gradients_match(*functions, inputs, kwargs, groups)
 
 
-@pytest.mark.parametrize(
-    "module",
-    [
-        pytest.param(insertion, id="mojo", marks=requires_mojo),
-        pytest.param(reference, id="reference"),
-    ],
-)
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("kind", LINE_KINDS)
-def test_line_length_must_fit_the_lines(module, kind):
+def test_line_length_must_fit_the_lines(backend, kind):
     """A length of 2m or 2m + 1 has m + 1 rfft samples; any other is an error."""
     ndim = LINE_KINDS[kind]["ndim"]
     lines = _lines_rfft(N_POSES)  # SIDELENGTH // 2 + 1 samples
     args = (lines, (SIDELENGTH,) * ndim, _directions(N_POSES, ndim, seed=4))
-    insert = _line_function(module, "insert", kind)
+    insert = _line_function(backend, "insert", kind)
     insert(*args, line_length=SIDELENGTH + 1)
     with pytest.raises(ValueError, match="line_length"):
         insert(*args, line_length=SIDELENGTH + 2)
