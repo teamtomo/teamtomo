@@ -101,11 +101,12 @@ def _cuda_skip_reason() -> str | None:
 _GPU_SKIP = _gpu_skip_reason()
 requires_mojo_gpu = pytest.mark.skipif(_GPU_SKIP is not None, reason=_GPU_SKIP or "")
 _CUDA_SKIP = _cuda_skip_reason()
+requires_mojo_cuda = pytest.mark.skipif(_CUDA_SKIP is not None, reason=_CUDA_SKIP or "")
 DEVICES = [
     "cpu",
     pytest.param(
         "cuda",
-        marks=pytest.mark.skipif(_CUDA_SKIP is not None, reason=_CUDA_SKIP or ""),
+        marks=requires_mojo_cuda,
     ),
 ]
 

@@ -17,6 +17,7 @@ from _ops import (
     op_inputs,
     record_kernel_calls,
     requires_mojo,
+    requires_mojo_cuda,
     run_op,
 )
 
@@ -69,7 +70,7 @@ def test_no_poses(name, device):
         assert not actual_grads[key].any()
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA device")
+@requires_mojo_cuda
 @pytest.mark.parametrize("user_stream", [False, True])
 def test_no_poses_reaches_every_gpu_entry_point(monkeypatch, user_stream):
     """All 15 GPU entry points take an empty batch, on torch's default stream
