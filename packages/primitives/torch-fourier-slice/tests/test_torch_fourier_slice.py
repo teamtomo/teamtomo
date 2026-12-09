@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import torch
+from _ops import DEVICES
 from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
 from torch_fourier_shell_correlation import fsc
@@ -14,10 +15,6 @@ from torch_fourier_slice import (
     project_3d_to_2d,
     project_3d_to_2d_multichannel,
 )
-
-DEVICES = ["cpu"]
-if torch.cuda.is_available():
-    DEVICES.append("cuda")
 
 
 @pytest.mark.parametrize(
@@ -231,10 +228,8 @@ def test_3d_to_2d_projection_backprojection_cycle_multichannel(device):
     assert device in str(result.device)
 
 
-@pytest.mark.parametrize(
-    "dtype, device",
-    [(p0, p1) for p0, p1 in zip([torch.float32, torch.float64], DEVICES, strict=False)],
-)
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("device", DEVICES)
 def test_dtypes_slice_insertion(dtype, device):
     images = torch.rand((10, 28, 28), dtype=dtype, device=device)
     rotation_matrices = torch.tensor(

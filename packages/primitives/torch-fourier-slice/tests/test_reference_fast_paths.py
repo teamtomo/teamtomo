@@ -21,7 +21,17 @@ from torch_fourier_slice._backend._common import hermitian_planes
 from torch_fourier_slice._dft_utils import NYQUIST_TOLERANCE
 from torch_fourier_slice.reference import _rfft
 
-DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
+# skipped with the reason where there is no CUDA device, so that the `-rs`
+# summary shows what a run left out
+DEVICES = [
+    "cpu",
+    pytest.param(
+        "cuda",
+        marks=pytest.mark.skipif(
+            not torch.cuda.is_available(), reason="no CUDA device"
+        ),
+    ),
+]
 INTERPOLATIONS = ["linear", "cubic"]
 
 

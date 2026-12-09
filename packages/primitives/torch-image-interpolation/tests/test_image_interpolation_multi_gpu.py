@@ -12,7 +12,6 @@ import types
 import pytest
 import torch
 
-import torch_image_interpolation as tii
 from torch_image_interpolation import (
     insert_into_image_3d,
     sample_image_3d,
@@ -85,7 +84,8 @@ def test_launch_uses_the_session_of_the_buffers_device(dummy_gpu):
 # ---------------------------------------------------------------------------
 
 needs_two_gpus = pytest.mark.skipif(
-    torch.cuda.device_count() < 2 or not tii.mojo_available("cuda"),
+    # `load_error`: a failed GPU build must skip, not warn while collecting
+    torch.cuda.device_count() < 2 or _kernels.load_error("gpu") is not None,
     reason="needs the Mojo GPU kernels and two CUDA devices",
 )
 

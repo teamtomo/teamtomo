@@ -5,15 +5,12 @@ import os
 import pytest
 import torch
 import urllib3
+from _ops import DEVICES
 from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
 from ttsim3d.models import Simulator, SimulatorConfig
 
 import torch_fourier_slice
-
-DEVICES = ["cpu"]
-if torch.cuda.is_available():
-    DEVICES.append("cuda")
 
 requires_mojo = pytest.mark.skipif(
     not torch_fourier_slice.mojo_kernels_available(),

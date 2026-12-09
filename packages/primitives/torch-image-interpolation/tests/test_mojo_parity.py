@@ -16,6 +16,7 @@ import time
 
 import pytest
 import torch
+from _gpu_devices import gpu_param, requires_mojo_gpu
 from torch.autograd import forward_ad
 
 import torch_image_interpolation as tii
@@ -29,21 +30,17 @@ from torch_image_interpolation import (
     use_backend,
 )
 from torch_image_interpolation._mojo_backend import _ops
-from torch_image_interpolation._mojo_backend._kernels import load_error
 
 pytestmark = pytest.mark.skipif(
     not tii.mojo_available("cpu"),
     reason="mojo package not installed / kernels failed to compile",
 )
 
-# CPU kernels, plus the CUDA ones where they are present and compile. Not MPS:
-# these compare with the torch backend on the same device, and torch's own
-# sampling doesn't run there (see test_mojo_backend for the Metal kernels).
-# `load_error` rather than `kernels_available`, so a failed GPU build skips these
-# instead of warning while the module is collected.
-DEVICES = ["cpu"] + (
-    ["cuda"] if torch.cuda.is_available() and load_error("gpu") is None else []
-)
+# CPU kernels, plus the CUDA ones, skipped (with the reason) where there is no
+# CUDA device or the GPU kernels didn't build. Not MPS: these compare with the
+# torch backend on the same device, and torch's own sampling doesn't run there
+# (see test_mojo_backend for the Metal kernels).
+DEVICES = ["cpu", gpu_param("cuda")]
 
 SAMPLE = {1: sample_image_1d, 2: sample_image_2d, 3: sample_image_3d}
 INSERT = {1: insert_into_image_1d, 2: insert_into_image_2d, 3: insert_into_image_3d}
@@ -1123,7 +1120,7 @@ def test_partitioned_image_gradient_matches_serial(num_threads, ndim, bad):
 # torch.use_deterministic_algorithms: GPU scatters (atomic adds) are not
 # ---------------------------------------------------------------------------
 
-_MOJO_CUDA = pytest.mark.skipif("cuda" not in DEVICES, reason="needs Mojo on CUDA")
+_MOJO_CUDA = requires_mojo_gpu("cuda")
 _N_SCATTER = 200_000  # enough collisions per voxel for the add order to matter
 
 
