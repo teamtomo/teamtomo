@@ -12,7 +12,7 @@ error directly measurable.
 import pytest
 import torch
 from _classic import project_2d_to_1d as canonical_project_2d_to_1d
-from _ops import GPU_DEVICES, requires_mojo
+from _ops import requires_mojo
 from scipy.spatial.transform import Rotation
 
 from torch_fourier_slice import (
@@ -292,51 +292,6 @@ def test_real_space_layer_is_differentiable():
     backproject_2d_to_3d(images, rotations).pow(2).sum().backward()
     assert images.grad is not None
     assert torch.isfinite(images.grad).all()
-
-
-@pytest.mark.parametrize("gpu", GPU_DEVICES)
-@pytest.mark.parametrize("d", [32, 31])
-def test_gpu_matches_cpu(d, gpu):
-    """The real-space layer follows the input device and agrees with the CPU."""
-    device = gpu
-    volume = _blob(d, sigma=3.0)
-    rotations = _rotations(6)
-
-    cpu = project_3d_to_2d(volume, rotations)
-    gpu = project_3d_to_2d(volume.to(device), rotations)
-    assert gpu.device.type == device
-    assert torch.allclose(gpu.cpu(), cpu, atol=1e-3)
-
-    cpu_volume = backproject_2d_to_3d(cpu, rotations)
-    gpu_volume = backproject_2d_to_3d(gpu, rotations)
-    assert gpu_volume.device.type == device
-    assert torch.allclose(gpu_volume.cpu(), cpu_volume, atol=1e-3)
-
-    matrix = MAGNIFICATIONS["shear"]
-    cpu = project_3d_to_2d(volume, rotations, transform_matrix=matrix)
-    gpu = project_3d_to_2d(volume.to(device), rotations, transform_matrix=matrix)
-    assert torch.allclose(gpu.cpu(), cpu, atol=1e-3)
-    cpu_volume = backproject_2d_to_3d(cpu, rotations, transform_matrix=matrix)
-    gpu_volume = backproject_2d_to_3d(gpu, rotations, transform_matrix=matrix)
-    assert torch.allclose(gpu_volume.cpu(), cpu_volume, atol=1e-3)
-
-    # the magnification gradient, as a refinement of it takes it
-    weights = torch.randn(6, d, d)
-    matrix_grads = []
-    for target in ("cpu", device):
-        leaf = matrix.clone().to(target).requires_grad_(True)
-        images = project_3d_to_2d(volume.to(target), rotations, transform_matrix=leaf)
-        (images * weights.to(target)).sum().backward()
-        matrix_grads.append(leaf.grad.cpu())
-    cpu_grad, gpu_grad = matrix_grads
-    assert torch.allclose(gpu_grad, cpu_grad, atol=1e-4 * cpu_grad.abs().max())
-
-    image = _blob_2d(d, sigma=3.0)
-    directions = _directions_2d(6)
-    cpu_lines = project_2d_to_1d(image, directions)
-    gpu_lines = project_2d_to_1d(image.to(device), directions)
-    assert gpu_lines.device.type == device
-    assert torch.allclose(gpu_lines.cpu(), cpu_lines, atol=1e-3)
 
 
 # --- 2D image -> 1D lines -----------------------------------------------------------

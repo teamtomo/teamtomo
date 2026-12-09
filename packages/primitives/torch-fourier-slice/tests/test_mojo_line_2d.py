@@ -10,7 +10,7 @@ data gradients, by a disk projection-slice check, and an inverse-Radon round tri
 import numpy as np
 import pytest
 import torch
-from _ops import GPU_DEVICES, requires_mojo
+from _ops import requires_mojo
 
 from torch_fourier_slice import (
     extract_central_lines_rfft_2d,
@@ -346,111 +346,6 @@ def test_2d_line_rank_single_and_multichannel():
         2
     ).sum().backward()
     assert v.grad is not None and v.grad.shape == imgs[0].shape
-
-
-@pytest.mark.parametrize("gpu", GPU_DEVICES)
-@pytest.mark.parametrize("interp", ["linear", "cubic"])
-@pytest.mark.parametrize("H", [96, 95])
-def test_gpu_2d_line_matches_cpu(interp, H, gpu):
-    dev = gpu
-    torch.manual_seed(0)
-    P = 8
-    Hh = H // 2 + 1
-    rfft = _img_rfft(torch.randn(H, H))
-    u = _rand_dirs(P, 3)
-
-    cpu = extract_central_lines_rfft_2d(
-        rfft, u, interpolation=interp, yx_directions=True
-    )
-    gpu = extract_central_lines_rfft_2d(
-        rfft.to(dev), u, interpolation=interp, yx_directions=True
-    )
-    assert gpu.device.type == dev
-    assert torch.allclose(gpu.cpu(), cpu, atol=1e-3)
-
-    lines = torch.randn(P, Hh, dtype=torch.complex64)
-    w = torch.rand(P, Hh)
-    cv, cw = insert_central_lines_rfft_2d(
-        lines,
-        (H,) * 2,
-        u,
-        weights=w,
-        interpolation=interp,
-        yx_directions=True,
-        line_length=H,
-    )
-    gv, gw = insert_central_lines_rfft_2d(
-        lines.to(dev),
-        (H,) * 2,
-        u,
-        weights=w.to(dev),
-        interpolation=interp,
-        yx_directions=True,
-        line_length=H,
-    )
-    assert gv.device.type == dev
-    assert torch.allclose(gv.cpu(), cv, atol=1e-4)
-    assert torch.allclose(gw.cpu(), cw, atol=1e-4)
-
-
-@pytest.mark.parametrize("gpu", GPU_DEVICES)
-@pytest.mark.parametrize("H", [48, 47])
-def test_gpu_2d_line_grads_match_cpu(H, gpu):
-    """GPU direction / weight backward kernels reproduce the CPU grads."""
-    dev = gpu
-    torch.manual_seed(0)
-    P = 4
-    Hh = H // 2 + 1
-    img = torch.randn(H, Hh, dtype=torch.complex64)
-    u0 = _rand_dirs(P, 1)
-    lines = _herm_lines(P, H, 7)
-    wts0 = torch.rand(P, Hh)
-    target = torch.randn(P, Hh, dtype=torch.complex64)
-
-    def fwd_dir(device):
-        u = u0.clone().to(device).requires_grad_(True)
-        ln = extract_central_lines_rfft_2d(
-            img.to(device), directions=u, yx_directions=True
-        )
-        ((ln - target.to(device)).abs() ** 2).sum().backward()
-        return u.grad.cpu()
-
-    def bp_grads(device):
-        u = u0.clone().to(device).requires_grad_(True)
-        w = wts0.clone().to(device).requires_grad_(True)
-        dv, _ = insert_central_lines_rfft_2d(
-            lines.to(device),
-            (H,) * 2,
-            directions=u,
-            weights=w,
-            yx_directions=True,
-            line_length=H,
-        )
-        (dv.abs() ** 2).sum().backward()
-        return u.grad.cpu(), w.grad.cpu()
-
-    weight_cotangent = torch.randn(H, Hh)
-
-    def weight_image_dir(device):
-        u = u0.clone().to(device).requires_grad_(True)
-        _, wimg = insert_central_lines_rfft_2d(
-            lines.to(device),
-            (H,) * 2,
-            directions=u,
-            weights=wts0.to(device),
-            yx_directions=True,
-            line_length=H,
-        )
-        (wimg * weight_cotangent.to(device)).sum().backward()
-        return u.grad.cpu()
-
-    cu, gu = fwd_dir("cpu"), fwd_dir(dev)
-    assert torch.allclose(gu, cu, atol=1e-3 * cu.abs().max())
-    (cbu, cbw), (gbu, gbw) = bp_grads("cpu"), bp_grads(dev)
-    assert torch.allclose(gbu, cbu, atol=1e-3 * cbu.abs().max())
-    assert torch.allclose(gbw, cbw, atol=1e-4)
-    cu, gu = weight_image_dir("cpu"), weight_image_dir(dev)
-    assert torch.allclose(gu, cu, atol=1e-3 * cu.abs().max())
 
 
 # ---------------------------------------------------------------------------

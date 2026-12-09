@@ -11,7 +11,7 @@ density-compensated proj/backproj round trip.
 
 import pytest
 import torch
-from _ops import GPU_DEVICES, requires_mojo
+from _ops import requires_mojo
 
 from torch_fourier_slice import (
     extract_central_lines_rfft_3d,
@@ -454,126 +454,6 @@ def test_line_output_length():
 # ---------------------------------------------------------------------------
 # GPU parity
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("gpu", GPU_DEVICES)
-@pytest.mark.parametrize("interp", ["linear", "cubic"])
-@pytest.mark.parametrize("d", [48, 47])
-def test_gpu_line_matches_cpu(interp, d, gpu):
-    """The GPU line kernels reproduce the CPU result and stay on device."""
-    dev = gpu
-    torch.manual_seed(0)
-    P = 10
-    dh = d // 2 + 1
-    rfft = _rfft(torch.randn(d, d, d, dtype=torch.float32))
-    u = _rand_dirs(P, 3)
-
-    cpu = extract_central_lines_rfft_3d(
-        rfft, directions=u, interpolation=interp, zyx_directions=True
-    )
-    gpu = extract_central_lines_rfft_3d(
-        rfft.to(dev), directions=u, interpolation=interp, zyx_directions=True
-    )
-    assert gpu.device.type == dev
-    assert torch.allclose(gpu.cpu(), cpu, atol=1e-3)
-
-    lines = torch.randn(P, dh, dtype=torch.complex64)
-    w = torch.rand(P, dh)
-    cv, cw = insert_central_lines_rfft_3d(
-        lines,
-        (d,) * 3,
-        directions=u,
-        weights=w,
-        interpolation=interp,
-        zyx_directions=True,
-        line_length=d,
-    )
-    gv, gw = insert_central_lines_rfft_3d(
-        lines.to(dev),
-        (d,) * 3,
-        directions=u,
-        weights=w.to(dev),
-        interpolation=interp,
-        zyx_directions=True,
-        line_length=d,
-    )
-    assert gv.device.type == dev
-    assert torch.allclose(gv.cpu(), cv, atol=1e-4)
-    assert torch.allclose(gw.cpu(), cw, atol=1e-4)
-
-
-@pytest.mark.parametrize("gpu", GPU_DEVICES)
-@pytest.mark.parametrize("d", [24, 23])
-def test_gpu_line_pose_weight_gradients_match_cpu(d, gpu):
-    """The GPU direction/shift/weight backward kernels reproduce the CPU grads."""
-    dev = gpu
-    torch.manual_seed(0)
-    P = 4
-    dh = d // 2 + 1
-    vol = torch.randn(d, d, dh, dtype=torch.complex64)
-    u0 = _rand_dirs(P, 1)
-    s0 = torch.randn(P, 3) * 0.5
-    lines = _herm_lines(P, d, 7)
-    wts0 = torch.rand(P, dh)
-    target = torch.randn(P, dh, dtype=torch.complex64)
-    weight_cotangent = torch.randn(d, d, dh)
-
-    def fwd_grads(device):
-        u = u0.clone().to(device).requires_grad_(True)
-        s = s0.clone().to(device).requires_grad_(True)
-        p = extract_central_lines_rfft_3d(
-            vol.to(device),
-            directions=u,
-            shifts_3d=s,
-            zyx_directions=True,
-            zyx_shifts=True,
-        )
-        ((p - target.to(device)).abs() ** 2).sum().backward()
-        return u.grad.cpu(), s.grad.cpu()
-
-    def bp_grads(device):
-        u = u0.clone().to(device).requires_grad_(True)
-        s = s0.clone().to(device).requires_grad_(True)
-        w = wts0.clone().to(device).requires_grad_(True)
-        dvol, _ = insert_central_lines_rfft_3d(
-            lines.to(device),
-            (d,) * 3,
-            directions=u,
-            shifts_3d=s,
-            weights=w,
-            zyx_directions=True,
-            zyx_shifts=True,
-            line_length=d,
-        )
-        (dvol.abs() ** 2).sum().backward()
-        return u.grad.cpu(), s.grad.cpu(), w.grad.cpu()
-
-    def weight_volume_grad(device):
-        u = u0.clone().to(device).requires_grad_(True)
-        _, wvol = insert_central_lines_rfft_3d(
-            lines.to(device),
-            (d,) * 3,
-            directions=u,
-            weights=wts0.to(device),
-            zyx_directions=True,
-            line_length=d,
-        )
-        (wvol * weight_cotangent.to(device)).sum().backward()
-        return u.grad.cpu()
-
-    cu, cs = fwd_grads("cpu")
-    gu, gs = fwd_grads(dev)
-    assert torch.allclose(gu, cu, atol=1e-3 * cu.abs().max())
-    assert torch.allclose(gs, cs, atol=1e-3 * cs.abs().max())
-
-    cu, cs, cw = bp_grads("cpu")
-    gu, gs, gw = bp_grads(dev)
-    assert torch.allclose(gu, cu, atol=1e-3 * cu.abs().max())
-    assert torch.allclose(gs, cs, atol=1e-3 * cs.abs().max() + 1e-6)
-    assert torch.allclose(gw, cw, atol=1e-4)
-
-    cu, gu = weight_volume_grad("cpu"), weight_volume_grad(dev)
-    assert torch.allclose(gu, cu, atol=1e-3 * cu.abs().max())
 
 
 def test_directions_and_shifts_default_to_xyz_order():

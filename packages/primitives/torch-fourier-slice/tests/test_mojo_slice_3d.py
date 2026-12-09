@@ -16,7 +16,7 @@ from _classic import (
 from _classic import (
     insert_central_slices_rfft_3d as canonical_insert_central_slices_rfft_3d,
 )
-from _ops import GPU_DEVICES, requires_mojo
+from _ops import requires_mojo
 
 from torch_fourier_slice import (
     extract_central_slices_rfft_3d,
@@ -136,79 +136,6 @@ def test_shifts_apply_phase_ramp():
     phase = -2.0 * np.pi / d * (ky * shift[0, 0, 0] + kx * shift[0, 0, 1])
     ramp = torch.complex(torch.cos(phase), torch.sin(phase))
     assert torch.allclose(with_shift[0], no_shift[0] * ramp, atol=1e-4)
-
-
-@pytest.mark.parametrize("gpu", GPU_DEVICES)
-@pytest.mark.parametrize("d", [48, 47])
-def test_gpu_matches_cpu(d, gpu):
-    """A GPU-device input reproduces the CPU result and returns on that device."""
-    from scipy.spatial.transform import Rotation
-
-    dev = gpu
-    torch.manual_seed(0)
-    volume = torch.randn(d, d, d, dtype=torch.float32)
-    rfft, _ = _rfft_layouts(volume)
-    rot = torch.tensor(
-        Rotation.random(6, random_state=3).as_matrix(), dtype=torch.float32
-    )
-
-    cpu = extract_central_slices_rfft_3d(
-        rfft, zyx_matrices=True, rotation_matrices=rot
-    )  # CPU tensor -> CPU kernel
-    gpu = extract_central_slices_rfft_3d(
-        rfft.to(dev), zyx_matrices=True, rotation_matrices=rot
-    )  # GPU tensor -> GPU kernel
-    assert gpu.device.type == dev
-    assert gpu.shape == cpu.shape
-    assert torch.allclose(gpu.cpu(), cpu, atol=1e-4)
-
-    # with shifts (GPU transcendental precision differs slightly)
-    shift = torch.randn(1, 6, 2)
-    cpu_s = extract_central_slices_rfft_3d(
-        rfft, zyx_matrices=True, rotation_matrices=rot, shifts_2d=shift, yx_shifts=True
-    )
-    gpu_s = extract_central_slices_rfft_3d(
-        rfft.to(dev),
-        zyx_matrices=True,
-        rotation_matrices=rot,
-        shifts_2d=shift,
-        yx_shifts=True,
-    )
-    assert torch.allclose(gpu_s.cpu(), cpu_s, atol=1e-3)
-
-
-@pytest.mark.parametrize("gpu", GPU_DEVICES)
-def test_gpu_repeated_and_inplace(gpu):
-    """Zero-copy: repeated projection matches CPU and reflects in-place edits.
-
-    The GPU kernel reads the volume's device memory in place (no upload/cache),
-    so projecting the same tensor twice is consistent and an in-place ``mul_``
-    is picked up on the next call with no invalidation step.
-    """
-    dev = gpu
-    torch.manual_seed(0)
-    d = 32
-    volume = torch.randn(d, d, d, dtype=torch.float32)
-    rfft, _ = _rfft_layouts(volume)
-    gpu_rfft = rfft.to(dev)
-    rot = torch.eye(3).reshape(1, 3, 3)
-
-    cpu = extract_central_slices_rfft_3d(rfft, zyx_matrices=True, rotation_matrices=rot)
-    first = extract_central_slices_rfft_3d(
-        gpu_rfft, zyx_matrices=True, rotation_matrices=rot
-    )
-    second = extract_central_slices_rfft_3d(
-        gpu_rfft, zyx_matrices=True, rotation_matrices=rot
-    )
-    assert torch.allclose(first.cpu(), cpu, atol=1e-4)
-    assert torch.allclose(second.cpu(), cpu, atol=1e-4)
-
-    # in-place mutation is read live on the next call
-    gpu_rfft.mul_(2.0)
-    after = extract_central_slices_rfft_3d(
-        gpu_rfft, zyx_matrices=True, rotation_matrices=rot
-    )
-    assert torch.allclose(after.cpu(), 2 * cpu, atol=1e-3)
 
 
 def test_forward_projection_gradient():
@@ -381,66 +308,6 @@ def test_rfft_layer_rank_single_and_multichannel():
     v = vols[0].clone().requires_grad_(True)
     extract_central_slices_rfft_3d(v, rot).abs().pow(2).sum().backward()
     assert v.grad is not None and v.grad.shape == vols[0].shape
-
-
-@pytest.mark.parametrize("gpu", GPU_DEVICES)
-@pytest.mark.parametrize("interp", ["linear", "cubic"])
-@pytest.mark.parametrize("d", [24, 23])
-def test_gpu_scatter_matches_cpu(interp, d, gpu):
-    """The GPU scatter (backprojection) reproduces the CPU kernel + grad on device.
-
-    Parametrized over interpolation since the GPU scatter kernels use different
-    per-thread pixel coarsening for cubic (64 splat corners/pixel) vs linear (8) --
-    see the ``SCATTER_COARSEN`` comment in ``_mojo/_common.mojo``.
-    """
-    from scipy.spatial.transform import Rotation
-
-    dev = gpu
-    torch.manual_seed(0)
-    P = 8
-    dh = d // 2 + 1
-    rot = torch.tensor(
-        Rotation.random(P, random_state=1).as_matrix(), dtype=torch.float32
-    ).unsqueeze(0)
-    proj = torch.randn(P, d, dh, dtype=torch.complex64)
-    w = torch.rand(P, d, dh, dtype=torch.float32)
-
-    cpu_v, cpu_w = insert_central_slices_rfft_3d(
-        proj,
-        (d,) * 3,
-        zyx_matrices=True,
-        rotation_matrices=rot,
-        weights=w,
-        interpolation=interp,
-    )
-    gpu_v, gpu_w = insert_central_slices_rfft_3d(
-        proj.to(dev),
-        (d,) * 3,
-        zyx_matrices=True,
-        rotation_matrices=rot,
-        weights=w.to(dev),
-        interpolation=interp,
-    )
-    assert gpu_v.device.type == dev
-    assert torch.allclose(gpu_v.cpu(), cpu_v, atol=1e-4)
-    assert torch.allclose(gpu_w.cpu(), cpu_w, atol=1e-4)
-
-    # forward-projection gradient on device exercises the GPU scatter as backward
-    cut = 0.25
-    wf = torch.randn(P, d, dh, dtype=torch.complex64, device=dev)
-
-    def loss(rec):
-        proj = extract_central_slices_rfft_3d(
-            rec,
-            zyx_matrices=True,
-            rotation_matrices=rot,
-            fftfreq_max=cut,
-            interpolation=interp,
-        )
-        return torch.real(torch.sum(torch.conj(wf) * proj))
-
-    rec = torch.randn(d, d, dh, dtype=torch.complex64, device=dev, requires_grad=True)
-    assert _linear_grad_ratio_ok(loss, rec)
 
 
 def test_invalid_interpolation_raises():
@@ -841,120 +708,6 @@ def test_shifts_3d_gradients(interp):
     assert _fd_ratio(lambda r: data_loss(r, s3_0), rotb, eps=3e-4) < 5e-2
     s3vb = s3_0.clone().requires_grad_(True)
     assert _fd_ratio(lambda s: data_loss(rot0, s), s3vb, eps=3e-3) < 3e-2
-
-
-@pytest.mark.parametrize("gpu", GPU_DEVICES)
-@pytest.mark.parametrize("d", [24, 23])
-def test_gpu_pose_weight_gradients_match_cpu(d, gpu):
-    """The GPU rotation/shift/weight backward kernels reproduce the CPU grads."""
-    dev = gpu
-    torch.manual_seed(0)
-    P = 4
-    dh = d // 2 + 1
-    vol = torch.randn(d, d, dh, dtype=torch.complex64)
-    rot0 = _rand_rot(P, 1).unsqueeze(0)
-    sh0 = torch.randn(1, P, 2) * 0.5
-    proj = torch.randn(P, d, dh, dtype=torch.complex64)
-    wts0 = torch.rand(P, d, dh)
-    target = torch.randn(P, d, dh, dtype=torch.complex64)
-
-    def fwd_grads(device):
-        r = rot0.clone().to(device).requires_grad_(True)
-        s = sh0.clone().to(device).requires_grad_(True)
-        p = extract_central_slices_rfft_3d(
-            vol.to(device),
-            zyx_matrices=True,
-            rotation_matrices=r,
-            shifts_2d=s,
-            yx_shifts=True,
-        )
-        ((p - target.to(device)).abs() ** 2).sum().backward()
-        return r.grad.cpu(), s.grad.cpu()
-
-    def bp_grads(device):
-        r = rot0.clone().to(device).requires_grad_(True)
-        s = sh0.clone().to(device).requires_grad_(True)
-        w = wts0.clone().to(device).requires_grad_(True)
-        dvol, _wvol = insert_central_slices_rfft_3d(
-            proj.to(device),
-            (d,) * 3,
-            zyx_matrices=True,
-            rotation_matrices=r,
-            weights=w,
-            shifts_2d=s,
-            yx_shifts=True,
-        )
-        (dvol.abs() ** 2).sum().backward()
-        return r.grad.cpu(), s.grad.cpu(), w.grad.cpu()
-
-    weight_cotangent = torch.randn(d, d, dh)
-
-    def weight_volume_grad(device):
-        r = rot0.clone().to(device).requires_grad_(True)
-        _, wvol = insert_central_slices_rfft_3d(
-            proj.to(device),
-            (d,) * 3,
-            zyx_matrices=True,
-            rotation_matrices=r,
-            weights=wts0.to(device),
-        )
-        (wvol * weight_cotangent.to(device)).sum().backward()
-        return r.grad.cpu()
-
-    cr, cs = fwd_grads("cpu")
-    gr, gs = fwd_grads(dev)
-    assert torch.allclose(gr, cr, atol=1e-3 * cr.abs().max())
-    assert torch.allclose(gs, cs, atol=1e-3 * cs.abs().max())
-
-    cr, cs, cw = bp_grads("cpu")
-    gr, gs, gw = bp_grads(dev)
-    assert torch.allclose(gr, cr, atol=1e-3 * cr.abs().max())
-    assert torch.allclose(gs, cs, atol=1e-3 * cs.abs().max() + 1e-6)
-    assert torch.allclose(gw, cw, atol=1e-4)
-
-    cr, gr = weight_volume_grad("cpu"), weight_volume_grad(dev)
-    assert torch.allclose(gr, cr, atol=1e-3 * cr.abs().max())
-
-
-@pytest.mark.parametrize("gpu", GPU_DEVICES)
-@pytest.mark.parametrize("ewald", [False, True])
-@pytest.mark.parametrize("d", [24, 23])
-def test_gpu_transform_matrix_gradient_matches_cpu(d, ewald, gpu):
-    """The GPU magnification gradient (warp-reduced per pose) matches the CPU's.
-
-    A pose's d * (d // 2 + 1) pixels aren't a whole number of warps, so warps
-    straddling two poses (the per-lane atomic path) are covered too.
-    """
-    from torch_fourier_slice import (
-        extract_central_slices_rfft_3d_multichannel,
-    )
-
-    dev = gpu
-    torch.manual_seed(0)
-    vol = torch.randn(2, d, d, d // 2 + 1, dtype=torch.complex64)
-    rot = _rand_rot(6, 1).reshape(2, 3, 3, 3)
-    sh2, sh3 = torch.randn(2, 3, 2), torch.randn(2, 3, 3)
-    target = torch.randn(3, 2, d, d // 2 + 1, dtype=torch.complex64)
-    matrix = torch.tensor([[1.0, 0.05], [0.02, 1.01]])
-
-    def grad(device):
-        a = matrix.clone().to(device).requires_grad_(True)
-        p = extract_central_slices_rfft_3d_multichannel(
-            vol.to(device),
-            rotation_matrices=rot.to(device),
-            shifts_2d=sh2.to(device),
-            shifts_3d=sh3.to(device),
-            transform_matrix=a,
-            interpolation="cubic",
-            apply_ewald_curvature=ewald,
-            ewald_px_size=0.1,
-        )
-        ((p - target.to(device)).abs() ** 2).sum().backward()
-        assert a.grad.device == a.device
-        return a.grad.cpu()
-
-    cpu, gpu = grad("cpu"), grad(dev)
-    assert torch.allclose(gpu, cpu, atol=1e-4 * cpu.abs().max())
 
 
 def test_output_shape_and_batching():

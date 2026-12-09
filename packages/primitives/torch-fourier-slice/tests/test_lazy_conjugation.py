@@ -12,6 +12,7 @@ import torch
 from _ops import (
     DATA_INPUT,
     DEVICES,
+    GPU_DEVICES,
     OPS,
     assert_close,
     gradients,
@@ -43,7 +44,7 @@ def _cross_correlation(outputs, targets) -> torch.Tensor:
     )
 
 
-@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("device", ["cpu", *GPU_DEVICES])
 @pytest.mark.parametrize("name", OPS)
 def test_lazily_conjugated_input(name, device):
     """A ``.conj()`` view as the complex input gives the reference's result."""
@@ -68,7 +69,7 @@ def test_lazily_conjugated_input(name, device):
             assert_close(out, same, rtol=1e-5)
 
 
-@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("device", ["cpu", *GPU_DEVICES])
 @pytest.mark.parametrize("name", OPS)
 def test_lazily_conjugated_cotangent(name, device):
     """Backward of a cross-correlation loss: every gradient equals the reference's."""
@@ -84,6 +85,7 @@ def test_lazily_conjugated_cotangent(name, device):
         assert_close(actual[key], expected[key], rtol=1e-4)
 
 
+# not MPS: torch builds a wrong negative-bit view there (see `_lazy_negative`)
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("name", OPS)
 def test_lazily_negated_real_inputs(name, device):
