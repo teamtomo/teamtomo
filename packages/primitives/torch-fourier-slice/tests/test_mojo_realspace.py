@@ -12,23 +12,13 @@ error directly measurable.
 import pytest
 import torch
 from _classic import project_2d_to_1d as canonical_project_2d_to_1d
-from _ops import requires_mojo
+from _ops import BACKENDS
 from scipy.spatial.transform import Rotation
 
-from torch_fourier_slice import (
-    backproject_2d_to_3d,
-    backproject_2d_to_3d_multichannel,
-    project_2d_to_1d,
-    project_2d_to_1d_multichannel,
-    project_3d_to_2d,
-    project_3d_to_2d_multichannel,
-)
 from torch_fourier_slice._gridding import (
     _kernel_transform,
     gridding_correction,
 )
-
-pytestmark = requires_mojo
 
 
 def _blob(sidelength: int, sigma: float = 4.0) -> torch.Tensor:
@@ -96,9 +86,10 @@ def test_gridding_correction_rejects_unknown_interpolation():
         gridding_correction(8, "nope")
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("d", [64, 63])
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
-def test_projection_matches_analytic_projection(interpolation, d):
+def test_projection_matches_analytic_projection(backend, interpolation, d):
     """Projections of an isotropic blob match its exact analytic projection.
 
     An odd box too: the blob sits on voxel ``d // 2`` either way.
@@ -107,7 +98,9 @@ def test_projection_matches_analytic_projection(interpolation, d):
     truth = volume.sum(dim=0)
     scale = truth.abs().max()
 
-    images = project_3d_to_2d(volume, _rotations(8), interpolation=interpolation)
+    images = backend.project_3d_to_2d(
+        volume, _rotations(8), interpolation=interpolation
+    )
     assert images.shape == (8, d, d)
     assert not images.is_complex()
 
@@ -115,7 +108,8 @@ def test_projection_matches_analytic_projection(interpolation, d):
     assert error < 1e-3
 
 
-def test_cubic_projection_beats_linear():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_cubic_projection_beats_linear(backend):
     """The correction follows the interpolation, so cubic stays the better one.
 
     Applying `sinc**2` (the linear kernel's transform) to a cubic projection
@@ -128,7 +122,8 @@ def test_cubic_projection_beats_linear():
 
     errors = {
         interpolation: (
-            project_3d_to_2d(volume, rotations, interpolation=interpolation) - truth
+            backend.project_3d_to_2d(volume, rotations, interpolation=interpolation)
+            - truth
         )
         .pow(2)
         .mean()
@@ -138,14 +133,15 @@ def test_cubic_projection_beats_linear():
     assert 5 * errors["cubic"] < errors["linear"]
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("d", [48, 47])
-def test_project_backproject_round_trip(d):
+def test_project_backproject_round_trip(backend, d):
     """Reconstructing from dense views recovers the volume."""
     volume = _blob(d, sigma=3.0)
     rotations = _rotations(300, seed=1)
 
-    images = project_3d_to_2d(volume, rotations)
-    reconstruction = backproject_2d_to_3d(images, rotations)
+    images = backend.project_3d_to_2d(volume, rotations)
+    reconstruction = backend.backproject_2d_to_3d(images, rotations)
     assert reconstruction.shape == (d, d, d)
     assert not reconstruction.is_complex()
 
@@ -179,18 +175,19 @@ MAGNIFICATIONS = {
 }
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("d", [64, 63])
 @pytest.mark.parametrize("magnification", MAGNIFICATIONS)
 @pytest.mark.parametrize(
     ("interpolation", "tolerance"), [("linear", 3e-4), ("cubic", 3e-5)]
 )
 def test_magnified_projection_matches_analytic_projection(
-    interpolation, tolerance, magnification, d
+    backend, interpolation, tolerance, magnification, d
 ):
     """With ``transform_matrix`` A the image at r is the projection at A r."""
     centre = (2.0, -3.0, 1.0)
     matrix = MAGNIFICATIONS[magnification]
-    images = project_3d_to_2d(
+    images = backend.project_3d_to_2d(
         _offset_blob(d, centre),
         torch.eye(3),
         transform_matrix=matrix,
@@ -201,16 +198,20 @@ def test_magnified_projection_matches_analytic_projection(
     assert error < tolerance
 
 
-def test_identity_magnification_changes_nothing():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_identity_magnification_changes_nothing(backend):
     volume = _blob(32, sigma=3.0)
     rotations = _rotations(4)
-    plain = project_3d_to_2d(volume, rotations)
-    identity = project_3d_to_2d(volume, rotations, transform_matrix=torch.eye(2))
+    plain = backend.project_3d_to_2d(volume, rotations)
+    identity = backend.project_3d_to_2d(
+        volume, rotations, transform_matrix=torch.eye(2)
+    )
     assert torch.equal(plain, identity)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("magnification", MAGNIFICATIONS)
-def test_magnified_round_trip(magnification):
+def test_magnified_round_trip(backend, magnification):
     """Backprojecting magnified images with the same matrix recovers the volume,
     scale included: the backprojection undoes the images' 1 / |det A|."""
     d = 48
@@ -218,14 +219,19 @@ def test_magnified_round_trip(magnification):
     rotations = _rotations(300, seed=1)
     matrix = MAGNIFICATIONS[magnification]
 
-    images = project_3d_to_2d(volume, rotations, transform_matrix=matrix)
-    reconstruction = backproject_2d_to_3d(images, rotations, transform_matrix=matrix)
-    plain = backproject_2d_to_3d(project_3d_to_2d(volume, rotations), rotations)
+    images = backend.project_3d_to_2d(volume, rotations, transform_matrix=matrix)
+    reconstruction = backend.backproject_2d_to_3d(
+        images, rotations, transform_matrix=matrix
+    )
+    plain = backend.backproject_2d_to_3d(
+        backend.project_3d_to_2d(volume, rotations), rotations
+    )
     assert torch.allclose(reconstruction, plain, atol=1e-3 * volume.max())
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("scale", [1.25, 0.8])
-def test_sparse_magnified_round_trip(scale):
+def test_sparse_magnified_round_trip(backend, scale):
     """With few poses the round trip still matches the unmagnified one.
 
     Many voxels are then clamped, so this checks the weights stay the unmagnified
@@ -237,59 +243,66 @@ def test_sparse_magnified_round_trip(scale):
     rotations = _rotations(20, seed=1)
     matrix = scale * torch.eye(2)
 
-    images = project_3d_to_2d(volume, rotations, transform_matrix=matrix)
-    reconstruction = backproject_2d_to_3d(images, rotations, transform_matrix=matrix)
-    plain = backproject_2d_to_3d(project_3d_to_2d(volume, rotations), rotations)
+    images = backend.project_3d_to_2d(volume, rotations, transform_matrix=matrix)
+    reconstruction = backend.backproject_2d_to_3d(
+        images, rotations, transform_matrix=matrix
+    )
+    plain = backend.backproject_2d_to_3d(
+        backend.project_3d_to_2d(volume, rotations), rotations
+    )
     error = (reconstruction - plain).norm() / plain.norm()
     assert error < 0.04
 
 
-def test_rank_forms_agree():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_rank_forms_agree(backend):
     """The multichannel forms reproduce the single-volume ones, volume by volume."""
     d, bv, bp = 32, 3, 5
     volumes = torch.stack([_blob(d, sigma=2.0 + i) for i in range(bv)])
     rotations = _rotations(bp)
 
-    stacked = project_3d_to_2d_multichannel(volumes, rotations)
+    stacked = backend.project_3d_to_2d_multichannel(volumes, rotations)
     assert stacked.shape == (bp, bv, d, d)  # pose-major
     for i in range(bv):
-        single = project_3d_to_2d(volumes[i], rotations)
+        single = backend.project_3d_to_2d(volumes[i], rotations)
         assert torch.allclose(stacked[:, i], single, atol=1e-4)
 
-    volumes_out = backproject_2d_to_3d_multichannel(stacked, rotations)
+    volumes_out = backend.backproject_2d_to_3d_multichannel(stacked, rotations)
     assert volumes_out.shape == (bv, d, d, d)
     for i in range(bv):
-        single = backproject_2d_to_3d(stacked[:, i], rotations)
+        single = backend.backproject_2d_to_3d(stacked[:, i], rotations)
         assert torch.allclose(volumes_out[i], single, atol=1e-4)
 
 
-def test_rank_errors():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_rank_errors(backend):
     """Passing the wrong rank names the function that does handle it."""
     rotations = _rotations(2)
     with pytest.raises(ValueError, match="project_3d_to_2d_multichannel"):
-        project_3d_to_2d(torch.randn(2, 8, 8, 8), rotations)
+        backend.project_3d_to_2d(torch.randn(2, 8, 8, 8), rotations)
     with pytest.raises(ValueError, match="backproject_2d_to_3d_multichannel"):
-        backproject_2d_to_3d(torch.randn(2, 3, 8, 8), rotations)
+        backend.backproject_2d_to_3d(torch.randn(2, 3, 8, 8), rotations)
     with pytest.raises(ValueError, match="pad_factor"):
-        project_3d_to_2d(torch.randn(8, 8, 8), rotations, pad_factor=0.5)
+        backend.project_3d_to_2d(torch.randn(8, 8, 8), rotations, pad_factor=0.5)
     with pytest.raises(ValueError, match="project_2d_to_1d_multichannel"):
-        project_2d_to_1d(torch.randn(2, 8, 8), torch.tensor([1.0, 0.0]))
+        backend.project_2d_to_1d(torch.randn(2, 8, 8), torch.tensor([1.0, 0.0]))
 
 
-def test_real_space_layer_is_differentiable():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_real_space_layer_is_differentiable(backend):
     """Gradients flow through the FFTs and the gridding correction."""
     d = 24
     volume = _blob(d, sigma=3.0).requires_grad_(True)
     rotations = _rotations(4)
 
-    project_3d_to_2d(volume, rotations).pow(2).sum().backward()
+    backend.project_3d_to_2d(volume, rotations).pow(2).sum().backward()
     assert volume.grad is not None
     assert volume.grad.shape == (d, d, d)
     assert torch.isfinite(volume.grad).all()
     assert volume.grad.abs().sum() > 0
 
     images = torch.randn(4, d, d, requires_grad=True)
-    backproject_2d_to_3d(images, rotations).pow(2).sum().backward()
+    backend.backproject_2d_to_3d(images, rotations).pow(2).sum().backward()
     assert images.grad is not None
     assert torch.isfinite(images.grad).all()
 
@@ -316,14 +329,17 @@ def _directions_2d(n: int, seed: int = 7) -> torch.Tensor:
     return torch.stack([angles.cos(), angles.sin()], dim=-1)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("d", [64, 63])
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
-def test_line_projection_matches_analytic_projection(interpolation, d):
+def test_line_projection_matches_analytic_projection(backend, interpolation, d):
     """Lines of an isotropic 2D blob match its exact projection, in any direction."""
     image = _blob_2d(d)
     truth = image.sum(dim=0)
 
-    lines = project_2d_to_1d(image, _directions_2d(8), interpolation=interpolation)
+    lines = backend.project_2d_to_1d(
+        image, _directions_2d(8), interpolation=interpolation
+    )
     assert lines.shape == (8, d)
     assert not lines.is_complex()
 
@@ -331,9 +347,10 @@ def test_line_projection_matches_analytic_projection(interpolation, d):
     assert error < 1e-3
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("background", [0.0, 0.3])
 @pytest.mark.parametrize("d", [64, 63])
-def test_line_projection_matches_canonical(d, background):
+def test_line_projection_matches_canonical(backend, d, background):
     """The canonical function takes an active rotation R; the line is along R's
     first row. Both subtract the image's edge mean before padding and add its
     projection back, so a background projects alike too."""
@@ -345,33 +362,35 @@ def test_line_projection_matches_canonical(d, background):
     )
 
     canonical = canonical_project_2d_to_1d(image, rotations)
-    lines = project_2d_to_1d(image, rotations[..., 0, :])
+    lines = backend.project_2d_to_1d(image, rotations[..., 0, :])
     assert torch.allclose(lines, canonical, atol=1e-5 * canonical.abs().max())
 
 
-def test_line_projection_shift_translates_the_image():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_line_projection_shift_translates_the_image(backend):
     """``shifts_2d`` (xy) moves the image by that much before it is projected."""
     d, n = 64, 6
     image = _blob_2d(d, sigma=3.0)
     directions = _directions_2d(n)
     shifts = torch.tensor([3.0, -2.0]).expand(n, 2)
 
-    shifted = project_2d_to_1d(
+    shifted = backend.project_2d_to_1d(
         image, directions, shifts_2d=shifts, interpolation="cubic"
     )
     moved = torch.roll(image, shifts=(-2, 3), dims=(-2, -1))  # (y, x)
-    expected = project_2d_to_1d(moved, directions, interpolation="cubic")
+    expected = backend.project_2d_to_1d(moved, directions, interpolation="cubic")
     assert torch.allclose(shifted, expected, atol=1e-3 * expected.abs().max())
 
 
-def test_line_projection_rank_forms_agree():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_line_projection_rank_forms_agree(backend):
     """The multichannel form reproduces the single-image one, image by image."""
     d, bv, bp = 32, 3, 5
     images = torch.stack([_blob_2d(d, sigma=2.0 + i) for i in range(bv)])
     directions = _directions_2d(bp)
 
-    stacked = project_2d_to_1d_multichannel(images, directions)
+    stacked = backend.project_2d_to_1d_multichannel(images, directions)
     assert stacked.shape == (bp, bv, d)  # pose-major
     for i in range(bv):
-        single = project_2d_to_1d(images[i], directions)
+        single = backend.project_2d_to_1d(images[i], directions)
         assert torch.allclose(stacked[:, i], single, atol=1e-4)

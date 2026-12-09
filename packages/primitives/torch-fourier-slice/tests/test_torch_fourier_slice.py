@@ -1,18 +1,10 @@
 import numpy as np
 import pytest
 import torch
-from _ops import DEVICES
+from _ops import BACKENDS, DEVICES
 from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
 from torch_fourier_shell_correlation import fsc
-
-from torch_fourier_slice import (
-    backproject_2d_to_3d,
-    insert_central_slices_rfft_3d,
-    insert_central_slices_rfft_3d_multichannel,
-    project_2d_to_1d,
-    project_3d_to_2d,
-)
 
 
 @pytest.fixture(autouse=True)
@@ -22,11 +14,12 @@ def _seeded():
     torch.manual_seed(0)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     "device",
     DEVICES,
 )
-def test_project_3d_to_2d_rotation_center(device):
+def test_project_3d_to_2d_rotation_center(backend, device):
     # rotation center should be at position of DC in DFT
     volume = torch.zeros((32, 32, 32), device=device)
     volume[16, 16, 16] = 1
@@ -36,7 +29,7 @@ def test_project_3d_to_2d_rotation_center(device):
         special_ortho_group.rvs(dim=3, size=100),
         device=device,
     )
-    projections = project_3d_to_2d(
+    projections = backend.project_3d_to_2d(
         volume=volume,
         rotation_matrices=rotation_matrices,
     )
@@ -49,11 +42,12 @@ def test_project_3d_to_2d_rotation_center(device):
         assert (i, j) == (16, 16)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     "device",
     DEVICES,
 )
-def test_project_2d_to_1d_rotation_center(device):
+def test_project_2d_to_1d_rotation_center(backend, device):
     # rotation center should be at position of DC in DFT
     image = torch.zeros((32, 32), device=device)
     image[16, 16] = 1
@@ -64,7 +58,7 @@ def test_project_2d_to_1d_rotation_center(device):
         dtype=torch.float32,
         device=device,
     )
-    projections = project_2d_to_1d(image=image, directions=directions)
+    projections = backend.project_2d_to_1d(image=image, directions=directions)
 
     assert device in str(projections.device)
     # check max is always at (16), implying point (16) never moves
@@ -73,11 +67,12 @@ def test_project_2d_to_1d_rotation_center(device):
         assert i == 16
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     "device",
     DEVICES,
 )
-def test_project_3d_to_2d_rotation_center_odd_size(device):
+def test_project_3d_to_2d_rotation_center_odd_size(backend, device):
     # same as test_project_3d_to_2d_rotation_center but with an odd box size,
     # to check that the real-space fftshift/ifftshift pair used around the
     # forward/inverse rfft correctly centers the volume for odd sizes too
@@ -89,7 +84,7 @@ def test_project_3d_to_2d_rotation_center_odd_size(device):
         special_ortho_group.rvs(dim=3, size=100),
         device=device,
     )
-    projections = project_3d_to_2d(
+    projections = backend.project_3d_to_2d(
         volume=volume,
         rotation_matrices=rotation_matrices,
         pad_factor=1.0,
@@ -103,11 +98,12 @@ def test_project_3d_to_2d_rotation_center_odd_size(device):
         assert (i, j) == (15, 15)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     "device",
     DEVICES,
 )
-def test_project_2d_to_1d_rotation_center_odd_size(device):
+def test_project_2d_to_1d_rotation_center_odd_size(backend, device):
     # same as test_project_2d_to_1d_rotation_center but with an odd box size
     image = torch.zeros((31, 31), device=device)
     image[15, 15] = 1
@@ -117,7 +113,9 @@ def test_project_2d_to_1d_rotation_center_odd_size(device):
         dtype=torch.float32,
         device=device,
     )
-    projections = project_2d_to_1d(image=image, directions=directions, pad_factor=1.0)
+    projections = backend.project_2d_to_1d(
+        image=image, directions=directions, pad_factor=1.0
+    )
 
     assert device in str(projections.device)
     # check max is always at (15), implying point (15) never moves
@@ -126,11 +124,12 @@ def test_project_2d_to_1d_rotation_center_odd_size(device):
         assert i == 15
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     "device",
     DEVICES,
 )
-def test_3d_2d_projection_backprojection_cycle_odd_size(device):
+def test_3d_2d_projection_backprojection_cycle_odd_size(backend, device):
     # same as test_3d_2d_projection_backprojection_cycle but with an odd box
     # size, exercising the real-space fftshift/ifftshift pair in both
     # project_3d_to_2d and backproject_2d_to_3d for odd sizes
@@ -142,13 +141,13 @@ def test_3d_2d_projection_backprojection_cycle_odd_size(device):
         special_ortho_group.rvs(dim=3, size=1500),
         device=device,
     )
-    projections = project_3d_to_2d(
+    projections = backend.project_3d_to_2d(
         volume=cube.to(device),
         rotation_matrices=rotation_matrices,
     )
 
     # reconstruct
-    volume = backproject_2d_to_3d(
+    volume = backend.backproject_2d_to_3d(
         images=projections,
         rotation_matrices=rotation_matrices,
     )
@@ -161,11 +160,12 @@ def test_3d_2d_projection_backprojection_cycle_odd_size(device):
     assert torch.all(_fsc[-10:] > 0.98)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     "device",
     DEVICES,
 )
-def test_3d_2d_projection_backprojection_cycle(cube, device):
+def test_3d_2d_projection_backprojection_cycle(backend, cube, device):
     # make projections
     rotation_matrices = torch.tensor(
         special_ortho_group.rvs(dim=3, size=1500),
@@ -173,14 +173,14 @@ def test_3d_2d_projection_backprojection_cycle(cube, device):
     )
     # every frequency: the default cutoff (0.5 cycles/pixel) leaves out the
     # corners, which the Nyquist shell of the FSC below reaches into
-    projections = project_3d_to_2d(
+    projections = backend.project_3d_to_2d(
         volume=cube.to(device),
         rotation_matrices=rotation_matrices,
         fftfreq_max=None,
     )
 
     # reconstruct
-    volume = backproject_2d_to_3d(
+    volume = backend.backproject_2d_to_3d(
         images=projections,
         rotation_matrices=rotation_matrices,
         fftfreq_max=None,
@@ -195,36 +195,41 @@ def test_3d_2d_projection_backprojection_cycle(cube, device):
     assert torch.all(_fsc[-10:] > 0.98)  # few low res shells at 0.98...
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     "device",
     DEVICES,
 )
-def test_rotation_matrices_take_no_leading_dims(cube, device):
+def test_rotation_matrices_take_no_leading_dims(backend, cube, device):
     # the poses are (b, 3, 3): one batch dimension, no arbitrary leading ones
     rotation_matrices = torch.rand((4, 5, 3, 3), device=device)
     with pytest.raises(ValueError, match=r"rotation_matrices .* leading batch of 4"):
-        project_3d_to_2d(volume=cube.to(device), rotation_matrices=rotation_matrices)
+        backend.project_3d_to_2d(
+            volume=cube.to(device), rotation_matrices=rotation_matrices
+        )
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 @pytest.mark.parametrize("device", DEVICES)
-def test_dtypes_slice_insertion(dtype, device):
+def test_dtypes_slice_insertion(backend, dtype, device):
     images = torch.rand((10, 28, 28), dtype=dtype, device=device)
     rotation_matrices = torch.tensor(
         special_ortho_group.rvs(dim=3, size=10),
         dtype=dtype,
         device=device,
     )
-    result = backproject_2d_to_3d(images, rotation_matrices)
+    result = backend.backproject_2d_to_3d(images, rotation_matrices)
     assert result.dtype == dtype
     assert device in str(result.device)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     "device",
     DEVICES,
 )
-def test_backprojection_friedel_symmetry_x0_plane(cube, device):
+def test_backprojection_friedel_symmetry_x0_plane(backend, cube, device):
     """Test that the x=0 plane in the Fourier transform has Friedel symmetry.
 
     For a real-valued volume, its Fourier transform must satisfy:
@@ -277,7 +282,7 @@ def test_backprojection_friedel_symmetry_x0_plane(cube, device):
         [rot_x, rot_y_90.unsqueeze(0), rot_z_90.unsqueeze(0), random_rotations], dim=0
     )
 
-    projections = project_3d_to_2d(
+    projections = backend.project_3d_to_2d(
         volume=cube.to(device),
         rotation_matrices=rotation_matrices,
     )
@@ -289,7 +294,7 @@ def test_backprojection_friedel_symmetry_x0_plane(cube, device):
 
     # Insert directly into 3D DFT using low-level API
     volume_shape = (cube.shape[-1], cube.shape[-1], cube.shape[-1])
-    volume_fft, _ = insert_central_slices_rfft_3d(
+    volume_fft, _ = backend.insert_central_slices_rfft_3d(
         image_rfft=images,
         volume_shape=volume_shape,
         rotation_matrices=rotation_matrices,
@@ -339,10 +344,11 @@ def test_backprojection_friedel_symmetry_x0_plane(cube, device):
     )
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("multichannel", [False, True])
 @pytest.mark.parametrize("sidelength", [7, 20, 21, 51, 96, 97, 105, 112])
 def test_insert_central_slices_rfft_3d_identity_fills_central_plane(
-    sidelength, multichannel
+    backend, sidelength, multichannel
 ):
     """At the identity, every sample of the slice lands on the z = 0 plane.
 
@@ -356,12 +362,12 @@ def test_insert_central_slices_rfft_3d_identity_fills_central_plane(
 
     # every frequency: the default cutoff (0.5) leaves out the slice's corners
     if multichannel:
-        dft, weights = insert_central_slices_rfft_3d_multichannel(
+        dft, weights = backend.insert_central_slices_rfft_3d_multichannel(
             image_rfft[None, None], (n, n, n), torch.eye(3)[None], fftfreq_max=None
         )
         dft, weights = dft[0], weights[0]
     else:
-        dft, weights = insert_central_slices_rfft_3d(
+        dft, weights = backend.insert_central_slices_rfft_3d(
             image_rfft[None], (n, n, n), torch.eye(3)[None], fftfreq_max=None
         )
 
@@ -370,8 +376,9 @@ def test_insert_central_slices_rfft_3d_identity_fills_central_plane(
     torch.testing.assert_close(dft[0] / weights[0], image_rfft, rtol=1e-4, atol=atol)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("device", DEVICES)
-def test_projection_backprojection_cycle_with_ewald(device):
+def test_projection_backprojection_cycle_with_ewald(backend, device):
     """Test projection-backprojection cycle with Ewald curvature."""
     volume = torch.randn((24, 24, 24), device=device)
     rotation_matrices = torch.tensor(
@@ -381,7 +388,7 @@ def test_projection_backprojection_cycle_with_ewald(device):
 
     # Project with Ewald curvature, every frequency (the FSC's Nyquist shell
     # reaches past the default cutoff)
-    projections = project_3d_to_2d(
+    projections = backend.project_3d_to_2d(
         volume=volume,
         rotation_matrices=rotation_matrices,
         fftfreq_max=None,
@@ -391,7 +398,7 @@ def test_projection_backprojection_cycle_with_ewald(device):
     )
 
     # Backproject with Ewald curvature (must match!)
-    reconstruction = backproject_2d_to_3d(
+    reconstruction = backend.backproject_2d_to_3d(
         images=projections,
         rotation_matrices=rotation_matrices,
         fftfreq_max=None,

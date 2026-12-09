@@ -11,17 +11,7 @@ density-compensated proj/backproj round trip.
 
 import pytest
 import torch
-from _ops import requires_mojo
-
-from torch_fourier_slice import (
-    extract_central_lines_rfft_3d,
-    extract_central_lines_rfft_3d_multichannel,
-    extract_central_slices_rfft_3d,
-    insert_central_lines_rfft_3d,
-    insert_central_lines_rfft_3d_multichannel,
-)
-
-pytestmark = requires_mojo
+from _ops import BACKENDS
 
 
 def _linear_grad_ratio_ok(loss_fn, param, n=4, scale=0.05, tol=2e-2):
@@ -84,8 +74,9 @@ def _herm_lines(n, box, seed):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
-def test_line_equals_slice_dc_row(interp):
+def test_line_equals_slice_dc_row(backend, interp):
     """A line at ``u = R @ x_hat`` equals the y=0 (DC) row of the R-slice, exactly."""
     torch.manual_seed(0)
     d = 32
@@ -93,21 +84,22 @@ def test_line_equals_slice_dc_row(interp):
     rot = _rand_rot(6, 2)
     u = rot[:, :, 2].contiguous()  # third column = the slice's x-axis direction
     cut = 0.25
-    sl = extract_central_slices_rfft_3d(
+    sl = backend.extract_central_slices_rfft_3d(
         rfft,
         zyx_matrices=True,
         rotation_matrices=rot,
         fftfreq_max=cut,
         interpolation=interp,
     )  # (6, d, d//2+1)
-    ln = extract_central_lines_rfft_3d(
+    ln = backend.extract_central_lines_rfft_3d(
         rfft, directions=u, fftfreq_max=cut, interpolation=interp, zyx_directions=True
     )  # (6, d//2+1)
     assert ln.shape == (6, d // 2 + 1)
     assert torch.equal(ln, sl[:, 0, :])
 
 
-def test_line_shifts_3d_equals_slice_dc_row():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_line_shifts_3d_equals_slice_dc_row(backend):
     """The line's 3D (u.t) shift phase matches the slice kernel on the DC row."""
     torch.manual_seed(0)
     d = 32
@@ -116,7 +108,7 @@ def test_line_shifts_3d_equals_slice_dc_row():
     u = rot[:, :, 2].contiguous()
     s3 = torch.randn(1, 5, 3) * 0.4
     cut = 0.25
-    sl = extract_central_slices_rfft_3d(
+    sl = backend.extract_central_slices_rfft_3d(
         rfft,
         zyx_matrices=True,
         rotation_matrices=rot,
@@ -124,7 +116,7 @@ def test_line_shifts_3d_equals_slice_dc_row():
         fftfreq_max=cut,
         zyx_shifts=True,
     )
-    ln = extract_central_lines_rfft_3d(
+    ln = backend.extract_central_lines_rfft_3d(
         rfft,
         directions=u,
         shifts_3d=s3,
@@ -141,8 +133,9 @@ def test_line_shifts_3d_equals_slice_dc_row():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
-def test_line_extract_gradient(interp):
+def test_line_extract_gradient(backend, interp):
     """Autograd grad of line extraction (adjoint line scatter) is exact."""
     torch.manual_seed(0)
     d, P = 24, 8
@@ -152,7 +145,7 @@ def test_line_extract_gradient(interp):
     w = torch.randn(P, dh, dtype=torch.complex64)
 
     def loss(rec):
-        ln = extract_central_lines_rfft_3d(
+        ln = backend.extract_central_lines_rfft_3d(
             rec,
             directions=u,
             fftfreq_max=cut,
@@ -165,8 +158,9 @@ def test_line_extract_gradient(interp):
     assert _linear_grad_ratio_ok(loss, rec)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
-def test_line_insert_gradient_and_weights(interp):
+def test_line_insert_gradient_and_weights(backend, interp):
     """Line insertion grad (exact adjoint = line extraction) and weight output."""
     torch.manual_seed(0)
     d, P = 24, 8
@@ -176,7 +170,7 @@ def test_line_insert_gradient_and_weights(interp):
     wv = torch.randn(d, d, dh, dtype=torch.complex64)
 
     def loss(lines):
-        vol, _ = insert_central_lines_rfft_3d(
+        vol, _ = backend.insert_central_lines_rfft_3d(
             lines,
             (d,) * 3,
             directions=u,
@@ -190,16 +184,16 @@ def test_line_insert_gradient_and_weights(interp):
     assert _linear_grad_ratio_ok(loss, lines)
 
     weights = torch.rand(P, dh)
-    data_vol, weight_vol = insert_central_lines_rfft_3d(
+    data_vol, weight_vol = backend.insert_central_lines_rfft_3d(
         lines.detach(), (d,) * 3, directions=u, weights=weights, zyx_directions=True
     )
     assert weight_vol is not None
     assert weight_vol.shape == data_vol.shape and weight_vol.dtype == torch.float32
     # no weights -> the weight volume of unit weights
-    _, unit_w = insert_central_lines_rfft_3d(
+    _, unit_w = backend.insert_central_lines_rfft_3d(
         lines.detach(), (d,) * 3, directions=u, zyx_directions=True
     )
-    _, ones_w = insert_central_lines_rfft_3d(
+    _, ones_w = backend.insert_central_lines_rfft_3d(
         lines.detach(),
         (d,) * 3,
         directions=u,
@@ -214,8 +208,9 @@ def test_line_insert_gradient_and_weights(interp):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
-def test_line_extract_pose_gradients(interp):
+def test_line_extract_pose_gradients(backend, interp):
     """Forward-line gradients w.r.t. directions and 3D shifts (finite difference)."""
     torch.manual_seed(0)
     d, P = 20, 3
@@ -227,7 +222,7 @@ def test_line_extract_pose_gradients(interp):
     target = torch.randn(P, dh, dtype=torch.complex64)
 
     def loss(u, s):
-        p = extract_central_lines_rfft_3d(
+        p = backend.extract_central_lines_rfft_3d(
             vol,
             directions=u,
             shifts_3d=s,
@@ -249,8 +244,9 @@ def test_line_extract_pose_gradients(interp):
     assert _fd_ratio(lambda x: loss(x, s0), u, eps=3e-4) < 5e-2
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
-def test_line_insert_pose_and_weight_gradients(interp):
+def test_line_insert_pose_and_weight_gradients(backend, interp):
     """Line-insertion gradients w.r.t. directions, shifts and weights (finite diff)."""
     torch.manual_seed(0)
     d, P = 20, 3
@@ -263,7 +259,7 @@ def test_line_insert_pose_and_weight_gradients(interp):
     weight_cotangent = torch.randn(d, d, dh)
 
     def data_loss(u, s):
-        dvol, _ = insert_central_lines_rfft_3d(
+        dvol, _ = backend.insert_central_lines_rfft_3d(
             lines,
             (d,) * 3,
             directions=u,
@@ -285,7 +281,7 @@ def test_line_insert_pose_and_weight_gradients(interp):
     # exact adjoint -- test that directly with an R-linear loss (a dot-product
     # test, robust to the float32 cancellation a quadratic FD would suffer).
     def weight_loss(wts):
-        _, wvol = insert_central_lines_rfft_3d(
+        _, wvol = backend.insert_central_lines_rfft_3d(
             lines,
             (d,) * 3,
             directions=u0,
@@ -300,7 +296,8 @@ def test_line_insert_pose_and_weight_gradients(interp):
     assert _linear_grad_ratio_ok(weight_loss, wts)
 
 
-def test_line_insert_weight_volume_direction_gradient():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_line_insert_weight_volume_direction_gradient(backend):
     """The weight volume's direction gradient (cubic finite difference).
 
     The weights are splatted at the sample positions, so a loss on the weight
@@ -314,7 +311,7 @@ def test_line_insert_weight_volume_direction_gradient():
     weight_cotangent = torch.randn(d, d, dh)
 
     def weight_loss(u):
-        _, wvol = insert_central_lines_rfft_3d(
+        _, wvol = backend.insert_central_lines_rfft_3d(
             lines,
             (d,) * 3,
             directions=u,
@@ -333,7 +330,8 @@ def test_line_insert_weight_volume_direction_gradient():
 # ---------------------------------------------------------------------------
 
 
-def test_line_roundtrip_reconstruction():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_line_roundtrip_reconstruction(backend):
     """Lines covering the sphere, inserted + density-compensated, recover the volume."""
     torch.manual_seed(0)
     d = 32
@@ -347,9 +345,11 @@ def test_line_roundtrip_reconstruction():
     rfft = _rfft(vol)
 
     u = _rand_dirs(4000, 7)
-    lines = extract_central_lines_rfft_3d(rfft, directions=u, zyx_directions=True)
+    lines = backend.extract_central_lines_rfft_3d(
+        rfft, directions=u, zyx_directions=True
+    )
     weights = torch.ones_like(lines.real)
-    data_vol, wvol = insert_central_lines_rfft_3d(
+    data_vol, wvol = backend.insert_central_lines_rfft_3d(
         lines, (d,) * 3, directions=u, weights=weights, zyx_directions=True
     )
     recon = data_vol / wvol.clamp(min=1.0)
@@ -383,7 +383,8 @@ def test_line_roundtrip_reconstruction():
 # ---------------------------------------------------------------------------
 
 
-def test_line_rank_single_and_multichannel():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_line_rank_single_and_multichannel(backend):
     """rfft-layer extract/insert: single (squeeze) vs multichannel (transpose)."""
     torch.manual_seed(0)
     d, P, bv = 24, 5, 3
@@ -391,49 +392,59 @@ def test_line_rank_single_and_multichannel():
     u = _rand_dirs(P, 1)
     vols = torch.randn(bv, d, d, dh, dtype=torch.complex64)
 
-    s0 = extract_central_lines_rfft_3d(vols[0], u, zyx_directions=True)
+    s0 = backend.extract_central_lines_rfft_3d(vols[0], u, zyx_directions=True)
     assert s0.shape == (P, dh)
 
-    sm = extract_central_lines_rfft_3d_multichannel(vols, u, zyx_directions=True)
+    sm = backend.extract_central_lines_rfft_3d_multichannel(
+        vols, u, zyx_directions=True
+    )
     assert sm.shape == (P, bv, dh)
     for i in range(bv):
         assert torch.allclose(
-            sm[:, i], extract_central_lines_rfft_3d(vols[i], u, zyx_directions=True)
+            sm[:, i],
+            backend.extract_central_lines_rfft_3d(vols[i], u, zyx_directions=True),
         )
 
     dirs_pv = torch.stack([_rand_dirs(P, i + 1) for i in range(bv)])
-    smp = extract_central_lines_rfft_3d_multichannel(vols, dirs_pv, zyx_directions=True)
+    smp = backend.extract_central_lines_rfft_3d_multichannel(
+        vols, dirs_pv, zyx_directions=True
+    )
     assert smp.shape == (P, bv, dh)
     for i in range(bv):
         assert torch.allclose(
             smp[:, i],
-            extract_central_lines_rfft_3d(vols[i], dirs_pv[i], zyx_directions=True),
+            backend.extract_central_lines_rfft_3d(
+                vols[i], dirs_pv[i], zyx_directions=True
+            ),
         )
 
     lines = torch.randn(P, dh, dtype=torch.complex64)
-    v0, w0 = insert_central_lines_rfft_3d(lines, (d,) * 3, u, zyx_directions=True)
+    v0, w0 = backend.insert_central_lines_rfft_3d(
+        lines, (d,) * 3, u, zyx_directions=True
+    )
     assert v0.shape == w0.shape == (d, d, dh)
 
     lines_m = torch.randn(P, bv, dh, dtype=torch.complex64)
-    vm, wm = insert_central_lines_rfft_3d_multichannel(
+    vm, wm = backend.insert_central_lines_rfft_3d_multichannel(
         lines_m, (d,) * 3, u, zyx_directions=True
     )
     assert vm.shape == wm.shape == (bv, d, d, dh)
     for i in range(bv):
-        vi, _ = insert_central_lines_rfft_3d(
+        vi, _ = backend.insert_central_lines_rfft_3d(
             lines_m[:, i], (d,) * 3, u, zyx_directions=True
         )
         assert torch.allclose(vm[i], vi)
 
     # gradients flow through the rank adaptation (squeeze / transpose)
     v = vols[0].clone().requires_grad_(True)
-    extract_central_lines_rfft_3d(v, u, zyx_directions=True).abs().pow(
+    backend.extract_central_lines_rfft_3d(v, u, zyx_directions=True).abs().pow(
         2
     ).sum().backward()
     assert v.grad is not None and v.grad.shape == vols[0].shape
 
 
-def test_line_output_length():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_line_output_length(backend):
     """A shorter output_length yields a shorter half-line matching the slice row."""
     torch.manual_seed(0)
     d = 32
@@ -441,11 +452,11 @@ def test_line_output_length():
     rot = _rand_rot(4, 1)
     u = rot[:, :, 2].contiguous()
     L = 20
-    ln = extract_central_lines_rfft_3d(
+    ln = backend.extract_central_lines_rfft_3d(
         rfft, directions=u, output_length=L, zyx_directions=True
     )
     assert ln.shape == (4, L // 2 + 1)
-    sl = extract_central_slices_rfft_3d(
+    sl = backend.extract_central_slices_rfft_3d(
         rfft, zyx_matrices=True, rotation_matrices=rot, output_shape=(L, L)
     )
     assert torch.equal(ln, sl[:, 0, :])
@@ -456,7 +467,8 @@ def test_line_output_length():
 # ---------------------------------------------------------------------------
 
 
-def test_directions_and_shifts_default_to_xyz_order():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_directions_and_shifts_default_to_xyz_order(backend):
     """Directions / shifts are xyz by default; the zyx flags take them flipped."""
     torch.manual_seed(0)
     d, P = 16, 5
@@ -471,22 +483,25 @@ def test_directions_and_shifts_default_to_xyz_order():
         "zyx_shifts": True,
     }
 
-    xyz = extract_central_lines_rfft_3d(rfft, u, shifts_3d=s3)
-    zyx = extract_central_lines_rfft_3d(rfft, **flipped)
+    xyz = backend.extract_central_lines_rfft_3d(rfft, u, shifts_3d=s3)
+    zyx = backend.extract_central_lines_rfft_3d(rfft, **flipped)
     assert torch.equal(xyz, zyx)
 
-    xyz_vol, _ = insert_central_lines_rfft_3d(lines, (d,) * 3, u, shifts_3d=s3)
-    zyx_vol, _ = insert_central_lines_rfft_3d(lines, (d,) * 3, **flipped)
+    xyz_vol, _ = backend.insert_central_lines_rfft_3d(lines, (d,) * 3, u, shifts_3d=s3)
+    zyx_vol, _ = backend.insert_central_lines_rfft_3d(lines, (d,) * 3, **flipped)
     # atomic accumulation order varies between runs: not bit-for-bit
     assert torch.allclose(xyz_vol, zyx_vol, rtol=1e-5, atol=1e-5)
 
 
-def test_xyz_direction_matches_xyz_rotation_matrix():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_xyz_direction_matches_xyz_rotation_matrix(backend):
     """The line along an xyz matrix's x-axis column is that slice's DC row."""
     torch.manual_seed(0)
     d = 32
     rfft = _rfft(torch.randn(d, d, d, dtype=torch.float32))
     rot_xyz = _rand_rot(6, 2)
-    sl = extract_central_slices_rfft_3d(rfft, rotation_matrices=rot_xyz)
-    ln = extract_central_lines_rfft_3d(rfft, directions=rot_xyz[:, :, 0].contiguous())
+    sl = backend.extract_central_slices_rfft_3d(rfft, rotation_matrices=rot_xyz)
+    ln = backend.extract_central_lines_rfft_3d(
+        rfft, directions=rot_xyz[:, :, 0].contiguous()
+    )
     assert torch.equal(ln, sl[:, 0, :])

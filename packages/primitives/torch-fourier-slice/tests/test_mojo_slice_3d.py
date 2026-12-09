@@ -16,12 +16,7 @@ from _classic import (
 from _classic import (
     insert_central_slices_rfft_3d as canonical_insert_central_slices_rfft_3d,
 )
-from _ops import requires_mojo
-
-from torch_fourier_slice import (
-    extract_central_slices_rfft_3d,
-    insert_central_slices_rfft_3d,
-)
+from _ops import BACKENDS
 
 
 def _linear_grad_ratio_ok(loss_fn, param, n=4, scale=0.05, tol=2e-2):
@@ -38,9 +33,6 @@ def _linear_grad_ratio_ok(loss_fn, param, n=4, scale=0.05, tol=2e-2):
         dP = torch.real(torch.sum(torch.conj(g) * delta)).item()
         ok = ok and (dA == 0 or abs(dP / dA - 1) < tol)
     return ok
-
-
-pytestmark = requires_mojo
 
 
 def _rfft_layouts(volume: torch.Tensor):
@@ -64,7 +56,8 @@ def _radius_mask(boxsize: int, fftfreq_max: float) -> torch.Tensor:
     return (ky**2 + kx**2).sqrt() <= fftfreq_max
 
 
-def test_identity_exact_in_band():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_identity_exact_in_band(backend):
     """Identity rotation needs no interpolation -> in-band agreement is exact.
 
     (The Nyquist edge is covered in ``test_nyquist_edge.py``.)
@@ -78,7 +71,7 @@ def test_identity_exact_in_band():
     ref = canonical_extract_central_slices_rfft_3d(
         volume_rfft=shifted, rotation_matrices=rot
     )
-    out = extract_central_slices_rfft_3d(
+    out = backend.extract_central_slices_rfft_3d(
         rfft, zyx_matrices=True, rotation_matrices=rot, fftfreq_max=1.0
     )
     out_shifted = torch.fft.fftshift(out, dim=-2)
@@ -87,7 +80,8 @@ def test_identity_exact_in_band():
     assert torch.allclose(out_shifted[:, mask], ref[:, mask], atol=1e-4)
 
 
-def test_matches_teamtomo_within_nyquist():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_matches_teamtomo_within_nyquist(backend):
     """Random rotations agree with teamtomo inside the Nyquist circle."""
     from scipy.spatial.transform import Rotation
 
@@ -102,7 +96,7 @@ def test_matches_teamtomo_within_nyquist():
     ref = canonical_extract_central_slices_rfft_3d(
         volume_rfft=shifted, rotation_matrices=rot
     )
-    out = extract_central_slices_rfft_3d(
+    out = backend.extract_central_slices_rfft_3d(
         rfft, rotation_matrices=rot
     )  # (1, 8, d, d//2+1)
     out_shifted = torch.fft.fftshift(out, dim=-2)
@@ -114,7 +108,8 @@ def test_matches_teamtomo_within_nyquist():
     assert diff.mean() < 1e-4 * scale.clamp(min=1.0)
 
 
-def test_shifts_apply_phase_ramp():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_shifts_apply_phase_ramp(backend):
     """A 2D shift must apply the expected Fourier phase ramp."""
     torch.manual_seed(1)
     d = 16
@@ -122,11 +117,11 @@ def test_shifts_apply_phase_ramp():
     rfft, _ = _rfft_layouts(volume)
     rot = torch.eye(3).reshape(1, 3, 3)
 
-    no_shift = extract_central_slices_rfft_3d(
+    no_shift = backend.extract_central_slices_rfft_3d(
         rfft, zyx_matrices=True, rotation_matrices=rot
     )
     shift = torch.tensor([[[2.0, -3.0]]])  # (1, 1, 2) xy
-    with_shift = extract_central_slices_rfft_3d(
+    with_shift = backend.extract_central_slices_rfft_3d(
         rfft, zyx_matrices=True, rotation_matrices=rot, shifts_2d=shift, yx_shifts=True
     )
 
@@ -138,7 +133,8 @@ def test_shifts_apply_phase_ramp():
     assert torch.allclose(with_shift[0], no_shift[0] * ramp, atol=1e-4)
 
 
-def test_forward_projection_gradient():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_forward_projection_gradient(backend):
     """Autograd grad of the forward projection (adjoint scatter) is exact."""
     from scipy.spatial.transform import Rotation
 
@@ -151,7 +147,7 @@ def test_forward_projection_gradient():
     w = torch.randn(1, 5, d, d // 2 + 1, dtype=torch.complex64)
 
     def loss(rec):
-        proj = extract_central_slices_rfft_3d(
+        proj = backend.extract_central_slices_rfft_3d(
             rec, zyx_matrices=True, rotation_matrices=rot, fftfreq_max=cut
         )
         return torch.real(torch.sum(torch.conj(w) * proj))
@@ -160,7 +156,8 @@ def test_forward_projection_gradient():
     assert _linear_grad_ratio_ok(loss, rec)
 
 
-def test_backprojection_matches_teamtomo_within_nyquist():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_backprojection_matches_teamtomo_within_nyquist(backend):
     """The 2D->3D insertion agrees with the canonical kernel inside the band.
 
     Slices are the rfft of real images, so they carry the Hermitian symmetry
@@ -180,7 +177,7 @@ def test_backprojection_matches_teamtomo_within_nyquist():
     images = torch.randn(P, d, d, dtype=torch.float32)
     proj = torch.fft.rfftn(images, dim=(-2, -1))  # Hermitian, DC at origin
 
-    mine, mine_w = insert_central_slices_rfft_3d(
+    mine, mine_w = backend.insert_central_slices_rfft_3d(
         proj,
         (d,) * 3,
         rotation_matrices=rot,
@@ -209,7 +206,8 @@ def test_backprojection_matches_teamtomo_within_nyquist():
     assert torch.allclose(mine_w[in_band], ref_w[in_band], atol=1e-4)
 
 
-def test_backprojection_gradient_and_weights():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_backprojection_gradient_and_weights(backend):
     """Backprojection grad (exact adjoint = forward projection) and weight output."""
     from scipy.spatial.transform import Rotation
 
@@ -224,7 +222,7 @@ def test_backprojection_gradient_and_weights():
     w_func = torch.randn(d, d, dh, dtype=torch.complex64)
 
     def loss(p):
-        dvol, _ = insert_central_slices_rfft_3d(
+        dvol, _ = backend.insert_central_slices_rfft_3d(
             p, (d,) * 3, zyx_matrices=True, rotation_matrices=rot, fftfreq_max=cut
         )
         return torch.real(torch.sum(torch.conj(w_func) * dvol))
@@ -234,7 +232,7 @@ def test_backprojection_gradient_and_weights():
 
     # weight accumulation returns a matching real volume
     weights = torch.rand(P, d, dh, dtype=torch.float32)
-    data_vol, weight_vol = insert_central_slices_rfft_3d(
+    data_vol, weight_vol = backend.insert_central_slices_rfft_3d(
         proj.detach(),
         (d,) * 3,
         zyx_matrices=True,
@@ -245,10 +243,10 @@ def test_backprojection_gradient_and_weights():
     assert weight_vol.shape == data_vol.shape
     assert weight_vol.dtype == torch.float32
     # no weights -> the weight volume of unit weights
-    _, unit_w = insert_central_slices_rfft_3d(
+    _, unit_w = backend.insert_central_slices_rfft_3d(
         proj.detach(), (d,) * 3, zyx_matrices=True, rotation_matrices=rot
     )
-    _, ones_w = insert_central_slices_rfft_3d(
+    _, ones_w = backend.insert_central_slices_rfft_3d(
         proj.detach(),
         (d,) * 3,
         zyx_matrices=True,
@@ -258,14 +256,9 @@ def test_backprojection_gradient_and_weights():
     assert torch.allclose(unit_w, ones_w)
 
 
-def test_rfft_layer_rank_single_and_multichannel():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_rfft_layer_rank_single_and_multichannel(backend):
     """rfft-layer extract/insert: single (squeeze) vs multichannel (transpose)."""
-    from torch_fourier_slice import (
-        extract_central_slices_rfft_3d,
-        extract_central_slices_rfft_3d_multichannel,
-        insert_central_slices_rfft_3d,
-        insert_central_slices_rfft_3d_multichannel,
-    )
 
     torch.manual_seed(0)
     d, P, bv = 24, 5, 3
@@ -274,48 +267,51 @@ def test_rfft_layer_rank_single_and_multichannel():
     vols = torch.randn(bv, d, d, dh, dtype=torch.complex64)
 
     # single extract: (d, h, w) -> (P, h, w)
-    s0 = extract_central_slices_rfft_3d(vols[0], rot)
+    s0 = backend.extract_central_slices_rfft_3d(vols[0], rot)
     assert s0.shape == (P, d, dh)
 
     # multichannel, shared poses: (bv, d, h, w) -> (P, bv, h, w)
-    sm = extract_central_slices_rfft_3d_multichannel(vols, rot)
+    sm = backend.extract_central_slices_rfft_3d_multichannel(vols, rot)
     assert sm.shape == (P, bv, d, dh)
     for i in range(bv):
-        assert torch.allclose(sm[:, i], extract_central_slices_rfft_3d(vols[i], rot))
+        assert torch.allclose(
+            sm[:, i], backend.extract_central_slices_rfft_3d(vols[i], rot)
+        )
 
     # multichannel, per-volume poses: rotations (bv, P, 3, 3)
     rots_pv = torch.stack([_rand_rot(P, i + 1) for i in range(bv)])
-    smp = extract_central_slices_rfft_3d_multichannel(vols, rots_pv)
+    smp = backend.extract_central_slices_rfft_3d_multichannel(vols, rots_pv)
     assert smp.shape == (P, bv, d, dh)
     for i in range(bv):
-        ref = extract_central_slices_rfft_3d(vols[i], rots_pv[i])
-        assert torch.allclose(smp[:, i], ref)
+        ref = backend.extract_central_slices_rfft_3d(vols[i], rots_pv[i])
+        assert torch.allclose(smp[:, i], ref, atol=1e-5)  # float32 rounding
 
     # single insert: (P, h, w) -> (d, h, w)
     imgs = torch.randn(P, d, dh, dtype=torch.complex64)
-    v0, w0 = insert_central_slices_rfft_3d(imgs, (d,) * 3, rot)
+    v0, w0 = backend.insert_central_slices_rfft_3d(imgs, (d,) * 3, rot)
     assert v0.shape == w0.shape == (d, d, dh)
 
     # multichannel insert: (P, bv, h, w) -> (bv, d, h, w)
     imgs_m = torch.randn(P, bv, d, dh, dtype=torch.complex64)
-    vm, wm = insert_central_slices_rfft_3d_multichannel(imgs_m, (d,) * 3, rot)
+    vm, wm = backend.insert_central_slices_rfft_3d_multichannel(imgs_m, (d,) * 3, rot)
     assert vm.shape == wm.shape == (bv, d, d, dh)
     for i in range(bv):
-        vi, _ = insert_central_slices_rfft_3d(imgs_m[:, i], (d,) * 3, rot)
+        vi, _ = backend.insert_central_slices_rfft_3d(imgs_m[:, i], (d,) * 3, rot)
         assert torch.allclose(vm[i], vi)
 
     # gradients flow through the rank adaptation (squeeze / transpose)
     v = vols[0].clone().requires_grad_(True)
-    extract_central_slices_rfft_3d(v, rot).abs().pow(2).sum().backward()
+    backend.extract_central_slices_rfft_3d(v, rot).abs().pow(2).sum().backward()
     assert v.grad is not None and v.grad.shape == vols[0].shape
 
 
-def test_invalid_interpolation_raises():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_invalid_interpolation_raises(backend):
     """An unknown interpolation name is rejected."""
     vol = torch.randn(8, 8, 8)
     rfft, _ = _rfft_layouts(vol)
     with pytest.raises(ValueError, match="interpolation"):
-        extract_central_slices_rfft_3d(
+        backend.extract_central_slices_rfft_3d(
             rfft,
             zyx_matrices=True,
             rotation_matrices=torch.eye(3).reshape(1, 3, 3),
@@ -323,7 +319,8 @@ def test_invalid_interpolation_raises():
         )
 
 
-def test_cubic_is_more_accurate_than_linear():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_cubic_is_more_accurate_than_linear(backend):
     """Tricubic interpolation beats trilinear against an exact ground truth.
 
     The rfft of an isotropic blob is itself isotropic, so its exact central slice
@@ -341,7 +338,7 @@ def test_cubic_is_more_accurate_than_linear():
     rfft, _ = _rfft_layouts(volume)
     cutoff = 0.25  # stay well inside the band, away from the boundary clamp
 
-    truth = extract_central_slices_rfft_3d(
+    truth = backend.extract_central_slices_rfft_3d(
         rfft,
         zyx_matrices=True,
         rotation_matrices=torch.eye(3).reshape(1, 3, 3),
@@ -353,7 +350,7 @@ def test_cubic_is_more_accurate_than_linear():
 
     errors = {}
     for interpolation in ("linear", "cubic"):
-        out = extract_central_slices_rfft_3d(
+        out = backend.extract_central_slices_rfft_3d(
             rfft,
             zyx_matrices=True,
             rotation_matrices=rotations,
@@ -367,7 +364,8 @@ def test_cubic_is_more_accurate_than_linear():
     assert 3 * errors["cubic"] < errors["linear"]
 
 
-def test_cubic_gradients():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_cubic_gradients(backend):
     """Tricubic forward and backprojection gradients are exact."""
     from scipy.spatial.transform import Rotation
 
@@ -384,7 +382,7 @@ def test_cubic_gradients():
     wv = torch.randn(d, d, dh, dtype=torch.complex64)
 
     def forward_loss(rec):
-        proj = extract_central_slices_rfft_3d(
+        proj = backend.extract_central_slices_rfft_3d(
             rec,
             zyx_matrices=True,
             rotation_matrices=rot,
@@ -394,7 +392,7 @@ def test_cubic_gradients():
         return torch.real(torch.sum(torch.conj(wf) * proj))
 
     def backproject_loss(proj):
-        vol, _ = insert_central_slices_rfft_3d(
+        vol, _ = backend.insert_central_slices_rfft_3d(
             proj,
             (d,) * 3,
             zyx_matrices=True,
@@ -443,8 +441,9 @@ def _herm_projection(n, box, seed):
     return torch.fft.rfftn(img, dim=(-2, -1)).contiguous()
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
-def test_forward_pose_gradients(interp):
+def test_forward_pose_gradients(backend, interp):
     """Forward-projection gradients w.r.t. rotations and shifts (finite difference)."""
     torch.manual_seed(0)
     d, P = 20, 3
@@ -455,7 +454,7 @@ def test_forward_pose_gradients(interp):
     target = torch.randn(P, d, d // 2 + 1, dtype=torch.complex64)
 
     def proj_loss(rot, sh):
-        p = extract_central_slices_rfft_3d(
+        p = backend.extract_central_slices_rfft_3d(
             vol,
             zyx_matrices=True,
             rotation_matrices=rot,
@@ -473,8 +472,9 @@ def test_forward_pose_gradients(interp):
     assert _fd_ratio(lambda s: proj_loss(rot0, s), shift, eps=1e-3) < 3e-2
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
-def test_backprojection_pose_and_weight_gradients(interp):
+def test_backprojection_pose_and_weight_gradients(backend, interp):
     """Backprojection gradients w.r.t. rotations, shifts and weights (finite diff)."""
     torch.manual_seed(0)
     d, P = 20, 3
@@ -488,7 +488,7 @@ def test_backprojection_pose_and_weight_gradients(interp):
     weight_t = torch.randn(d, d, dh)
 
     def data_loss(rot, sh):
-        dvol, _ = insert_central_slices_rfft_3d(
+        dvol, _ = backend.insert_central_slices_rfft_3d(
             proj,
             (d,) * 3,
             zyx_matrices=True,
@@ -501,7 +501,7 @@ def test_backprojection_pose_and_weight_gradients(interp):
         return ((dvol - data_t).abs() ** 2).sum()
 
     def weight_loss(wts):
-        _, wvol = insert_central_slices_rfft_3d(
+        _, wvol = backend.insert_central_slices_rfft_3d(
             proj,
             (d,) * 3,
             zyx_matrices=True,
@@ -522,8 +522,9 @@ def test_backprojection_pose_and_weight_gradients(interp):
     assert _fd_ratio(weight_loss, wts, eps=1e-3) < 2e-2
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("flip_sign", [False, True])
-def test_ewald_curvature_matches_teamtomo(flip_sign):
+def test_ewald_curvature_matches_teamtomo(backend, flip_sign):
     """The canonical Ewald arguments bend the slice exactly as teamtomo does."""
     from scipy.spatial.transform import Rotation
 
@@ -547,7 +548,7 @@ def test_ewald_curvature_matches_teamtomo(flip_sign):
     flat = canonical_extract_central_slices_rfft_3d(
         volume_rfft=shifted, rotation_matrices=rot
     )
-    out = extract_central_slices_rfft_3d(rfft, rotation_matrices=rot, **ewald)
+    out = backend.extract_central_slices_rfft_3d(rfft, rotation_matrices=rot, **ewald)
     out_shifted = torch.fft.fftshift(out, dim=-2)
 
     mask = _radius_mask(d, fftfreq_max=0.3)  # curved slice must stay in band
@@ -560,8 +561,9 @@ def test_ewald_curvature_matches_teamtomo(flip_sign):
     assert diff.mean() < 1e-4 * scale.clamp(min=1.0)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
-def test_ewald_curvature_gradients(interp):
+def test_ewald_curvature_gradients(backend, interp):
     """Ewald curvature bends the slice; FD-check the now-active z-column Jacobian.
 
     A flat slice leaves the rotation's z-input column with zero gradient; a
@@ -581,14 +583,14 @@ def test_ewald_curvature_gradients(interp):
     data_t = torch.randn(d, d, dh, dtype=torch.complex64)
 
     # curvature must actually change the projection (otherwise the test is vacuous)
-    flat = extract_central_slices_rfft_3d(
+    flat = backend.extract_central_slices_rfft_3d(
         vol,
         zyx_matrices=True,
         rotation_matrices=rot0,
         fftfreq_max=cut,
         interpolation=interp,
     )
-    curved = extract_central_slices_rfft_3d(
+    curved = backend.extract_central_slices_rfft_3d(
         vol,
         zyx_matrices=True,
         rotation_matrices=rot0,
@@ -599,7 +601,7 @@ def test_ewald_curvature_gradients(interp):
     assert not torch.allclose(flat, curved, atol=1e-4)
 
     def proj_loss(rot, sh):
-        p = extract_central_slices_rfft_3d(
+        p = backend.extract_central_slices_rfft_3d(
             vol,
             zyx_matrices=True,
             rotation_matrices=rot,
@@ -612,7 +614,7 @@ def test_ewald_curvature_gradients(interp):
         return ((p - target).abs() ** 2).sum()
 
     def data_loss(rot):
-        dvol, _ = insert_central_slices_rfft_3d(
+        dvol, _ = backend.insert_central_slices_rfft_3d(
             proj,
             (d,) * 3,
             zyx_matrices=True,
@@ -633,8 +635,9 @@ def test_ewald_curvature_gradients(interp):
     assert _fd_ratio(data_loss, rot_b, eps=3e-4) < 5e-2
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
-def test_shifts_3d_gradients(interp):
+def test_shifts_3d_gradients(backend, interp):
     """3D (zyx, pre-rotation) shift: forward equivalence, grads, rotation coupling."""
     torch.manual_seed(0)
     d, P = 20, 3
@@ -653,7 +656,7 @@ def test_shifts_3d_gradients(interp):
     s2 = torch.randn(1, P, 2)
     s3 = torch.zeros(1, P, 3)
     s3[..., 1:] = s2
-    a = extract_central_slices_rfft_3d(
+    a = backend.extract_central_slices_rfft_3d(
         vol,
         zyx_matrices=True,
         rotation_matrices=eye,
@@ -661,7 +664,7 @@ def test_shifts_3d_gradients(interp):
         interpolation=interp,
         yx_shifts=True,
     )
-    b = extract_central_slices_rfft_3d(
+    b = backend.extract_central_slices_rfft_3d(
         vol,
         zyx_matrices=True,
         rotation_matrices=eye,
@@ -672,7 +675,7 @@ def test_shifts_3d_gradients(interp):
     assert torch.allclose(a, b, atol=1e-4)
 
     def proj_loss(rot, s3d):
-        p = extract_central_slices_rfft_3d(
+        p = backend.extract_central_slices_rfft_3d(
             vol,
             zyx_matrices=True,
             rotation_matrices=rot,
@@ -692,7 +695,7 @@ def test_shifts_3d_gradients(interp):
     assert _fd_ratio(lambda r: proj_loss(r, s3_0), rot, eps=3e-4) < 5e-2
 
     def data_loss(rot, s3d):
-        dvol, _ = insert_central_slices_rfft_3d(
+        dvol, _ = backend.insert_central_slices_rfft_3d(
             proj,
             (d,) * 3,
             zyx_matrices=True,
@@ -710,11 +713,9 @@ def test_shifts_3d_gradients(interp):
     assert _fd_ratio(lambda s: data_loss(rot0, s), s3vb, eps=3e-3) < 3e-2
 
 
-def test_output_shape_and_batching():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_output_shape_and_batching(backend):
     """Multi-volume / per-volume poses and custom output_shape (pose-major out)."""
-    from torch_fourier_slice import (
-        extract_central_slices_rfft_3d_multichannel,
-    )
 
     torch.manual_seed(2)
     d = 16
@@ -723,17 +724,18 @@ def test_output_shape_and_batching():
     rfft = torch.stack([_rfft_layouts(v)[0] for v in vols])
 
     rot = torch.eye(3).reshape(1, 1, 3, 3).repeat(2, 3, 1, 1)  # (bv=2, P=3, 3, 3)
-    out = extract_central_slices_rfft_3d_multichannel(rfft, rot)
+    out = backend.extract_central_slices_rfft_3d_multichannel(rfft, rot)
     assert out.shape == (3, 2, d, d // 2 + 1)  # (P, bv, h, w)
     assert out.is_complex()
 
-    out_small = extract_central_slices_rfft_3d_multichannel(
+    out_small = backend.extract_central_slices_rfft_3d_multichannel(
         rfft, rot, output_shape=(8, 8)
     )
     assert out_small.shape == (3, 2, 8, 8 // 2 + 1)
 
 
-def test_shifts_default_to_xyz_order():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_shifts_default_to_xyz_order(backend):
     """Shifts are xyz / xy by default; the zyx / yx flags take them flipped."""
     torch.manual_seed(0)
     d, P = 16, 4
@@ -749,15 +751,15 @@ def test_shifts_default_to_xyz_order():
         "yx_shifts": True,
     }
 
-    xyz = extract_central_slices_rfft_3d(rfft, rot, shifts_3d=s3, shifts_2d=s2)
-    zyx = extract_central_slices_rfft_3d(rfft, rot, **flipped)
-    unshifted = extract_central_slices_rfft_3d(rfft, rot)
+    xyz = backend.extract_central_slices_rfft_3d(rfft, rot, shifts_3d=s3, shifts_2d=s2)
+    zyx = backend.extract_central_slices_rfft_3d(rfft, rot, **flipped)
+    unshifted = backend.extract_central_slices_rfft_3d(rfft, rot)
     assert torch.equal(xyz, zyx)
     assert not torch.allclose(xyz, unshifted, atol=1e-4)
 
-    xyz_vol, _ = insert_central_slices_rfft_3d(
+    xyz_vol, _ = backend.insert_central_slices_rfft_3d(
         proj, (d,) * 3, rot, shifts_3d=s3, shifts_2d=s2
     )
-    zyx_vol, _ = insert_central_slices_rfft_3d(proj, (d,) * 3, rot, **flipped)
+    zyx_vol, _ = backend.insert_central_slices_rfft_3d(proj, (d,) * 3, rot, **flipped)
     # atomic accumulation order varies between runs: not bit-for-bit
     assert torch.allclose(xyz_vol, zyx_vol, rtol=1e-5, atol=1e-5)
