@@ -171,7 +171,6 @@ def test_sample_saves_no_stencil_intermediates():
 @pytest.mark.parametrize("channels", [None, 3])
 def test_insert_matches_torch(ndim, dtype, channels):
     coords = _coords(ndim, n=(6, 5))
-    values = _image(ndim, dtype, None, seed=5)  # any tensor of the right dtype
     values = torch.randn(
         (6, 5) + (() if channels is None else (channels,)), dtype=dtype
     )
@@ -193,11 +192,13 @@ def test_insert_is_in_place_and_accumulates_weights():
     values = torch.ones(30)
     with use_backend("mojo"):
         out, w = insert_into_image_2d(values, coords, image, weights=weights)
+        once_image, once_weights = out.clone(), w.clone()
         out2, w2 = insert_into_image_2d(values, coords, out, weights=w)
-    assert torch.allclose(image, out2)  # same storage, updated twice
-    assert torch.allclose(w2, 2 * w2 / 2) and torch.allclose(
-        w2.sum(), torch.tensor(60.0)
-    )
+    # the image and weights passed in are the ones written, twice
+    assert out2.data_ptr() == image.data_ptr() and w2.data_ptr() == weights.data_ptr()
+    assert torch.allclose(out2, 2 * once_image)
+    assert torch.allclose(w2, 2 * once_weights)
+    assert torch.allclose(w2.sum(), torch.tensor(60.0))
 
 
 @pytest.mark.parametrize("ndim", [1, 2, 3])
