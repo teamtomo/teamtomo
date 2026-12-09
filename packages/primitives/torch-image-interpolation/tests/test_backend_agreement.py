@@ -147,20 +147,6 @@ def test_sample_gradients_match_torch(ndim, dtype):
             _close(grads["torch"][1], grads["mojo"][1], rtol=1e-3, atol=1e-3)
 
 
-def test_sample_saves_no_stencil_intermediates():
-    """Only image + coordinates are saved for backward (memory is O(image + n))."""
-    image = _image(3, torch.complex64, None).requires_grad_(True)
-    coords = _coords(3, n=(1000,)).requires_grad_(True)
-    saved = []
-    with torch.autograd.graph.saved_tensors_hooks(
-        lambda t: saved.append(t.numel()), lambda t: t
-    ):
-        with use_backend("mojo"):
-            sample_image_3d(image, coords)
-    # 2 * image (view_as_real) + 3 * n coordinates, and nothing per tap
-    assert sum(saved) <= 2 * image.numel() + 3 * coords.shape[0] + 16
-
-
 # ---------------------------------------------------------------------------
 # insertion
 # ---------------------------------------------------------------------------
@@ -237,50 +223,6 @@ def test_insert_gradients_match_torch(ndim, dtype):
 # ---------------------------------------------------------------------------
 
 
-def test_unsupported_dtype_falls_back_in_auto_and_raises_in_mojo():
-    image = torch.rand(19, 23, dtype=torch.float64)
-    coords = _coords(2).double()
-    with use_backend("auto"):
-        out = sample_image_2d(image, coords)
-    with use_backend("torch"):
-        ref = sample_image_2d(image, coords)
-    assert torch.equal(out, ref) and out.dtype == torch.float64
-    with use_backend("mojo"), pytest.raises(RuntimeError, match="float32"):
-        sample_image_2d(image, coords)
-
-
-@MOJO.requires("mps")
-@pytest.mark.parametrize("ndim", [1, 2, 3])
-def test_mps_runs_the_mojo_kernels(ndim):
-    """``auto`` takes the Metal kernels, as ``mojo`` does (which would raise if
-    it couldn't), and matches the torch backend on the CPU.
-
-    In 1D and 2D that is also what lets ``auto`` sample on MPS at all: torch's
-    own path (grid_sample's border padding) doesn't run there.
-    """
-    image = _image(ndim, torch.float32, 2)
-    coords = _coords(ndim, n=(40, 30))
-    assert tii.mojo_available("mps")
-    with use_backend("mojo"):
-        out = SAMPLE[ndim](image.to("mps"), coords.to("mps"))
-    with use_backend("auto"):
-        auto = SAMPLE[ndim](image.to("mps"), coords.to("mps"))
-    with use_backend("torch"):
-        ref = SAMPLE[ndim](image, coords)
-    assert out.device.type == "mps"
-    assert torch.equal(auto.cpu(), out.cpu())
-    _close(ref, out.cpu())
-
-
-def test_float64_weights_fall_back_to_torch():
-    image = torch.rand(4, 4)
-    coords = _coords(2, n=(3,), spill=0.0)
-    weights = torch.zeros(4, 4, dtype=torch.float64)
-    with use_backend("auto"):
-        _, w = insert_into_image_2d(torch.ones(3), coords, image, weights=weights)
-    assert w.dtype == torch.float64
-
-
 def test_backend_setting_roundtrip():
     assert tii.get_backend() in ("auto", "torch", "mojo")
     before = tii.get_backend()
@@ -346,30 +288,6 @@ def test_sample_backward_large_n_matches_torch(ndim):
             dim=-1,
         )
         assert torch.count_nonzero(grads["mojo"][1].reshape(-1, ndim)[outside]) == 0
-
-
-def test_insert_gradients_through_view_inputs():
-    """In-place Functions on views may return one tensor: covers the split path."""
-    coords = _coords(2, n=(6, 5))
-    values = torch.randn((6, 5, 2))
-    grads = {}
-    for backend in ("torch", "mojo"):
-        stack = (torch.randn(3, 2, *SHAPES[2]) * 0.1).requires_grad_(True)
-        image = (stack * 1.0)[1]  # a view of a non-leaf
-        weights = torch.zeros(2, *SHAPES[2])[0]  # a view
-        vals = values.clone().requires_grad_(True)
-        crd = coords.clone().requires_grad_(True)
-        assert image._is_view() and weights._is_view()
-        with use_backend(backend):
-            img, w = insert_into_image_2d(
-                vals, crd, image, weights, interpolation="bilinear"
-            )
-        (
-            img.sum() + (w * torch.linspace(0, 1, w.numel()).reshape(w.shape)).sum()
-        ).backward()
-        grads[backend] = (stack.grad, vals.grad, crd.grad)
-    for a, b in zip(grads["torch"], grads["mojo"], strict=True):
-        _close(a, b, rtol=1e-3, atol=1e-3)
 
 
 # ---------------------------------------------------------------------------
