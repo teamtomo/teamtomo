@@ -11,7 +11,7 @@ density-compensated proj/backproj round trip.
 
 import pytest
 import torch
-from _ops import mojo_gpu_device, requires_mojo_gpu
+from _ops import GPU_DEVICES
 
 from torch_fourier_slice import (
     extract_central_lines_rfft_3d,
@@ -460,12 +460,12 @@ def test_line_output_length():
 # ---------------------------------------------------------------------------
 
 
-@requires_mojo_gpu
+@pytest.mark.parametrize("gpu", GPU_DEVICES)
 @pytest.mark.parametrize("interp", ["linear", "cubic"])
 @pytest.mark.parametrize("d", [48, 47])
-def test_gpu_line_matches_cpu(interp, d):
+def test_gpu_line_matches_cpu(interp, d, gpu):
     """The GPU line kernels reproduce the CPU result and stay on device."""
-    dev = mojo_gpu_device()
+    dev = gpu
     torch.manual_seed(0)
     P = 10
     dh = d // 2 + 1
@@ -506,11 +506,11 @@ def test_gpu_line_matches_cpu(interp, d):
     assert torch.allclose(gw.cpu(), cw, atol=1e-4)
 
 
-@requires_mojo_gpu
+@pytest.mark.parametrize("gpu", GPU_DEVICES)
 @pytest.mark.parametrize("d", [24, 23])
-def test_gpu_line_pose_weight_gradients_match_cpu(d):
+def test_gpu_line_pose_weight_gradients_match_cpu(d, gpu):
     """The GPU direction/shift/weight backward kernels reproduce the CPU grads."""
-    dev = mojo_gpu_device()
+    dev = gpu
     torch.manual_seed(0)
     P = 4
     dh = d // 2 + 1

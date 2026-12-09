@@ -11,8 +11,10 @@ from typing import NamedTuple
 
 import pytest
 import torch
+from _gpu_devices import MojoDevices
 
 import torch_fourier_slice
+from torch_fourier_slice._backend import _loader
 
 N = 12  # real-space side of every volume, image and line
 W = N // 2 + 1  # its rfft width
@@ -45,70 +47,10 @@ requires_mojo = pytest.mark.skipif(
 )
 
 
-def _gpu_device() -> str | None:
-    """The GPU device of this machine (``"mps"`` or ``"cuda"``), or None."""
-    if torch.backends.mps.is_available():
-        return "mps"
-    if torch.cuda.is_available():
-        return "cuda"
-    return None
-
-
-def _kernels_unavailable_reason() -> str | None:
-    """Why the Mojo CPU or GPU kernels can't be tested here, or None if they can."""
-    from torch_fourier_slice._backend import _loader
-
-    # `load_error` rather than `mojo_kernels_available`: a GPU build that fails
-    # must skip these, not warn (an error under this package's pytest
-    # configuration) while the module is collected
-    for kind in ("cpu", "gpu"):
-        error = _loader.load_error(kind)
-        if error is not None:
-            summary = str(error).strip().splitlines()[0]
-            return (
-                f"needs the Mojo {kind.upper()} kernels, which are unavailable: "
-                f"{summary}"
-            )
-    return None
-
-
-def mojo_gpu_device() -> str | None:
-    """The GPU device (``"mps"`` or ``"cuda"``) the Mojo GPU kernels run on, or None.
-
-    None also where the CPU or the GPU kernels didn't build or load (e.g. no
-    Metal Toolchain): a GPU tensor then runs the torch reference, and a test of
-    the GPU kernels would compare that instead.
-    """
-    device = _gpu_device()
-    if device is None or _kernels_unavailable_reason() is not None:
-        return None
-    return device
-
-
-def _gpu_skip_reason() -> str | None:
-    if _gpu_device() is None:
-        return "no GPU (CUDA or MPS) device"
-    return _kernels_unavailable_reason()
-
-
-def _cuda_skip_reason() -> str | None:
-    if not torch.cuda.is_available():
-        return "no CUDA device"
-    return _kernels_unavailable_reason()
-
-
-# skipped with the reason, so that the `-rs` summary shows what a run left out
-_GPU_SKIP = _gpu_skip_reason()
-requires_mojo_gpu = pytest.mark.skipif(_GPU_SKIP is not None, reason=_GPU_SKIP or "")
-_CUDA_SKIP = _cuda_skip_reason()
-requires_mojo_cuda = pytest.mark.skipif(_CUDA_SKIP is not None, reason=_CUDA_SKIP or "")
-DEVICES = [
-    "cpu",
-    pytest.param(
-        "cuda",
-        marks=requires_mojo_cuda,
-    ),
-]
+# the Mojo kernels on each device, skipped with the reason where they can't run
+MOJO = MojoDevices(_loader.load_error)
+DEVICES = ["cpu", MOJO.param("cuda")]
+GPU_DEVICES = [MOJO.param("cuda"), MOJO.param("mps")]
 
 
 def _complex(generator: torch.Generator, *shape: int) -> torch.Tensor:

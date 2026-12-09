@@ -2,10 +2,10 @@
 
 import pytest
 import torch
+from _ops import MOJO
 
 import torch_fourier_slice as tfs
 from torch_fourier_slice import mojo_kernels_available
-from torch_fourier_slice._backend import _loader
 
 BACKENDS = [
     pytest.param(
@@ -33,12 +33,8 @@ DEVICES = [
 @pytest.fixture(params=BACKENDS)
 def backend(request):
     device = request.node.callspec.params.get("device", "cpu")
-    if request.param == "mojo" and device != "cpu":
-        # `load_error`: a failed GPU build must skip, not warn
-        error = _loader.load_error("gpu")
-        if error is not None:
-            summary = str(error).strip().splitlines()[0]
-            pytest.skip(f"needs the Mojo GPU kernels, which are unavailable: {summary}")
+    if request.param == "mojo" and (reason := MOJO.skip_reason(device)):
+        pytest.skip(reason)
     with tfs.use_backend(request.param):
         yield request.param
 

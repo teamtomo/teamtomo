@@ -7,7 +7,7 @@ deliberate fraction outside the image so the masking path is exercised.
 
 import pytest
 import torch
-from _gpu_devices import gpu_param, requires_mojo_gpu
+from _gpu_devices import MojoDevices
 
 import torch_image_interpolation as tii
 from torch_image_interpolation import (
@@ -19,15 +19,18 @@ from torch_image_interpolation import (
     sample_image_3d,
     use_backend,
 )
+from torch_image_interpolation._mojo_backend._kernels import load_error
 
 pytestmark = pytest.mark.skipif(
     not tii.mojo_available("cpu"),
     reason="mojo package not installed / kernels failed to compile",
 )
 
+MOJO = MojoDevices(load_error)
+
 # the GPU kernels on either accelerator, skipped (with the reason) where it is
 # absent or the GPU kernels didn't build
-DEVICES = ["cpu", gpu_param("cuda"), gpu_param("mps")]
+DEVICES = ["cpu", MOJO.param("cuda"), MOJO.param("mps")]
 
 SAMPLE = {1: sample_image_1d, 2: sample_image_2d, 3: sample_image_3d}
 INSERT = {1: insert_into_image_1d, 2: insert_into_image_2d, 3: insert_into_image_3d}
@@ -245,7 +248,7 @@ def test_unsupported_dtype_falls_back_in_auto_and_raises_in_mojo():
         sample_image_2d(image, coords)
 
 
-@requires_mojo_gpu("mps")
+@MOJO.requires("mps")
 @pytest.mark.parametrize("ndim", [1, 2, 3])
 def test_mps_runs_the_mojo_kernels(ndim):
     """``auto`` takes the Metal kernels, as ``mojo`` does (which would raise if

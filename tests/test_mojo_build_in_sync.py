@@ -1,4 +1,4 @@
-"""The Mojo build / cache / load module is shared by copy between packages."""
+"""Modules the Mojo-backed packages share by copy."""
 
 from pathlib import Path
 
@@ -17,3 +17,17 @@ def test_mojo_build_copies_are_identical():
     first, *others = (path.read_text() for path in COPIES)
     for path, content in zip(COPIES[1:], others, strict=True):
         assert content == first, f"{path} differs from {COPIES[0]}"
+
+
+GPU_DEVICES_COPIES = [
+    PRIMITIVES / "torch-fourier-slice/tests/_gpu_devices.py",
+    PRIMITIVES / "torch-image-interpolation/tests/_gpu_devices.py",
+]
+
+
+def test_gpu_devices_test_helper_copies_are_identical():
+    """Both packages' tests run in one pytest session, which imports
+    ``_gpu_devices`` once: the copy imported first serves both."""
+    first, *others = (path.read_text() for path in GPU_DEVICES_COPIES)
+    for path, content in zip(GPU_DEVICES_COPIES[1:], others, strict=True):
+        assert content == first, f"{path} differs from {GPU_DEVICES_COPIES[0]}"

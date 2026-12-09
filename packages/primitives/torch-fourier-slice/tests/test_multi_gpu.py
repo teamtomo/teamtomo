@@ -10,6 +10,7 @@ import types
 
 import pytest
 import torch
+from _ops import MOJO
 
 import torch_fourier_slice as tfs
 from torch_fourier_slice import reference
@@ -63,10 +64,7 @@ def test_mps_is_device_zero(dummy_sessions):
 # the real kernels on a second GPU
 # ---------------------------------------------------------------------------
 
-needs_two_gpus = pytest.mark.skipif(
-    torch.cuda.device_count() < 2 or _loader.load_error("gpu") is not None,
-    reason="needs the Mojo GPU kernels and two CUDA devices",
-)
+needs_two_gpus = MOJO.requires_cuda_devices(2)
 
 
 def _volume_rfft_and_rotations(device):
