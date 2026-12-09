@@ -11,6 +11,7 @@ Only the rfft-level operators: in the real-space layer (``project_3d_to_2d``
 import pytest
 import torch
 from _ops import (
+    BACKENDS,
     DEVICES,
     MOJO,
     OPS,
@@ -90,3 +91,46 @@ def test_no_poses_reaches_every_gpu_entry_point(monkeypatch, user_stream):
         run_all()
 
     assert {call.name for call in calls} == GPU_ENTRY_POINTS
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("device", DEVICES)
+def test_projection_of_no_poses_is_empty(backend, device):
+    """torch's FFTs reject an empty batch; the kernels handle one."""
+    volume = torch.randn(12, 12, 12, device=device)
+    volumes = torch.randn(3, 12, 12, 12, device=device)
+    no_rotations = torch.empty(0, 3, 3, device=device)
+    no_directions = torch.empty(0, 2, device=device)
+
+    images = backend.project_3d_to_2d(volume, no_rotations)
+    assert images.shape == (0, 12, 12) and images.dtype == volume.dtype
+    assert backend.project_3d_to_2d_multichannel(volumes, no_rotations).shape == (
+        0,
+        3,
+        12,
+        12,
+    )
+    assert backend.project_2d_to_1d(volume[0], no_directions).shape == (0, 12)
+    assert backend.project_2d_to_1d_multichannel(
+        volumes[:, 0], no_directions
+    ).shape == (
+        0,
+        3,
+        12,
+    )
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("device", DEVICES)
+def test_backprojection_of_no_images_is_zero(backend, device):
+    no_rotations = torch.empty(0, 3, 3, device=device)
+
+    volume = backend.backproject_2d_to_3d(
+        torch.empty(0, 12, 12, device=device), no_rotations
+    )
+    assert volume.shape == (12, 12, 12) and not volume.any()
+
+    volumes = backend.backproject_2d_to_3d_multichannel(
+        torch.empty(0, 3, 12, 12, device=device), no_rotations
+    )
+    assert volumes.shape == (3, 12, 12, 12) and not volumes.any()

@@ -263,3 +263,36 @@ def line_name(operation, kind, multichannel=False):
     """The name of a central-line function: ``extract``/``insert``, ``3d``/``2d``."""
     suffix = "_multichannel" if multichannel else ""
     return f"{operation}_central_lines_rfft_{kind}{suffix}"
+
+
+def gaussian_blob(sidelength: int, sigma: float = 4.0) -> torch.Tensor:
+    """Isotropic Gaussian centred in a cubic box."""
+    axis = torch.arange(sidelength, dtype=torch.float32) - sidelength // 2
+    zz, yy, xx = torch.meshgrid(axis, axis, axis, indexing="ij")
+    return torch.exp(-(zz**2 + yy**2 + xx**2) / (2 * sigma**2))
+
+
+def random_directions_3d(n, seed):
+    """n random zyx unit directions (the line's ``u = R @ x_hat``)."""
+    return random_rotations(n, seed)[
+        :, :, 2
+    ].contiguous()  # third column of the zyx matrix
+
+
+def hermitian_lines(n, box, seed):
+    """A valid (Hermitian) line stack: the rfft of a real 1D signal per node."""
+    g = torch.Generator().manual_seed(seed)
+    return torch.fft.rfft(torch.randn(n, box, generator=g), dim=-1).contiguous()
+
+
+def rfft_layouts(volume: torch.Tensor):
+    """Return (rfft, rfft_shifted) for a real cubic volume.
+
+    rfft         : rfft with DC at origin (unshifted)  -- this package's layout
+    rfft_shifted : fftshifted on z/y (DC centered)     -- the classic layout
+    """
+    v = torch.fft.fftshift(volume, dim=(-3, -2, -1))
+    full = torch.fft.rfftn(v, dim=(-3, -2, -1))
+    rfft_shifted = torch.fft.fftshift(full, dim=(-3, -2))
+    rfft = torch.fft.ifftshift(rfft_shifted, dim=(-3, -2)).contiguous()
+    return rfft, rfft_shifted
