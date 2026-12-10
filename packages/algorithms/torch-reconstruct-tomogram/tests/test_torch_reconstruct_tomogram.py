@@ -412,4 +412,3 @@ def test_no_highpass_without_preprocessing(tmp_path, monkeypatch):
     tilt_series = make_tilt_series(tmp_path)
     reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, preprocess=False)
     assert calls == []
-
