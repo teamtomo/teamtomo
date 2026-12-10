@@ -195,14 +195,14 @@ def reconstruct_subvolume(
       data is left wherever the caller put it
     - preprocess, if True (default), applies
       `torch_tilt_series.preprocess_tilt_series_images` to the loaded images
-      before reconstruction - by default plane subtraction, a hard high-pass
-      at the subvolume's size (see below) with no low-pass, i.e. up to
-      Nyquist, and central-crop normalization. Structure larger than the
-      subvolume can only appear in it as an offset or gradient, so the
-      high-pass cuts at one period per subvolume: `low` defaults to
-      `input_pixel_spacing / (sidelength * output_pixel_spacing)` cycles per
-      input pixel. Pass `low=` to choose another cutoff (`low=0` removes only
-      the mean, the previous default)
+      before reconstruction: plane subtraction, a hard high-pass and
+      central-crop normalization, with no low-pass. The high-pass removes
+      structure larger than the subvolume, which the subvolume could only
+      hold as an offset or gradient. Its cutoff `low` defaults to one period
+      per subvolume: `input_pixel_spacing / (sidelength *
+      output_pixel_spacing)` cycles per input pixel. Pass `low=` to set
+      another cutoff, or `low=0` to remove only the mean (the previous
+      default)
     - `**preprocessing_kwargs` are forwarded to `preprocess_tilt_series_images`,
       overriding any of its defaults (`low`, `high`, `falloff`,
       `bandpass_padding`, `subtract_background`, `normalize`) - see that
@@ -275,15 +275,14 @@ def reconstruct_tomogram(
       caller-supplied data is left wherever the caller put it
     - preprocess, if True (default), applies
       `torch_tilt_series.preprocess_tilt_series_images` to the loaded images
-      before reconstruction - by default plane subtraction, a hard high-pass
-      at the patch spacing (see below) with no low-pass, i.e. up to Nyquist,
-      and central-crop normalization. Patches are reconstructed on their own,
-      so structure larger than a patch comes out as a blocky low-frequency
-      field with seams on the patch grid; filtering the whole images, before
-      patches are cut, removes it. `low` defaults to
-      `input_pixel_spacing / (sidelength * output_pixel_spacing)` cycles per
-      input pixel, one period per patch. Pass `low=` to choose another cutoff
-      (`low=0` removes only the mean, the previous default)
+      before reconstruction: plane subtraction, a hard high-pass and
+      central-crop normalization, with no low-pass. Patches are reconstructed
+      independently, so structure larger than a patch would show up as a
+      blocky field with seams on the patch grid; the high-pass removes it.
+      Its cutoff `low` defaults to one period per patch: `input_pixel_spacing
+      / (sidelength * output_pixel_spacing)` cycles per input pixel. Pass
+      `low=` to set another cutoff, or `low=0` to remove only the mean (the
+      previous default)
     - `**preprocessing_kwargs` are forwarded to `preprocess_tilt_series_images`,
       overriding any of its defaults (`low`, `high`, `falloff`,
       `bandpass_padding`, `subtract_background`, `normalize`) - see that
