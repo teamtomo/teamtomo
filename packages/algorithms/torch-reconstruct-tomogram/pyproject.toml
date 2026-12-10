@@ -49,7 +49,7 @@ classifiers = [
 dependencies = [
     "torch",
     "einops",
-    "torch-fourier-slice",
+    "torch-fourier-slice>=0.7.0",
     "torch-fourier-rescale",
     "torch-ctf",
     "torch-grid-utils>=0.0.8",

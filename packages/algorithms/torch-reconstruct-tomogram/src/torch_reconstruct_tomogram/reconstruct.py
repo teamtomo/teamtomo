@@ -71,6 +71,10 @@ def _reconstruct_subvolume(
         image_shape=(sidelength_padded_native, sidelength_padded_native),
         target_shape=(sidelength_padded_output, sidelength_padded_output),
     )
+    # the insertion takes the rfft with DC at the origin
+    particle_tilt_series_rfft = torch.fft.ifftshift(
+        particle_tilt_series_rfft, dim=(-2,)
+    )
 
     particle_tilt_series_rfft = einops.rearrange(
         particle_tilt_series_rfft,
@@ -85,10 +89,9 @@ def _reconstruct_subvolume(
         fftfreq_max=0.5,
     )
 
+    # one weight volume per position
     valid_weights = weights > 1e-3
-    patches_rfft[:, valid_weights] /= weights[valid_weights]
-
-    patches_rfft = torch.fft.ifftshift(patches_rfft, dim=(-3, -2))
+    patches_rfft[valid_weights] /= weights[valid_weights]
 
     patches = torch.fft.irfftn(
         patches_rfft,

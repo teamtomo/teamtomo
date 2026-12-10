@@ -1,4 +1,4 @@
-"""Hermitian bookkeeping of the insertions (backprojections), on both backends.
+"""Hermitian bookkeeping of the insertions, on every backend.
 
 An rfft stores the kx >= 0 half of a Hermitian spectrum. On the kx = 0 and (even n)
 kx = n/2 planes both voxels of a conjugate pair are stored, since -0 = 0 and -n/2 is
@@ -9,46 +9,23 @@ sample is weighted to count its pair once (see `_input_pixel_scale`).
 Done right, an insertion is the exact adjoint of the matching extraction as a map
 between real arrays, with no radius cutoff and without excluding any boundary
 frequency. That is what these tests check, plus that the weights follow the data
-and that the autograd backward passes are exact transposes.
+and that the autograd backward passes are exact transposes. They run on the Mojo
+kernels and the torch reference.
 """
+
+import itertools
 
 import numpy as np
 import pytest
 import torch
+from _ops import BACKENDS, MOJO_BACKEND, requires_mojo
 from scipy.spatial.transform import Rotation
 
-from torch_fourier_slice import (
-    extract_central_slices_rfft_3d,
-    insert_central_slices_rfft_3d,
-)
-from torch_fourier_slice.experimental import (
-    extract_central_line_rfft_2d as mojo_extract_central_line_rfft_2d,
-)
-from torch_fourier_slice.experimental import (
-    extract_central_line_rfft_3d as mojo_extract_central_line_rfft_3d,
-)
-from torch_fourier_slice.experimental import (
-    extract_central_slices_rfft_3d as mojo_extract_central_slices_rfft_3d,
-)
-from torch_fourier_slice.experimental import (
-    insert_central_line_rfft_2d as mojo_insert_central_line_rfft_2d,
-)
-from torch_fourier_slice.experimental import (
-    insert_central_line_rfft_3d as mojo_insert_central_line_rfft_3d,
-)
-from torch_fourier_slice.experimental import (
-    insert_central_slices_rfft_3d as mojo_insert_central_slices_rfft_3d,
-)
-from torch_fourier_slice.experimental import mojo_kernels_available
-
-requires_mojo = pytest.mark.skipif(
-    not mojo_kernels_available(),
-    reason="mojo package not installed / kernels failed to compile",
-)
+from torch_fourier_slice import reference
 
 N_POSES = 8
-# larger than any frequency, so nothing is cut off
-NO_CUTOFF = 1e3
+# a `cutoff` that leaves `fftfreq_max` at its default, the Nyquist radius
+DEFAULT_CUTOFF = "default"
 
 
 def _rotations(seed: int = 3) -> torch.Tensor:
@@ -77,132 +54,154 @@ class _Insertion:
         self.output_shape = output_shape
 
 
-def _torch_slices(sidelength: int, rotations: torch.Tensor) -> _Insertion:
-    shape = (sidelength,) * 3
-
-    def insert(slices, weights=None):
-        data, weight = insert_central_slices_rfft_3d(
-            torch.fft.fftshift(slices, dim=-2), shape, rotations, zyx_matrices=True
-        )
-        return (
-            torch.fft.ifftshift(data, dim=(-3, -2)),
-            torch.fft.ifftshift(weight, dim=(-3, -2)),
-        )
-
-    def extract(volume):
-        slices = extract_central_slices_rfft_3d(
-            torch.fft.fftshift(volume, dim=(-3, -2)), rotations, zyx_matrices=True
-        )
-        return torch.fft.ifftshift(slices, dim=-2)
-
-    return _Insertion(insert, extract, (sidelength,) * 2, shape)
-
-
-def _mojo_slices(
+def _backend_slices(
+    module,
     sidelength: int,
     rotations: torch.Tensor,
     interpolation: str = "linear",
-    cutoff: float = NO_CUTOFF,
+    cutoff: float | str | None = None,
     oversampling: float = 1.0,
     **shifts,
 ) -> _Insertion:
-    """`shifts` are `shifts_2d` / `shifts_3d`, passed to both operations."""
-    volume_sidelength = round(sidelength * oversampling)
+    """`module` provides the slice functions; `cutoff` is in input pixels.
+
+    A `cutoff` of None keeps every frequency (`fftfreq_max=None`), and
+    `DEFAULT_CUTOFF` leaves `fftfreq_max` at its default (the Nyquist radius).
+
+    `shifts` holds the further options both operations take (`shifts_2d`,
+    `shifts_3d`, `transform_matrix`). Poses and shifts are in the kernels' zyx /
+    yx order.
+    """
+    volume_shape = (round(sidelength * oversampling),) * 3
+    options = {
+        "zyx_matrices": True,
+        "zyx_shifts": True,
+        "yx_shifts": True,
+        "interpolation": interpolation,
+        **shifts,
+    }
+    if cutoff != DEFAULT_CUTOFF:
+        options["fftfreq_max"] = None if cutoff is None else cutoff / sidelength
 
     def insert(slices, weights=None):
-        return mojo_insert_central_slices_rfft_3d(
-            slices,
-            rotations,
-            weights=weights,
-            oversampling=oversampling,
-            fourier_radius_cutoff=cutoff,
-            interpolation=interpolation,
-            **shifts,
+        return module.insert_central_slices_rfft_3d(
+            slices, volume_shape, rotations, weights=weights, **options
         )
 
     def extract(volume):
-        return mojo_extract_central_slices_rfft_3d(
+        return module.extract_central_slices_rfft_3d(
             volume.contiguous(),
             rotations,
             output_shape=(sidelength, sidelength),
-            oversampling=oversampling,
-            fourier_radius_cutoff=cutoff,
-            interpolation=interpolation,
-            **shifts,
+            **options,
         )
 
-    return _Insertion(insert, extract, (sidelength,) * 2, (volume_sidelength,) * 3)
+    return _Insertion(insert, extract, (sidelength,) * 2, volume_shape)
 
 
-def _mojo_lines(
+def _mojo_slices(*args, **kwargs) -> _Insertion:
+    return _backend_slices(MOJO_BACKEND, *args, **kwargs)
+
+
+def _reference_slices(*args, **kwargs) -> _Insertion:
+    return _backend_slices(reference, *args, **kwargs)
+
+
+def _backend_lines(
+    module,
     sidelength: int,
     directions: torch.Tensor,
     interpolation: str = "linear",
-    cutoff: float = NO_CUTOFF,
+    cutoff: float | str | None = None,
     oversampling: float = 1.0,
     **shifts,
 ) -> _Insertion:
-    """`shifts` are `shifts_3d` (3D lines) / `shifts_2d` (2D lines)."""
+    """`module` provides the line functions; `cutoff` is in input pixels.
+
+    A `cutoff` of None keeps every frequency (`fftfreq_max=None`), and
+    `DEFAULT_CUTOFF` leaves `fftfreq_max` at its default (the Nyquist radius).
+
+    `shifts` are `shifts_3d` (3D lines) / `shifts_2d` (2D lines). Directions and
+    shifts are in zyx / yx order.
+    """
     ndim = directions.shape[-1]
+    insert_fn = getattr(module, f"insert_central_lines_rfft_{ndim}d")
+    extract_fn = getattr(module, f"extract_central_lines_rfft_{ndim}d")
     if ndim == 3:
-        insert_fn, extract_fn = (
-            mojo_insert_central_line_rfft_3d,
-            mojo_extract_central_line_rfft_3d,
-        )
+        order = {"zyx_directions": True, "zyx_shifts": True}
     else:
-        insert_fn, extract_fn = (
-            mojo_insert_central_line_rfft_2d,
-            mojo_extract_central_line_rfft_2d,
-        )
+        order = {"yx_directions": True, "yx_shifts": True}
+    output_shape = (round(sidelength * oversampling),) * ndim
+    options = {
+        "interpolation": interpolation,
+        **order,
+        **shifts,
+    }
+    if cutoff != DEFAULT_CUTOFF:
+        options["fftfreq_max"] = None if cutoff is None else cutoff / sidelength
 
     def insert(lines, weights=None):
         return insert_fn(
             lines,
+            output_shape,
             directions,
             weights=weights,
-            oversampling=oversampling,
-            fourier_radius_cutoff=cutoff,
-            interpolation=interpolation,
-            **shifts,
+            line_length=sidelength,
+            **options,
         )
 
     def extract(array):
         return extract_fn(
-            array.contiguous(),
-            directions,
-            output_length=sidelength,
-            oversampling=oversampling,
-            fourier_radius_cutoff=cutoff,
-            interpolation=interpolation,
-            **shifts,
+            array.contiguous(), directions, output_length=sidelength, **options
         )
 
-    output_sidelength = round(sidelength * oversampling)
-    return _Insertion(insert, extract, (sidelength,), (output_sidelength,) * ndim)
+    return _Insertion(insert, extract, (sidelength,), output_shape)
 
 
-CASES = [
-    pytest.param(lambda: _torch_slices(16, _rotations()), id="torch-slices-even"),
-    pytest.param(lambda: _torch_slices(15, _rotations()), id="torch-slices-odd"),
-]
-for _interpolation in ("linear", "cubic"):
+def _mojo_lines(*args, **kwargs) -> _Insertion:
+    return _backend_lines(MOJO_BACKEND, *args, **kwargs)
+
+
+def _reference_lines(*args, **kwargs) -> _Insertion:
+    return _backend_lines(reference, *args, **kwargs)
+
+
+CASES = []
+for _interpolation, _n in itertools.product(("linear", "cubic"), (16, 15)):
+    _parity = "even" if _n % 2 == 0 else "odd"
     CASES += [
         pytest.param(
-            lambda i=_interpolation: _mojo_slices(16, _rotations(), i),
-            id=f"mojo-slices-{_interpolation}",
+            lambda i=_interpolation, n=_n: _reference_slices(n, _rotations(), i),
+            id=f"reference-slices-{_parity}-{_interpolation}",
+        ),
+        pytest.param(
+            lambda i=_interpolation, n=_n: _mojo_slices(n, _rotations(), i),
+            id=f"mojo-slices-{_parity}-{_interpolation}",
             marks=requires_mojo,
         ),
         pytest.param(
-            lambda i=_interpolation: _mojo_lines(16, _directions(3), i),
-            id=f"mojo-lines-3d-{_interpolation}",
+            lambda i=_interpolation, n=_n: _reference_lines(n, _directions(3), i),
+            id=f"reference-lines-3d-{_parity}-{_interpolation}",
+        ),
+        pytest.param(
+            lambda i=_interpolation, n=_n: _reference_lines(n, _directions(2), i),
+            id=f"reference-lines-2d-{_parity}-{_interpolation}",
+        ),
+        pytest.param(
+            lambda i=_interpolation, n=_n: _mojo_lines(n, _directions(3), i),
+            id=f"mojo-lines-3d-{_parity}-{_interpolation}",
             marks=requires_mojo,
         ),
         pytest.param(
-            lambda i=_interpolation: _mojo_lines(16, _directions(2), i),
-            id=f"mojo-lines-2d-{_interpolation}",
+            lambda i=_interpolation, n=_n: _mojo_lines(n, _directions(2), i),
+            id=f"mojo-lines-2d-{_parity}-{_interpolation}",
             marks=requires_mojo,
         ),
     ]
+
+
+# an anisotropic magnification with shear, so it mixes y and x
+MAGNIFICATION = torch.tensor([[1.04, 0.03], [-0.02, 0.97]])
 
 
 def _shifts(ndim: int, seed: int = 5) -> torch.Tensor:
@@ -215,6 +214,50 @@ def _shifts(ndim: int, seed: int = 5) -> torch.Tensor:
 # shifts and oversampling change the data but not the Hermitian bookkeeping, so
 # only the tests that hold for any linear insertion run on them
 OPTION_CASES = [
+    pytest.param(
+        lambda: _reference_slices(16, _rotations(), shifts_2d=_shifts(2)),
+        id="reference-slices-shifts-2d",
+    ),
+    pytest.param(
+        lambda: _reference_slices(16, _rotations(), shifts_3d=_shifts(3)),
+        id="reference-slices-shifts-3d",
+    ),
+    pytest.param(
+        lambda: _reference_slices(16, _rotations(), oversampling=2.0),
+        id="reference-slices-oversampling-2",
+    ),
+    pytest.param(
+        lambda: _reference_slices(16, _rotations(), oversampling=1.5),
+        id="reference-slices-oversampling-1.5",
+    ),
+    pytest.param(
+        lambda: _reference_slices(
+            16, _rotations(), cutoff=DEFAULT_CUTOFF, oversampling=2.0
+        ),
+        id="reference-slices-oversampling-2-nyquist",
+    ),
+    pytest.param(
+        lambda: _reference_slices(15, _rotations(), oversampling=16 / 15),
+        id="reference-slices-odd-into-even",
+    ),
+    pytest.param(
+        lambda: _reference_slices(16, _rotations(), transform_matrix=MAGNIFICATION),
+        id="reference-slices-magnification",
+    ),
+    pytest.param(
+        lambda: _reference_lines(15, _directions(3), oversampling=16 / 15),
+        id="reference-lines-3d-odd-into-even",
+    ),
+    pytest.param(
+        lambda: _reference_lines(16, _directions(2), oversampling=15 / 16),
+        id="reference-lines-2d-even-into-odd",
+    ),
+    pytest.param(
+        lambda: _reference_lines(
+            16, _directions(3), cutoff=DEFAULT_CUTOFF, oversampling=2.0
+        ),
+        id="reference-lines-3d-oversampling-2-nyquist",
+    ),
     pytest.param(
         lambda: _mojo_slices(16, _rotations(), shifts_2d=_shifts(2)),
         id="mojo-slices-shifts-2d",
@@ -231,6 +274,59 @@ OPTION_CASES = [
         marks=requires_mojo,
     ),
     pytest.param(
+        lambda: _mojo_slices(16, _rotations(), oversampling=1.5),
+        id="mojo-slices-oversampling-1.5",
+        marks=requires_mojo,
+    ),
+    pytest.param(
+        lambda: _mojo_slices(16, _rotations(), cutoff=DEFAULT_CUTOFF, oversampling=2.0),
+        id="mojo-slices-oversampling-2-nyquist",
+        marks=requires_mojo,
+    ),
+    pytest.param(
+        lambda: _mojo_slices(15, _rotations(), oversampling=16 / 15),
+        id="mojo-slices-odd-into-even",
+        marks=requires_mojo,
+    ),
+    pytest.param(
+        lambda: _mojo_slices(16, _rotations(), transform_matrix=MAGNIFICATION),
+        id="mojo-slices-magnification",
+        marks=requires_mojo,
+    ),
+    pytest.param(
+        lambda: _mojo_lines(15, _directions(3), oversampling=16 / 15),
+        id="mojo-lines-3d-odd-into-even",
+        marks=requires_mojo,
+    ),
+    pytest.param(
+        lambda: _mojo_lines(16, _directions(2), oversampling=15 / 16),
+        id="mojo-lines-2d-even-into-odd",
+        marks=requires_mojo,
+    ),
+    pytest.param(
+        lambda: _mojo_lines(
+            16, _directions(3), cutoff=DEFAULT_CUTOFF, oversampling=2.0
+        ),
+        id="mojo-lines-3d-oversampling-2-nyquist",
+        marks=requires_mojo,
+    ),
+    pytest.param(
+        lambda: _reference_lines(16, _directions(3), shifts_3d=_shifts(3)),
+        id="reference-lines-3d-shifts",
+    ),
+    pytest.param(
+        lambda: _reference_lines(16, _directions(2), shifts_2d=_shifts(2)),
+        id="reference-lines-2d-shifts",
+    ),
+    pytest.param(
+        lambda: _reference_lines(16, _directions(3), oversampling=2.0),
+        id="reference-lines-3d-oversampling-2",
+    ),
+    pytest.param(
+        lambda: _reference_lines(16, _directions(2), oversampling=2.0),
+        id="reference-lines-2d-oversampling-2",
+    ),
+    pytest.param(
         lambda: _mojo_lines(16, _directions(3), shifts_3d=_shifts(3)),
         id="mojo-lines-3d-shifts",
         marks=requires_mojo,
@@ -243,6 +339,11 @@ OPTION_CASES = [
     pytest.param(
         lambda: _mojo_lines(16, _directions(3), oversampling=2.0),
         id="mojo-lines-3d-oversampling-2",
+        marks=requires_mojo,
+    ),
+    pytest.param(
+        lambda: _mojo_lines(16, _directions(2), oversampling=2.0),
+        id="mojo-lines-2d-oversampling-2",
         marks=requires_mojo,
     ),
 ]
@@ -295,13 +396,32 @@ def test_weights_follow_the_data(make_case):
 
 
 @pytest.mark.parametrize("make_case", CASES)
+def test_omitted_weights_are_unit_weights(make_case):
+    """Without ``weights`` the insertion still returns weights: those of ones.
+
+    (Equal up to the order of the Mojo CPU kernel's parallel accumulation.)
+    """
+    case = make_case()
+    ndim = len(case.input_shape)
+    inputs = _rfft(_random_real((N_POSES, *case.input_shape), seed=0), ndim)
+    data, weights = case.insert(inputs)
+    unit_data, unit_weights = case.insert(inputs, torch.ones(inputs.shape))
+    assert torch.allclose(data, unit_data, atol=1e-6 * data.abs().max())
+    assert torch.allclose(weights, unit_weights, atol=1e-6 * weights.max())
+
+
+@pytest.mark.parametrize("make_case", CASES)
 def test_insertion_is_hermitian(make_case):
     """On the planes that store their own mirror, voxels pair up as conjugates."""
     case = make_case()
     inputs = _random_real((N_POSES, *case.input_shape), seed=0)
     data, _ = case.insert(_rfft(inputs, len(case.input_shape)))
+    _assert_hermitian_planes(data, case.output_shape[-1])
+
+
+def _assert_hermitian_planes(data, n):
+    """The kx = 0 and (even n) kx = n/2 planes hold Friedel mirrors as conjugates."""
     full_dims = tuple(range(data.dim() - 1))
-    n = case.output_shape[-1]
     for x in (0, n // 2) if n % 2 == 0 else (0,):
         plane = data[..., x]
         mirror = plane.flip(dims=full_dims).roll(
@@ -310,11 +430,35 @@ def test_insertion_is_hermitian(make_case):
         assert torch.allclose(plane, mirror.conj(), atol=1e-5 * data.abs().max())
 
 
+# an exact 0 / 180 degree pair, and right angles about y and z: slices that lie
+# in the kx = 0 plane, or are each other's mirror there
+_AXIS_ALIGNED = torch.tensor(
+    [
+        [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        [[-1, 0, 0], [0, -1, 0], [0, 0, 1]],
+        [[0, 0, 1], [0, 1, 0], [-1, 0, 0]],
+        [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+    ],
+    dtype=torch.float32,
+)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("sidelength", [16, 15])
+def test_axis_aligned_slices_keep_the_planes_hermitian(backend, sidelength):
+    """Slices that lie in the kx = 0 plane, among random ones."""
+    rotations = torch.cat([_AXIS_ALIGNED, _rotations()])
+    case = _backend_slices(backend, sidelength, rotations)
+    inputs = _random_real((len(rotations), *case.input_shape), seed=0)
+    data, _ = case.insert(_rfft(inputs, 2))
+    _assert_hermitian_planes(data, sidelength)
+
+
 @pytest.mark.parametrize(
     "make_case",
     [
-        pytest.param(lambda r: _torch_slices(8, r), id="torch"),
         pytest.param(lambda r: _mojo_slices(8, r), id="mojo", marks=requires_mojo),
+        pytest.param(lambda r: _reference_slices(8, r), id="reference"),
     ],
 )
 def test_untilted_slice_inserts_the_image_with_unit_weights(make_case):
@@ -331,7 +475,12 @@ def test_untilted_slice_inserts_the_image_with_unit_weights(make_case):
 
 
 def _linear_backward_ok(loss_fn, param, n=4, scale=0.05, tol=1e-3):
-    """For a loss linear in `param`, autograd must predict every change exactly."""
+    """For a loss linear in `param`, autograd must predict every change exactly.
+
+    The losses here are homogeneous, `loss(x + delta) - loss(x) = loss(delta)`, so
+    the change is computed as `loss(delta)`: subtracting two large float32 losses
+    would cancel to about the tolerance.
+    """
     loss = loss_fn(param)
     loss.backward()
     grad = param.grad.clone()
@@ -340,17 +489,14 @@ def _linear_backward_ok(loss_fn, param, n=4, scale=0.05, tol=1e-3):
         delta = torch.randn(param.shape, dtype=param.dtype, generator=generator)
         delta = delta * scale
         with torch.no_grad():
-            change = (loss_fn(param.detach() + delta) - loss.detach()).item()
+            change = loss_fn(delta).item()
         predicted = torch.real(torch.sum(torch.conj(grad) * delta)).item()
         if abs(predicted / change - 1) > tol:
             return False
     return True
 
 
-MOJO_CASES = [case for case in CASES + OPTION_CASES if case.id.startswith("mojo")]
-
-
-@pytest.mark.parametrize("make_case", MOJO_CASES)
+@pytest.mark.parametrize("make_case", CASES + OPTION_CASES)
 def test_insertion_backward_is_exact_transpose(make_case):
     """The data and weight gradients of the insertion, with no radius cutoff."""
     case = make_case()
@@ -385,29 +531,54 @@ def _finite_difference_error(loss_fn, param, eps):
     return abs(predicted / ((plus - minus) / (2 * eps)) - 1)
 
 
-@requires_mojo
+@pytest.mark.parametrize(
+    "make_slices",
+    [
+        pytest.param(_mojo_slices, id="mojo", marks=requires_mojo),
+        pytest.param(_reference_slices, id="reference"),
+    ],
+)
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
-def test_insertion_pose_gradient_includes_self_mirror_samples(interpolation):
+@pytest.mark.parametrize("n", [16, 15])
+def test_insertion_pose_gradient_includes_self_mirror_samples(
+    make_slices, interpolation, n
+):
     """Pose gradients of the insertion with the cutoff at the Nyquist radius n/2.
 
     The sphere |k| <= n/2 keeps every sample inside the Nyquist box, where the
     insertion is smooth in the pose, and it still includes the self-mirror samples
-    at |k| = 0 and n/2 that the insertion scales by 0.5.
+    at |k| = 0 and (even n) n/2 that the insertion scales by 0.5.
     """
-    n = 16
     target = _rfft(_random_real((n, n, n), seed=3), 3)
     slices = _rfft(_random_real((N_POSES, n, n), seed=0), 2)
-    lines = _rfft(_random_real((N_POSES, n), seed=0), 1)
 
     def slice_loss(rotations):
-        data, _ = _mojo_slices(n, rotations, interpolation, cutoff=n / 2).insert(slices)
-        return ((data - target).abs() ** 2).sum()
-
-    def line_loss(directions):
-        data, _ = _mojo_lines(n, directions, interpolation, cutoff=n / 2).insert(lines)
+        data, _ = make_slices(n, rotations, interpolation, cutoff=n / 2).insert(slices)
         return ((data - target).abs() ** 2).sum()
 
     rotations = _rotations().requires_grad_(True)
     assert _finite_difference_error(slice_loss, rotations, eps=3e-4) < 5e-2
+
+
+@pytest.mark.parametrize(
+    "make_lines",
+    [
+        pytest.param(_mojo_lines, id="mojo", marks=requires_mojo),
+        pytest.param(_reference_lines, id="reference"),
+    ],
+)
+@pytest.mark.parametrize("interpolation", ["linear", "cubic"])
+@pytest.mark.parametrize("n", [16, 15])
+def test_line_insertion_pose_gradient_includes_self_mirror_samples(
+    make_lines, interpolation, n
+):
+    """The line analogue of the test above."""
+    target = _rfft(_random_real((n, n, n), seed=3), 3)
+    lines = _rfft(_random_real((N_POSES, n), seed=0), 1)
+
+    def line_loss(directions):
+        data, _ = make_lines(n, directions, interpolation, cutoff=n / 2).insert(lines)
+        return ((data - target).abs() ** 2).sum()
+
     directions = _directions(3).requires_grad_(True)
     assert _finite_difference_error(line_loss, directions, eps=3e-4) < 5e-2

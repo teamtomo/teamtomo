@@ -1,371 +1,445 @@
+"""Real-space projection: 3D volume -> 2D images, 2D image -> 1D lines.
+
+The real-space layer over :mod:`.extraction`: subtract the edge mean, pad,
+correct for the interpolation kernel, ``rfftn`` over the spatial dims, extract
+central slices (or lines), ``irfftn`` back, unpad, add the
+edge mean's projection back. Callers work entirely in real space; the rfft
+layout is an implementation detail.
+
+The edge mean is the mean of the voxels within 4 of
+the box faces (fewer in a box under 10) is subtracted before the zero padding,
+so a volume with a non-zero background doesn't meet the padding at a step, which
+would ring. It comes back afterwards as the projection of that constant through
+the box, ``mean * d``, exact for projections along an axis (and unchanged by a
+magnification).
+
+The backend is chosen per call (see :mod:`.backend`). The Mojo kernels follow
+the input tensor's device: a CPU tensor runs the multithreaded CPU kernel, an
+``mps`` / ``cuda`` tensor the GPU kernel on that device.
+"""
+
+from __future__ import annotations
+
 import torch
 import torch.nn.functional as F
 
-from .slice_extraction import (
-    extract_central_slices_rfft_2d,
+from ._gridding import gridding_correction
+from .extraction import (
+    extract_central_lines_rfft_2d,
+    extract_central_lines_rfft_2d_multichannel,
     extract_central_slices_rfft_3d,
     extract_central_slices_rfft_3d_multichannel,
-    transform_slice_2d,
-    transform_slice_2d_multichannel,
 )
-from .volume_utils import (
-    compute_cube_face_averages,
-    compute_square_edge_averages,
-    separable_sinc2_correction,
-)
+from .volume_utils import boundary_shell_average
+
+
+def _pad_width(sidelength: int, pad_factor: float) -> int:
+    """Per-side padding for ``pad_factor``."""
+    if pad_factor < 1.0:
+        raise ValueError("pad_factor must be >= 1.0")
+    if pad_factor == 1.0:
+        return 0
+    return int((sidelength * (pad_factor - 1.0)) // 2)
+
+
+def _edge_mean(x: torch.Tensor, ndim: int) -> torch.Tensor:
+    """Mean within 4 pixels of the box faces, ``()`` or per channel ``(bv,)``.
+
+    A box too small for that shell (side under 10) takes
+    the widest shell that leaves an interior, and one under 4 every pixel.
+    """
+    shape = tuple(x.shape[-ndim:])
+    if len(set(shape)) != 1:
+        kind = "volume must be cubic" if ndim == 3 else "image must be square"
+        raise ValueError(f"{kind}, got {tuple(x.shape)}")
+    n = min(4, shape[0] // 2 - 1)
+    if n < 1:
+        return x.mean(dim=tuple(range(-ndim, 0)))
+    return boundary_shell_average(x, n=n, n_spatial_dims=ndim)
+
+
+def _project(
+    volume: torch.Tensor,
+    rotation_matrices: torch.Tensor,
+    shifts_3d: torch.Tensor | None,
+    shifts_2d: torch.Tensor | None,
+    pad_factor: float,
+    fftfreq_max: float | None,
+    zyx_matrices: bool,
+    zyx_shifts: bool,
+    yx_shifts: bool,
+    interpolation: str,
+    transform_matrix: torch.Tensor | None,
+    apply_ewald_curvature: bool,
+    ewald_voltage_kv: float,
+    ewald_flip_sign: bool,
+    ewald_px_size: float,
+    extract_fn,
+) -> torch.Tensor:
+    """Shared pipeline; ``extract_fn`` picks the single / multichannel rank form."""
+    # the kernels compute in float32; the images come back in the volume's dtype
+    dtype = volume.dtype
+    sidelength = volume.shape[-1]
+    pad = _pad_width(sidelength, pad_factor)
+    # () or (bv,): the padding continues the volume from its edge mean, not 0
+    edge_mean = _edge_mean(volume, ndim=3)
+    volume = volume - edge_mean[..., None, None, None]
+    if pad > 0:
+        volume = F.pad(volume, pad=[pad] * 6)
+    box = volume.shape[-1]
+
+    # de-apodize *before* the transform so the interpolation puts it back
+    volume = volume / gridding_correction(box, interpolation, volume.device)
+
+    # the centre voxel (n // 2) to the origin; for odd n only ifftshift does that
+    volume_rfft = torch.fft.rfftn(
+        torch.fft.ifftshift(volume, dim=(-3, -2, -1)), dim=(-3, -2, -1)
+    )
+    # the rfft layer takes the inverse (image -> volume) rotation of the active
+    # rotation the real-space layer accepts
+    slices = extract_fn(
+        volume_rfft.contiguous(),
+        rotation_matrices.transpose(-1, -2),
+        shifts_3d=shifts_3d,
+        shifts_2d=shifts_2d,
+        fftfreq_max=fftfreq_max,
+        zyx_matrices=zyx_matrices,
+        zyx_shifts=zyx_shifts,
+        yx_shifts=yx_shifts,
+        interpolation=interpolation,
+        transform_matrix=transform_matrix,
+        apply_ewald_curvature=apply_ewald_curvature,
+        ewald_voltage_kv=ewald_voltage_kv,
+        ewald_flip_sign=ewald_flip_sign,
+        ewald_px_size=ewald_px_size,
+    )
+    if slices.shape[0] == 0:  # no poses: torch's FFTs reject an empty batch
+        images = slices.new_zeros((*slices.shape[:-2], box, box), dtype=torch.float32)
+    else:
+        images = torch.fft.fftshift(
+            torch.fft.irfftn(slices, dim=(-2, -1), s=(box, box)), dim=(-2, -1)
+        )
+    if pad > 0:
+        images = F.pad(images, pad=[-pad] * 4)
+    # the edge mean's projection through the unpadded box, a constant that a
+    # magnification leaves as it is; broadcasts over (bp, d, d) or, per channel,
+    # (bp, bv, d, d)
+    return (images + (edge_mean * sidelength)[..., None, None]).to(dtype)
 
 
 def project_3d_to_2d(
     volume: torch.Tensor,
     rotation_matrices: torch.Tensor,
+    *,
+    shifts_3d: torch.Tensor | None = None,
+    shifts_2d: torch.Tensor | None = None,
     pad_factor: float = 2.0,
-    fftfreq_max: float | None = None,
+    fftfreq_max: float | None = 0.5,
     zyx_matrices: bool = False,
+    zyx_shifts: bool = False,
+    yx_shifts: bool = False,
+    interpolation: str = "linear",
     transform_matrix: torch.Tensor | None = None,
     apply_ewald_curvature: bool = False,
     ewald_voltage_kv: float = 300.0,
     ewald_flip_sign: bool = False,
     ewald_px_size: float = 1.0,
 ) -> torch.Tensor:
-    """Project a cubic volume by sampling a central slice through its DFT.
+    """Project a real cubic volume to real 2D images.
 
     Parameters
     ----------
-    volume: torch.Tensor
-        `(d, d, d)` volume.
-    rotation_matrices: torch.Tensor
-        `(..., 3, 3)` array of rotation matrices, one per projection. Each
-        projection is of the volume rotated by its matrix (an active rotation),
-        viewed along z. Rotation matrices left-multiply column vectors
-        containing xyz coordinates. These are the transpose of the matrices
-        `extract_central_slices_rfft_3d` takes for the same projection.
-    pad_factor: float
-        Factor determining how much padding to apply to each side of the volume.
-        Using `pad_factor=2.0` means going from `(d, d, d)` to `(2d, 2d, 2d)` and
-        and likewise `pad_factor=3.0` means going to `(3d, 3d, 3d)`, etc.
-        The default value of 2.0 should suffice in most cases. See issue #24
-        for more info.
-    fftfreq_max: float | None
-        Maximum frequency (cycles per pixel) included in the projection. If None,
-        no masking is applied to limit the frequency content.
-    zyx_matrices: bool
-        Set to True if the provided matrices left multiply zyx column vectors rather
-        than the default xyz column vectors.
-    transform_matrix: torch.Tensor | None
-        `(2, 2)` anisotropic magnification matrix in real space (yx ordering).
-        If provided, applies the transformation in Fourier space to the extracted
-        slices. The transformation is applied using {A^-1}T and includes proper
-        scaling by 1/|det(A)| to preserve intensity.
-    apply_ewald_curvature: bool
+    volume : torch.Tensor
+        Real cubic volume ``(d, d, d)``, centred on voxel ``d // 2``, of any
+        side. Its device selects the CPU/GPU backend.
+    rotation_matrices : torch.Tensor
+        Real ``(3, 3)`` or ``(bp, 3, 3)`` rotation matrices (see ``zyx_matrices``).
+        Each image is a projection along z of the volume rotated by its matrix
+        (an active rotation), the same convention as
+        :func:`torch_fourier_slice.project_3d_to_2d`. These are the transpose of
+        the matrices :func:`.extract_central_slices_rfft_3d` takes for the same
+        image.
+    shifts_3d : torch.Tensor | None
+        Optional ``(bp, 3)`` shifts in the volume frame, applied before
+        the rotation.
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` shifts in the image plane, applied after.
+    pad_factor : float
+        Real-space padding applied before the transform; ``2.0`` (default)
+        doubles the box. Must be ``>= 1.0``.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to include; output
+        pixels beyond it are left at zero. Defaults to ``0.5``; ``None`` keeps
+        every frequency, the image corners included.
+    zyx_matrices : bool
+        If True, ``rotation_matrices`` act on zyx vectors. If False (default)
+        they act on xyz vectors and are converted by flipping the last two axes.
+    zyx_shifts : bool
+        If True, ``shifts_3d`` are in zyx order. If False (default) they are xyz.
+    yx_shifts : bool
+        If True, ``shifts_2d`` are in yx order. If False (default) they are xy.
+    interpolation : str
+        ``"linear"`` (trilinear, default) or ``"cubic"`` (tricubic Catmull-Rom).
+        The gridding correction follows this choice.
+    transform_matrix : torch.Tensor | None
+        Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx),
+        as in :func:`torch_fourier_slice.project_3d_to_2d`: the image at ``r`` is
+        the projection at ``A r``. The kernel applies it to each pixel's sample
+        position, so it costs no extra interpolation. Differentiable, as in
+        :func:`.extract_central_slices_rfft_3d`, so it can be refined.
+    apply_ewald_curvature : bool
         If True, bend the central slice onto an Ewald sphere. If False (default),
         use a flat central slice.
-    ewald_voltage_kv: float
-        Acceleration voltage in kV. Default is 300.0 kV. Wavelength is computed
-        from this using relativistic electron wavelength formula.
-    ewald_flip_sign: bool
-        If True, flip the sign of the Ewald curvature (apply the curve in the
-        opposite direction).
-    ewald_px_size: float
-        Pixel size (e.g. Å / pixel). Used to convert between grid units
-        (cycles / pixel) and physical spatial frequencies.
+    ewald_voltage_kv : float
+        Acceleration voltage in kV (default 300.0); sets the wavelength.
+    ewald_flip_sign : bool
+        If True, flip the sign of the Ewald curvature.
+    ewald_px_size : float
+        Pixel size in Angstroms / pixel.
 
     Returns
     -------
-    projections: torch.Tensor
-        `(..., d, d)` array of projected images.
+    images : torch.Tensor
+        Real ``(bp, d, d)`` projection images, on the input device.
+
+    Notes
+    -----
+    Implementation: ``project.py::_project``,
+    which calls :func:`.extract_central_slices_rfft_3d`.
     """
-    d, h, w = volume.shape[-3:]
-    if len({d, h, w}) != 1:  # use set to remove duplicates
-        raise ValueError("all dimensions of volume must be equal.")
-
-    if pad_factor < 1.0:
-        raise ValueError("pad_factor must be >= 1.0")
-
-    # Subtract the edge value so the padded region continues smoothly from zero
-    edge_value = compute_cube_face_averages(volume, n=4)  # NOTE: 4 is arbitrary
-    volume = volume - edge_value
-
-    # Apply zero padding to the nearest integer matching the desired pad_factor
-    if pad_factor > 1.0:
-        p = int((w * (pad_factor - 1.0)) // 2)
-        volume = F.pad(volume, pad=[p] * 6, mode="constant", value=0.0)
-
-    volume_shape = tuple(volume.shape[-3:])
-
-    # divide by sinc^2 in real space to correct for the effect of trilinear
-    # interpolation during slice extraction. See issue #65 for more info.
-    sinc2 = separable_sinc2_correction(volume_shape, device=volume.device)
-    volume = volume / sinc2
-
-    # calculate DFT
-    # volume center to array origin
-    dft = torch.fft.ifftshift(volume, dim=(-3, -2, -1))
-    dft = torch.fft.rfftn(dft, dim=(-3, -2, -1))
-
-    # fftshift the transformed volume so DC is at center
-    dft = torch.fft.fftshift(dft, dim=(-3, -2))
-
-    # make projections by taking central slices, the slice extractor takes the
-    # inverse (image -> volume) rotation of the active rotation we accept here
-    projections = extract_central_slices_rfft_3d(
-        volume_rfft=dft,
-        rotation_matrices=rotation_matrices.transpose(-1, -2),
-        fftfreq_max=fftfreq_max,
-        zyx_matrices=zyx_matrices,
-        apply_ewald_curvature=apply_ewald_curvature,
-        ewald_voltage_kv=ewald_voltage_kv,
-        ewald_flip_sign=ewald_flip_sign,
-        ewald_px_size=ewald_px_size,
-    )  # (..., h, w) rfft stack
-
-    # apply anisotropic magnification transformation if provided
-    if transform_matrix is not None:
-        stack_shape = tuple(rotation_matrices.shape[:-2])
-        # Calculate rfft shape from volume shape
-        # For rfft, width is n//2 + 1
-        rfft_shape = (volume_shape[1], volume_shape[2] // 2 + 1)
-        projections = transform_slice_2d(
-            projection_image_dfts=projections,
-            rfft_shape=rfft_shape,
-            stack_shape=stack_shape,
-            transform_matrix=transform_matrix,
+    if volume.dim() != 3:
+        raise ValueError(
+            "volume must be (d, d, d); use project_3d_to_2d_multichannel for "
+            "(bv, d, d, d)"
         )
-
-    # transform back to real space
-    projections = torch.fft.ifftshift(projections, dim=(-2,))  # ifftshift of 2D rfft
-    projections = torch.fft.irfftn(projections, dim=(-2, -1), s=volume_shape[-2:])
-    projections = torch.fft.fftshift(
-        projections, dim=(-2, -1)
-    )  # recenter 2D image in real space
-
-    # unpad
-    if pad_factor > 1.0:
-        projections = F.pad(projections, pad=[-p] * 4, mode="constant", value=0.0)
-
-    # add the edge value back, scaled to the unpadded box size
-    projections = projections + edge_value * d
-
-    return projections
+    return _project(
+        volume,
+        rotation_matrices,
+        shifts_3d,
+        shifts_2d,
+        pad_factor,
+        fftfreq_max,
+        zyx_matrices,
+        zyx_shifts,
+        yx_shifts,
+        interpolation,
+        transform_matrix,
+        apply_ewald_curvature,
+        ewald_voltage_kv,
+        ewald_flip_sign,
+        ewald_px_size,
+        extract_central_slices_rfft_3d,
+    )
 
 
 def project_3d_to_2d_multichannel(
     volume: torch.Tensor,
     rotation_matrices: torch.Tensor,
+    *,
+    shifts_3d: torch.Tensor | None = None,
+    shifts_2d: torch.Tensor | None = None,
     pad_factor: float = 2.0,
-    fftfreq_max: float | None = None,
+    fftfreq_max: float | None = 0.5,
     zyx_matrices: bool = False,
+    zyx_shifts: bool = False,
+    yx_shifts: bool = False,
+    interpolation: str = "linear",
     transform_matrix: torch.Tensor | None = None,
     apply_ewald_curvature: bool = False,
     ewald_voltage_kv: float = 300.0,
     ewald_flip_sign: bool = False,
     ewald_px_size: float = 1.0,
 ) -> torch.Tensor:
-    """Project a multichannel cubic volume with the same rotations.
+    """Project a batch of real cubic volumes to real 2D images.
 
-    Parameters
-    ----------
-    volume: torch.Tensor
-        `(c, d, d, d)` volume.
-    rotation_matrices: torch.Tensor
-        `(..., 3, 3)` array of rotation matrices, one per projection. Each
-        projection is of the volume rotated by its matrix (an active rotation),
-        viewed along z. Rotation matrices left-multiply column vectors
-        containing xyz coordinates. These are the transpose of the matrices
-        `extract_central_slices_rfft_3d_multichannel` takes for the same
-        projection.
-    pad_factor: float
-        Factor determining the size after padding relative to the original size.
-        A pad_factor of 2.0 doubles the box size, 3.0 triples it, etc.
-        The default value of 2.0 should suffice in most cases. See issue #24
-        for more info.
-    fftfreq_max: float | None
-        Maximum frequency (cycles per pixel) included in the projection.
-    zyx_matrices: bool
-        Set to True if the provided matrices left multiply zyx column vectors
-        instead of xyz column vectors.
-    transform_matrix: torch.Tensor | None
-        `(2, 2)` anisotropic magnification matrix in real space (yx ordering).
-        If provided, applies the transformation in Fourier space to the extracted
-        slices. The transformation is applied using {A^-1}T and includes proper
-        scaling by 1/|det(A)| to preserve intensity.
-    apply_ewald_curvature: bool
-        If True, bend the central slice onto an Ewald sphere. If False (default),
-        use a flat central slice.
-    ewald_voltage_kv: float
-        Acceleration voltage in kV. Default is 300.0 kV. Wavelength is computed
-        from this using relativistic electron wavelength formula.
-    ewald_flip_sign: bool
-        If True, flip the sign of the Ewald curvature (apply the curve in the
-        opposite direction).
-    ewald_px_size: float
-        Pixel size (e.g. Å / pixel). Used to convert between grid units
-        (cycles / pixel) and physical spatial frequencies.
+    ``volume`` is ``(bv, d, d, d)``. Rotations are shared across volumes
+    (``(bp, 3, 3)``) or per-volume (``(bv, bp, 3, 3)``). See
+    :func:`project_3d_to_2d` for the shared parameters.
 
-    Returns
-    -------
-    projections: torch.Tensor
-        `(..., c, d, d)` tensor of multichannel projection images.
+    Returns real ``(bp, bv, d, d)`` images (pose-major) on the input device.
+
+    Notes
+    -----
+    Implementation: ``project.py::_project``,
+    which calls :func:`.extract_central_slices_rfft_3d_multichannel`.
     """
-    d, h, w = volume.shape[-3:]
-    if len({d, h, w}) != 1:  # use set to remove duplicates
-        raise ValueError("all dimensions of volume must be equal.")
+    if volume.dim() != 4:
+        raise ValueError("volume must be (bv, d, d, d) for multi-channel")
+    return _project(
+        volume,
+        rotation_matrices,
+        shifts_3d,
+        shifts_2d,
+        pad_factor,
+        fftfreq_max,
+        zyx_matrices,
+        zyx_shifts,
+        yx_shifts,
+        interpolation,
+        transform_matrix,
+        apply_ewald_curvature,
+        ewald_voltage_kv,
+        ewald_flip_sign,
+        ewald_px_size,
+        extract_central_slices_rfft_3d_multichannel,
+    )
 
-    if pad_factor < 1.0:
-        raise ValueError("pad_factor must be >= 1.0")
 
-    # Subtract the (per-channel) edge value so the padded region continues smoothly
-    edge_value = compute_cube_face_averages(volume, n=4)  # (c,)
-    volume = volume - edge_value[..., None, None, None]
+def _project_2d(
+    image: torch.Tensor,
+    directions: torch.Tensor,
+    shifts_2d: torch.Tensor | None,
+    pad_factor: float,
+    fftfreq_max: float | None,
+    yx_directions: bool,
+    yx_shifts: bool,
+    interpolation: str,
+    extract_fn,
+) -> torch.Tensor:
+    """Shared 2D -> 1D pipeline; ``extract_fn`` picks the single / multichannel form."""
+    # the kernels compute in float32; the lines come back in the image's dtype
+    dtype = image.dtype
+    sidelength = image.shape[-1]
+    pad = _pad_width(sidelength, pad_factor)
+    # () or (bv,): the padding continues the image from its edge mean, not 0
+    edge_mean = _edge_mean(image, ndim=2)
+    image = image - edge_mean[..., None, None]
+    if pad > 0:
+        image = F.pad(image, pad=[pad] * 4)
+    box = image.shape[-1]
 
-    if pad_factor > 1.0:
-        p = int((volume.shape[-1] * (pad_factor - 1.0)) // 2)
-        volume = F.pad(volume, pad=[p] * 6, mode="constant", value=0.0)
+    # de-apodize *before* the transform so the interpolation puts it back
+    image = image / gridding_correction(box, interpolation, image.device, ndim=2)
 
-    # set the shape as a variable
-    volume_shape = tuple(volume.shape[-3:])
-
-    # divide by sinc^2 in real space to correct for the effect of trilinear
-    # interpolation during slice extraction. See issue #65 for more info.
-    sinc2 = separable_sinc2_correction(volume_shape, device=volume.device)
-    volume = volume / sinc2
-
-    # calculate DFT
-    # volume center to array origin
-    dft = torch.fft.ifftshift(volume, dim=(-3, -2, -1))
-    dft = torch.fft.rfftn(dft, dim=(-3, -2, -1))
-    # actual fftshift of 3D rfft
-    dft = torch.fft.fftshift(dft, dim=(-3, -2))
-
-    # make projections by taking central slices, the slice extractor takes the
-    # inverse (image -> volume) rotation of the active rotation we accept here
-    projections = extract_central_slices_rfft_3d_multichannel(
-        volume_rfft=dft,
-        rotation_matrices=rotation_matrices.transpose(-1, -2),
+    # the centre pixel (n // 2) to the origin; for odd n only ifftshift does that
+    image_rfft = torch.fft.rfftn(torch.fft.ifftshift(image, dim=(-2, -1)), dim=(-2, -1))
+    # a line along a direction is the same in both layers: no transpose
+    lines = extract_fn(
+        image_rfft.contiguous(),
+        directions,
+        shifts_2d=shifts_2d,
         fftfreq_max=fftfreq_max,
-        zyx_matrices=zyx_matrices,
-        apply_ewald_curvature=apply_ewald_curvature,
-        ewald_voltage_kv=ewald_voltage_kv,
-        ewald_flip_sign=ewald_flip_sign,
-        ewald_px_size=ewald_px_size,
-    )  # (..., c, h, w) rfft stack
-
-    # apply anisotropic magnification transformation if provided
-    if transform_matrix is not None:
-        channels = volume.shape[0]
-        stack_shape = tuple(rotation_matrices.shape[:-2])
-        # Calculate rfft shape from volume shape
-        # For rfft, width is n//2 + 1
-        rfft_shape = (volume_shape[1], volume_shape[2] // 2 + 1)
-        projections = transform_slice_2d_multichannel(
-            projection_image_dfts=projections,
-            rfft_shape=rfft_shape,
-            stack_shape=stack_shape,
-            channels=channels,
-            transform_matrix=transform_matrix,
-        )
-
-    # transform back to real space
-    projections = torch.fft.ifftshift(projections, dim=(-2,))  # ifftshift of 2D rfft
-    projections = torch.fft.irfftn(projections, dim=(-2, -1), s=volume_shape[-2:])
-    projections = torch.fft.fftshift(
-        projections, dim=(-2, -1)
-    )  # recenter 2D image in real space
-
-    # unpad
-    if pad_factor > 1.0:
-        projections = F.pad(projections, pad=[-p] * 4, mode="constant", value=0.0)
-
-    # add the (per-channel) edge value back, scaled to the unpadded box size
-    projections = projections + edge_value[..., None, None] * d
-
-    return projections
+        yx_directions=yx_directions,
+        yx_shifts=yx_shifts,
+        interpolation=interpolation,
+    )
+    if lines.shape[0] == 0:  # no directions: torch's FFTs reject an empty batch
+        lines = lines.new_zeros((*lines.shape[:-1], box), dtype=torch.float32)
+    else:
+        lines = torch.fft.fftshift(torch.fft.irfft(lines, n=box, dim=-1), dim=-1)
+    if pad > 0:
+        lines = F.pad(lines, pad=[-pad] * 2)
+    # add back the edge mean, projected through the unpadded box
+    return (lines + (edge_mean * sidelength)[..., None]).to(dtype)
 
 
 def project_2d_to_1d(
     image: torch.Tensor,
-    rotation_matrices: torch.Tensor,
+    directions: torch.Tensor,
+    *,
+    shifts_2d: torch.Tensor | None = None,
     pad_factor: float = 2.0,
-    fftfreq_max: float | None = None,
-    yx_matrices: bool = False,
+    fftfreq_max: float | None = 0.5,
+    yx_directions: bool = False,
+    yx_shifts: bool = False,
+    interpolation: str = "linear",
 ) -> torch.Tensor:
-    """Project a square image by sampling a central line through its DFT.
+    """Project a real square image onto lines.
+
+    Each line is the image's projection onto a direction ``u``: its pixel ``s``
+    (counted from the centre pixel ``d // 2``) sums the image along the line
+    through ``s * u`` perpendicular to ``u``, a row of the Radon transform. By the
+    projection-slice theorem it is the central line of the image's DFT along
+    ``u``, which is how it is computed.
 
     Parameters
     ----------
-    image: torch.Tensor
-        `(d, d)` image.
-    rotation_matrices: torch.Tensor
-        `(..., 2, 2)` array of rotation matrices, one per projection. Each
-        projection is of the image rotated by its matrix (an active rotation),
-        projected along y. Rotation matrices left-multiply column vectors
-        containing xy coordinates. These are the transpose of the matrices
-        `extract_central_slices_rfft_2d` takes for the same projection.
-    pad_factor: float
-        Factor determining the size after padding relative to the original size.
-        A pad_factor of 2.0 doubles the box size, 3.0 triples it, etc.
-        The default value of 2.0 should suffice in most cases. See issue #24
-        for more info.
-    fftfreq_max: float | None
-        Maximum frequency (cycles per pixel) included in the projection.
-    yx_matrices: bool
-        Set to True if the provided matrices left multiply yx column vectors
-        instead of xy column vectors.
+    image : torch.Tensor
+        Real square image ``(d, d)``, centred on pixel ``d // 2``, of any side.
+        Its device selects the CPU/GPU backend.
+    directions : torch.Tensor
+        Real ``(2,)`` or ``(bp, 2)`` unit vectors ``u``, xy unless
+        ``yx_directions``. A direction poses a line in real and Fourier space
+        alike, so these are the directions :func:`.extract_central_lines_rfft_2d`
+        takes for the same lines. For the 2D rotation matrix ``R`` (xy) that
+        ``project_2d_to_1d`` took before 0.7.0, ``u`` is the first row of ``R``.
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` shifts of the image, applied before projecting.
+    pad_factor : float
+        Real-space padding applied before the transform; ``2.0`` (default)
+        doubles the box. Must be ``>= 1.0``.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to include. Defaults to
+        ``0.5``. A line has no corners, so ``None`` gives the same lines.
+    yx_directions : bool
+        If True, ``directions`` are in yx order. If False (default) they are xy.
+    yx_shifts : bool
+        If True, ``shifts_2d`` are in yx order. If False (default) they are xy.
+    interpolation : str
+        ``"linear"`` (bilinear, default) or ``"cubic"`` (bicubic Catmull-Rom). The
+        gridding correction follows this choice.
 
     Returns
     -------
-    projections: torch.Tensor
-        `(..., d)` array of projected lines.
+    lines : torch.Tensor
+        Real ``(bp, d)`` projections, on the input device.
+
+    Notes
+    -----
+    Implementation: ``project.py::_project_2d``,
+    which calls :func:`.extract_central_lines_rfft_2d`.
     """
-    h, w = image.shape[-2:]
-    if h != w:
-        raise ValueError("all dimensions of image must be equal.")
+    if image.dim() != 2:
+        raise ValueError(
+            "image must be (d, d); use project_2d_to_1d_multichannel for (bv, d, d)"
+        )
+    return _project_2d(
+        image,
+        directions,
+        shifts_2d,
+        pad_factor,
+        fftfreq_max,
+        yx_directions,
+        yx_shifts,
+        interpolation,
+        extract_central_lines_rfft_2d,
+    )
 
-    if pad_factor < 1.0:
-        raise ValueError("pad_factor must be >= 1.0")
 
-    # Subtract the edge value so the padded region continues smoothly from zero
-    edge_value = compute_square_edge_averages(image, n=4)  # NOTE: 4 is arbitrary
-    image = image - edge_value
+def project_2d_to_1d_multichannel(
+    image: torch.Tensor,
+    directions: torch.Tensor,
+    *,
+    shifts_2d: torch.Tensor | None = None,
+    pad_factor: float = 2.0,
+    fftfreq_max: float | None = 0.5,
+    yx_directions: bool = False,
+    yx_shifts: bool = False,
+    interpolation: str = "linear",
+) -> torch.Tensor:
+    """Project a batch of real square images onto lines.
 
-    if pad_factor > 1.0:
-        p = int((image.shape[-1] * (pad_factor - 1.0)) // 2)
-        image = F.pad(image, pad=[p] * 4, mode="constant", value=0.0)
+    ``image`` is ``(bv, d, d)``. Directions are shared across images
+    (``(bp, 2)``) or per-image (``(bv, bp, 2)``). See :func:`project_2d_to_1d`
+    for the shared parameters.
 
-    # set the shape as a variable
-    image_shape = tuple(image.shape[-2:])
+    Returns real ``(bp, bv, d)`` lines (pose-major) on the input device.
 
-    # divide by sinc^2 in real space to correct for the effect of trilinear
-    # interpolation during slice extraction. See issue #65 for more info.
-    sinc2 = separable_sinc2_correction(image_shape, device=image.device)
-    image = image / sinc2
-
-    # calculate DFT
-    dft = torch.fft.ifftshift(image, dim=(-2, -1))  # image center to array origin
-    dft = torch.fft.rfftn(dft, dim=(-2, -1))
-    dft = torch.fft.fftshift(dft, dim=(-2,))  # actual fftshift of 2D rfft
-
-    # make projections by taking central lines, the line extractor takes the
-    # inverse (line -> image) rotation of the active rotation we accept here
-    projections = extract_central_slices_rfft_2d(
-        image_rfft=dft,
-        image_shape=image_shape,
-        rotation_matrices=rotation_matrices.transpose(-1, -2),
-        fftfreq_max=fftfreq_max,
-        yx_matrices=yx_matrices,
-    )  # (..., w) rfft stack
-
-    # transform back to real space
-    # not needed for 1D: torch.fft.ifftshift(projections, dim=(-2,))
-    projections = torch.fft.irfftn(projections, dim=(-1), s=image_shape[-1:])
-    projections = torch.fft.fftshift(
-        projections, dim=(-1)
-    )  # recenter line in real space
-
-    # unpad
-    if pad_factor > 1.0:
-        projections = F.pad(projections, pad=[-p] * 2, mode="constant", value=0.0)
-
-    # add the edge value back, scaled to the unpadded box size
-    projections = projections + edge_value * w
-
-    return projections
+    Notes
+    -----
+    Implementation: ``project.py::_project_2d``,
+    which calls :func:`.extract_central_lines_rfft_2d_multichannel`.
+    """
+    if image.dim() != 3:
+        raise ValueError("image must be (bv, d, d) for multi-channel")
+    return _project_2d(
+        image,
+        directions,
+        shifts_2d,
+        pad_factor,
+        fftfreq_max,
+        yx_directions,
+        yx_shifts,
+        interpolation,
+        extract_central_lines_rfft_2d_multichannel,
+    )

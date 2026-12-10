@@ -10,16 +10,9 @@ even case can't distinguish from ``n / 2``.
 import numpy as np
 import pytest
 import torch
+from _ops import BACKENDS
 from scipy.ndimage import affine_transform
 from scipy.spatial.transform import Rotation
-
-from torch_fourier_slice import (
-    backproject_2d_to_3d,
-    backproject_2d_to_3d_multichannel,
-    project_2d_to_1d,
-    project_3d_to_2d,
-    project_3d_to_2d_multichannel,
-)
 
 SIDELENGTHS = [32, 33]
 
@@ -75,34 +68,39 @@ def _rotations_3d() -> np.ndarray:
     return np.concatenate([np.eye(3)[None], random])
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("pad_factor, min_cc", [(2.0, 0.998), (1.0, 0.99)])
 @pytest.mark.parametrize("sidelength", SIDELENGTHS)
-def test_project_3d_to_2d_matches_real_space(sidelength, pad_factor, min_cc):
+def test_project_3d_to_2d_matches_real_space(backend, sidelength, pad_factor, min_cc):
     volume = _gaussian_blobs(sidelength, ndim=3, n_blobs=12)
     rotations = _rotations_3d()
-    projections = project_3d_to_2d(
+    projections = backend.project_3d_to_2d(
         _tensor(volume), _tensor(rotations), pad_factor=pad_factor
     )
     for projection, rotation in zip(projections, rotations, strict=True):
         assert _cc(projection, _project(volume, rotation)) > min_cc
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("sidelength", SIDELENGTHS)
-def test_project_3d_to_2d_multichannel_matches_real_space(sidelength):
+def test_project_3d_to_2d_multichannel_matches_real_space(backend, sidelength):
     volume = _gaussian_blobs(sidelength, ndim=3, n_blobs=12)
     channels = np.stack([volume, volume[::-1]])
     rotations = _rotations_3d()
-    projections = project_3d_to_2d_multichannel(_tensor(channels), _tensor(rotations))
+    projections = backend.project_3d_to_2d_multichannel(
+        _tensor(channels), _tensor(rotations)
+    )
     for projection, rotation in zip(projections, rotations, strict=True):
         for channel, channel_volume in zip(projection, channels, strict=True):
             assert _cc(channel, _project(channel_volume, rotation)) > 0.998
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("sidelength", SIDELENGTHS)
-def test_project_3d_to_2d_transform_matrix_matches_real_space(sidelength):
+def test_project_3d_to_2d_transform_matrix_matches_real_space(backend, sidelength):
     volume = _gaussian_blobs(sidelength, ndim=3, n_blobs=12)
     transform_matrix = np.array([[1.1, 0.0], [0.0, 0.95]])
-    projection = project_3d_to_2d(
+    projection = backend.project_3d_to_2d(
         _tensor(volume), torch.eye(3), transform_matrix=_tensor(transform_matrix)
     )
     center = np.full(2, sidelength // 2)
@@ -115,24 +113,28 @@ def test_project_3d_to_2d_transform_matrix_matches_real_space(sidelength):
     assert _cc(projection, expected) > 0.998
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("pad_factor, min_cc", [(2.0, 0.998), (1.0, 0.99)])
 @pytest.mark.parametrize("sidelength", SIDELENGTHS)
-def test_project_2d_to_1d_matches_real_space(sidelength, pad_factor, min_cc):
+def test_project_2d_to_1d_matches_real_space(backend, sidelength, pad_factor, min_cc):
     image = _gaussian_blobs(sidelength, ndim=2, n_blobs=8)
     angles = (0, 25, 70, 130, 200, 290)
     rotations = np.stack(
         [Rotation.from_euler("z", a, degrees=True).as_matrix()[:2, :2] for a in angles]
     )
-    lines = project_2d_to_1d(_tensor(image), _tensor(rotations), pad_factor=pad_factor)
+    # the line runs along the first row of the active rotation
+    directions = _tensor(rotations[:, 0])
+    lines = backend.project_2d_to_1d(_tensor(image), directions, pad_factor=pad_factor)
     for line, rotation in zip(lines, rotations, strict=True):
         assert _cc(line, _project(image, rotation)) > min_cc
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("pad_factor, min_cc", [(2.0, 0.995), (1.0, 0.97)])
 @pytest.mark.parametrize("multichannel", [False, True])
 @pytest.mark.parametrize("sidelength", SIDELENGTHS)
 def test_backproject_2d_to_3d_matches_real_space(
-    sidelength, multichannel, pad_factor, min_cc
+    backend, sidelength, multichannel, pad_factor, min_cc
 ):
     # images of the volume made in real space
     volume = _gaussian_blobs(sidelength, ndim=3, n_blobs=12)
@@ -140,11 +142,11 @@ def test_backproject_2d_to_3d_matches_real_space(
     images = _tensor(np.stack([_project(volume, r) for r in rotations]))
     if multichannel:
         images = torch.stack([images, images], dim=-3)
-        reconstruction = backproject_2d_to_3d_multichannel(
+        reconstruction = backend.backproject_2d_to_3d_multichannel(
             images, _tensor(rotations), pad_factor=pad_factor
         )[1]
     else:
-        reconstruction = backproject_2d_to_3d(
+        reconstruction = backend.backproject_2d_to_3d(
             images, _tensor(rotations), pad_factor=pad_factor
         )
     assert _cc(reconstruction, volume) > min_cc
@@ -153,8 +155,8 @@ def test_backproject_2d_to_3d_matches_real_space(
 def _float32_rotation(axis: str, degrees: float) -> np.ndarray:
     """Rotation about x, y or z with its trig done in float32, as is common in torch.
 
-    In float32, cos(90°) is -4.4e-8 rather than 0, which is above the extractor's
-    default `rot_tolerance` of 1e-8, so it isn't zeroed.
+    In float32, cos(90°) is -4.4e-8 rather than 0, so points of the x = 0 plane
+    can land just below it.
     """
     theta = torch.deg2rad(torch.tensor(degrees, dtype=torch.float32))
     c, s = torch.cos(theta).item(), torch.sin(theta).item()
@@ -175,10 +177,11 @@ def _rotation_id(rotations: list[tuple[str, float]]) -> str:
     return "@".join(f"R{axis}({degrees})" for axis, degrees in rotations)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("multichannel", [False, True])
 @pytest.mark.parametrize("rotations", RIGHT_ANGLE_ROTATIONS, ids=_rotation_id)
 def test_project_3d_to_2d_float32_right_angles_match_real_space(
-    rotations, multichannel
+    backend, rotations, multichannel
 ):
     # e.g. a view along x leaves every point of the slice ~1e-8 below the x=0 plane
     # of the rfft, too close to flip into the non-redundant half, and samples taken
@@ -189,17 +192,22 @@ def test_project_3d_to_2d_float32_right_angles_match_real_space(
     volume = _gaussian_blobs(32, ndim=3, n_blobs=12)
     if multichannel:
         channels = np.stack([volume, volume[::-1]])
-        projection = project_3d_to_2d_multichannel(
-            _tensor(channels), _tensor(rotation)
-        )[0]
+        projection = backend.project_3d_to_2d_multichannel(
+            _tensor(channels), _tensor(rotation[None])
+        )[0, 0]
     else:
-        projection = project_3d_to_2d(_tensor(volume), _tensor(rotation))
+        projection = backend.project_3d_to_2d(_tensor(volume), _tensor(rotation[None]))[
+            0
+        ]
     assert _cc(projection, _project(volume, rotation.astype(np.float64))) > 0.998
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("float32_trig", [False, True])
 @pytest.mark.parametrize("sidelength", [40, 41])
-def test_project_3d_to_2d_right_angle_about_y_separates_blobs(sidelength, float32_trig):
+def test_project_3d_to_2d_right_angle_about_y_separates_blobs(
+    backend, sidelength, float32_trig
+):
     # two blobs on the z axis, 6 voxels either side of the center, end up 12 voxels
     # apart along x after a 90° rotation about y
     center = sidelength // 2
@@ -213,7 +221,9 @@ def test_project_3d_to_2d_right_angle_about_y_separates_blobs(sidelength, float3
     else:
         rotation = Rotation.from_euler("y", 90, degrees=True).as_matrix()
 
-    projection = project_3d_to_2d(_tensor(volume), _tensor(rotation)).numpy()
+    projection = backend.project_3d_to_2d(_tensor(volume), _tensor(rotation[None]))[
+        0
+    ].numpy()
 
     profile = projection.sum(axis=0)
     x = np.arange(sidelength) - center
@@ -226,8 +236,9 @@ def test_project_3d_to_2d_right_angle_about_y_separates_blobs(sidelength, float3
     assert np.argmax(projection.sum(axis=1)) == center
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("sidelength", SIDELENGTHS)
-def test_project_2d_to_1d_fftfreq_max_is_low_pass(sidelength):
+def test_project_2d_to_1d_fftfreq_max_is_low_pass(backend, sidelength):
     fftfreq_max = 0.25
     image = _gaussian_blobs(sidelength, ndim=2, n_blobs=8)
     angles = (0, 25, 70, 130, 200, 290)
@@ -240,19 +251,24 @@ def test_project_2d_to_1d_fftfreq_max_is_low_pass(sidelength):
         )
     )
 
+    # the line runs along the first row of the active rotation
+    directions = rotations[:, 0]
+
     # without padding, the projection limited to fftfreq_max is the full projection
     # with every frequency above fftfreq_max removed
-    lines = project_2d_to_1d(_tensor(image), rotations, pad_factor=1.0)
+    lines = backend.project_2d_to_1d(_tensor(image), directions, pad_factor=1.0)
     lines_rfft = torch.fft.rfft(torch.fft.ifftshift(lines, dim=-1), dim=-1)
     lines_rfft[..., torch.fft.rfftfreq(sidelength) > fftfreq_max] = 0
     expected = torch.fft.fftshift(torch.fft.irfft(lines_rfft, n=sidelength), dim=-1)
 
-    low_passed = project_2d_to_1d(
-        _tensor(image), rotations, pad_factor=1.0, fftfreq_max=fftfreq_max
+    low_passed = backend.project_2d_to_1d(
+        _tensor(image), directions, pad_factor=1.0, fftfreq_max=fftfreq_max
     )
     torch.testing.assert_close(low_passed, expected, rtol=1e-4, atol=1e-4)
 
     # with padding (the default) it runs and is close to the real-space projection
-    low_passed = project_2d_to_1d(_tensor(image), rotations, fftfreq_max=fftfreq_max)
+    low_passed = backend.project_2d_to_1d(
+        _tensor(image), directions, fftfreq_max=fftfreq_max
+    )
     for line, rotation in zip(low_passed, rotations, strict=True):
         assert _cc(line, _project(image, rotation.numpy())) > 0.99

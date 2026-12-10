@@ -102,10 +102,10 @@ ENV/
 .idea/
 .vscode/
 
-# Mojo extension compile cache (experimental torch-fourier-slice kernels)
+# Mojo extension compile cache (torch-fourier-slice kernels)
 __mojocache__/
 *.mojopkg
-# experimental demo outputs
+# torch-fourier-slice demo outputs
 packages/primitives/torch-fourier-slice/examples/*.npz
 packages/primitives/torch-fourier-slice/examples/*.png
 packages/primitives/torch-fourier-slice/examples/*.gif

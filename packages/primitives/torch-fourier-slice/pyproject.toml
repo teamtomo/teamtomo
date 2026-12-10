@@ -22,6 +22,8 @@ git_describe_command = "git describe --dirty --tags --long --match 'torch-fourie
 [tool.hatch.build.targets.wheel]
 only-include = ["src"]
 sources = ["src"]
+# Mojo sources ship and compile on first use; never ship a local build cache.
+exclude = ["**/__mojocache__"]
 
 # https://peps.python.org/pep-0621/
 [project]
@@ -46,28 +48,26 @@ classifiers = [
 # add your package dependencies here
 dependencies = [
     "torch",
-    "numpy",
-    "einops",
-    "torch_image_interpolation",
     "torch-grid-utils>=0.7.0",
     "torch-ctf",
+    # the Mojo kernels, wherever wheels exist; elsewhere (Windows, Intel macOS)
+    # the package falls back to the torch reference
+    "max>=26.5.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    "mojo==1.0.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
 ]
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
 
-[project.optional-dependencies]
-mojo = [
-    "max>=26.5.0",
-    "mojo==1.0.0",
-]
-
 # https://peps.python.org/pep-0735/
 [dependency-groups]
 test = [
     "pytest",
     "pytest-cov",
+    "numpy",
+    "einops",
+    "torch_image_interpolation",       # For the classic implementation in tests/_classic
     "torch-fourier-shell-correlation",
     "matplotlib",
     "scipy",
@@ -150,7 +150,12 @@ pretty = true
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # torch 2.10-2.12's own rfftn on mps warns about resizing its output (fixed in
+    # 2.13); drop once the lock has torch >= 2.13
+    "ignore:An output with one or more elements was resized:UserWarning",
+]
 
 # https://coverage.readthedocs.io/
 [tool.coverage.report]

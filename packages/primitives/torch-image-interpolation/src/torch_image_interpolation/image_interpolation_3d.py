@@ -6,6 +6,7 @@ import einops
 import torch
 import torch.nn.functional as F
 
+from torch_image_interpolation import _mojo_backend as _mojo
 from torch_image_interpolation import utils
 
 from .grid_sample_utils import array_to_grid_sample
@@ -34,12 +35,24 @@ def sample_image_3d(
     -------
     samples: torch.Tensor
         `(..., )` or `(..., c)` array of samples from `image`.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: the body of this function (``grid_sample``)
+    - Mojo: ``_mojo/_interp.mojo::_sample_one``
     """
     device = coordinates.device
 
     if image.ndim not in (3, 4):
         raise ValueError(
             f"image should have shape (d, h, w) or (c, d, h, w), got {image.shape}"
+        )
+
+    if _mojo.should_use_mojo("sample", image, coordinates, interpolation, ndim=3):
+        return _mojo.sample_image(
+            image, coordinates, ndim=3, interpolation=interpolation
         )
 
     # keep track of a few image properties
@@ -141,6 +154,13 @@ def insert_into_image_3d(
     -------
     image, weights: tuple[torch.Tensor, torch.Tensor]
         The image and weights after updating with data from `data` at `coordinates`.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``_insert_nearest_3d`` / ``_insert_linear_3d`` in this module
+    - Mojo: ``_mojo/_interp.mojo::_insert_one``
     """
     # keep track of a few properties of the inputs
     input_image_is_multichannel = image.ndim == 4
@@ -156,6 +176,23 @@ def insert_into_image_3d(
         raise ValueError("Coordinates must be 3D with shape (..., 3).")
     if image.dtype != values.dtype:
         raise ValueError("Image and values must have the same dtype.")
+    if interpolation not in ("nearest", "trilinear"):
+        raise ValueError(
+            f"interpolation must be 'nearest' or 'trilinear', got {interpolation!r}"
+        )
+
+    if _mojo.should_use_mojo(
+        "insert",
+        image,
+        coordinates,
+        interpolation,
+        values=values,
+        weights=weights,
+        ndim=3,
+    ):
+        return _mojo.insert_into_image(
+            values, coordinates, image, weights, ndim=3, interpolation=interpolation
+        )
 
     if weights is None:
         weights = torch.zeros(size=(d, h, w), dtype=torch.float32, device=image.device)
