@@ -16,7 +16,7 @@ This package provides (sub-)tomogram reconstruction and subtilt extraction drive
 * `reconstruct_subvolume()`: rank-polymorphic reconstruction of 3D patch(es) at location(s) in the sample
 * `reconstruct_tomogram()`: full volume reconstruction by tiling reconstructed patches in 3D
 
-`TiltSeries` holds alignment geometry (in Angstroms) plus `image_path`/`image_indices`/`pixel_spacing` metadata. The functions above take a `TiltSeries`, and load and (by default) preprocess the matching raw images internally via `torch_tilt_series.load_tilt_series_images()` / `preprocess_tilt_series_images()` (by default: plane subtraction, a DC-excluding bandpass with no low-pass, i.e. up to Nyquist, and central-crop normalization); pass `**preprocessing_kwargs` to override any of its defaults (`low=`, `high=`, `falloff=`, `bandpass_padding=`, `subtract_background=`, `normalize=`) - see `preprocess_tilt_series_images()`'s docstring for details. Pass `images=` to supply already-loaded pixel data instead and skip the disk read; `preprocess` still applies to it, so several image stacks reconstructed through one `TiltSeries` are preprocessed identically. That is how even/odd half-tomograms are reconstructed through a single shared alignment without round-tripping the split stacks through disk.  `output_pixel_spacing` lets both local (`reconstruct_subvolume`) and global (`reconstruct_tomogram`) reconstruction target an arbitrary output voxel size. Reconstruction happens at the input pixel spacing and is Fourier-rescaled to the requested output size. Reconstruction is performed in Fourier space using central slice insertion. Positions are in `zyx` coordinates, in Angstroms, relative to the tomogram center.
+`TiltSeries` holds alignment geometry (in Angstroms) plus `image_path`/`image_indices`/`pixel_spacing` metadata. The functions above take a `TiltSeries`, and load and (by default) preprocess the matching raw images internally via `torch_tilt_series.load_tilt_series_images()` / `preprocess_tilt_series_images()` (by default: plane subtraction, a hard high-pass at one period per reconstructed box - the patch spacing for `reconstruct_tomogram`, the subvolume size for `reconstruct_subvolume` - with no low-pass, i.e. up to Nyquist, and central-crop normalization); pass `**preprocessing_kwargs` to override any of its defaults (`low=`, `high=`, `falloff=`, `bandpass_padding=`, `subtract_background=`, `normalize=`) - see `preprocess_tilt_series_images()`'s docstring for details. Pass `images=` to supply already-loaded pixel data instead and skip the disk read; `preprocess` still applies to it, so several image stacks reconstructed through one `TiltSeries` are preprocessed identically. That is how even/odd half-tomograms are reconstructed through a single shared alignment without round-tripping the split stacks through disk.  `output_pixel_spacing` lets both local (`reconstruct_subvolume`) and global (`reconstruct_tomogram`) reconstruction target an arbitrary output voxel size. Reconstruction happens at the input pixel spacing and is Fourier-rescaled to the requested output size. Reconstruction is performed in Fourier space using central slice insertion. Positions are in `zyx` coordinates, in Angstroms, relative to the tomogram center.
 
 ## Installation
 
@@ -33,6 +33,19 @@ pip install torch-tilt-series[io]
 ## Examples
 
 See the [`examples/`](examples/) folder for scripts showing how to load a tilt series, reconstruct subvolumes and tomograms, and save the result.
+
+## Unreleased
+
+- With `preprocess=True` (the default), the images are now high-passed at one
+  period per reconstructed box: `low` defaults to
+  `input_pixel_spacing / (sidelength * output_pixel_spacing)` cycles per input
+  pixel, a hard cutoff, where `sidelength` is the patch spacing of
+  `reconstruct_tomogram` or the box size of `reconstruct_subvolume`. Patches are
+  reconstructed independently, so structure larger than a patch came out as a
+  blocky low-frequency field with seams on the patch grid. Subvolumes lose
+  structure larger than their box, which they could only hold as an offset or
+  gradient. Pass `low=0` for the previous behaviour (only the mean removed), or
+  `low=` to choose another cutoff.
 
 ## Changed in 0.7.0
 

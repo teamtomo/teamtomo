@@ -368,3 +368,76 @@ def test_reconstruct_tomogram_odd_sidelength_keeps_position(sidelength, tmp_path
     )
     assert volume.shape == (32, 32, 32)
     assert _argmax_zyx(volume) == (16, 16, 16)
+
+
+def _spy_on_preprocessing(monkeypatch):
+    import torch_reconstruct_tomogram.reconstruct as module
+
+    calls = []
+    original = module.preprocess_tilt_series_images
+
+    def spy(images, **kwargs):
+        calls.append(kwargs)
+        return original(images, **kwargs)
+
+    monkeypatch.setattr(module, "preprocess_tilt_series_images", spy)
+    return calls
+
+
+def test_default_highpass_is_one_period_per_box(tmp_path, monkeypatch):
+    calls = _spy_on_preprocessing(monkeypatch)
+    tilt_series = make_tilt_series(tmp_path)  # pixel spacing 1 A
+    reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8)
+    reconstruct_tomogram(
+        tilt_series, (16, 16, 16), sidelength=8, output_pixel_spacing=2.0
+    )
+    reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8)
+    reconstruct_subvolume(
+        tilt_series, torch.zeros(3), sidelength=8, output_pixel_spacing=2.0
+    )
+    # a box of 8 voxels spans 8 A at 1 A per voxel, 16 A at 2 A per voxel
+    assert [c["low"] for c in calls] == [1 / 8, 1 / 16, 1 / 8, 1 / 16]
+
+
+def test_explicit_low_overrides_default_highpass(tmp_path, monkeypatch):
+    calls = _spy_on_preprocessing(monkeypatch)
+    tilt_series = make_tilt_series(tmp_path)
+    reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, low=0.0)
+    reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8, low=0.3)
+    assert [c["low"] for c in calls] == [0.0, 0.3]
+
+
+def test_no_highpass_without_preprocessing(tmp_path, monkeypatch):
+    calls = _spy_on_preprocessing(monkeypatch)
+    tilt_series = make_tilt_series(tmp_path)
+    reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, preprocess=False)
+    assert calls == []
+
+
+def test_reconstruct_tomogram_removes_field_larger_than_a_patch():
+    # a smooth field over the whole field of view (not a plane, which
+    # background subtraction removes anyway) is larger than any patch: with
+    # low=0 the tomogram's mean profile along y follows it, with the default
+    # high-pass the profile is flat
+    size = 64
+    tilt_angles = torch.arange(-60.0, 61.0, 15.0)
+    y = torch.arange(size) - size // 2
+    field = torch.cos(2 * torch.pi * y / size)[:, None].expand(size, size)
+    # plus small-scale content, as real images have: preprocessing normalizes
+    # each image, so a field-only image would be all filter residue
+    g = torch.Generator().manual_seed(0)
+    noise = torch.randn(len(tilt_angles), size, size, generator=g)
+    images = 5 * field + noise
+    tilt_series = TiltSeries(
+        tilt_angles=tilt_angles,
+        tilt_axis_angle=torch.tensor(0.0),
+        sample_translations=torch.zeros((len(tilt_angles), 2)),
+        pixel_spacing=1.0,
+    )
+    kwargs = {"volume_shape": (16, size, size), "sidelength": 16, "images": images}
+    filtered = reconstruct_tomogram(tilt_series, **kwargs)
+    unfiltered = reconstruct_tomogram(tilt_series, low=0.0, **kwargs)
+    profile_filtered = filtered.mean(dim=(0, 2))
+    profile_unfiltered = unfiltered.mean(dim=(0, 2))
+    assert profile_unfiltered.std() > 0.5 * unfiltered.std()
+    assert profile_filtered.std() < 0.05 * profile_unfiltered.std()
