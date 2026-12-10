@@ -182,6 +182,11 @@ def backproject_2d_to_3d(
     -------
     volume : torch.Tensor
         Real ``(d, d, d)`` reconstruction, on the input device.
+
+    Notes
+    -----
+    Implementation: ``backproject.py::_backproject``,
+    which calls :func:`.insert_central_slices_rfft_3d`.
     """
     if images.dim() != 3:
         raise ValueError(
@@ -235,6 +240,11 @@ def backproject_2d_to_3d_multichannel(
     :func:`backproject_2d_to_3d` for the shared parameters.
 
     Returns real ``(bv, d, d, d)`` reconstructions on the input device.
+
+    Notes
+    -----
+    Implementation: ``backproject.py::_backproject``,
+    which calls :func:`.insert_central_slices_rfft_3d_multichannel`.
     """
     if images.dim() != 4:
         raise ValueError("images must be (bp, bv, d, d) for multi-channel")

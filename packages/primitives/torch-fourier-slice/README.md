@@ -78,6 +78,23 @@ their own.
 Insertion on the Mojo backend sums in a different order from run to run, so its
 results are reproducible to float32 rounding, not bit for bit.
 
+### Location of Implementation Code
+
+The underlying Fourier slice operation can be executed though the Mojo kernels or
+through a PyTorch backend. Public functions accept the same arguments, checks
+inputs for correctness, and then dispatches work to the appropriate backend.
+The table below indicates where the _actual implementation_ of each function lives.
+
+| Function | torch backend | Mojo backend: `autograd.Function` → per-pixel op |
+| --- | --- | --- |
+| `extract_central_slices_rfft_3d` | `reference/_slice.py`: `extract_slices_3d` | `_backend/_slice_3d.py`: `ExtractSlices3D` → `_backend/_mojo/_slice_3d.mojo`: `_extract_slice_3d_pixel` |
+| `insert_central_slices_rfft_3d` | `reference/_slice.py`: `insert_slices_3d` | `_backend/_slice_3d.py`: `InsertSlices3D` → `_backend/_mojo/_slice_3d.mojo`: `_insert_slice_3d_pixel` |
+| `extract_central_lines_rfft_3d` | `reference/_line.py`: `extract_lines_3d` | `_backend/_line_3d.py`: `ExtractLines3D` → `_backend/_mojo/_line_3d.mojo`: `_extract_line_3d_pixel` |
+| `insert_central_lines_rfft_3d` | `reference/_line.py`: `insert_lines_3d` | `_backend/_line_3d.py`: `InsertLines3D` → `_backend/_mojo/_line_3d.mojo`: `_insert_line_3d_pixel` |
+| `extract_central_lines_rfft_2d` | `reference/_line.py`: `extract_lines_2d` | `_backend/_line_2d.py`: `ExtractLines2D` → `_backend/_mojo/_line_2d.mojo`: `_extract_line_2d_pixel` |
+| `insert_central_lines_rfft_2d` | `reference/_line.py`: `insert_lines_2d` | `_backend/_line_2d.py`: `InsertLines2D` → `_backend/_mojo/_line_2d.mojo`: `_insert_line_2d_pixel` |
+| interpolation, shared by all of the above | `reference/_rfft.py`: `gather` (extraction), `scatter_add_` (insertion) | `_backend/_mojo/_gather.mojo`: `_interp_3d`, `_interp_2d`; `_backend/_mojo/_scatter.mojo`: `_splat_3d`, `_splat_2d` |
+
 ## Rotation convention
 
 The two layers interpret a rotation matrix `R` in opposite directions.

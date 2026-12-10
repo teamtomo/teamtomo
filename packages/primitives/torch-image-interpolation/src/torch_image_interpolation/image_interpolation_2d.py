@@ -35,6 +35,13 @@ def sample_image_2d(
     -------
     samples: torch.Tensor
         `(..., )` or `(..., c)` array of samples from `image`.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: the body of this function (``grid_sample``)
+    - Mojo: ``_mojo/_interp.mojo::_sample_one``
     """
     device = coordinates.device
 
@@ -142,6 +149,13 @@ def insert_into_image_2d(
     -------
     image, weights: tuple[torch.Tensor, torch.Tensor]
         The image and weights after updating with data from `data` at `coordinates`.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``_insert_nearest_2d`` / ``_insert_linear_2d`` in this module
+    - Mojo: ``_mojo/_interp.mojo::_insert_one``
     """
     # keep track of a few properties of the inputs
     input_image_is_multichannel = image.ndim == 3

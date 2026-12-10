@@ -33,6 +33,13 @@ def sample_image_1d(
     -------
     samples: torch.Tensor
         `(..., )` or `(..., c)` array of samples from `image`.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: the body of this function (``grid_sample``)
+    - Mojo: ``_mojo/_interp.mojo::_sample_one``
     """
     if image.ndim not in (1, 2):
         raise ValueError(f"image should have shape (w, ) or (c, w), got {image.shape}")
@@ -147,6 +154,13 @@ def insert_into_image_1d(
     -------
     image, weights: tuple[torch.Tensor, torch.Tensor]
         The image and weights after updating with data from `data` at `coordinates`.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``_insert_nearest_1d`` / ``_insert_linear_1d`` in this module
+    - Mojo: ``_mojo/_interp.mojo::_insert_one``
     """
     # keep track of a few properties of the inputs
     input_image_is_multichannel = image.ndim == 2

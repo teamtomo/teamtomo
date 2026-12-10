@@ -8,6 +8,8 @@ kernels, so they are available to any order and under ``torch.func``.
 :mod:`torch_fourier_slice` falls back to this implementation when the Mojo
 kernels can't be used (see :mod:`torch_fourier_slice.backend`). It is also the
 reference the kernels are tested against.
+
+The code itself is in ``_slice.py``, ``_line.py`` and ``_rfft.py``.
 """
 
 from __future__ import annotations

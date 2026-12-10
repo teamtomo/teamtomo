@@ -200,6 +200,13 @@ def insert_central_slices_rfft_3d(
 
     Returns ``(volume, weight_volume)`` -- complex accumulated data and real
     accumulated weights, both ``(d, d, d // 2 + 1)`` -- on the input device.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_slice.py::insert_slices_3d``
+    - Mojo: ``_backend/_mojo/_slice_3d.mojo::_insert_slice_3d_pixel``
     """
     if image_rfft.dim() != 3:
         raise ValueError(
@@ -254,6 +261,13 @@ def insert_central_slices_rfft_3d_multichannel(
 
     Returns ``(volumes, weight_volumes)`` -- complex data and real weights, both
     ``(bv, d, d, d // 2 + 1)`` -- on the input device.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_slice.py::insert_slices_3d``
+    - Mojo: ``_backend/_mojo/_slice_3d.mojo::_insert_slice_3d_pixel``
     """
     if image_rfft.dim() != 4:
         raise ValueError("image_rfft must be (bp, bv, h, w) for multi-channel")
@@ -335,6 +349,13 @@ def insert_central_lines_rfft_3d(
 
     Returns ``(volume, weight_volume)`` -- complex accumulated data and real
     accumulated weights, both ``(d, d, d // 2 + 1)`` -- on the input device.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_line.py::insert_lines_3d``
+    - Mojo: ``_backend/_mojo/_line_3d.mojo::_insert_line_3d_pixel``
     """
     if lines.dim() != 2:
         raise ValueError(
@@ -376,6 +397,13 @@ def insert_central_lines_rfft_3d_multichannel(
 
     Returns ``(volumes, weight_volumes)`` -- complex data and real weights, both
     ``(bv, d, d, d // 2 + 1)`` -- on the input device.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_line.py::insert_lines_3d``
+    - Mojo: ``_backend/_mojo/_line_3d.mojo::_insert_line_3d_pixel``
     """
     if lines.dim() != 3:
         raise ValueError("lines must be (bp, bv, w) for multi-channel")
@@ -448,6 +476,13 @@ def insert_central_lines_rfft_2d(
     ``yx_shifts`` is True. ``image_shape`` is the real-space ``(h, h)`` shape of
     the image. Returns ``(image, weight_image)`` -- complex data and real weights
     (ones by default), both ``(h, h // 2 + 1)``.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_line.py::insert_lines_2d``
+    - Mojo: ``_backend/_mojo/_line_2d.mojo::_insert_line_2d_pixel``
     """
     if lines.dim() != 2:
         raise ValueError(
@@ -486,6 +521,13 @@ def insert_central_lines_rfft_2d_multichannel(
     ``lines`` is ``(bp, bv, w)`` (pose-major); ``weights`` (if given) matches it.
     Returns ``(images, weight_images)`` -- ``(bv, h, h // 2 + 1)`` -- on input
     device.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_line.py::insert_lines_2d``
+    - Mojo: ``_backend/_mojo/_line_2d.mojo::_insert_line_2d_pixel``
     """
     if lines.dim() != 3:
         raise ValueError("lines must be (bp, bv, w) for multi-image")

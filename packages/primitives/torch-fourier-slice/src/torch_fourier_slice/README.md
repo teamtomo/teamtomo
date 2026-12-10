@@ -21,8 +21,8 @@ It runs in three places from that single source:
 
 ```
                          ┌───────────────────────────┐
-                         │  per-pixel numeric core    │   _slice_3d / _gather /
-                         │  (Mojo, written ONCE)      │   _scatter / _slice_3d_grad
+                         │  per-pixel numeric core   │   _slice_3d / _gather /
+                         │  (Mojo, written ONCE)     │   _scatter / _slice_3d_grad
                          └────────────┬──────────────┘
              ┌────────────────────────┼─
              ▼                        ▼            
@@ -153,6 +153,9 @@ blind to. Same gather/scatter kernels, one dimension lower.
 ---
 
 ## 4. Repository map
+
+For the function each public function's work is done in, on each backend, see
+"Where the code is" in the package README. This section lists every file.
 
 Python side (`src/torch_fourier_slice/`):
 

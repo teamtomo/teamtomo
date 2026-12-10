@@ -121,6 +121,30 @@ Insertion raises a `ValueError` for an interpolation mode it doesn't have (e.g.
 `"bilinear"` for a 3D image) on both backends. It used to return the image
 unchanged.
 
+## Location of backend implementations
+
+Each public function checks its arguments, then asks `should_use_mojo` (in
+`_mojo_backend/_api.py`) whether the Mojo kernels can take the call. If they
+can, it returns their result; otherwise the rest of the function body is the
+relegated to the PyTorch backend, which should work on most platforms.
+Paths are relative to `src/torch_image_interpolation/`.
+
+| Function | PyTorch backend | Mojo backend: Python entry → per-sample op |
+| --- | --- | --- |
+| `sample_image_1d` | `image_interpolation_1d.py`: the function body (`grid_sample`) | `_mojo_backend/_api.py`: `sample_image` → `_mojo/_interp.mojo`: `_sample_one` |
+| `sample_image_2d` | `image_interpolation_2d.py`: the function body (`grid_sample`) | `_mojo_backend/_api.py`: `sample_image` → `_mojo/_interp.mojo`: `_sample_one` |
+| `sample_image_3d` | `image_interpolation_3d.py`: the function body (`grid_sample`) | `_mojo_backend/_api.py`: `sample_image` → `_mojo/_interp.mojo`: `_sample_one` |
+| `insert_into_image_1d` | `image_interpolation_1d.py`: `_insert_nearest_1d`, `_insert_linear_1d` (`index_put_`) | `_mojo_backend/_api.py`: `insert_into_image` → `_mojo/_interp.mojo`: `_insert_one` |
+| `insert_into_image_2d` | `image_interpolation_2d.py`: `_insert_nearest_2d`, `_insert_linear_2d` (`index_put_`) | `_mojo_backend/_api.py`: `insert_into_image` → `_mojo/_interp.mojo`: `_insert_one` |
+| `insert_into_image_3d` | `image_interpolation_3d.py`: `_insert_nearest_3d`, `_insert_linear_3d` (`index_put_`) | `_mojo_backend/_api.py`: `insert_into_image` → `_mojo/_interp.mojo`: `_insert_one` |
+
+On the Mojo backend the entry points wrap the kernels in `autograd.Function`s
+(`_mojo_backend/_autograd.py`), which launch the CPU loop
+(`_mojo/image_interpolation_cpu.mojo`) or a GPU kernel (`_mojo/_device.mojo`).
+Both run the per-sample op in the table, and its gradients
+(`_sample_backward_impl`, `_insert_backward_impl`), which are in
+`_mojo/_interp.mojo` too. The PyTorch backend gets its gradients from autograd.
+
 # Usage
 
 ## Coordinate System

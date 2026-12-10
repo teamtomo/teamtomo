@@ -201,6 +201,11 @@ def project_3d_to_2d(
     -------
     images : torch.Tensor
         Real ``(bp, d, d)`` projection images, on the input device.
+
+    Notes
+    -----
+    Implementation: ``project.py::_project``,
+    which calls :func:`.extract_central_slices_rfft_3d`.
     """
     if volume.dim() != 3:
         raise ValueError(
@@ -252,6 +257,11 @@ def project_3d_to_2d_multichannel(
     :func:`project_3d_to_2d` for the shared parameters.
 
     Returns real ``(bp, bv, d, d)`` images (pose-major) on the input device.
+
+    Notes
+    -----
+    Implementation: ``project.py::_project``,
+    which calls :func:`.extract_central_slices_rfft_3d_multichannel`.
     """
     if volume.dim() != 4:
         raise ValueError("volume must be (bv, d, d, d) for multi-channel")
@@ -373,6 +383,11 @@ def project_2d_to_1d(
     -------
     lines : torch.Tensor
         Real ``(bp, d)`` projections, on the input device.
+
+    Notes
+    -----
+    Implementation: ``project.py::_project_2d``,
+    which calls :func:`.extract_central_lines_rfft_2d`.
     """
     if image.dim() != 2:
         raise ValueError(
@@ -409,6 +424,11 @@ def project_2d_to_1d_multichannel(
     for the shared parameters.
 
     Returns real ``(bp, bv, d)`` lines (pose-major) on the input device.
+
+    Notes
+    -----
+    Implementation: ``project.py::_project_2d``,
+    which calls :func:`.extract_central_lines_rfft_2d_multichannel`.
     """
     if image.dim() != 3:
         raise ValueError("image must be (bv, d, d) for multi-channel")

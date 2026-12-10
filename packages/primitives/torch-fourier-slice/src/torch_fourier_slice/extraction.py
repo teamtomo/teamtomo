@@ -194,6 +194,13 @@ def extract_central_slices_rfft_3d(
 
     Returns complex ``(bp, h, w)`` central slices (rfft, DC at origin) on the
     input device.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_slice.py::extract_slices_3d``
+    - Mojo: ``_backend/_mojo/_slice_3d.mojo::_extract_slice_3d_pixel``
     """
     if volume_rfft.dim() != 3:
         raise ValueError(
@@ -246,6 +253,13 @@ def extract_central_slices_rfft_3d_multichannel(
 
     Returns complex ``(bp, bv, h, w)`` central slices (pose-major) on the input
     device.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_slice.py::extract_slices_3d``
+    - Mojo: ``_backend/_mojo/_slice_3d.mojo::_extract_slice_3d_pixel``
     """
     if volume_rfft.dim() != 4:
         raise ValueError("volume_rfft must be (bv, d, h, w) for multi-channel")
@@ -329,6 +343,13 @@ def extract_central_lines_rfft_3d(
 
     Returns complex ``(bp, w)`` lines (rfft half-line, DC at origin) on the input
     device, where ``w = output_length//2 + 1``.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_line.py::extract_lines_3d``
+    - Mojo: ``_backend/_mojo/_line_3d.mojo::_extract_line_3d_pixel``
     """
     if volume_rfft.dim() != 3:
         raise ValueError(
@@ -365,6 +386,13 @@ def extract_central_lines_rfft_3d_multichannel(
     (``(bp, 3)``) or per-volume (``(bv, bp, 3)``).
 
     Returns complex ``(bp, bv, w)`` lines (pose-major) on the input device.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_line.py::extract_lines_3d``
+    - Mojo: ``_backend/_mojo/_line_3d.mojo::_extract_line_3d_pixel``
     """
     if volume_rfft.dim() != 4:
         raise ValueError("volume_rfft must be (bv, d, h, w) for multi-channel")
@@ -423,6 +451,13 @@ def extract_central_lines_rfft_2d(
     length ``L`` (the image side ``h`` by default); line frequency index ``k``
     samples the image at ``k * h / L`` along the direction. Returns complex
     ``(bp, L // 2 + 1)`` half-lines on the input device.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_line.py::extract_lines_2d``
+    - Mojo: ``_backend/_mojo/_line_2d.mojo::_extract_line_2d_pixel``
     """
     if image_rfft.dim() != 2:
         raise ValueError(
@@ -456,6 +491,13 @@ def extract_central_lines_rfft_2d_multichannel(
 
     ``image_rfft`` is ``(bv, h, w)``; directions shared ``(bp, 2)`` or per-image
     ``(bv, bp, 2)``. Returns complex ``(bp, bv, w_out)`` (pose-major).
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``reference/_line.py::extract_lines_2d``
+    - Mojo: ``_backend/_mojo/_line_2d.mojo::_extract_line_2d_pixel``
     """
     if image_rfft.dim() != 3:
         raise ValueError("image_rfft must be (bv, h, w) for multi-image")
