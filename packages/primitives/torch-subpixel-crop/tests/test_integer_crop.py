@@ -119,6 +119,10 @@ def test_integer_crop_3d_matches_grid_sample(sidelength, image_shape, dtype):
 
 
 # --- end-to-end parity of the public API (CPU) --------------------------------
+# The integer crops are bitwise equal (above), but the old crop was a permuted,
+# non-contiguous view while the new one is contiguous. FFT backends (pocketfft on
+# x86) may round differently depending on memory layout, so after the Fourier
+# shift we compare to float tolerance rather than bitwise.
 @pytest.mark.parametrize("sidelength", [7, 8])
 @pytest.mark.parametrize(
     "return_rfft,decenter", [(False, False), (True, False), (True, True)]
@@ -159,7 +163,7 @@ def test_subpixel_crop_2d_matches_grid_sample(
     new = subpixel_crop_2d(**kwargs)
     old = _reference(monkeypatch, subpixel_crop_2d, **kwargs)
     assert new.shape == old.shape and new.dtype == old.dtype
-    assert torch.equal(new, old)
+    torch.testing.assert_close(new, old, rtol=1e-6, atol=1e-6)
 
 
 @pytest.mark.parametrize("sidelength", [7, 8])
@@ -184,7 +188,7 @@ def test_subpixel_crop_3d_matches_grid_sample(
     new = subpixel_crop_3d(**kwargs)
     old = _reference(monkeypatch, subpixel_crop_3d, **kwargs)
     assert new.shape == old.shape and new.dtype == old.dtype
-    assert torch.equal(new, old)
+    torch.testing.assert_close(new, old, rtol=1e-6, atol=1e-6)
 
 
 def test_image_gradients_match_grid_sample(monkeypatch):
