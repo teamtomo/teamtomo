@@ -10,6 +10,7 @@ resolution-markers = [
 members = [
     "alnfile",
     "dynamotable",
+    "emfile",
     "etomofiles",
     "imodmodel",
     "mdocfile",
@@ -887,6 +888,44 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e5/81/df4fbe24dff8ba3934af99044188e20a98ed441ad17a274539b74e82e126/einops-0.8.1.tar.gz", hash = "sha256:de5d960a7a761225532e0f1959e5315ebeafc0cd43394732f103ca44b9837e84", size = 54805, upload-time = "2025-02-09T03:17:00.434Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/87/62/9773de14fe6c45c23649e98b83231fffd7b9892b6cf863251dc2afa73643/einops-0.8.1-py3-none-any.whl", hash = "sha256:919387eb55330f5757c6bea9165c5ff5cfe63a642682ea788a6d472576d81737", size = 64359, upload-time = "2025-02-09T03:17:01.998Z" },
+]
+
+[[package]]
+name = "emfile"
+source = { editable = "packages/io/emfile" }
+dependencies = [
+    { name = "numpy" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "numpy" }]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
 ]
 
 [[package]]
@@ -4251,6 +4290,7 @@ source = { editable = "." }
 dependencies = [
     { name = "alnfile" },
     { name = "dynamotable" },
+    { name = "emfile" },
     { name = "etomofiles" },
     { name = "imodmodel" },
     { name = "mdocfile" },
@@ -4319,6 +4359,7 @@ test = [
 requires-dist = [
     { name = "alnfile", editable = "packages/io/alnfile" },
     { name = "dynamotable", editable = "packages/io/dynamotable" },
+    { name = "emfile", editable = "packages/io/emfile" },
     { name = "etomofiles", editable = "packages/io/etomofiles" },
     { name = "imodmodel", editable = "packages/io/imodmodel" },
     { name = "mdocfile", editable = "packages/io/mdocfile" },
