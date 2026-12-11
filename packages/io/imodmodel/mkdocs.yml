@@ -1,0 +1,62 @@
+site_name: imodmodel
+site_url: https://teamtomo.org/imodmodel
+site_author: teamtomo
+site_description: >-
+  Documentation for imodmodel
+repo_name: teamtomo/imodmodel
+repo_url: https://github.com/teamtomo/imodmodel
+edit_uri: edit/main/docs/
+
+copyright: Copyright &copy; 2022 - 2022 teamtomo
+
+
+# Custom navigation can be specified
+#nav:
+#  - Overview: index.md
+#  - Section:
+#      - Title: directory/file.md
+
+theme:
+  icon:
+    logo: material/cube-outline
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue
+      accent: blue
+      toggle: 
+        icon: material/weather-night
+        name: Dark mode
+    - scheme: slate
+      primary: blue
+      accent: blue
+      toggle: 
+        icon: material/weather-sunny
+        name: Light mode
+
+  features:
+    - navigation.instant
+    - search.highlight
+    - search.suggest
+    - content.tabs.link
+
+markdown_extensions:
+  - admonition
+  - tables
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - pymdownx.tabbed:
+      alternate_style: true
+  - attr_list
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - md_in_html
+  - pymdownx.arithmatex:
+      generic: true
+
+plugins:
+  - search
+  - mkdocs-jupyter
