@@ -36,6 +36,13 @@ centered = center_structure(annotated, center_point=(0.0, 0.0, 0.0), zyx=False)
 structure = AtomicStructure.from_dataframe(centered)
 ```
 
+## Changed in 0.7.0
+
+- `apply_rotation()` and `apply_rotation_to_coords()` take the rotation matrix
+  in the same order as the coordinates: zyx with `zyx=True` (the default), xyz
+  with `zyx=False`. With zyx coordinates the matrix used to be xyz. Nothing
+  raises: flip xyz matrices with `torch.flip(R, dims=(-2, -1))`.
+
 ## License
 
 This project is licensed under the BSD 3-Clause License; see `LICENSE`.
