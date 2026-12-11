@@ -170,19 +170,19 @@ def _slice_3d_pose_grad_terms(
     if p.compute_mag_grad != 0:
         # dL/ds = R^T dL/dk: the spatial gradient in the slice frame (zyx)
         var ez = (
-            dz * rot[rot_base + 0]
-            + dy * rot[rot_base + 3]
-            + dx * rot[rot_base + 6]
+            dz * rot[unsafe_offset=rot_base + 0]
+            + dy * rot[unsafe_offset=rot_base + 3]
+            + dx * rot[unsafe_offset=rot_base + 6]
         )
         var ey = (
-            dz * rot[rot_base + 1]
-            + dy * rot[rot_base + 4]
-            + dx * rot[rot_base + 7]
+            dz * rot[unsafe_offset=rot_base + 1]
+            + dy * rot[unsafe_offset=rot_base + 4]
+            + dx * rot[unsafe_offset=rot_base + 7]
         )
         var ex = (
-            dz * rot[rot_base + 2]
-            + dy * rot[rot_base + 5]
-            + dx * rot[rot_base + 8]
+            dz * rot[unsafe_offset=rot_base + 2]
+            + dy * rot[unsafe_offset=rot_base + 5]
+            + dx * rot[unsafe_offset=rot_base + 8]
         )
         # the Ewald offset sz = ewald * (sx^2 + sy^2) moves with (sy, sx)
         if p.ewald_curvature != 0.0:
@@ -219,9 +219,9 @@ def _couple_shift_3d(
     `g_a`. This makes the rotation Jacobian see the 3D shift's `R`-dependence.
     `s3` is the pose's offset into `shifts_3d`, `scale` is `-2*pi / sidelength`.
     """
-    var wz = scale * shifts_3d[s3]
-    var wy = scale * shifts_3d[s3 + 1]
-    var wx = scale * shifts_3d[s3 + 2]
+    var wz = scale * shifts_3d[unsafe_offset=s3]
+    var wy = scale * shifts_3d[unsafe_offset=s3 + 1]
+    var wx = scale * shifts_3d[unsafe_offset=s3 + 2]
     gz = C2(gz[0] - wz * val[1], gz[1] + wz * val[0])
     gy = C2(gy[0] - wy * val[1], gy[1] + wy * val[0])
     gx = C2(gx[0] - wx * val[1], gx[1] + wx * val[0])
@@ -257,7 +257,7 @@ def _extract_slice_3d_pose_grad_pixel[
     var k = _rotated_coord(rot, rot_base, sx, sy, sz)
     var half = _rfft_half(p.sidelength)
     var rec_b = TileTensor(
-        rec + i_bv * p.sidelength * p.sidelength * half * 2,
+        rec.unsafe_offset(i_bv * p.sidelength * p.sidelength * half * 2),
         row_major(p.sidelength, p.sidelength, half, 2),
     )
     var vg = _interp_3d_with_grad[interp](rec_b, k[0], k[1], k[2])
@@ -276,7 +276,7 @@ def _extract_slice_3d_pose_grad_pixel[
     var pw = p.proj_sidelength_half()
     # tile-view load: a raw `C2(ptr[off], ptr[off + 1])` reads zeros inside Metal kernels
     var grad_proj_b = TileTensor(
-        grad_proj + i_bv * p.bp * ph * pw * 2, row_major(p.bp, ph, pw, 2)
+        grad_proj.unsafe_offset(i_bv * p.bp * ph * pw * 2), row_major(p.bp, ph, pw, 2)
     )
     # the forward scaled the sampled value by the magnification's 1 / |det A|
     var gp = _load_c2(grad_proj_b, i_bp, y, x) * p.mag_scale
@@ -343,7 +343,7 @@ def _insert_slice_3d_pose_grad_pixel[
     var k = _rotated_coord(rot, rot_base, sx, sy, sz)
     var half = _rfft_half(p.sidelength)
     var grad_rec_b = TileTensor(
-        grad_rec + i_bv * p.sidelength * p.sidelength * half * 2,
+        grad_rec.unsafe_offset(i_bv * p.sidelength * p.sidelength * half * 2),
         row_major(p.sidelength, p.sidelength, half, 2),
     )
     var vg = _interp_3d_with_grad[interp](grad_rec_b, k[0], k[1], k[2])
@@ -360,7 +360,7 @@ def _insert_slice_3d_pose_grad_pixel[
     var ph = p.proj_sidelength
     var pw = p.proj_sidelength_half()
     var proj_b = TileTensor(
-        proj + i_bv * p.bp * ph * pw * 2, row_major(p.bp, ph, pw, 2)
+        proj.unsafe_offset(i_bv * p.bp * ph * pw * 2), row_major(p.bp, ph, pw, 2)
     )
     var pv = _load_c2(proj_b, i_bp, y, x)
     var pf = _slice_3d_phase_factor(
@@ -417,14 +417,14 @@ def _gather_weight_grad_3d(
     var off = (
         (i_bv * sidelength + z_eff) * sidelength + y_eff
     ) * sidelength_half + x
-    var acc = gwvol[off]
+    var acc = gwvol[unsafe_offset=off]
     if friedel_double != 0 and _is_hermitian_plane(x, sidelength):
         var z_eff2 = sidelength - z_eff if z_eff != 0 else 0
         var y_eff2 = sidelength - y_eff if y_eff != 0 else 0
         var off2 = (
             (i_bv * sidelength + z_eff2) * sidelength + y_eff2
         ) * sidelength_half + x
-        acc = acc + gwvol[off2]
+        acc = acc + gwvol[unsafe_offset=off2]
     return acc
 
 
@@ -513,4 +513,4 @@ def _insert_slice_3d_weight_grad_pixel[
     var off = (
         (i_bv * p.bp + i_bp) * p.proj_sidelength + y
     ) * p.proj_sidelength_half() + x
-    grad_weight[off] = scale * p.mag_scale * acc
+    grad_weight[unsafe_offset=off] = scale * p.mag_scale * acc

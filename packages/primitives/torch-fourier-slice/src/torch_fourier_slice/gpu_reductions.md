@@ -10,7 +10,7 @@ works, and whether it's actually used.
 Every pixel of a pose-gradient kernel targets the same ~14-scalar
 accumulator, so contention is severe (plain atomics measured 3-13x *slower*
 on GPU than the CPU fallback). `_grad_add` (`_common.mojo`) sums each value
-across a warp (`sum()` from `std.gpu.primitives.warp`) and has a single lane
+across a warp (`sum()` from `max.gpu.primitives.warp`) and has a single lane
 issue one atomic per warp instead of one per pixel — a 32x (`WARP_SIZE`) cut
 to the atomic count. `_warp_pose_uniform` detects whether a warp's threads
 all share one pose (needed since a warp can straddle a pose boundary).
@@ -45,7 +45,7 @@ a new launcher, and manual shared-memory sizing.
 
 ## `match_any` warp reduction for scatter atomics — tried, reverted (compile blowup)
 
-`match_any` (`std.gpu.primitives.warp`, available since the mojo/max split
+`match_any` (`max.gpu.primitives.warp`, available since the mojo/max split
 brought `mojo==1.0.0`) returns a bitmask of every warp lane whose value
 matches the calling lane's — verified to behave exactly like CUDA's
 `__match_any_sync`. The standard "warp-aggregated atomics" technique groups

@@ -61,7 +61,7 @@ def _extract_line_3d_pixel[
     # per-volume 4D view of the rfft cube [d, h, w, 2] (zero-copy over `rec`)
     var half = _rfft_half(p.sidelength)
     var rec_b = TileTensor(
-        rec + i_bv * p.sidelength * p.sidelength * half * 2,
+        rec.unsafe_offset(i_bv * p.sidelength * p.sidelength * half * 2),
         row_major(p.sidelength, p.sidelength, half, 2),
     )
     var val = _interp_3d[interp](rec_b, k[0], k[1], k[2])
@@ -75,7 +75,7 @@ def _extract_line_3d_pixel[
     # per-volume 3D view of the line block [bp, w, 2]
     var line_half = p.proj_sidelength_half()
     var line_b = TileTensor(
-        line + i_bv * p.bp * line_half * 2,
+        line.unsafe_offset(i_bv * p.bp * line_half * 2),
         row_major(p.bp, line_half, 2),
     )
     _store_c2_line(line_b, i_bp, x, val)
@@ -105,7 +105,7 @@ def _insert_line_3d_pixel[
     # per-volume 3D view of the input line block [bp, w, 2]
     var line_half = p.proj_sidelength_half()
     var inp_b = TileTensor(
-        inp + i_bv * p.bp * line_half * 2,
+        inp.unsafe_offset(i_bv * p.bp * line_half * 2),
         row_major(p.bp, line_half, 2),
     )
     var vin = _load_c2_line(inp_b, i_bp, x)
@@ -133,16 +133,16 @@ def _insert_line_3d_pixel[
 
     var wval: Float32 = 0.0
     if p.has_weights != 0:
-        wval = scale * weights[(i_bv * p.bp + i_bp) * line_half + x]
+        wval = scale * weights[unsafe_offset=(i_bv * p.bp + i_bp) * line_half + x]
 
     # per-volume views: complex data [d, h, w, 2] and real weights [d, h, w]
     var half = _rfft_half(p.sidelength)
     var vol_b = TileTensor(
-        vol + i_bv * p.sidelength * p.sidelength * half * 2,
+        vol.unsafe_offset(i_bv * p.sidelength * p.sidelength * half * 2),
         row_major(p.sidelength, p.sidelength, half, 2),
     )
     var wvol_b = TileTensor(
-        wvol + i_bv * p.sidelength * p.sidelength * half,
+        wvol.unsafe_offset(i_bv * p.sidelength * p.sidelength * half),
         row_major(p.sidelength, p.sidelength, half),
     )
     _splat_3d[interp](

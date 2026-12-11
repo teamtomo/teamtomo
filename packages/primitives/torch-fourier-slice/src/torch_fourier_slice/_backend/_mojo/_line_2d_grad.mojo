@@ -71,8 +71,8 @@ def _couple_shift_2d(
     var sb = 0 if p.bv_shift_2d == 1 else i_bv
     var s2 = (sb * p.bp + i_bp) * 2
     var c = p.two_pi_over_sidelength()
-    var wy = c * shifts_2d[s2]
-    var wx = c * shifts_2d[s2 + 1]
+    var wy = c * shifts_2d[unsafe_offset=s2]
+    var wx = c * shifts_2d[unsafe_offset=s2 + 1]
     gy = C2(gy[0] - wy * val[1], gy[1] + wy * val[0])
     gx = C2(gx[0] - wx * val[1], gx[1] + wx * val[0])
 
@@ -137,7 +137,7 @@ def _extract_line_2d_pose_grad_pixel[
     var k = _line_2d_k(direction, (db * p.bp + i_bp) * 2, sx)
     var half = _rfft_half(p.sidelength)
     var img_b = TileTensor(
-        img + i_bv * p.sidelength * half * 2,
+        img.unsafe_offset(i_bv * p.sidelength * half * 2),
         row_major(p.sidelength, half, 2),
     )
     var vg = _interp_2d_with_grad[interp](img_b, k[0], k[1])
@@ -149,7 +149,8 @@ def _extract_line_2d_pose_grad_pixel[
     var line_half = p.proj_sidelength_half()
     # tile-view load: a raw `C2(ptr[off], ptr[off + 1])` reads zeros inside Metal kernels
     var grad_line_b = TileTensor(
-        grad_line + i_bv * p.bp * line_half * 2, row_major(p.bp, line_half, 2)
+        grad_line.unsafe_offset(i_bv * p.bp * line_half * 2),
+        row_major(p.bp, line_half, 2),
     )
     var gp = _load_c2_line(grad_line_b, i_bp, x)
     var pf = _line_2d_phase_factor(shifts_2d, i_bv, i_bp, k[0], k[1], p)
@@ -184,7 +185,7 @@ def _insert_line_2d_pose_grad_pixel[
     var k = _line_2d_k(direction, (db * p.bp + i_bp) * 2, sx)
     var half = _rfft_half(p.sidelength)
     var grad_img_b = TileTensor(
-        grad_img + i_bv * p.sidelength * half * 2,
+        grad_img.unsafe_offset(i_bv * p.sidelength * half * 2),
         row_major(p.sidelength, half, 2),
     )
     var vg = _interp_2d_with_grad[interp](grad_img_b, k[0], k[1])
@@ -195,7 +196,7 @@ def _insert_line_2d_pose_grad_pixel[
         _couple_shift_2d(shifts_2d, i_bv, i_bp, val, p, gy, gx)
     var line_half = p.proj_sidelength_half()
     var lines_b = TileTensor(
-        lines + i_bv * p.bp * line_half * 2, row_major(p.bp, line_half, 2)
+        lines.unsafe_offset(i_bv * p.bp * line_half * 2), row_major(p.bp, line_half, 2)
     )
     var pv = _load_c2_line(lines_b, i_bp, x)
     var pf = _line_2d_phase_factor(shifts_2d, i_bv, i_bp, k[0], k[1], p)
@@ -223,10 +224,12 @@ def _gather_weight_grad_2d(
     var v = _rfft_pixel(y_in, x_in, sidelength)
     var y_eff = v.y
     var x = v.x
-    var acc = gwimg[(i_bv * sidelength + y_eff) * sidelength_half + x]
+    var acc = gwimg[unsafe_offset=(i_bv * sidelength + y_eff) * sidelength_half + x]
     if friedel_double != 0 and _is_hermitian_plane(x, sidelength):
         var y_eff2 = sidelength - y_eff if y_eff != 0 else 0
-        acc = acc + gwimg[(i_bv * sidelength + y_eff2) * sidelength_half + x]
+        acc = acc + gwimg[
+            unsafe_offset=(i_bv * sidelength + y_eff2) * sidelength_half + x
+        ]
     return acc
 
 
@@ -284,6 +287,6 @@ def _insert_line_2d_weight_grad_pixel[
             * _gather_weight_grad_2d(gwimg, i_bv, sl, y0 + 1, x0 + 1, fd)
         )
     var line_half = p.proj_sidelength_half()
-    grad_weight[(i_bv * p.bp + i_bp) * line_half + x] = (
+    grad_weight[unsafe_offset=(i_bv * p.bp + i_bp) * line_half + x] = (
         _input_line_scale(x, p.proj_sidelength) * acc
     )

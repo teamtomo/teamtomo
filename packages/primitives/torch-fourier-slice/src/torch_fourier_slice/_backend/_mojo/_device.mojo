@@ -10,7 +10,7 @@ the Python caller passes raw device addresses (see `fourier_slice_gpu.mojo`
 / `_backend/_device.py`), so there is no host<->device staging here.
 """
 
-from std.gpu import block_dim, block_idx, global_idx, thread_idx
+from max.gpu import block_dim, block_idx, global_idx, thread_idx
 from std.math import ceildiv
 from std.memory import OpaquePointer
 

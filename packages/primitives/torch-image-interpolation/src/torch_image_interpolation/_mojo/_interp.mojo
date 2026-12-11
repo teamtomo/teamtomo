@@ -5,7 +5,7 @@ and the GPU threads. `ndim` (1, 2, 3) and `interp` (NEAREST, LINEAR, CUBIC) are
 compile-time parameters, and every loop over axes or stencil taps is a
 `comptime for`: the tap loops are unrolled and the small per-sample arrays are
 only ever indexed by compile-time constants, so they stay in registers. (A
-runtime-indexed `InlineArray` is lowered to per-thread *local* memory on the
+runtime-indexed `Array` is lowered to per-thread *local* memory on the
 GPU -- ~1 of every 32 bytes fetched per sector is used -- which roughly
 doubles the time of the trilinear gather.)
 
@@ -116,8 +116,8 @@ def _axis_weights[
     interp: Int, a: Int
 ](
     x: Float32,
-    mut w: InlineArray[Float32, 12],
-    mut dw: InlineArray[Float32, 12],
+    mut w: Array[Float32, 12],
+    mut dw: Array[Float32, 12],
 ):
     """Fill axis `a`'s tap weights and weight derivatives for coordinate `x`.
 
@@ -157,19 +157,19 @@ struct Stencil[ndim: Int, interp: Int]:
     comptime NT = _ipow(Self.T, Self.ndim)
 
     var inside: Bool
-    var off: InlineArray[Int, 12]
-    var w: InlineArray[Float32, 12]
-    var dw: InlineArray[Float32, 12]
+    var off: Array[Int, 12]
+    var w: Array[Float32, 12]
+    var dw: Array[Float32, 12]
 
     @always_inline
     def __init__(out self, coords: F32Ptr, s: Int, p: InterpParams):
         self.inside = True
-        self.off = InlineArray[Int, 12](uninitialized=True)
-        self.w = InlineArray[Float32, 12](uninitialized=True)
-        self.dw = InlineArray[Float32, 12](uninitialized=True)
+        self.off = Array[Int, 12](uninitialized=True)
+        self.w = Array[Float32, 12](uninitialized=True)
+        self.dw = Array[Float32, 12](uninitialized=True)
 
-        var dims = InlineArray[Int, 3](uninitialized=True)
-        var base = InlineArray[Int, 3](uninitialized=True)
+        var dims = Array[Int, 3](uninitialized=True)
+        var base = Array[Int, 3](uninitialized=True)
         comptime for a in range(Self.ndim):
             var d = p.dim(a)
             dims[a] = d
@@ -181,7 +181,7 @@ struct Stencil[ndim: Int, interp: Int]:
             _axis_weights[Self.interp, a](x, self.w, self.dw)
 
         # row-major strides of the spatial axes (innermost axis has stride 1)
-        var stride = InlineArray[Int, 3](uninitialized=True)
+        var stride = Array[Int, 3](uninitialized=True)
         stride[Self.ndim - 1] = 1
         comptime for j in range(1, Self.ndim):
             comptime a = Self.ndim - 1 - j
@@ -353,7 +353,7 @@ def _sample_backward_taps[
     go: Int,
     base: Int,
     st: Stencil[ndim, interp],
-    mut gc: InlineArray[Float32, 3],
+    mut gc: Array[Float32, 3],
 ):
     """One channel of `_sample_backward_impl`: `grad_out[go : go + W]` against
     the stencil at `img[base + W * offset]`."""
@@ -386,7 +386,7 @@ def _sample_backward_channels[
     spatial: Int,
     c: Int,
     st: Stencil[ndim, interp],
-    mut gc: InlineArray[Float32, 3],
+    mut gc: Array[Float32, 3],
 ):
     for ch in range(c):
         _sample_backward_taps[
@@ -421,7 +421,7 @@ def _sample_backward_impl[
     """
     var o = s * p.c * p.inner
     var st = Stencil[ndim, interp](coords, s, p)
-    var gc = InlineArray[Float32, 3](fill=0.0)
+    var gc = Array[Float32, 3](fill=0.0)
     if st.inside:
         var spatial = p.spatial_size()
         comptime if W == 0:
@@ -591,7 +591,7 @@ def _insert_backward_taps[
     vo: Int,
     base: Int,
     st: Stencil[ndim, interp],
-    mut gc: InlineArray[Float32, 3],
+    mut gc: Array[Float32, 3],
 ):
     """One channel of `_insert_backward_impl`: `values[vo : vo + W]` against the
     stencil at `grad_img[base + W * offset]`."""
@@ -623,7 +623,7 @@ def _insert_backward_channels[
     spatial: Int,
     c: Int,
     st: Stencil[ndim, interp],
-    mut gc: InlineArray[Float32, 3],
+    mut gc: Array[Float32, 3],
 ):
     for ch in range(c):
         _insert_backward_taps[
@@ -653,7 +653,7 @@ def _insert_backward_impl[
     var ci = p.c * p.inner
     var o = s * ci
     var st = Stencil[ndim, interp](coords, s, p)
-    var gc = InlineArray[Float32, 3](fill=0.0)
+    var gc = Array[Float32, 3](fill=0.0)
     if st.inside:
         var spatial = p.spatial_size()
         comptime if W == 0:

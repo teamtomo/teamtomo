@@ -56,7 +56,7 @@ def _extract_line_2d_pixel[
     # per-image 3D view of the rfft image [h, w, 2] (zero-copy over `img`)
     var half = _rfft_half(p.sidelength)
     var img_b = TileTensor(
-        img + i_bv * p.sidelength * half * 2,
+        img.unsafe_offset(i_bv * p.sidelength * half * 2),
         row_major(p.sidelength, half, 2),
     )
     var val = _interp_2d[interp](img_b, k[0], k[1])
@@ -68,7 +68,7 @@ def _extract_line_2d_pixel[
     # per-image 3D view of the line block [bp, w, 2]
     var line_half = p.proj_sidelength_half()
     var line_b = TileTensor(
-        line + i_bv * p.bp * line_half * 2,
+        line.unsafe_offset(i_bv * p.bp * line_half * 2),
         row_major(p.bp, line_half, 2),
     )
     _store_c2_line(line_b, i_bp, x, val)
@@ -98,7 +98,7 @@ def _insert_line_2d_pixel[
     # per-image 3D view of the input line block [bp, w, 2]
     var line_half = p.proj_sidelength_half()
     var inp_b = TileTensor(
-        inp + i_bv * p.bp * line_half * 2,
+        inp.unsafe_offset(i_bv * p.bp * line_half * 2),
         row_major(p.bp, line_half, 2),
     )
     var vin = _load_c2_line(inp_b, i_bp, x)
@@ -124,16 +124,16 @@ def _insert_line_2d_pixel[
 
     var wval: Float32 = 0.0
     if p.has_weights != 0:
-        wval = scale * weights[(i_bv * p.bp + i_bp) * line_half + x]
+        wval = scale * weights[unsafe_offset=(i_bv * p.bp + i_bp) * line_half + x]
 
     # per-image views: complex data [h, w, 2] and real weights [h, w]
     var half = _rfft_half(p.sidelength)
     var vol_b = TileTensor(
-        vol + i_bv * p.sidelength * half * 2,
+        vol.unsafe_offset(i_bv * p.sidelength * half * 2),
         row_major(p.sidelength, half, 2),
     )
     var wvol_b = TileTensor(
-        wvol + i_bv * p.sidelength * half,
+        wvol.unsafe_offset(i_bv * p.sidelength * half),
         row_major(p.sidelength, half),
     )
     _splat_2d[interp](

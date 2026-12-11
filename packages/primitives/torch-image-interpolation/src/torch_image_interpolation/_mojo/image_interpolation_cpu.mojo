@@ -99,14 +99,13 @@ def _run_chunked[
         return
     var n_chunks = ceildiv(n, CHUNK)
 
-    @parameter
-    def worker(ci: Int):
+    def worker(ci: Int) {imm n}:
         var s0 = ci * CHUNK
         var s1 = min(n, s0 + CHUNK)
         for s in range(s0, s1):
             body(s)
 
-    parallelize[worker](n_chunks, workers)
+    parallelize(worker, n_chunks, workers)
 
 
 # ---------------------------------------------------------------------------
@@ -173,15 +172,16 @@ def _partition[
     var hist = List[Int](length=n_chunks * n_slabs, fill=0)
 
     # per-chunk histograms
-    @parameter
-    def count(ci: Int):
+    def count(
+        ci: Int,
+    ) {mut hist, imm coords, imm p, imm slab_w, imm n_slabs}:
         var s1 = min(p.n, (ci + 1) * CHUNK)
         for s in range(ci * CHUNK, s1):
             var k = _slab_of[ndim, interp](coords, s, p, slab_w)
             if k >= 0:
                 hist[ci * n_slabs + k] += 1
 
-    parallelize[count](n_chunks, n_workers)
+    parallelize(count, n_chunks, n_workers)
 
     # exclusive prefix over (slab, chunk); hist becomes each chunk's write cursor
     var total = 0
@@ -193,8 +193,9 @@ def _partition[
             total += c
     part.start[n_slabs] = total
 
-    @parameter
-    def place(ci: Int):
+    def place(
+        ci: Int,
+    ) {mut hist, mut part, imm coords, imm p, imm slab_w, imm n_slabs}:
         var s1 = min(p.n, (ci + 1) * CHUNK)
         for s in range(ci * CHUNK, s1):
             var k = _slab_of[ndim, interp](coords, s, p, slab_w)
@@ -203,7 +204,7 @@ def _partition[
                 part.order[at] = s
                 hist[ci * n_slabs + k] = at + 1
 
-    parallelize[place](n_chunks, n_workers)
+    parallelize(place, n_chunks, n_workers)
     return part^
 
 
@@ -214,17 +215,16 @@ def _run_slabs[
     """Run `body(s)` for the samples of every slab with the given parity, in parallel.
 
     (`parity` is an argument rather than a captured loop variable: a
-    `@parameter` closure does not capture a `for` induction variable reliably.)
+    closure does not capture a `for` induction variable reliably.)
     """
     var n_items = (part.n_slabs - parity + 1) // 2
 
-    @parameter
-    def worker(i: Int):
+    def worker(i: Int) {imm part, imm parity}:
         var k = 2 * i + parity
         for j in range(part.start[k], part.start[k + 1]):
             body(part.order[j])
 
-    parallelize[worker](n_items, n_workers)
+    parallelize(worker, n_items, n_workers)
 
 
 @always_inline
@@ -244,7 +244,7 @@ def _run_partitioned[
 def _sample_forward_cpu[
     ndim: Int, interp: Int
 ](img: F32Ptr, coords: F32Ptr, dst: F32Ptr, p: InterpParams):
-    @parameter
+    @__parameter
     def body(s: Int):
         _sample_one[ndim, interp](img, coords, dst, s, p)
 
@@ -296,7 +296,7 @@ def _sample_backward_cpu[
     gcoords: F32Ptr,
     p: InterpParams,
 ):
-    @parameter
+    @__parameter
     def body(s: Int):
         _sample_backward_one[ndim, interp, atomic=False](
             img, coords, gout, gimg, gcoords, s, p
@@ -365,7 +365,7 @@ def sample_backward(
 def _insert_forward_cpu[
     ndim: Int, interp: Int
 ](values: F32Ptr, coords: F32Ptr, img: F32Ptr, wimg: F32Ptr, p: InterpParams):
-    @parameter
+    @__parameter
     def body(s: Int):
         _insert_one[ndim, interp, atomic=False](values, coords, img, wimg, s, p)
 
@@ -432,7 +432,7 @@ def _insert_backward_cpu[
     gcoords: F32Ptr,
     p: InterpParams,
 ):
-    @parameter
+    @__parameter
     def body(s: Int):
         _insert_backward_one[ndim, interp](
             values, coords, gimg, gwimg, gvalues, gcoords, s, p
