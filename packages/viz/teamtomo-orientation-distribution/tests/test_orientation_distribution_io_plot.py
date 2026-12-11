@@ -9,12 +9,16 @@ import numpy as np
 import pandas as pd
 import pytest
 import starfile
+from _orientation_distribution_angles import (
+    poses_from_angles,
+)
 from matplotlib import pyplot as plt
 from scipy.spatial.transform import Rotation
 from typer.testing import CliRunner
 
 import teamtomo_orientation_distribution as tod
 from teamtomo_orientation_distribution._cli import app
+from teamtomo_orientation_distribution._io import _cryosparc_pose_to_rotation_matrix
 
 ROT = np.array([10.0, 120.0, 250.0])
 TILT = np.array([5.0, 90.0, 170.0])
@@ -51,9 +55,7 @@ def cs_path(tmp_path, cs_poses):
 
 def test_read_relion_poses(star_path):
     poses = tod.read_relion_poses(star_path)
-    np.testing.assert_allclose(
-        poses, tod.relion_euler_to_rotation_matrix(ROT, TILT, PSI), atol=1e-12
-    )
+    np.testing.assert_allclose(poses, poses_from_angles(ROT, TILT, PSI), atol=1e-12)
     np.testing.assert_array_equal(tod.read_poses(star_path), poses)
 
 
@@ -61,9 +63,7 @@ def test_read_relion_single_block_without_psi(tmp_path):
     path = tmp_path / "relion30.star"
     starfile.write(pd.DataFrame({"rlnAngleRot": ROT, "rlnAngleTilt": TILT}), path)
     poses = tod.read_relion_poses(path)
-    np.testing.assert_allclose(
-        poses, tod.relion_euler_to_rotation_matrix(ROT, TILT, 0.0), atol=1e-12
-    )
+    np.testing.assert_allclose(poses, poses_from_angles(ROT, TILT, 0.0), atol=1e-12)
 
 
 def test_read_relion_missing_columns(tmp_path):
@@ -76,7 +76,7 @@ def test_read_relion_missing_columns(tmp_path):
 def test_read_cryosparc_poses(cs_path, cs_poses):
     poses = tod.read_cryosparc_poses(cs_path)
     np.testing.assert_allclose(
-        poses, tod.cryosparc_pose_to_rotation_matrix(cs_poses), atol=1e-12
+        poses, _cryosparc_pose_to_rotation_matrix(cs_poses), atol=1e-12
     )
     np.testing.assert_array_equal(tod.read_poses(cs_path), poses)
 

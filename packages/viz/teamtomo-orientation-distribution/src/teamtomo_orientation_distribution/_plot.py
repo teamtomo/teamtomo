@@ -1,4 +1,4 @@
-"""Plot a hemisphere image with a polar (rot, tilt) overlay."""
+"""Plot a hemisphere image with a polar overlay."""
 
 from __future__ import annotations
 
@@ -25,7 +25,10 @@ def plot_orientation_distribution(
     dpi: int = 512,
     colorbar: bool = False,
 ) -> tuple[Figure, Axes, PolarAxes]:
-    """Show a hemisphere image under polar axes of RELION rot (angle) and tilt.
+    """Show a hemisphere image under polar axes.
+
+    The polar axes' angle is the azimuth of the viewing direction (from the
+    volume's x axis towards y) and their radius its angle from the z axis.
 
     Never selects a matplotlib backend; pick one (e.g. ``matplotlib.use("Agg")``)
     before calling this when there is no display.
@@ -68,7 +71,7 @@ def plot_orientation_distribution(
 
     fig, image_ax = plt.subplots(figsize=figsize, layout="constrained")
     fig.get_layout_engine().set(w_pad=0.02, h_pad=0.02)  # type: ignore[call-arg, union-attr]
-    # image pixels span rot/tilt coordinates: tilt 90° at the rim, like polar_ax
+    # image coordinates in degrees from the z axis: 90° at the rim, like polar_ax
     mappable = image_ax.imshow(
         image,
         cmap=mpl_colormap,

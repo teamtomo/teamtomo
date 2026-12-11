@@ -1,5 +1,10 @@
 import numpy as np
 import pytest
+from _orientation_distribution_angles import (
+    angles_from_direction,
+    direction_from_angles,
+    poses_from_angles,
+)
 from scipy.spatial.transform import Rotation
 
 from teamtomo_orientation_distribution import (
@@ -10,8 +15,7 @@ from teamtomo_orientation_distribution import (
     hemisphere_directions,
     hemisphere_image,
     orientation_distribution_image,
-    relion_euler_to_rotation_matrix,
-    relion_rot_tilt_to_viewing_direction,
+    viewing_directions,
 )
 from teamtomo_orientation_distribution._h3_grid import lookup
 
@@ -44,16 +48,11 @@ def test_direction_cell_round_trip(resolution):
     np.testing.assert_array_equal(direction_to_cell(centres, resolution), cells)
 
 
-def test_rot_tilt_matrix_cell_round_trip():
+def test_matrix_direction_cell_round_trip():
     rot, tilt = np.array([10.0, 200.0, 300.0]), np.array([20.0, 80.0, 150.0])
-    poses = relion_euler_to_rotation_matrix(rot, tilt)
-    from teamtomo_orientation_distribution import (
-        viewing_direction_to_relion_rot_tilt,
-        viewing_directions,
-    )
-
+    poses = poses_from_angles(rot, tilt)
     cells = direction_to_cell(viewing_directions(poses), 4)
-    rot2, tilt2 = viewing_direction_to_relion_rot_tilt(cell_to_direction(cells))
+    rot2, tilt2 = angles_from_direction(cell_to_direction(cells))
     np.testing.assert_allclose(tilt2, tilt, atol=0.5)
     np.testing.assert_allclose(rot2, rot, atol=1.0)
 
@@ -64,7 +63,7 @@ def test_bad_resolution_raises():
 
 
 def test_bin_directions_counts_everything():
-    directions = relion_rot_tilt_to_viewing_direction(
+    directions = direction_from_angles(
         np.random.default_rng(0).uniform(0, 360, (30, 4)), 45.0
     )
     cells, counts = bin_directions(directions, 1)
@@ -93,9 +92,7 @@ def test_uniform_poses_give_flat_image():
 
 
 def test_top_views_fill_the_centre():
-    poses = relion_euler_to_rotation_matrix(
-        np.random.default_rng(0).uniform(0, 360, 1000), 0.0
-    )
+    poses = poses_from_angles(np.random.default_rng(0).uniform(0, 360, 1000), 0.0)
     image = orientation_distribution_image(poses, 2, sidelength=SIDE)
     r = _radius()
     peak = np.unravel_index(np.argmax(image), image.shape)
@@ -106,7 +103,7 @@ def test_top_views_fill_the_centre():
 
 def test_side_views_fill_the_rim():
     rng = np.random.default_rng(0)
-    poses = relion_euler_to_rotation_matrix(
+    poses = poses_from_angles(
         rng.uniform(0, 360, 20_000), 90.0, rng.uniform(0, 360, 20_000)
     )
     image = orientation_distribution_image(poses, 1, sidelength=SIDE)
@@ -121,17 +118,17 @@ def test_side_views_fill_the_rim():
 def test_lower_hemisphere_is_folded():
     """tilt 135 folds onto tilt 45, rot + 180."""
     lower = orientation_distribution_image(
-        relion_euler_to_rotation_matrix(np.full(100, 30.0), 135.0), 2, sidelength=SIDE
+        poses_from_angles(np.full(100, 30.0), 135.0), 2, sidelength=SIDE
     )
     upper = orientation_distribution_image(
-        relion_euler_to_rotation_matrix(np.full(100, 210.0), 45.0), 2, sidelength=SIDE
+        poses_from_angles(np.full(100, 210.0), 45.0), 2, sidelength=SIDE
     )
     assert lower.max() > 0
     np.testing.assert_allclose(lower, upper)
 
 
 def test_unfolded_image_hides_lower_hemisphere():
-    poses = relion_euler_to_rotation_matrix(np.full(100, 30.0), 135.0)
+    poses = poses_from_angles(np.full(100, 30.0), 135.0)
     image = orientation_distribution_image(
         poses, 2, sidelength=SIDE, fold_antipodal=False
     )
@@ -140,7 +137,7 @@ def test_unfolded_image_hides_lower_hemisphere():
 
 def test_symmetry_expansion_in_image():
     """C4 expansion of one view lights up four symmetric spots."""
-    pose = relion_euler_to_rotation_matrix(np.zeros(10), 45.0)
+    pose = poses_from_angles(np.zeros(10), 45.0)
     single = orientation_distribution_image(pose, 1, sidelength=SIDE)
     c4 = orientation_distribution_image(pose, 1, symmetry="C4", sidelength=SIDE)
     # pixel of tilt 45, rot 0/90/180/270 (r = 0.5 of the disc)
