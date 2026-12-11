@@ -23,11 +23,6 @@ from teamtomo_orientation_distribution._image import (
     hemisphere_image,
     orientation_distribution_image,
 )
-from teamtomo_orientation_distribution._io import (
-    read_cryosparc_poses,
-    read_poses,
-    read_relion_poses,
-)
 from teamtomo_orientation_distribution._plot import plot_orientation_distribution
 from teamtomo_orientation_distribution._poses import viewing_directions
 from teamtomo_orientation_distribution._symmetry import (
@@ -47,9 +42,6 @@ __all__ = [
     "hemisphere_image",
     "orientation_distribution_image",
     "plot_orientation_distribution",
-    "read_cryosparc_poses",
-    "read_poses",
-    "read_relion_poses",
     "symmetry_operators",
     "viewing_directions",
 ]

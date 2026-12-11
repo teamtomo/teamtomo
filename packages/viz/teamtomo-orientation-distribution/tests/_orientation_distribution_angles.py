@@ -4,13 +4,22 @@ The library takes rotation matrices only; these make known poses easy to write.
 """
 
 import numpy as np
-
-from teamtomo_orientation_distribution._io import _relion_euler_to_rotation_matrix
+from scipy.spatial.transform import Rotation
 
 
 def poses_from_angles(rot, tilt, psi=0.0):
-    """Zyx pose matrices of RELION (rot, tilt, psi)."""
-    return _relion_euler_to_rotation_matrix(rot, tilt, psi)
+    """Zyx pose matrices of RELION (rot, tilt, psi).
+
+    RELION's matrix is A = Rzyz(rot, tilt, psi).T (xyz, volume -> image
+    coordinates); the pose is A reordered to act on zyx vectors.
+    """
+    rot, tilt, psi = np.broadcast_arrays(
+        np.asarray(rot, float), np.asarray(tilt, float), np.asarray(psi, float)
+    )
+    angles = np.stack([rot.ravel(), tilt.ravel(), psi.ravel()], axis=-1)
+    rzyz = Rotation.from_euler("ZYZ", angles, degrees=True).as_matrix()
+    a_xyz = np.swapaxes(rzyz, -1, -2).reshape(*rot.shape, 3, 3)
+    return np.ascontiguousarray(a_xyz[..., ::-1, ::-1])
 
 
 def direction_from_angles(rot, tilt):

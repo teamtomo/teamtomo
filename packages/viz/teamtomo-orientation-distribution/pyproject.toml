@@ -50,8 +50,6 @@ dependencies = [
     "matplotlib",
     "numpy",
     "scipy",
-    "starfile",
-    "typer",
 ]
 
 [project.urls]
@@ -71,12 +69,6 @@ dev = [
     "ruff",
 ]
 
-# https://peps.python.org/pep-0621/#entry-points
-[project.scripts]
-teamtomo-orientation-distribution = "teamtomo_orientation_distribution._cli:cli"
-
-[tool.uv.sources]
-starfile = { workspace = true }
 
 # https://docs.astral.sh/ruff
 [tool.ruff]

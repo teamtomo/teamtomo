@@ -4428,8 +4428,6 @@ dependencies = [
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "scipy" },
-    { name = "starfile" },
-    { name = "typer" },
 ]
 
 [package.dev-dependencies]
@@ -4455,8 +4453,6 @@ requires-dist = [
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "scipy" },
-    { name = "starfile", editable = "packages/io/starfile" },
-    { name = "typer" },
 ]
 
 [package.metadata.requires-dev]
