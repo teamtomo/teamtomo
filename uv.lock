@@ -8,6 +8,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "mdocfile",
     "starfile",
     "teamtomo",
     "teamtomo-basemodel",
@@ -2023,6 +2024,54 @@ wheels = [
 ]
 
 [[package]]
+name = "mdocfile"
+source = { editable = "packages/io/mdocfile" }
+dependencies = [
+    { name = "pandas" },
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "black" },
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pandas" },
+    { name = "pydantic", specifier = ">=2" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "black" },
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest", specifier = ">=6.0" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest", specifier = ">=6.0" },
+    { name = "pytest-cov" },
+]
+
+[[package]]
 name = "mdurl"
 version = "0.1.2"
 source = { registry = "https://pypi.org/simple" }
@@ -3998,6 +4047,7 @@ wheels = [
 name = "teamtomo"
 source = { editable = "." }
 dependencies = [
+    { name = "mdocfile" },
     { name = "starfile" },
     { name = "teamtomo-basemodel" },
     { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
@@ -4060,6 +4110,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "mdocfile", editable = "packages/io/mdocfile" },
     { name = "starfile", editable = "packages/io/starfile" },
     { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
     { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", editable = "packages/utils/teamtomo-mojo-utils" },
