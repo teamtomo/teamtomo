@@ -89,9 +89,11 @@ def _reconstruct_subvolume(
         fftfreq_max=0.5,
     )
 
-    # one weight volume per position
-    valid_weights = weights > 1e-3
-    patches_rfft[valid_weights] /= weights[valid_weights]
+    # one weight volume per position; elementwise (no boolean-mask gather/scatter
+    # or host sync). Weights at or below threshold become 1 so those voxels are
+    # left unchanged, and dividing in place keeps peak memory down.
+    weights = torch.where(weights > 1e-3, weights, 1.0)
+    patches_rfft /= weights
 
     patches = torch.fft.irfftn(
         patches_rfft,
