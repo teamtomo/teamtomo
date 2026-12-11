@@ -1,7 +1,5 @@
 """Extract 3D subvolumes with subpixel precision."""
 
-from typing import Optional
-
 import einops
 import torch
 from torch_fourier_shift import fourier_shift_dft_3d, fourier_shift_image_3d
@@ -13,7 +11,7 @@ def subpixel_crop_3d(
     image: torch.Tensor,  # (d, h, w)
     positions: torch.Tensor,  # (b, 3) zyx
     sidelength: int,
-    mask: Optional[torch.Tensor] = None,
+    mask: torch.Tensor | None = None,
     return_rfft: bool = False,
     decenter: bool = False,
 ) -> torch.Tensor:

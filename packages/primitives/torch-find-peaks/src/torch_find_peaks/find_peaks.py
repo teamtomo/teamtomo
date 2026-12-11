@@ -1,6 +1,6 @@
 """Detect local maxima (peaks) in 2D/3D images."""
 
-from typing import Literal, Union
+from typing import Literal
 
 import einops
 import numpy as np
@@ -38,7 +38,7 @@ def _find_peaks_2d_torch(
 
 
 def find_peaks_2d(
-    image: Union[torch.Tensor, np.ndarray],
+    image: torch.Tensor | np.ndarray,
     min_distance: int = 1,
     threshold_abs: float = 0.0,
     exclude_border: int = 0,
@@ -154,7 +154,7 @@ def _find_peaks_3d_torch(
 
 
 def find_peaks_3d(
-    volume: Union[torch.Tensor, np.ndarray],
+    volume: torch.Tensor | np.ndarray,
     min_distance: int = 1,
     threshold_abs: float = 0.0,
     exclude_border: int = 0,

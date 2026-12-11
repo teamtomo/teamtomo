@@ -141,9 +141,6 @@ a = [
     "numpy>=2.4",
 ]
 
-[tool.ruff]
-target-version = "py38"
-
 [tool.ruff.lint]
 pydocstyle = { convention = "numpy" }
 
@@ -161,19 +158,24 @@ def test_rewrite_pyproject():
     assert 'dependencies = ["torch", "numpy>=2.3", "numpydoc"]' in new
     assert "\"numpy>=2.3,<3; python_version >= '3.12'\"" in new
     assert '"numpy>=2.4"' in new  # never lowered automatically
-    assert 'target-version = "py312"' in new
     assert 'python_version = "3.12"' in new
     assert 'convention = "numpy"' in new
-    assert len(changes) == 6
+    assert len(changes) == 5
     # idempotent
     assert nep29.rewrite_pyproject(new, FLOORS)[:2] == (new, [])
 
 
 def test_rewrite_pyproject_keeps_a_stricter_package_floor():
-    text = 'requires-python = ">=3.13"\ntarget-version = "py311"\n'
+    text = 'requires-python = ">=3.13"\n[tool.mypy]\npython_version = "3.11"\n'
     new, changes, problems = nep29.rewrite_pyproject(text, FLOORS)
-    assert 'target-version = "py313"' in new
+    assert 'python_version = "3.13"' in new
     assert problems == ["requires-python >=3.13 excludes Python 3.12"]
+
+
+def test_rewrite_pyproject_flags_a_ruff_target():
+    _, changes, problems = nep29.rewrite_pyproject('target-version = "py312"\n', FLOORS)
+    assert changes == []
+    assert problems == ["drop ruff target-version; ruff reads requires-python"]
 
 
 def test_rewrite_pyproject_reports_numpy_pins():

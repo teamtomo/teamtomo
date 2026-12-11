@@ -88,7 +88,6 @@ etomofiles = { workspace = true }
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py312"
 src = ["src"]
 fix = true
 

@@ -82,7 +82,6 @@ repository = "https://github.com/teamtomo/teamtomo"
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py39"
 src = ["src"]
 
 # https://docs.astral.sh/ruff/rules

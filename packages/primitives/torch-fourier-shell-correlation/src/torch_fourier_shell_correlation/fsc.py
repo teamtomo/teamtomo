@@ -1,6 +1,6 @@
 """Fourier shell correlation between two 2D or 3D images."""
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import torch
 from torch_grid_utils import fftfreq_grid, fftfreq_shell_centers

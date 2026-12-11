@@ -1,7 +1,7 @@
 """Generates a set of Euler angles that uniformly samples SO(3) using Hopf fibration."""
 
 import warnings
-from typing import Literal, Optional
+from typing import Literal
 
 import torch
 
@@ -16,7 +16,7 @@ from torch_so3.base_s2_grid import (
 def get_uniform_euler_angles(
     psi_step: float = 1.5,
     theta_step: float = 2.5,
-    phi_step: Optional[float] = None,
+    phi_step: float | None = None,
     phi_min: float = 0.0,
     phi_max: float = 360.0,
     theta_min: float = 0.0,
@@ -114,7 +114,7 @@ def get_uniform_euler_angles(
 
 def get_sectored_euler_angles(
     nside_coarse: int,
-    nside_fine: Optional[int] = None,
+    nside_fine: int | None = None,
     theta_step: float = 2.5,
     psi_step: float = 1.5,
     psi_min: float = 0.0,

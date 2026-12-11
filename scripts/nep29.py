@@ -20,8 +20,8 @@ Usage (from the repository root)::
     uv run scripts/nep29.py --apply             # rewrite the pins, then `uv lock`
 
 Only the *floor* is managed: old versions are dropped from ``requires-python``,
-classifiers, NumPy lower bounds, ruff/mypy targets, the CI matrix and
-``.python-version``. A newly released Python is reported but never added,
+classifiers, NumPy lower bounds, mypy ``python_version``, the CI matrix and
+``.python-version``. Ruff has no pinned target: it reads ``requires-python``. A newly released Python is reported but never added,
 because torch and max/mojo wheels decide when that is possible.
 """
 
@@ -177,13 +177,11 @@ def rewrite_pyproject(text: str, floors: Floors) -> tuple[str, list[str], list[s
         flags=re.M,
     )
 
-    # ruff target-version / mypy python_version
-    text = re.sub(
-        r'^target-version\s*=\s*"py3(\d+)"',
-        lambda m: _bump(m, "ruff target-version py3", "py3", pkg_floor, changes),
-        text,
-        flags=re.M,
-    )
+    # ruff reads its target from requires-python; a pinned one goes stale.
+    if re.search(r"^target-version\s*=", text, re.M):
+        problems.append("drop ruff target-version; ruff reads requires-python")
+
+    # mypy python_version
     text = re.sub(
         r'^python_version\s*=\s*"3\.(\d+)"',
         lambda m: _bump(m, "mypy python_version 3.", "3.", pkg_floor, changes),

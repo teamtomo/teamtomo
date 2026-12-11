@@ -1,6 +1,6 @@
 """Refine peak positions by fitting Gaussian models around initial coordinates."""
 
-from typing import Any, Literal, Union
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -90,14 +90,14 @@ def _refine_peaks_2d_torch(
 
 def refine_peaks_2d(
     image: Any,
-    peak_coords: Union[torch.Tensor, np.ndarray, pd.DataFrame],
+    peak_coords: torch.Tensor | np.ndarray | pd.DataFrame,
     boxsize: int,
     max_iterations: int = 1000,
     learning_rate: float = 0.01,
     tolerance: float = 1e-6,
-    amplitude: Union[torch.Tensor, float] = 1.0,
-    sigma_x: Union[torch.Tensor, float] = 1.0,
-    sigma_y: Union[torch.Tensor, float] = 1.0,
+    amplitude: torch.Tensor | float = 1.0,
+    sigma_x: torch.Tensor | float = 1.0,
+    sigma_y: torch.Tensor | float = 1.0,
     return_as: Literal["torch", "numpy", "dataframe"] = "torch",
 ) -> torch.Tensor:
     """
@@ -284,15 +284,15 @@ def _refine_peaks_3d_torch(
 
 def refine_peaks_3d(
     volume: Any,
-    peak_coords: Union[torch.Tensor, np.ndarray, pd.DataFrame],
+    peak_coords: torch.Tensor | np.ndarray | pd.DataFrame,
     boxsize: int,
     max_iterations: int = 1000,
     learning_rate: float = 0.01,
     tolerance: float = 1e-6,
-    amplitude: Union[torch.Tensor, float] = 1.0,
-    sigma_x: Union[torch.Tensor, float] = 1.0,
-    sigma_y: Union[torch.Tensor, float] = 1.0,
-    sigma_z: Union[torch.Tensor, float] = 1.0,
+    amplitude: torch.Tensor | float = 1.0,
+    sigma_x: torch.Tensor | float = 1.0,
+    sigma_y: torch.Tensor | float = 1.0,
+    sigma_z: torch.Tensor | float = 1.0,
     return_as: Literal["torch", "numpy", "dataframe"] = "torch",
 ) -> torch.Tensor:
     """

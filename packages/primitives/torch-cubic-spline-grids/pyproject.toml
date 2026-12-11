@@ -80,7 +80,6 @@ git_describe_command = "git describe --dirty --tags --long --match 'torch-cubic-
 # https://github.com/charliermarsh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py38"
 
 [tool.ruff.lint]
 extend-select = [

@@ -39,7 +39,9 @@ def add_soft_edge_2d(
 
     results = [
         _add_soft_edge_single_binary_image(_image, smoothing_radius=_smoothing_radius)
-        for _image, _smoothing_radius in zip(image_packed, smoothing_radius)
+        for _image, _smoothing_radius in zip(
+            image_packed, smoothing_radius, strict=False
+        )
     ]
     results = torch.stack(results, dim=0)
     [results] = einops.unpack(results, pattern="* h w", packed_shapes=ps)
@@ -59,7 +61,9 @@ def add_soft_edge_3d(
     smoothing_radius = torch.broadcast_to(smoothing_radius, (b,))
     results = [
         _add_soft_edge_single_binary_image(_image, smoothing_radius=_smoothing_radius)
-        for _image, _smoothing_radius in zip(image_packed, smoothing_radius)
+        for _image, _smoothing_radius in zip(
+            image_packed, smoothing_radius, strict=False
+        )
     ]
     results = torch.stack(results, dim=0)
     [results] = einops.unpack(results, pattern="* d h w", packed_shapes=ps)

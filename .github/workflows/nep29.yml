@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
 
-      # Rewrites requires-python, classifiers, numpy lower bounds, ruff/mypy
+      # Rewrites requires-python, classifiers, numpy lower bounds, mypy
       # targets, the CI matrix and .python-version, then runs `uv lock`.
       - name: Apply NEP 29
         id: nep29

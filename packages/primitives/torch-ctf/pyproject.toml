@@ -77,7 +77,6 @@ dev = [
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py310"
 src = ["src"]
 fix = true
 # unsafe-fixes = true
