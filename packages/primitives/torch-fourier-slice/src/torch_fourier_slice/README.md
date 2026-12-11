@@ -168,9 +168,8 @@ Python side (`src/torch_fourier_slice/`):
 | `_backend/_slice_3d.py`, `_line_3d.py`, `_line_2d.py` | one module per operator family: the `run_*` ops (validate → build buffers + `KernelParams` → call a kernel) and the torch `autograd.Function`s built on them |
 | `_backend/_common.py` | helpers shared by the families |
 | `_backend/_validation.py` | shape checks, `prep_*`, `interp_code`, the **`KernelParams`** carrier |
-| `_backend/_device.py` | device addresses (CUDA VA / Metal `gpuAddress`), Metal heap residency, launch prep |
-| `_backend/_loader.py` | loads the CPU and the GPU Mojo module (each once per process, on first use); `mojo_kernels_available(device)`; one GPU `DeviceSession` per device |
-| `_backend/_mojo_build.py` | builds the module with `mojo build`, caches the build and loads it (§8, DEVELOPERS.md). Shared by copy with torch-image-interpolation |
+| `_backend/_device.py` | device addresses (CUDA VA / Metal `gpuAddress`), Metal heap residency, launch prep: re-exports `teamtomo_mojo_utils.gpu` |
+| `_backend/_loader.py` | this package's `teamtomo_mojo_utils.KernelLoader`: loads the CPU and the GPU Mojo module (each once per process, on first use; built and cached by `teamtomo_mojo_utils.build`, §8, DEVELOPERS.md); `mojo_kernels_available(device)`; one GPU `DeviceSession` per device |
 | `backend.py` | backend selection (`auto` / `mojo` / `torch`): decides per call whether the kernels or the torch reference run (§12) |
 | `reference/` | the same operations in plain torch (`_rfft.py`, `_slice.py`, `_line.py`): the torch backend, and the reference the kernels are tested against (§12) |
 | `_removed.py`, `slice_extraction.py`, `slice_insertion.py`, `experimental.py` | names removed in 0.7.0, which raise with what replaced them |
@@ -193,7 +192,7 @@ kernels usable:
 | `_params.mojo` | `SliceParams` / `LineParams` read from an entry point's Python arguments (shared CPU/GPU) |
 | `_device.mojo` | GPU kernels (one thread per pixel) + their launchers |
 | `fourier_slice_cpu.mojo` | the CPU entry points + `PyInit_fourier_slice_cpu` |
-| `fourier_slice_gpu.mojo` | the GPU entry points + `PyInit_fourier_slice_gpu` + `DeviceSession` |
+| `fourier_slice_gpu.mojo` | the GPU entry points + `PyInit_fourier_slice_gpu`; registers this package's `DeviceSession` (from teamtomo-mojo-utils' `teamtomo_device_session.mojo`) |
 
 **The numeric core is `_gather` / `_scatter` / `_slice_3d` / `_slice_3d_grad` (plus the
 `_line_3d*` / `_line_2d*` analogues).** Those files never mention CPU or GPU — they are just math

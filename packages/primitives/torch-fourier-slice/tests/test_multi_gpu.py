@@ -28,10 +28,8 @@ class _DummySession:
 def dummy_sessions(monkeypatch):
     """Make the loader build `_DummySession`s, and forget them afterwards."""
     fake_kernels = types.SimpleNamespace(DeviceSession=_DummySession)
-    monkeypatch.setattr(_loader, "gpu_kernels", lambda: fake_kernels)
-    _loader._device_session.cache_clear()
-    yield
-    _loader._device_session.cache_clear()
+    monkeypatch.setattr(_loader.KERNELS, "kernels", lambda kind: fake_kernels)
+    monkeypatch.setattr(_loader.KERNELS, "_sessions", {})
 
 
 def test_each_cuda_index_gets_its_own_session(dummy_sessions):

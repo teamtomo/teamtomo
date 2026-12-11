@@ -1,30 +1,13 @@
-"""The stream handed to the GPU kernels, and their ordering with torch's own ops."""
+"""The GPU kernels' ordering with torch's own ops, and in-place reads.
+
+Which stream is handed to the kernels is tested in teamtomo-mojo-utils.
+"""
 
 import pytest
 import torch
 from _ops import GPU_DEVICES, MOJO
 
 import torch_fourier_slice as tfs
-from torch_fourier_slice._backend import _device
-
-
-def test_default_cuda_stream_is_passed_as_the_legacy_alias(monkeypatch):
-    """torch reports its default stream as 0, which the kernels read as "Metal:
-    use your own stream and synchronise the context" -- blocking every launch."""
-    monkeypatch.setattr(_device, "_cuda_raw_stream", lambda device: 0)
-
-    assert _device.stream_address(torch.device("cuda:0")) == _device._CU_STREAM_LEGACY
-    assert _device._CU_STREAM_LEGACY != 0
-
-
-def test_user_cuda_stream_is_passed_through(monkeypatch):
-    monkeypatch.setattr(_device, "_cuda_raw_stream", lambda device: 0x7F00DEADBEEF)
-
-    assert _device.stream_address(torch.device("cuda:1")) == 0x7F00DEADBEEF
-
-
-def test_metal_has_no_stream_handoff():
-    assert _device.stream_address(torch.device("mps")) == 0
 
 
 @MOJO.requires("cuda")

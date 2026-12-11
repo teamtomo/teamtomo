@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from torch_fourier_slice._backend import _mojo_build
+from teamtomo_mojo_utils import build
 
 TARGET = "--target-cpu znver4\n--target-accelerator nvidia:sm_89\n"
 
@@ -41,8 +41,8 @@ def fake_compiler(monkeypatch):
         output.write_bytes(b"compiled")
         return subprocess.CompletedProcess(args, 0, stdout=b"")
 
-    monkeypatch.setattr(_mojo_build, "_run_mojo", run_mojo)
-    monkeypatch.delenv(_mojo_build.CACHE_DIR_ENV, raising=False)
+    monkeypatch.setattr(build, "_run_mojo", run_mojo)
+    monkeypatch.delenv(build.CACHE_DIR_ENV, raising=False)
     return builds
 
 
@@ -52,11 +52,11 @@ def fake_compiler(monkeypatch):
 
 
 def test_key_changes_with_any_mojo_source(sources):
-    key = _mojo_build.build_key(sources, TARGET)
-    assert key == _mojo_build.build_key(sources, TARGET)
+    key = build.build_key(sources, TARGET)
+    assert key == build.build_key(sources, TARGET)
 
     (sources / "_helper.mojo").write_text("def helper(): return 1\n")
-    assert _mojo_build.build_key(sources, TARGET) != key
+    assert build.build_key(sources, TARGET) != key
 
 
 def test_key_changes_with_the_build_target(sources):
@@ -65,24 +65,44 @@ def test_key_changes_with_the_build_target(sources):
     other_cpu = TARGET.replace("znver4", "skylake")
     no_gpu = TARGET.replace("--target-accelerator nvidia:sm_89\n", "")
 
-    keys = {_mojo_build.build_key(sources, t) for t in (TARGET, other_cpu, no_gpu)}
+    keys = {build.build_key(sources, t) for t in (TARGET, other_cpu, no_gpu)}
     assert len(keys) == 3
 
 
 def test_key_changes_with_toolchain_python_and_environment(sources, monkeypatch):
-    key = _mojo_build.build_key(sources, TARGET)
+    key = build.build_key(sources, TARGET)
 
     with monkeypatch.context() as patch:
-        patch.setattr(_mojo_build, "_distribution_version", lambda name: "9.9.9")
-        assert _mojo_build.build_key(sources, TARGET) != key
+        patch.setattr(build, "_distribution_version", lambda name: "9.9.9")
+        assert build.build_key(sources, TARGET) != key
     with monkeypatch.context() as patch:
         patch.setattr(sys.implementation, "cache_tag", "cpython-399")
-        assert _mojo_build.build_key(sources, TARGET) != key
+        assert build.build_key(sources, TARGET) != key
     with monkeypatch.context() as patch:
         # a build links the Mojo runtime by its path in the environment
-        patch.setattr(_mojo_build, "_toolchain_root", lambda: "/other/venv/modular")
-        assert _mojo_build.build_key(sources, TARGET) != key
-    assert _mojo_build.build_key(sources, TARGET) == key
+        patch.setattr(build, "_toolchain_root", lambda: "/other/venv/modular")
+        assert build.build_key(sources, TARGET) != key
+    assert build.build_key(sources, TARGET) == key
+
+
+def test_key_changes_with_the_include_dirs_sources(sources, tmp_path):
+    """A build compiles the Mojo modules it imports from an include directory
+    (e.g. the shared DeviceSession) into itself: editing one must rebuild."""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "shared.mojo").write_text("struct Shared: pass\n")
+    key = build.build_key(sources, TARGET, [shared])
+    assert key == build.build_key(sources, TARGET, [shared])
+    assert key != build.build_key(sources, TARGET)
+
+    (shared / "shared.mojo").write_text("struct Shared:\n    var x: Int\n")
+    assert build.build_key(sources, TARGET, [shared]) != key
+
+
+def test_the_shared_mojo_sources_are_in_the_key(sources):
+    key = build.build_key(sources, TARGET, [build.MOJO_INCLUDE_DIR])
+    assert (build.MOJO_INCLUDE_DIR / "teamtomo_device_session.mojo").is_file()
+    assert key != build.build_key(sources, TARGET)
 
 
 # ---------------------------------------------------------------------------
@@ -91,20 +111,20 @@ def test_key_changes_with_toolchain_python_and_environment(sources, monkeypatch)
 
 
 def test_builds_next_to_the_sources_once(sources, fake_compiler):
-    library = _mojo_build._cached_or_built_library("kernels", sources)
+    library = build._cached_or_built_library("kernels", sources)
 
     assert library.parent == sources / "__mojocache__"
-    assert library.name == f"kernels.{_mojo_build.build_key(sources, TARGET)}.so"
+    assert library.name == f"kernels.{build.build_key(sources, TARGET)}.so"
     assert library.read_bytes() == b"compiled"
     assert len(fake_compiler) == 1
 
-    assert _mojo_build._cached_or_built_library("kernels", sources) == library
+    assert build._cached_or_built_library("kernels", sources) == library
     assert len(fake_compiler) == 1  # cached: not built again
 
 
 def test_build_is_written_to_a_temporary_file_then_moved(sources, fake_compiler):
     """Another process must never see a partially written library."""
-    library = _mojo_build._cached_or_built_library("kernels", sources)
+    library = build._cached_or_built_library("kernels", sources)
 
     (written,) = fake_compiler
     assert written != library
@@ -120,10 +140,10 @@ def test_failed_build_leaves_nothing_behind(sources, fake_compiler, monkeypatch)
         pathlib.Path(args[args.index("-o") + 1]).write_bytes(b"half a libr")
         raise subprocess.CalledProcessError(1, args, stderr=b"error: no such type\n")
 
-    monkeypatch.setattr(_mojo_build, "_run_mojo", failing)
+    monkeypatch.setattr(build, "_run_mojo", failing)
 
-    with pytest.raises(_mojo_build.MojoBuildError, match="no such type"):
-        _mojo_build._cached_or_built_library("kernels", sources)
+    with pytest.raises(build.MojoBuildError, match="no such type"):
+        build._cached_or_built_library("kernels", sources)
     assert list((sources / "__mojocache__").iterdir()) == []
 
 
@@ -135,7 +155,7 @@ def test_read_only_sources_use_the_user_cache(
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     sources.chmod(0o555)
     try:
-        library = _mojo_build._cached_or_built_library("kernels", sources)
+        library = build._cached_or_built_library("kernels", sources)
     finally:
         sources.chmod(0o755)
 
@@ -144,9 +164,9 @@ def test_read_only_sources_use_the_user_cache(
 
 
 def test_cache_directory_can_be_set(sources, fake_compiler, monkeypatch, tmp_path):
-    monkeypatch.setenv(_mojo_build.CACHE_DIR_ENV, str(tmp_path / "elsewhere"))
+    monkeypatch.setenv(build.CACHE_DIR_ENV, str(tmp_path / "elsewhere"))
 
-    library = _mojo_build._cached_or_built_library("kernels", sources)
+    library = build._cached_or_built_library("kernels", sources)
 
     assert library.parent == tmp_path / "elsewhere" / "kernels"
     assert not (sources / "__mojocache__").exists()
@@ -166,7 +186,7 @@ def test_other_builds_are_kept_until_unused_for_a_month(sources, fake_compiler):
     os.utime(stale, (long_ago, long_ago))
     os.utime(other_module, (long_ago, long_ago))
 
-    library = _mojo_build._cached_or_built_library("kernels", sources)
+    library = build._cached_or_built_library("kernels", sources)
 
     assert sorted(path.name for path in cache.iterdir()) == sorted(
         [recent.name, other_module.name, library.name]
@@ -176,8 +196,8 @@ def test_other_builds_are_kept_until_unused_for_a_month(sources, fake_compiler):
 def test_missing_mojo_package_is_its_own_error(monkeypatch):
     monkeypatch.setitem(sys.modules, "mojo.run", None)  # the import fails
 
-    with pytest.raises(_mojo_build.MojoNotInstalledError, match="mojo and max"):
-        _mojo_build.effective_target()
+    with pytest.raises(build.MojoNotInstalledError, match="mojo and max"):
+        build.effective_target()
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +220,7 @@ def test_environment_the_mojo_runtime_overwrites_is_put_back(monkeypatch):
     monkeypatch.delenv("PYTHONEXECUTABLE", raising=False)
     monkeypatch.setenv("PYTHONPATH", "/the/users/own/path")
 
-    with _mojo_build._preserved_environment():
+    with build._preserved_environment():
         # what loading the Mojo runtime does, behind os.environ's back
         libc.setenv(b"PYTHONEXECUTABLE", b"/some/other/bin/python3", 1)
         libc.setenv(b"PYTHONPATH", b":", 1)
@@ -213,8 +233,8 @@ def test_unloadable_library_names_the_library_and_the_cause(tmp_path):
     library = tmp_path / "kernels.0123456789abcdef.so"
     library.write_bytes(b"not a shared library")
 
-    with pytest.raises(_mojo_build.MojoLoadError) as raised:
-        _mojo_build._load("kernels", library)
+    with pytest.raises(build.MojoLoadError) as raised:
+        build._load("kernels", library)
     assert str(library) in str(raised.value)
     assert isinstance(raised.value.__cause__, ImportError)
 
@@ -227,7 +247,30 @@ def test_old_libstdcxx_failure_says_what_to_do():
         "(required by .../modular/lib/libKGENCompilerRTShared.so)"
     )
 
-    hint = _mojo_build._load_failure_hint(error)
+    hint = build._load_failure_hint(error)
 
     assert "libstdc++" in hint and "torch before numpy" in hint
-    assert _mojo_build._load_failure_hint(ImportError("something else")) == ""
+    assert build._load_failure_hint(ImportError("something else")) == ""
+
+
+def test_include_dirs_are_passed_to_the_compiler(sources, tmp_path, monkeypatch):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "shared.mojo").write_text("struct Shared: pass\n")
+    commands = []
+
+    def run_mojo(args):
+        if args == ["build", "--print-effective-target"]:
+            return subprocess.CompletedProcess(args, 0, stdout=TARGET.encode())
+        commands.append(args)
+        pathlib.Path(args[args.index("-o") + 1]).write_bytes(b"compiled")
+        return subprocess.CompletedProcess(args, 0, stdout=b"")
+
+    monkeypatch.setattr(build, "_run_mojo", run_mojo)
+    monkeypatch.delenv(build.CACHE_DIR_ENV, raising=False)
+
+    library = build._cached_or_built_library("kernels", sources, (shared,))
+
+    ((*_, flag, path),) = commands
+    assert (flag, path) == ("-I", str(shared))
+    assert library.name == f"kernels.{build.build_key(sources, TARGET, [shared])}.so"

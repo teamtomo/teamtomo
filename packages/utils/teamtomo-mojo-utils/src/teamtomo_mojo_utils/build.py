@@ -1,13 +1,12 @@
 """Build, cache and load a Mojo Python-extension module.
 
-torch-fourier-slice and torch-image-interpolation each carry a copy of this
-file. Keep the copies identical: ``tests/test_mojo_build_in_sync.py`` at the
-root of the monorepo fails when they differ.
-
 :func:`load_extension` compiles a ``<name>.mojo`` root file to a shared library
 with the ``mojo`` compiler the ``mojo`` / ``max`` wheels bring, caches it, and
-loads it as a Python extension module. It replaces ``mojo.importer`` (the import
-hook Mojo ships) for these packages, because that hook:
+loads it as a Python extension module. The root file may import Mojo modules
+from extra include directories (``mojo build -I``), such as
+:data:`MOJO_INCLUDE_DIR`, the Mojo sources this package shares. It replaces
+``mojo.importer`` (the import hook Mojo ships) for the TeamTomo packages,
+because that hook:
 
 * names a cached build after a hash of the sources only, although a build is
   specific to the CPU it was made on (``--target-cpu`` and its features), to
@@ -20,7 +19,8 @@ hook Mojo ships) for these packages, because that hook:
 * deletes other processes' fresh builds before compiling;
 * needs the Mojo source directory on ``sys.path`` and adds a meta-path finder.
 
-Here the cache key covers all of the above (see :func:`build_key`), a build is
+Here the cache key covers all of the above, the sources of the include
+directories included (see :func:`build_key`), a build is
 written to a temporary file and moved into place atomically, and nothing is
 added to ``sys.path`` or ``sys.meta_path``.
 
@@ -49,8 +49,13 @@ import warnings
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
     from types import ModuleType
+
+#: The Mojo sources shared by the TeamTomo packages, e.g. ``DeviceSession`` in
+#: ``teamtomo_device_session.mojo``. Pass it in ``include_dirs`` to
+#: :func:`load_extension` to import them from a package's Mojo root file.
+MOJO_INCLUDE_DIR = pathlib.Path(__file__).resolve().parent / "mojo"
 
 #: Set to a directory to keep every compiled kernel there instead of next to
 #: the Mojo sources (or the user cache when those are read-only).
@@ -65,7 +70,7 @@ _PRUNE_AFTER_SECONDS = 30 * 24 * 3600
 _CLOBBERED_ENV = ("PYTHONEXECUTABLE", "PYTHONPATH")
 
 _lock = threading.Lock()
-_loaded: dict[tuple[str, str], ModuleType] = {}
+_loaded: dict[tuple[str, str, tuple[str, ...]], ModuleType] = {}
 
 
 class MojoNotInstalledError(ImportError):
@@ -100,7 +105,10 @@ def _run_mojo(args: list[str]) -> subprocess.CompletedProcess[bytes]:
             "Silicon macOS"
         ) from exc
     try:
-        return subprocess_run_mojo(args, capture_output=True, check=True)
+        result: subprocess.CompletedProcess[bytes] = subprocess_run_mojo(
+            args, capture_output=True, check=True
+        )
+        return result
     except subprocess.CalledProcessError:
         raise
     except Exception as exc:  # the `mojo` executable is missing or can't start
@@ -135,19 +143,30 @@ def _toolchain_root() -> str:
         return sys.prefix
 
 
-def build_key(source_dir: pathlib.Path, target: str) -> str:
-    """Hash of everything a compiled build depends on.
-
-    The Mojo sources in ``source_dir``, the Mojo and MAX versions, the Python
-    version, the location of the Mojo runtime the build links against, and the
-    compiler's build ``target`` (CPU model and features, GPU architecture).
-    """
-    hasher = hashlib.sha256()
-    for path in sorted(source_dir.rglob("*.mojo")):
-        hasher.update(str(path.relative_to(source_dir)).encode())
+def _hash_sources(hasher: hashlib._Hash, directory: pathlib.Path, tag: str) -> None:
+    for path in sorted(directory.rglob("*.mojo")):
+        hasher.update(f"{tag}{path.relative_to(directory)}".encode())
         hasher.update(b"\0")
         hasher.update(path.read_bytes())
         hasher.update(b"\0")
+
+
+def build_key(
+    source_dir: pathlib.Path,
+    target: str,
+    include_dirs: Iterable[pathlib.Path] = (),
+) -> str:
+    """Hash of everything a compiled build depends on.
+
+    The Mojo sources in ``source_dir`` and in each of the ``include_dirs`` the
+    build imports from, the Mojo and MAX versions, the Python version, the
+    location of the Mojo runtime the build links against, and the compiler's
+    build ``target`` (CPU model and features, GPU architecture).
+    """
+    hasher = hashlib.sha256()
+    _hash_sources(hasher, source_dir, "")
+    for index, include_dir in enumerate(include_dirs):
+        _hash_sources(hasher, include_dir, f"-I{index}:")
     for item in (
         _distribution_version("mojo"),
         _distribution_version("max"),
@@ -211,7 +230,11 @@ def _prune(directory: pathlib.Path, name: str, keep: pathlib.Path) -> None:
                 path.unlink()
 
 
-def _build(root_file: pathlib.Path, library: pathlib.Path) -> None:
+def _build(
+    root_file: pathlib.Path,
+    library: pathlib.Path,
+    include_dirs: tuple[pathlib.Path, ...] = (),
+) -> None:
     """Compile ``root_file`` to ``library``, which appears complete or not at all.
 
     The compiler writes to a temporary file in the same directory, which is
@@ -220,8 +243,17 @@ def _build(root_file: pathlib.Path, library: pathlib.Path) -> None:
     """
     temporary = library.with_name(f".{library.stem}.{uuid.uuid4().hex}.tmp.so")
     try:
+        includes = [arg for d in include_dirs for arg in ("-I", str(d))]
         _run_mojo(
-            ["build", str(root_file), "--emit", "shared-lib", "-o", str(temporary)]
+            [
+                "build",
+                str(root_file),
+                "--emit",
+                "shared-lib",
+                "-o",
+                str(temporary),
+                *includes,
+            ]
         )
         os.replace(temporary, library)
     except subprocess.CalledProcessError as exc:
@@ -233,12 +265,17 @@ def _build(root_file: pathlib.Path, library: pathlib.Path) -> None:
             temporary.unlink()
 
 
-def _cached_or_built_library(name: str, source_dir: pathlib.Path) -> pathlib.Path:
+def _cached_or_built_library(
+    name: str,
+    source_dir: pathlib.Path,
+    include_dirs: tuple[pathlib.Path, ...] = (),
+) -> pathlib.Path:
     """The compiled library of ``name`` for this machine, building it if needed."""
     root_file = source_dir / f"{name}.mojo"
     if not root_file.is_file():
         raise MojoBuildError(f"Mojo source {root_file} not found")
-    filename = f"{name}.{build_key(source_dir, effective_target())}.so"
+    key = build_key(source_dir, effective_target(), include_dirs)
+    filename = f"{name}.{key}.so"
 
     candidates = cache_dirs(name, source_dir)
     for directory in candidates:
@@ -247,7 +284,7 @@ def _cached_or_built_library(name: str, source_dir: pathlib.Path) -> pathlib.Pat
     for directory in candidates:
         if _writable(directory):
             library = directory / filename
-            _build(root_file, library)
+            _build(root_file, library, include_dirs)
             _prune(directory, name, keep=library)
             return library
     raise MojoBuildError(
@@ -324,20 +361,29 @@ def _load(name: str, library: pathlib.Path) -> ModuleType:
     return module
 
 
-def load_extension(name: str, source_dir: pathlib.Path) -> ModuleType:
+def load_extension(
+    name: str,
+    source_dir: pathlib.Path,
+    include_dirs: Iterable[pathlib.Path] = (),
+) -> ModuleType:
     """Return the extension module built from ``source_dir/<name>.mojo``.
 
-    Builds it first unless a build for these sources, this toolchain, this
-    Python environment and this machine is cached. Loaded once per process.
+    ``include_dirs`` are searched for the Mojo modules the sources import
+    (``mojo build -I``), after ``source_dir``; their sources are part of the
+    cache key, so editing one rebuilds. Builds first unless a build for these
+    sources, this toolchain, this Python environment and this machine is
+    cached. Loaded once per process.
 
     Raises :class:`MojoNotInstalledError`, :class:`MojoBuildError` or
     :class:`MojoLoadError` (all ``ImportError``), each saying what went wrong.
     """
     source_dir = pathlib.Path(source_dir).resolve()
-    key = (name, str(source_dir))
+    includes = tuple(pathlib.Path(d).resolve() for d in include_dirs)
+    key = (name, str(source_dir), tuple(str(d) for d in includes))
     with _lock:
         module = _loaded.get(key)
         if module is None:
-            module = _load(name, _cached_or_built_library(name, source_dir))
+            library = _cached_or_built_library(name, source_dir, includes)
+            module = _load(name, library)
             _loaded[key] = module
     return module

@@ -5,7 +5,8 @@ The CPU entry points are a separate extension module
 the per-sample math in `_interp.mojo` is shared with the CPU module.
 
 Every entry point takes `(session, bufs, params, addrs)`: `session` is the
-process-wide `DeviceSession`, `bufs` the tuple of torch device tensors (used
+process-wide `DeviceSession` of the tensors' device (from teamtomo-mojo-utils'
+`teamtomo_device_session.mojo`), `bufs` the tuple of torch device tensors (used
 only for their identity here -- the kernels read/write their memory in place),
 `params` a `KernelParams` NamedTuple, and `addrs` the raw device address of each
 buffer in `bufs` order followed by torch's stream address (0 on Metal). Output
@@ -20,15 +21,19 @@ serialises the host with the GPU and leaves the device idle between kernels.
 A zero address (Metal) launches on the `DeviceContext` itself, with no
 `DeviceStream` (MAX has none on Metal), and the entry point synchronises the
 context before returning; the Python caller has flushed torch's MPS queue before
-the launch (`_mojo_backend/_gpu.py`).
+the launch (`teamtomo_mojo_utils.gpu.prepare_launch`).
 """
 
 from std.os import abort
-from std.memory import OpaquePointer
 from std.python import PythonObject
 from std.python.bindings import PythonModuleBuilder
 
 from max.gpu.host import DeviceContext, DeviceStream
+
+from teamtomo_device_session import DeviceSession as _DeviceSession
+
+# this package's own specialisation: see teamtomo_device_session.mojo
+comptime DeviceSession = _DeviceSession["torch_image_interpolation"]
 
 from _common import (
     CUBIC,
@@ -46,55 +51,6 @@ from _device import (
     _launch_sample_backward,
     _launch_sample_forward,
 )
-
-
-struct DeviceSession(Movable, Writable):
-    """GPU context holder: one `DeviceContext` per device for all calls.
-
-    Constructing a fresh `DeviceContext` per call leaks the underlying Metal
-    command queue and crashes long loops; Python caches one session per device
-    index instead (`DeviceSession(device_id)`, see `_kernels.device_session`)
-    and passes the one for the tensors' device: the raw addresses and the
-    stream handle are only valid in that device's context.
-    Also caches the `DeviceStream` wrapping torch's current stream (see the
-    module docstring for why that matters).
-    """
-
-    var ctx: DeviceContext
-    var device_id: Int
-    var stream_addr: Int
-    var stream: Optional[DeviceStream]
-
-    def write_to(self, mut writer: Some[Writer]):
-        writer.write("DeviceSession(device_id=", self.device_id, ")")
-
-    def write_repr_to(self, mut writer: Some[Writer]):
-        writer.write("DeviceSession(device_id=", self.device_id, ")")
-
-    def __init__(out self, device_id: Int = 0) raises:
-        self.ctx = DeviceContext(device_id=device_id)
-        self.device_id = device_id
-        self.stream_addr = 0
-        self.stream = None
-
-    @staticmethod
-    def py_init(
-        out self: DeviceSession, args: PythonObject, kwargs: PythonObject
-    ) raises:
-        var device_id = 0
-        if len(args) > 0:
-            device_id = Int(py=args[0])
-        self = DeviceSession(device_id)
-
-    def ensure_stream(mut self, stream_addr: Int) raises:
-        """Make `self.stream` wrap the (non-zero) external stream `stream_addr`.
-        """
-        if self.stream and self.stream_addr == stream_addr:
-            return
-        self.stream = self.ctx.create_external_stream(
-            OpaquePointer[MutAnyOrigin](unsafe_from_address=stream_addr)
-        )
-        self.stream_addr = stream_addr
 
 
 # ---------------------------------------------------------------------------

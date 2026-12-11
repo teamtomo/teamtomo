@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 import pytest
 import torch
-from _gpu_devices import MojoDevices
+from teamtomo_mojo_utils.testing import MojoDevices
 
 import torch_fourier_slice
 from torch_fourier_slice._backend import _loader

@@ -88,8 +88,9 @@ jobs:
           uv run python -c "import sys; v = f'{sys.version_info.major}.{sys.version_info.minor}'; assert v == '${{ matrix.python-version }}', f'running Python {v}, not ${{ matrix.python-version }}'"
 
       # Cache the compiled Mojo kernels (each package's `_mojo/__mojocache__`), keyed
-      # on the Mojo sources, the running Python, the Mojo/MAX versions and the build
-      # target: a build only loads where all of these match.
+      # on the Mojo sources (teamtomo-mojo-utils' shared ones too), the running
+      # Python, the Mojo/MAX versions and the build target: a build only loads
+      # where all of these match.
       - name: Identify the Mojo toolchain and build target
         id: mojo
         run: |
@@ -149,11 +150,13 @@ jobs:
 
       # The run above uses the root pytest configuration. Run from its own
       # directory, a package uses its own, as the release workflow does: for the
-      # two Mojo-backed packages that makes every warning an error, including the
-      # one for a fallback to the torch backend.
+      # two Mojo-backed packages and their shared support package that makes
+      # every warning an error, including the one for a fallback to the torch
+      # backend.
       - name: Run the Mojo-backed packages with their own pytest configuration
         env:
           TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
         run: |
+          uv run pytest -rs packages/utils/teamtomo-mojo-utils
           uv run pytest -rs packages/primitives/torch-fourier-slice
           uv run pytest -rs packages/primitives/torch-image-interpolation

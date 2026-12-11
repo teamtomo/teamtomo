@@ -6,97 +6,83 @@ Two extension modules are built from ``torch_image_interpolation/_mojo/``:
 * ``image_interpolation_gpu`` -- the GPU kernels, plus the ``DeviceSession``
   holding a device's ``DeviceContext``.
 
-Each is compiled, cached and loaded on its first use, not at import (see
-:mod:`._mojo_build` for where a build is cached and what it is keyed on).
+Each is compiled, cached and loaded on its first use, not at import, by
+``teamtomo_mojo_utils.KernelLoader`` (see ``teamtomo_mojo_utils.build`` for
+where a build is cached and what it is keyed on). When a module can't be had --
+the ``mojo`` package is not installed, the build fails, the built library can't
+be loaded, the process was forked after it was loaded -- the error is kept, and
+the ``auto`` backend uses torch instead. A warning says why, once per process
+and module, unless ``mojo`` simply isn't installed (the normal state of
+platforms without wheels).
 
-When a module can't be had -- the ``mojo`` package is not installed, the build
-fails, the built library can't be loaded -- the error is kept, and the ``auto``
-backend uses torch instead. A warning says why, once per process and module,
-unless ``mojo`` simply isn't installed (the normal state of platforms without
-wheels).
-
-A process forked after a module was loaded can't use it: the Mojo runtime's
-worker threads don't exist in the child, and a kernel call would wait for them
-forever. The module counts as unavailable there (:class:`MojoForkedError`). A
-child forked *before* the first use loads its own runtime and is fine, as is
-one started with the ``spawn`` or ``forkserver`` method.
+teamtomo-mojo-utils is installed with this package where ``mojo`` is (Linux and
+Apple Silicon macOS). Where it isn't, the kernels are reported as not installed.
 """
 
 from __future__ import annotations
 
-import os
 import pathlib
-import threading
-import warnings
 from typing import Literal
 
-from ._mojo_build import MojoBuildError, MojoNotInstalledError, load_extension
+try:
+    from teamtomo_mojo_utils import (
+        KernelLoader,
+        MojoForkedError,
+        MojoNotInstalledError,
+    )
+except ImportError:  # installed with mojo, on the platforms with its wheels
+    KernelLoader = None  # type: ignore[assignment,misc]
+
+    class MojoNotInstalledError(ImportError):  # type: ignore[no-redef]
+        """The ``mojo`` package (the compiler) is not installed."""
+
+    class MojoForkedError(ImportError):  # type: ignore[no-redef]
+        """The Mojo kernels were loaded before this process was forked."""
+
+
+__all__ = [
+    "MojoFallbackWarning",
+    "MojoForkedError",
+    "MojoNotInstalledError",
+    "cpu_kernels",
+    "device_session",
+    "gpu_kernels",
+    "kernels_available",
+    "load_error",
+]
 
 _MOJO_DIR = pathlib.Path(__file__).resolve().parent.parent / "_mojo"
-_MODULE_NAMES = {"cpu": "image_interpolation_cpu", "gpu": "image_interpolation_gpu"}
-
 Kind = Literal["cpu", "gpu"]
 
+_MODULE_NAMES: dict[Kind, str] = {
+    "cpu": "image_interpolation_cpu",
+    "gpu": "image_interpolation_gpu",
+}
 
-class MojoForkedError(ImportError):
-    """The Mojo kernels were loaded before this process was forked."""
+#: the kernels, or None where teamtomo-mojo-utils (and mojo) isn't installed
+KERNELS = None if KernelLoader is None else KernelLoader(_MOJO_DIR, _MODULE_NAMES)
 
-    def __init__(self) -> None:
-        super().__init__(
-            "the Mojo kernels can't run in a process forked after they were "
-            "loaded (the Mojo runtime's threads don't survive fork()). Start "
-            "worker processes with the 'spawn' or 'forkserver' method, e.g. "
-            "DataLoader(..., multiprocessing_context='spawn'), to use the "
-            "kernels in them"
-        )
+_NOT_INSTALLED = (
+    "the Mojo kernels need the mojo and max packages, which are installed with "
+    "this package on Linux (glibc >= 2.34) and Apple Silicon macOS"
+)
 
 
 class MojoFallbackWarning(RuntimeWarning):
     """The Mojo kernels are installed but unusable; the torch backend runs."""
 
 
-_lock = threading.Lock()
-# per kind: the module or the error that stopped it loading, and the process
-# that loaded it
-_state: dict[str, tuple[object, int]] = {}
-_warned: set[tuple[str, int]] = set()
-
-
-def _load(kind: Kind) -> object:
-    """The ``kind`` kernels module, or the ImportError explaining its absence."""
-    state = _state.get(kind)
-    if state is None:
-        with _lock:
-            state = _state.get(kind)
-            if state is None:
-                result: object
-                try:
-                    result = load_extension(_MODULE_NAMES[kind], _MOJO_DIR)
-                except ImportError as exc:
-                    result = exc
-                except Exception as exc:  # anything else the toolchain throws
-                    result = MojoBuildError(
-                        f"the Mojo {kind} kernels failed to build or load: {exc}"
-                    )
-                    result.__cause__ = exc
-                state = _state[kind] = (result, os.getpid())
-    result, pid = state
-    if pid != os.getpid() and not isinstance(result, ImportError):
-        return MojoForkedError()
-    return result
-
-
 def load_error(kind: Kind) -> ImportError | None:
     """Why the ``kind`` kernels can't be used in this process, if they can't."""
-    result = _load(kind)
-    return result if isinstance(result, ImportError) else None
+    if KERNELS is None:
+        return MojoNotInstalledError(_NOT_INSTALLED)
+    return KERNELS.load_error(kind)
 
 
 def _kernels(kind: Kind) -> object:
-    result = _load(kind)
-    if isinstance(result, ImportError):
-        raise result
-    return result
+    if KERNELS is None:
+        raise MojoNotInstalledError(_NOT_INSTALLED)
+    return KERNELS.kernels(kind)
 
 
 def cpu_kernels() -> object:
@@ -119,19 +105,16 @@ def kernels_available(kind: Kind = "cpu") -> bool:
     error = load_error(kind)
     if error is None:
         return True
-    key = (kind, os.getpid())
-    if not isinstance(error, MojoNotInstalledError) and key not in _warned:
-        _warned.add(key)
-        warnings.warn(
+    if KERNELS is not None:
+        KERNELS.warn_fallback(
+            kind,
+            error,
             "torch-image-interpolation is using its torch backend, because the "
             f"Mojo {kind} kernels are unavailable: {error}",
             MojoFallbackWarning,
             stacklevel=2,
         )
     return False
-
-
-_sessions: dict[int, object] = {}
 
 
 def device_session(index: int = 0) -> object:
@@ -143,8 +126,6 @@ def device_session(index: int = 0) -> object:
     through device 0's context. Sessions are cached because a fresh
     ``DeviceContext`` per call leaks the underlying Metal command queue.
     """
-    session = _sessions.get(index)
-    if session is None:
-        session = gpu_kernels().DeviceSession(index)  # type: ignore[attr-defined]
-        _sessions[index] = session
-    return session
+    if KERNELS is None:
+        raise MojoNotInstalledError(_NOT_INSTALLED)
+    return KERNELS.device_session(index)

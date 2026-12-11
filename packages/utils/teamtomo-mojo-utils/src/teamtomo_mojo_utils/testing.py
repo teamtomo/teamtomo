@@ -1,13 +1,12 @@
-"""The devices the Mojo kernel tests run on, and why a run leaves one out.
+"""Test helpers: the devices the Mojo kernel tests run on, and why a run leaves one out.
 
 Every device a test can run on is parametrised, and skipped with the reason where
 it can't run (no such device, or the kernels failed to build or load), so that
-the ``-rs`` summary shows what a run did not test.
+the ``-rs`` summary shows what a run did not test. Each package binds it to its
+own kernels, ``MOJO = MojoDevices(load_error)``.
 
-torch-fourier-slice and torch-image-interpolation carry the same copy of this
-file (``tests/test_mojo_build_in_sync.py`` at the repository root keeps them
-identical): the packages' tests run in one pytest session, which imports it
-once. Each package binds it to its own kernels, ``MOJO = MojoDevices(load_error)``.
+Needs ``pytest``, which is not a dependency of this package: import this module
+from tests only.
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ import torch
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-_PRESENT = {
+_PRESENT: dict[str, Callable[[], bool]] = {
     "cpu": lambda: True,
     "cuda": torch.cuda.is_available,
     "mps": torch.backends.mps.is_available,

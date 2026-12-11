@@ -8,7 +8,7 @@ import contextlib
 
 import pytest
 import torch
-from _gpu_devices import MojoDevices
+from teamtomo_mojo_utils.testing import MojoDevices
 
 import torch_image_interpolation as tii
 from torch_image_interpolation import (

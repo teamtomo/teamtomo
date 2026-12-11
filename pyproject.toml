@@ -37,6 +37,7 @@ dependencies = [
     "torch-reconstruct-tomogram",
     "torch-ctf-estimation",
     "teamtomo-basemodel",
+    "teamtomo-mojo-utils; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "torch-calculate-electrostatic-potential",
     "torch-structure-manipulation",
     "torch-tsa-fit-to-tracks",
@@ -76,6 +77,7 @@ torch-fit-in-map = { workspace = true }
 torch-reconstruct-tomogram = { workspace = true }
 torch-ctf-estimation = { workspace = true }
 teamtomo-basemodel = { workspace = true }
+teamtomo-mojo-utils = { workspace = true }
 torch-calculate-electrostatic-potential = { workspace = true }
 torch-structure-manipulation = { workspace = true }
 torch-tsa-fit-to-tracks = { workspace = true }
