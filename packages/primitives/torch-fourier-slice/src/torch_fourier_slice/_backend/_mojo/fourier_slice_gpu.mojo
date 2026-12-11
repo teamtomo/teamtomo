@@ -222,6 +222,7 @@ def insert_central_slices_rfft_3d_gpu(
     `vol`/`wvol` are pre-zeroed on the device by the caller (atomic accumulate).
     """
     var p = _insert_slice_3d_params(bufs, params_obj)
+    var opt = Int(py=params_obj.gpu_opt)
     var bv = Int(py=bufs[0].shape[0])
     var total = bv * p.bp * p.proj_sidelength * p.proj_sidelength_half()
     var stream_addr = Int(py=addrs_obj[7])  # trailing element after 7 buffers
@@ -240,11 +241,21 @@ def insert_central_slices_rfft_3d_gpu(
         p.interp == CUBIC
     ):  # runtime interp code -> pick the comptime specialisation once
         _launch_insert_slice_3d[CUBIC](
-            ctx, buffers=buffers, total=total, p=p, stream_addr=stream_addr
+            ctx,
+            buffers=buffers,
+            total=total,
+            p=p,
+            stream_addr=stream_addr,
+            opt=opt,
         )
     else:
         _launch_insert_slice_3d[LINEAR](
-            ctx, buffers=buffers, total=total, p=p, stream_addr=stream_addr
+            ctx,
+            buffers=buffers,
+            total=total,
+            p=p,
+            stream_addr=stream_addr,
+            opt=opt,
         )
     if stream_addr == 0:
         ctx.synchronize()  # own-stream path: writes land before Python reads
@@ -325,11 +336,21 @@ def insert_central_lines_rfft_3d_gpu(
         p.interp == CUBIC
     ):  # runtime interp code -> pick the comptime specialisation once
         _launch_insert_line_3d[CUBIC](
-            ctx, buffers=buffers, total=total, p=p, stream_addr=stream_addr
+            ctx,
+            buffers=buffers,
+            total=total,
+            p=p,
+            stream_addr=stream_addr,
+            opt=Int(py=params_obj.gpu_opt),
         )
     else:
         _launch_insert_line_3d[LINEAR](
-            ctx, buffers=buffers, total=total, p=p, stream_addr=stream_addr
+            ctx,
+            buffers=buffers,
+            total=total,
+            p=p,
+            stream_addr=stream_addr,
+            opt=Int(py=params_obj.gpu_opt),
         )
     if stream_addr == 0:
         ctx.synchronize()  # own-stream path: writes land before Python reads
@@ -399,11 +420,21 @@ def insert_central_lines_rfft_2d_gpu(
     )
     if p.interp == CUBIC:
         _launch_insert_line_2d[CUBIC](
-            ctx, buffers=buffers, total=total, p=p, stream_addr=stream_addr
+            ctx,
+            buffers=buffers,
+            total=total,
+            p=p,
+            stream_addr=stream_addr,
+            opt=Int(py=params_obj.gpu_opt),
         )
     else:
         _launch_insert_line_2d[LINEAR](
-            ctx, buffers=buffers, total=total, p=p, stream_addr=stream_addr
+            ctx,
+            buffers=buffers,
+            total=total,
+            p=p,
+            stream_addr=stream_addr,
+            opt=Int(py=params_obj.gpu_opt),
         )
     if stream_addr == 0:
         ctx.synchronize()

@@ -20,6 +20,7 @@ from _common import (
     Float32Ptr,
     LineParams,
     _cmul,
+    _in_nyquist_square,
     _line_2d_shift_phase,
     _line_2d_k,
     _load_c2_line,
@@ -28,7 +29,7 @@ from _common import (
     _input_line_scale,
 )
 from _gather import _interp_2d
-from _scatter import _splat_2d
+from _scatter import ScatterSample, _splat_2d
 
 
 @always_inline
@@ -75,25 +76,24 @@ def _extract_line_2d_pixel[
 
 
 @always_inline
-def _insert_line_2d_pixel[
-    interp: Int
-](
+def _insert_line_2d_sample(
     inp: Float32Ptr,
     weights: Float32Ptr,
     direction: Float32Ptr,
     shifts_2d: Float32Ptr,
-    vol: Float32Ptr,
-    wvol: Float32Ptr,
     i_bv: Int,
     i_bp: Int,
     x: Int,
     p: LineParams,
-):
-    """Splat one input rfft pixel (i_bv, i_bp, x) of the line into the 2D image.
+) -> ScatterSample:
+    """What input rfft pixel (i_bv, i_bp, x) of the line splats, and where.
+
+    `valid` is False for a pixel that splats nothing (see
+    `_insert_slice_3d_sample`).
     """
     var coord_x = Float32(x)
     if coord_x * coord_x > p.radius_cutoff_sq:
-        return
+        return ScatterSample.invalid()
 
     # per-image 3D view of the input line block [bp, w, 2]
     var line_half = p.proj_sidelength_half()
@@ -113,6 +113,9 @@ def _insert_line_2d_pixel[
     var sx = coord_x * p.oversampling
     var k = _line_2d_k(direction, (db * p.bp + i_bp) * 2, sx)
 
+    # points outside the Nyquist square are dropped, mirroring `_interp_2d`
+    if not _in_nyquist_square(k[0], k[1], p.sidelength):
+        return ScatterSample.invalid()
     if p.has_shifts_2d != 0:
         # conjugate phase factor (adjoint of the forward line shift)
         var phase = _line_2d_shift_phase(p, shifts_2d, i_bv, i_bp, k[0], k[1])
@@ -125,7 +128,31 @@ def _insert_line_2d_pixel[
     var wval: Float32 = 0.0
     if p.has_weights != 0:
         wval = scale * weights[unsafe_offset=(i_bv * p.bp + i_bp) * line_half + x]
+    return ScatterSample(True, 0.0, k[0], k[1], vre, vim, wval)
 
+
+@always_inline
+def _insert_line_2d_pixel[
+    interp: Int
+](
+    inp: Float32Ptr,
+    weights: Float32Ptr,
+    direction: Float32Ptr,
+    shifts_2d: Float32Ptr,
+    vol: Float32Ptr,
+    wvol: Float32Ptr,
+    i_bv: Int,
+    i_bp: Int,
+    x: Int,
+    p: LineParams,
+):
+    """Splat one input rfft pixel (i_bv, i_bp, x) of the line into the 2D image.
+    """
+    var s = _insert_line_2d_sample(
+        inp, weights, direction, shifts_2d, i_bv, i_bp, x, p
+    )
+    if not s.valid:
+        return
     # per-image views: complex data [h, w, 2] and real weights [h, w]
     var half = _rfft_half(p.sidelength)
     var vol_b = TileTensor(
@@ -137,5 +164,5 @@ def _insert_line_2d_pixel[
         row_major(p.sidelength, half),
     )
     _splat_2d[interp](
-        vol_b, wvol_b, p.scatter_flags(), k[0], k[1], vre, vim, wval
+        vol_b, wvol_b, p.scatter_flags(), s.ky, s.kx, s.vre, s.vim, s.wval
     )

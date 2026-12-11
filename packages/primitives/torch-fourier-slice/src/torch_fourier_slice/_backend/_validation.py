@@ -11,6 +11,7 @@ public argument names (``volume_rfft``, ``image_rfft``, ``rotation_matrices``
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, NamedTuple
 
 import torch
@@ -94,6 +95,27 @@ class KernelParams(NamedTuple):
     mag_scale: float = 1.0
     # slice-extraction pose gradient: also accumulate the magnification gradient
     compute_mag_grad: int = 0
+    # GPU insertion optimisation level (private, for benchmarks): see gpu_opt()
+    gpu_opt: int = -1
+
+
+# number of optimisation levels of the GPU insertion kernels (`GPU_OPT_LEVELS`
+# in `_mojo/_device.mojo`); the default is the highest
+GPU_OPT_LEVELS = 4
+
+
+def gpu_opt() -> int:
+    """The GPU insertions' optimisation level, from ``TORCH_FOURIER_SLICE_GPU_OPT``.
+
+    Private, for benchmarks: 0 is the original kernel, each level adds one
+    optimisation; unset is the highest.
+    """
+    level = int(os.environ.get("TORCH_FOURIER_SLICE_GPU_OPT", GPU_OPT_LEVELS - 1))
+    if not 0 <= level < GPU_OPT_LEVELS:
+        raise ValueError(
+            f"TORCH_FOURIER_SLICE_GPU_OPT={level}: expected 0 to {GPU_OPT_LEVELS - 1}"
+        )
+    return level
 
 
 def resolve_line_length(line_rfft_width: int, line_length: int | None = None) -> int:

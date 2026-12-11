@@ -29,6 +29,7 @@ from ._loader import cpu_kernels, device_session, gpu_kernels
 from ._validation import (
     KernelParams,
     complex_buffer,
+    gpu_opt,
     interp_code,
     output_line_length,
     placeholder_buffer,
@@ -155,6 +156,7 @@ def run_insert_lines_3d(
         ewald_curvature=0.0,
         has_shifts_3d=int(has_shifts_3d),
         num_threads=torch.get_num_threads(),
+        gpu_opt=gpu_opt(),
         line_length=line_sidelength,
     )
     bufs = (lines_r, w_in, dir_t, shifts_3d_t, vol_r, wvol)
