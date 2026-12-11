@@ -137,17 +137,17 @@ def _splat_3d_separable[
     var wz = _axis_weights[interp](kz - kz_floor)
     var wy = _axis_weights[interp](ky - ky_floor)
     var wx = _axis_weights[interp](kx - kx_floor)
-    for iz in range(W):  # a runtime loop: unrolled, cubic spills
-        var zs = z + iz
+    for dz in range(W):  # a runtime loop: unrolled, cubic spills
+        var zs = z + dz
         zs = zs + n if zs < 0 else zs
-        comptime for iy in range(W):
-            var ys = y + iy
+        comptime for dy in range(W):
+            var ys = y + dy
             ys = ys + n if ys < 0 else ys
-            var row = (zs * n + ys) * half + x  # weight index of the row's ix = 0
-            var wzy = wz[iz] * wy[iy]
-            comptime for ix in range(W):
-                var w = wzy * wx[ix]
-                var c = row + ix
+            var row = (zs * n + ys) * half + x  # weight index of the row's dx = 0
+            var wzy = wz[dz] * wy[dy]
+            comptime for dx in range(W):
+                var w = wzy * wx[dx]
+                var c = row + dx
                 _add(vol, 2 * c, s.vre * w)
                 _add(vol, 2 * c + 1, vim * w)
                 if flags.has_weights != 0:
@@ -191,13 +191,13 @@ def _splat_2d_separable[
         return
     var wy = _axis_weights[interp](ky - ky_floor)
     var wx = _axis_weights[interp](kx - kx_floor)
-    comptime for iy in range(W):
-        var ys = y + iy
+    comptime for dy in range(W):
+        var ys = y + dy
         ys = ys + n if ys < 0 else ys
         var row = ys * half + x
-        comptime for ix in range(W):
-            var w = wy[iy] * wx[ix]
-            var c = row + ix
+        comptime for dx in range(W):
+            var w = wy[dy] * wx[dx]
+            var c = row + dx
             _add(img, 2 * c, s.vre * w)
             _add(img, 2 * c + 1, vim * w)
             if flags.has_weights != 0:
