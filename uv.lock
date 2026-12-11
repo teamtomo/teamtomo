@@ -8,6 +8,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "imodmodel",
     "mdocfile",
     "starfile",
     "teamtomo",
@@ -1270,6 +1271,58 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/b1/84/93bcd1300216ea50811cee96873b84a1bebf8d0489ffaf7f2a3756bab866/imageio-2.37.3.tar.gz", hash = "sha256:bbb37efbfc4c400fcd534b367b91fcd66d5da639aaa138034431a1c5e0a41451", size = 389673, upload-time = "2026-03-09T11:31:12.573Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/49/fa/391e437a34e55095173dca5f24070d89cbc233ff85bf1c29c93248c6588d/imageio-2.37.3-py3-none-any.whl", hash = "sha256:46f5bb8522cd421c0f5ae104d8268f569d856b29eb1a13b92829d1970f32c9f0", size = 317646, upload-time = "2026-03-09T11:31:10.771Z" },
+]
+
+[[package]]
+name = "imodmodel"
+source = { editable = "packages/io/imodmodel" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mkdocs-jupyter" },
+    { name = "mkdocs-material" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pydantic", specifier = ">=2" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mkdocs-jupyter" },
+    { name = "mkdocs-material" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest", specifier = ">=6.0" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest", specifier = ">=6.0" },
+    { name = "pytest-cov" },
 ]
 
 [[package]]
@@ -4047,6 +4100,7 @@ wheels = [
 name = "teamtomo"
 source = { editable = "." }
 dependencies = [
+    { name = "imodmodel" },
     { name = "mdocfile" },
     { name = "starfile" },
     { name = "teamtomo-basemodel" },
@@ -4110,6 +4164,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "imodmodel", editable = "packages/io/imodmodel" },
     { name = "mdocfile", editable = "packages/io/mdocfile" },
     { name = "starfile", editable = "packages/io/starfile" },
     { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
