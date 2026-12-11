@@ -9,10 +9,14 @@ the available names.
 import os
 from importlib.resources import files
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import starfile
 import torch
 from torch_grid_utils.fftfreq_grid import fftfreq_grid
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 _MTF_DATA_DIR = Path(str(files("torch_fourier_filter").joinpath("data", "mtf")))
 
@@ -73,7 +77,7 @@ def read_mtf(file_path: str | os.PathLike[str]) -> tuple[torch.Tensor, torch.Ten
     """
     if not os.path.exists(file_path) and str(file_path).lower() in MTF_REFERENCES:
         file_path = get_mtf_reference_path(str(file_path))
-    df = starfile.read(file_path)
+    df = cast("pd.DataFrame", starfile.read(file_path))
     frequencies = torch.tensor(df["rlnResolutionInversePixel"].to_numpy()).float()
     mtf_amplitudes = torch.tensor(df["rlnMtfValue"].to_numpy()).float()
 
