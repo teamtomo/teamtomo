@@ -6,4 +6,10 @@ try:
 except ImportError:
     teamtomo_basemodel = None  # type: ignore[assignment]
 
-__all__ = ["teamtomo_basemodel"]
+# installed only where mojo is (Linux, Apple Silicon macOS)
+try:
+    import teamtomo_mojo_utils
+except ImportError:
+    teamtomo_mojo_utils = None  # type: ignore[assignment]
+
+__all__ = ["teamtomo_basemodel", "teamtomo_mojo_utils"]
