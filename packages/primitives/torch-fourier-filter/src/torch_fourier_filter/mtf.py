@@ -12,7 +12,8 @@ from pathlib import Path
 
 import starfile
 import torch
-from torch_grid_utils.fftfreq_grid import fftfreq_grid
+
+from torch_fourier_filter.utils import _fftfreq_norm
 
 _MTF_DATA_DIR = Path(str(files("torch_fourier_filter").joinpath("data", "mtf")))
 
@@ -105,11 +106,10 @@ def make_mtf_grid(
         The MTF grid.
     """
     # Calculate the FFT frequency grid (normalized to physical units)
-    fft_freqgrid = fftfreq_grid(
+    fft_freqgrid = _fftfreq_norm(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,
-        norm=True,
         device=device,
     )  # Shape: (*image_shape), this return the frequency grid in range 0-0.5
 

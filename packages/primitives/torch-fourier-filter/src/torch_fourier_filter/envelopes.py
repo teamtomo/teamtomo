@@ -2,7 +2,8 @@
 
 import torch
 from torch_ctf import calculate_relativistic_electron_wavelength
-from torch_grid_utils.fftfreq_grid import fftfreq_grid
+
+from torch_fourier_filter.utils import _fftfreq_norm
 
 
 def _b_envelope(frequency_grid_px: torch.Tensor, B: float) -> torch.Tensor:
@@ -59,11 +60,10 @@ def b_envelope(
         B-factor envelope
     """
     frequency_grid_px = (
-        fftfreq_grid(
+        _fftfreq_norm(
             image_shape=image_shape,
             rfft=rfft,
             fftshift=fftshift,
-            norm=True,
             device=device,
         )
         / pixel_size
@@ -146,11 +146,10 @@ def dose_envelope(
         Dose envelope
     """
     frequency_grid_px = (
-        fftfreq_grid(
+        _fftfreq_norm(
             image_shape=image_shape,
             rfft=rfft,
             fftshift=fftshift,
-            norm=True,
             device=device,
         )
         / pixel_size
@@ -243,11 +242,10 @@ def Cs_envelope(
         Cs envelope
     """
     frequency_grid_px = (
-        fftfreq_grid(
+        _fftfreq_norm(
             image_shape=image_shape,
             rfft=rfft,
             fftshift=fftshift,
-            norm=True,
             device=device,
         )
         / pixel_size
@@ -347,11 +345,10 @@ def Cc_envelope(
         Cc envelope
     """
     frequency_grid_px = (
-        fftfreq_grid(
+        _fftfreq_norm(
             image_shape=image_shape,
             rfft=rfft,
             fftshift=fftshift,
-            norm=True,
             device=device,
         )
         / pixel_size
