@@ -1,11 +1,13 @@
 import numpy as np
 import pytest
+from _orientation_distribution_angles import (
+    angles_from_direction,
+    poses_from_angles,
+)
 
 from teamtomo_orientation_distribution import (
     expand_symmetry,
-    relion_euler_to_rotation_matrix,
     symmetry_operators,
-    viewing_direction_to_relion_rot_tilt,
     viewing_directions,
 )
 
@@ -55,15 +57,15 @@ def test_dn_has_twofold_along_x():
 
 
 def test_expand_symmetry_shape_and_first_pose():
-    poses = relion_euler_to_rotation_matrix(np.arange(10.0), 30.0, 5.0)
+    poses = poses_from_angles(np.arange(10.0), 30.0, 5.0)
     expanded = expand_symmetry(poses, "D7")
     assert expanded.shape == (10, 14, 3, 3)
     np.testing.assert_allclose(expanded[:, 0], poses, atol=1e-12)
 
 
 def test_c4_expansion_steps_rot_by_90():
-    pose = relion_euler_to_rotation_matrix(10.0, 50.0, 20.0)
+    pose = poses_from_angles(10.0, 50.0, 20.0)
     directions = viewing_directions(expand_symmetry(pose, "C4"))
-    rot, tilt = viewing_direction_to_relion_rot_tilt(directions)
+    rot, tilt = angles_from_direction(directions)
     np.testing.assert_allclose(tilt, 50.0, atol=1e-9)
     np.testing.assert_allclose(np.sort(rot), [10.0, 100.0, 190.0, 280.0], atol=1e-9)

@@ -10,7 +10,8 @@ Plot the distribution of viewing directions in a cryo-EM particle set.
 Each particle's viewing direction (with its symmetry mates, optionally) is binned
 on an [H3](https://h3geo.org) equal-area hexagonal grid of the sphere and drawn as
 density relative to a uniform distribution (1 = uniform) on the upper hemisphere:
-tilt is the radius (0-90°) and rot the angle.
+the radius is the angle from the volume's z axis (0-90°) and the angle is the
+azimuth from x towards y.
 
 ## Command line
 
@@ -59,10 +60,10 @@ density = tod.counts_to_density(cells, counts)
 image = tod.hemisphere_image(cells, density, resolution=2, sidelength=1024)
 ```
 
-Poses can come from anywhere as zyx rotation matrices, or from RELION angles
-(`relion_euler_to_rotation_matrix(rot, tilt, psi)`) or cryoSPARC rotation vectors
-(`cryosparc_pose_to_rotation_matrix(pose)`). The library never selects a
-matplotlib backend; the command line tool uses Agg.
+The library takes poses as zyx rotation matrices only. The readers
+(`read_relion_poses`, `read_cryosparc_poses`, `read_poses`) convert each file's
+own pose format to matrices. The library never selects a matplotlib backend; the
+command line tool uses Agg.
 
 ## Conventions
 
@@ -71,21 +72,20 @@ matplotlib backend; the command line tool uses Agg.
   rotated by `R`.
 - **Viewing direction**: the direction in the (unrotated) volume that is projected
   along, `R.T @ (1, 0, 0) = R[0, :]` (zyx).
-- **RELION**: `(rot, tilt, psi)` are ZYZ Euler angles in degrees, and RELION's
-  matrix `A = Rzyz(rot, tilt, psi).T` (xyz) maps volume to image coordinates. The
-  pose is `A` reordered to zyx (`A[::-1, ::-1]`). The viewing direction is
-  RELION's projection direction, `(sin(tilt) cos(rot), sin(tilt) sin(rot), cos(tilt))`
-  in xyz: tilt is the angle from the volume's z axis and rot the azimuth from x
-  towards y. psi spins the image in plane and does not move the viewing direction.
-- **cryoSPARC**: `alignments3D/pose` is an xyz rotation vector (radians). RELION's
-  matrix of the same pose is `Rotation.from_rotvec(pose).as_matrix().T`, as in
-  pyem's `csparc2star.py`. The rotation vector's components are not reordered.
+- **STAR files**: the reader converts RELION's Euler angles to RELION's own
+  matrix of the pose (xyz, volume to image coordinates), reordered to zyx. The
+  viewing direction is then RELION's projection direction.
+- **cryoSPARC files**: the reader converts each `alignments3D/pose` rotation
+  vector (xyz, radians) to the transpose of the rotation it describes, as pyem's
+  `csparc2star.py` does, reordered to zyx. The rotation vector's components are
+  not reordered.
 - **The plot** is an azimuthal equidistant projection of the upper (+z)
-  hemisphere seen from +z: the centre is tilt 0 (top views), the rim tilt 90°
-  (side views), and the angle is rot, counter-clockwise from +x.
+  hemisphere seen from +z: the radius is the viewing direction's angle from z
+  (centre: top views; rim at 90°: side views) and the angle its azimuth,
+  counter-clockwise from +x.
 - **Folding**: a projection along `-d` is the mirror image of the projection
-  along `d`, so a direction with tilt > 90° is shown at its opposite
-  (`180° - tilt`, `rot + 180°`). Each pixel shows the mean of the densities of
+  along `d`, so a direction in the lower hemisphere is shown at its opposite.
+  Each pixel shows the mean of the densities of
   the cells at `d` and `-d` (binning is on the whole sphere), so a uniform
   distribution is still 1 everywhere.
 - **Symmetry**: pose `R` of a symmetric volume is equivalent to `R @ S` for each

@@ -34,8 +34,9 @@ def hemisphere_directions(
 
     The image is an azimuthal equidistant projection of the upper (+z) hemisphere,
     seen from +z: a pixel at ``(x, y)`` from the image centre (x right, y up when
-    shown with ``origin="lower"``) has RELION ``tilt = 90° * r / r_max`` and
-    ``rot = atan2(y, x)``. The centre is the z axis (top views) and the rim the
+    shown with ``origin="lower"``) looks along the direction at polar angle
+    ``90° * r / r_max`` from the volume's z axis and azimuth ``atan2(y, x)`` from
+    its x axis towards y. The centre is the z axis (top views) and the rim the
     equator (side views). Pixels are sampled at their centres.
 
     The disc has radius ``sidelength / 2`` pixels. Pixels up to ``margin`` pixels
@@ -60,10 +61,14 @@ def hemisphere_directions(
     coords = (np.arange(sidelength) + 0.5 - sidelength / 2) / (sidelength / 2)
     y, x = np.meshgrid(coords, coords, indexing="ij")
     r = np.hypot(x, y)
-    tilt = np.deg2rad(90.0) * r
-    rot = np.arctan2(y, x)
+    polar = np.deg2rad(90.0) * r
+    azimuth = np.arctan2(y, x)
     directions = np.stack(
-        [np.cos(tilt), np.sin(tilt) * np.sin(rot), np.sin(tilt) * np.cos(rot)],
+        [
+            np.cos(polar),
+            np.sin(polar) * np.sin(azimuth),
+            np.sin(polar) * np.cos(azimuth),
+        ],
         axis=-1,
     )
     return directions, r <= 1.0 + margin / (sidelength / 2)
@@ -92,7 +97,7 @@ def hemisphere_image(
     """Image of per-cell values on the upper hemisphere.
 
     See :func:`hemisphere_directions` for the projection. Directions with
-    ``tilt > 90°`` (the lower hemisphere) are *folded* onto the upper one: a
+    a polar angle over 90° (the lower hemisphere) are *folded* onto the upper one: a
     projection along ``-d`` is the mirror image of the projection along ``d`` and
     samples the same central slice of the 3D Fourier transform, so with
     ``fold_antipodal=True`` each pixel shows the mean of the values of the cells

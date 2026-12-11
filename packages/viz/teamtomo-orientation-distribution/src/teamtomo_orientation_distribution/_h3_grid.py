@@ -2,8 +2,7 @@
 
 H3 (https://h3geo.org) tiles the sphere with hexagons (and 12 pentagons) at 16
 resolutions. Directions are mapped to (latitude, longitude) with the volume's z
-axis as the north pole and longitude measured from x towards y, so RELION's
-``tilt`` is ``90 - latitude`` and ``rot`` is the longitude.
+axis as the north pole and longitude measured from x towards y.
 
 ==========  ===========  ====================
 resolution  cells        approx. cell spacing

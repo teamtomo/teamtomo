@@ -48,9 +48,10 @@ def main(
 
     Viewing directions (and their symmetry mates) are binned on an H3 equal-area
     hexagonal grid and shown as density relative to a uniform distribution
-    (1 = uniform) on the upper hemisphere, with tilt as the radius (0-90°) and
-    rot as the angle. A direction with tilt > 90° is folded onto the opposite
-    direction, which gives a mirror-image projection.
+    (1 = uniform) on the upper hemisphere. The radius is the angle from the
+    volume's z axis (0-90°) and the angle the azimuth from x towards y. A
+    direction in the lower hemisphere is folded onto the opposite direction,
+    which gives a mirror-image projection.
 
     Grid resolution is the h3 grid resolution.
 
