@@ -12,6 +12,7 @@ members = [
     "etomofiles",
     "imodmodel",
     "mdocfile",
+    "mmdf",
     "starfile",
     "teamtomo",
     "teamtomo-basemodel",
@@ -2359,15 +2360,54 @@ wheels = [
 
 [[package]]
 name = "mmdf"
-version = "0.0.5"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "packages/io/mmdf" }
 dependencies = [
     { name = "gemmi" },
     { name = "pandas" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b1/4c/ee31a4f8404347990d91090c327667ff43e439f4f1648e061236aba27eaf/mmdf-0.0.5.tar.gz", hash = "sha256:af2c12bc22d1a5d0f36cfb1823209d61aa0813e2bd1f545554869e8139277b6a", size = 5698380, upload-time = "2025-12-06T01:20:35.941Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d7/8b/9d613d2ed8056f1e179fd0a897797338a726b8a583cdcf5559694777f6db/mmdf-0.0.5-py3-none-any.whl", hash = "sha256:6164718171ee9789dea17818ff82a6b901a891b5b001ecba58adb669f3add645", size = 7175, upload-time = "2025-12-06T01:20:34.469Z" },
+
+[package.dev-dependencies]
+dev = [
+    { name = "black" },
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pyarrow" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pyarrow" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "gemmi", specifier = ">=0.7.0" },
+    { name = "pandas" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "black" },
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pyarrow" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pyarrow" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
 ]
 
 [[package]]
@@ -4174,6 +4214,7 @@ dependencies = [
     { name = "etomofiles" },
     { name = "imodmodel" },
     { name = "mdocfile" },
+    { name = "mmdf" },
     { name = "starfile" },
     { name = "teamtomo-basemodel" },
     { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
@@ -4240,6 +4281,7 @@ requires-dist = [
     { name = "etomofiles", editable = "packages/io/etomofiles" },
     { name = "imodmodel", editable = "packages/io/imodmodel" },
     { name = "mdocfile", editable = "packages/io/mdocfile" },
+    { name = "mmdf", editable = "packages/io/mmdf" },
     { name = "starfile", editable = "packages/io/starfile" },
     { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
     { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", editable = "packages/utils/teamtomo-mojo-utils" },
@@ -5038,7 +5080,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "ipython" },
-    { name = "mmdf" },
+    { name = "mmdf", editable = "packages/io/mmdf" },
     { name = "mrcfile" },
     { name = "mypy" },
     { name = "pdbpp" },
@@ -5050,7 +5092,7 @@ dev = [
     { name = "scipy" },
 ]
 test = [
-    { name = "mmdf" },
+    { name = "mmdf", editable = "packages/io/mmdf" },
     { name = "mrcfile" },
     { name = "pytest" },
     { name = "pytest-cov" },
