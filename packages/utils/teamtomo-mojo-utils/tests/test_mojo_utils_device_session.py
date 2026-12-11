@@ -42,15 +42,20 @@ def PyInit_{name}() abi("C") -> PythonObject:
 """
 
 
-def _mojo_installed():
+def _mojo_gpu_target():
+    """Whether mojo is installed and targets a GPU on this machine.
+
+    ``DeviceSession`` holds a ``DeviceContext``, and Mojo refuses to compile GPU
+    code when the build machine has no accelerator ("Unknown GPU architecture
+    detected"), e.g. on CPU-only CI runners.
+    """
     try:
-        build.effective_target()
+        return "--target-accelerator" in build.effective_target()
     except MojoNotInstalledError:
         return False
-    return True
 
 
-@pytest.mark.skipif(not _mojo_installed(), reason="needs the mojo package")
+@pytest.mark.skipif(not _mojo_gpu_target(), reason="needs mojo and a GPU it can target")
 def test_two_packages_bind_their_own_device_session_in_one_process(tmp_path):
     for name in ("pkg_a_gpu", "pkg_b_gpu"):
         source_dir = tmp_path / name
