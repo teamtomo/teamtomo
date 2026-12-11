@@ -1,13 +1,18 @@
 """Correct movie motion using a deformation field."""
 
+from typing import Literal
+
 import einops
 import torch
 import torch.nn.functional as F
 from torch_fourier_shift import fourier_shift_dft_2d
 from torch_grid_utils import coordinate_grid
-from torch_image_interpolation import sample_image_2d
+from torch_image_interpolation import apply_deformation_field, sample_image_2d
 
-from torch_motion_correction.deformation_field import DeformationField
+from torch_motion_correction.deformation_field import (
+    DeformationField,
+    _spline_basis_1d,
+)
 
 
 def correct_motion(
@@ -19,11 +24,25 @@ def correct_motion(
 ) -> torch.Tensor:
     """Correct movie motion using a deformation field.
 
+    Pixel ``(y, x)`` of corrected frame ``i`` is frame ``i`` sampled (bicubic,
+    zero outside the frame) at ``(y, x)`` plus the field's shift there at the
+    frame's time, ``i / (t - 1)``, in pixels. The field is evaluated exactly at
+    every pixel, as :func:`correct_motion_slow` does, by
+    :func:`torch_image_interpolation.apply_deformation_field`, which runs a
+    single fused Mojo kernel on the CPU and the GPU where it can.
+
+    Up to torch-motion-correction 0.6 the field was evaluated on a grid of
+    ``10 nh x 10 nw`` points and upsampled to the pixels with bicubic
+    interpolation. That approximation was off by up to a few tenths of a pixel
+    where the field bends sharply, so corrected frames now differ from those of
+    earlier versions by up to that much motion.
+
     Parameters
     ----------
     image: torch.Tensor
         (t, h, w) array of images to motion correct. May reside on different device than
-        specified compute 'device' (e.g. large super-res movie stored on CPU).
+        specified compute 'device' (e.g. large super-res movie stored on CPU), in
+        which case the frames are moved to ``device`` one at a time.
     deformation_field: DeformationField
         Spatiotemporal deformation field with shape (2, nt, nh, nw) in Angstroms.
         The ``grid_type`` attribute of the
@@ -33,7 +52,8 @@ def correct_motion(
         Pixel spacing in Angstroms
     grad: bool
         Whether to enable gradients. Default is False. When True, the frames are
-        returned on ``device`` and keep their autograd history.
+        returned on ``device`` and keep their autograd history (the correction
+        then runs frame by frame in torch).
     device: torch.device, optional
         Device for computation. Default is None, which uses the device of the input
         image.
@@ -48,38 +68,49 @@ def correct_motion(
         device = image.device
 
     deformation_field = deformation_field.to(device)
-
-    t, h, w = image.shape
-    _, _, gh, gw = deformation_field.data.shape
-    normalized_t = torch.linspace(0, 1, steps=t, device=device)
-
-    # Grid depends only on (h, w, device). Compute only once outside per-frame loop.
-    pixel_grid = coordinate_grid(
-        image_shape=(h, w),
-        device=device,
-    )  # (h, w, 2) yx coords
-
-    def correct_frame(frame_idx: int) -> torch.Tensor:
-        return _correct_frame(
-            frame=image[frame_idx].to(device),
-            frame_deformation_grid=deformation_field.evaluate_at_t(
-                t=normalized_t[frame_idx],
-                grid_shape=(10 * gh, 10 * gw),
-            ),
-            pixel_spacing=pixel_spacing,
-            pixel_grid=pixel_grid,
-        )
+    t = image.shape[0]
+    spline: Literal["catmull_rom", "bspline"] = (
+        "bspline" if deformation_field.grid_type == "bspline" else "catmull_rom"
+    )
 
     if grad:
         with torch.enable_grad():
-            return torch.stack([correct_frame(i) for i in range(t)], dim=0)
+            shifts = _frame_control_points(deformation_field, t) / pixel_spacing
+            return apply_deformation_field(image.to(device), shifts, spline=spline)
 
-    corrected_frames = torch.empty((t, h, w), dtype=image.dtype, device=image.device)
     with torch.no_grad():
+        shifts = _frame_control_points(deformation_field, t) / pixel_spacing
+        if image.device == torch.empty(0, device=device).device:
+            return apply_deformation_field(image, shifts, spline=spline)
+        corrected_frames = torch.empty_like(image)
         for frame_idx in range(t):
-            corrected_frames[frame_idx] = correct_frame(frame_idx).to(image.device)
-
+            corrected_frames[frame_idx] = apply_deformation_field(
+                image[frame_idx].to(device), shifts[frame_idx], spline=spline
+            ).to(image.device)
     return corrected_frames  # (t, h, w), on image.device
+
+
+def _frame_control_points(
+    deformation_field: DeformationField, n_frames: int
+) -> torch.Tensor:
+    """The field's spatial control points at each frame's time, in Angstroms.
+
+    The spline is linear in its control points, so contracting the time axis at
+    a frame's time ``i / (n_frames - 1)`` first leaves the ``(2, nh, nw)``
+    control points of that frame's spatial spline. Keeps the autograd history of
+    the field's parameters.
+
+    Returns
+    -------
+    torch.Tensor
+        (n_frames, 2, nh, nw) control points.
+    """
+    data = next(iter(deformation_field.parameters()))  # (2, nt, nh, nw)
+    frame_t = torch.linspace(0, 1, steps=n_frames, device=data.device)
+    weights = _spline_basis_1d(
+        data.shape[1], frame_t.to(data.dtype), deformation_field.grid_type
+    )  # (n_frames, nt)
+    return torch.einsum("ft,cthw->fchw", weights, data)
 
 
 def _correct_frame(

@@ -617,43 +617,7 @@ class TestCorrectMotionTwoGrids:
 
 
 class TestPixelGridHoisting:
-    """Regression tests for hoisting ``coordinate_grid`` out of the per-frame loop."""
-
-    def test_correct_motion_matches_per_frame_grid(
-        self, sample_image, sample_deformation_field, pixel_spacing
-    ):
-        from torch_grid_utils import coordinate_grid
-
-        from torch_motion_correction.correct_motion import _correct_frame
-
-        field = DeformationField(data=sample_deformation_field)
-        t, h, w = sample_image.shape
-        _, _, gh, gw = field.data.shape
-        normalized_t = torch.linspace(0, 1, steps=t)
-
-        # Reference: recompute the pixel grid independently for every frame.
-        expected = torch.stack(
-            [
-                _correct_frame(
-                    frame=frame,
-                    frame_deformation_grid=field.evaluate_at_t(
-                        t=frame_t, grid_shape=(10 * gh, 10 * gw)
-                    ),
-                    pixel_spacing=pixel_spacing,
-                    pixel_grid=coordinate_grid(image_shape=(h, w), device=frame.device),
-                )
-                for frame, frame_t in zip(sample_image, normalized_t)
-            ],
-            dim=0,
-        )
-
-        actual = correct_motion(
-            image=sample_image,
-            deformation_field=field,
-            pixel_spacing=pixel_spacing,
-            device=torch.device("cpu"),
-        )
-        torch.testing.assert_close(actual, expected)
+    """Regression test for hoisting ``coordinate_grid`` out of the per-frame loop."""
 
     def test_correct_motion_slow_matches_per_frame_grid(
         self, sample_image, sample_deformation_field
@@ -755,7 +719,17 @@ class TestCorrectMotionSlowUnits:
         kwargs = {"image": sample_image, "deformation_field": field}
         slow = correct_motion_slow(pixel_spacing=2.0, **kwargs)
         regular = correct_motion(pixel_spacing=2.0, **kwargs)
-        torch.testing.assert_close(slow, regular, atol=2e-3, rtol=0)
+        # Both evaluate the field exactly at every pixel, so they agree to float32
+        # rounding -- except on row 0 of the middle frame. There the y shift is 0
+        # by symmetry, evaluates to +-1e-8 of rounding noise, and the row is
+        # sampled exactly on the frame's top edge: inside it gets the edge value
+        # (up to ~6e-3 here), outside 0, and which one depends on how the platform
+        # rounds (it failed on macOS/arm64 and passed on Linux before this test
+        # tolerated it). So that row may differ by up to the edge value.
+        edge = torch.zeros_like(slow, dtype=torch.bool)
+        edge[t // 2, 0] = True
+        torch.testing.assert_close(slow[~edge], regular[~edge], atol=1e-5, rtol=0)
+        torch.testing.assert_close(slow[edge], regular[edge], atol=7e-3, rtol=0)
 
 
 class TestPixelShiftUpsampling:
@@ -791,3 +765,79 @@ class TestPixelShiftUpsampling:
         torch.testing.assert_close(
             shifts[interior], expected[interior], atol=1e-4, rtol=0
         )
+
+
+def _gpu_devices():
+    devices = []
+    if torch.cuda.is_available():
+        devices.append("cuda")
+    if torch.backends.mps.is_available():
+        devices.append("mps")
+    return devices
+
+
+class TestExactField:
+    """correct_motion evaluates the field exactly at every pixel.
+
+    Up to 0.6 it upsampled the field from a (10 nh, 10 nw) grid with bicubic
+    interpolation, which is off by tenths of a pixel where the field bends
+    sharply.
+    """
+
+    @staticmethod
+    def _rough(grid_type, t=5, h=48, w=56):
+        generator = torch.Generator().manual_seed(0)
+        y, x = torch.meshgrid(
+            torch.arange(h, dtype=torch.float32),
+            torch.arange(w, dtype=torch.float32),
+            indexing="ij",
+        )
+        # vanishes towards the edges, so that a sample on an edge is ~0 on either
+        # side of it
+        image = torch.exp(-((y - h / 2) ** 2 + (x - w / 2) ** 2) / (2 * 7.0**2))
+        image = image * (1 + 0.5 * torch.cos(x / 2) * torch.sin(y / 3))
+        data = 8.0 * torch.randn((2, t, 7, 7), generator=generator)  # Angstroms
+        field = DeformationField(data=data, grid_type=grid_type)
+        return image.expand(t, h, w).contiguous(), field
+
+    @pytest.mark.parametrize("grid_type", ["catmull_rom", "bspline"])
+    def test_matches_correct_motion_slow(self, grid_type):
+        image, field = self._rough(grid_type)
+        exact = correct_motion_slow(image, field, pixel_spacing=2.0)
+        actual = correct_motion(image, field, pixel_spacing=2.0)
+        torch.testing.assert_close(actual, exact, atol=1e-4, rtol=0)
+
+    @pytest.mark.parametrize("grid_type", ["catmull_rom", "bspline"])
+    def test_differs_from_the_former_upsampled_field(self, grid_type):
+        from torch_motion_correction.correct_motion import get_pixel_shifts
+
+        image, field = self._rough(grid_type)
+        t, h, w = image.shape
+        frame_t = torch.linspace(0, 1, t)
+        y, x = torch.meshgrid(
+            torch.linspace(0, 1, h), torch.linspace(0, 1, w), indexing="ij"
+        )
+        worst = 0.0
+        for i in range(t):
+            upsampled = get_pixel_shifts(
+                image[i], 2.0, field.evaluate_at_t(frame_t[i], (70, 70))
+            )
+            tyx = torch.stack([torch.full_like(y, float(frame_t[i])), y, x], -1)
+            with torch.no_grad():
+                exact = field(tyx) / 2.0
+            worst = max(worst, (upsampled - exact).abs().max().item())
+        assert worst > 0.02  # pixels, far above float32 rounding
+
+    @pytest.mark.parametrize("device", _gpu_devices())
+    @pytest.mark.parametrize("grid_type", ["catmull_rom", "bspline"])
+    def test_gpu_matches_cpu(self, device, grid_type):
+        image, field = self._rough(grid_type)
+        expected = correct_motion(image, field, pixel_spacing=2.0)
+        on_gpu = correct_motion(image.to(device), field.to(device), pixel_spacing=2.0)
+        torch.testing.assert_close(on_gpu.cpu(), expected, atol=1e-4, rtol=0)
+        # frames kept on the CPU, corrected on the GPU one at a time
+        streamed = correct_motion(
+            image, field, pixel_spacing=2.0, device=torch.device(device)
+        )
+        assert streamed.device == image.device
+        torch.testing.assert_close(streamed, expected, atol=1e-4, rtol=0)
