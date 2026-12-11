@@ -22,6 +22,8 @@ CI runs `uv sync --locked`, so a stale `uv.lock` fails it.
 - `packages/algorithms/`: multi-step processing built on the primitives.
 - `packages/utils/`: shared helpers (e.g. `teamtomo-basemodel`).
 - `packages/io/`: file I/O packages, as they move in from their own repos.
+- `packages/viz/`: plotting and visualisation (e.g.
+  `teamtomo-orientation-distribution`).
 - `packages/skel/`: the template for a new package
   ([notes/create-new-package.md](notes/create-new-package.md)).
 

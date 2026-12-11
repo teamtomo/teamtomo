@@ -80,3 +80,10 @@ def test_wip_packages_available():
     from teamtomo import wip
 
     assert hasattr(wip, "torch_tilt_series")
+
+
+def test_viz_packages_available():
+    """Verify the viz packages are in the teamtomo.viz namespace."""
+    from teamtomo import viz
+
+    assert viz.teamtomo_orientation_distribution is not None

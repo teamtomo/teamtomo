@@ -21,7 +21,7 @@ We aim to build up community, not barriers, so these are not strict rules. Pleas
 
 ### Scope of TeamTomo
 
-TeamTomo is common cryo-EM/ET computational infrastructure built by developers, for developers. The scope of TeamTomo includes image processing routines specific to cryo-EM/ET (primitives), such as CTF calculations, as well as more complex data processing steps (algorithms), such as motion estimation from raw movies. TeamTomo also supports I/O package for handling data specific to cryo-EM/ET.
+TeamTomo is common cryo-EM/ET computational infrastructure built by developers, for developers. The scope of TeamTomo includes image processing routines specific to cryo-EM/ET (primitives), such as CTF calculations, as well as more complex data processing steps (algorithms), such as motion estimation from raw movies. TeamTomo also supports I/O package for handling data specific to cryo-EM/ET. Visualisation packages (viz), such as plots of particle orientation distributions, live alongside them.
 
 Note that the scope of TeamTomo does not extend to fully-fledged programs like tomogram reconstruction program which takes in unaligned tilt frames, some metadata file, and outputs a volume. We want to enable scientists with the _individual computational pieces_ (primitives/algorithms/io) for building exciting tools and programs for cryo-EM/ET rather than re-inventing data processing pipelines.
 

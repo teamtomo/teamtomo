@@ -47,6 +47,7 @@ dependencies = [
     "imodmodel",
     "mdocfile",
     "starfile",
+    "teamtomo-orientation-distribution",
 ]
 
 # Force uv to use workspace versions of packages (instead of PyPI versions)
@@ -91,6 +92,7 @@ alnfile = { workspace = true }
 imodmodel = { workspace = true }
 mdocfile = { workspace = true }
 starfile = { workspace = true }
+teamtomo-orientation-distribution = { workspace = true }
 
 [tool.uv.workspace]
 members = [
@@ -99,6 +101,7 @@ members = [
     "packages/algorithms/*",
     "packages/wip/*",
     "packages/utils/*",
+    "packages/viz/*",
 ]
 
 [build-system]
