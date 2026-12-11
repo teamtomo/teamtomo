@@ -216,6 +216,33 @@ def _cosine_taper_window(core_length: int, margin: int, device) -> torch.Tensor:
     return torch.cat([ramp, core, ramp.flip(0)])
 
 
+def _clipped_placement(
+    center: int, half: int, patch_sidelength: int, n: int
+) -> tuple[slice, slice]:
+    """Source (patch) and destination (volume) slices along one axis.
+
+    The patch spans [center - half, center - half + patch_sidelength) in the
+    volume; both slices are clipped to the volume bounds [0, n). The
+    slices are empty when the patch lies entirely outside the volume.
+    """
+    lo = center - half
+    hi = lo + patch_sidelength
+    clipped_lo = max(lo, 0)
+    clipped_hi = max(min(hi, n), clipped_lo)
+    return slice(clipped_lo - lo, clipped_hi - lo), slice(clipped_lo, clipped_hi)
+
+
+def _summed_window_1d(
+    window_1d: torch.Tensor, centers: list[int], half: int, n: int
+) -> torch.Tensor:
+    """Sum of 1D windows placed at each center, clipped to [0, n)."""
+    total = torch.zeros(n, dtype=window_1d.dtype, device=window_1d.device)
+    for center in centers:
+        src, dst = _clipped_placement(center, half, len(window_1d), n)
+        total[dst] += window_1d[src]
+    return total
+
+
 def reconstruct_tomogram(
     tilt_series: TiltSeries,
     volume_shape: tuple[int, int, int],
@@ -278,27 +305,35 @@ def reconstruct_tomogram(
     r = sidelength // 2
     device = images.device
 
-    z_centers = torch.arange(start=r, end=d + r, step=sidelength, device=device)
-    y_centers = torch.arange(start=r, end=h + r, step=sidelength, device=device)
-    x_centers = torch.arange(start=r, end=w + r, step=sidelength, device=device)
+    # patch centers are kept on the host as python ints: they only drive
+    # slicing, and reading them back from the device would sync every patch
+    z_centers = list(range(r, d + r, sidelength))
+    y_centers = list(range(r, h + r, sidelength))
+    x_centers = list(range(r, w + r, sidelength))
     # absolute 0-indexed voxel coordinates of each patch center
-    centers_voxel = torch.stack(
-        torch.meshgrid(z_centers, y_centers, x_centers, indexing="ij"), dim=-1
-    )
+    centers_flat = [
+        (cz, cy, cx) for cz in z_centers for cy in y_centers for cx in x_centers
+    ]
 
     volume_center = torch.tensor([d, h, w], device=device) // 2
-    centers_zyx_ang = (centers_voxel - volume_center) * output_pixel_spacing
+    centers_ang_flat = (
+        torch.tensor(centers_flat, device=device) - volume_center
+    ) * output_pixel_spacing
 
-    window_1d = _cosine_taper_window(sidelength, blend_margin, device="cpu")
+    window_1d = _cosine_taper_window(sidelength, blend_margin, device=device)
     window_3d = (
         window_1d[:, None, None] * window_1d[None, :, None] * window_1d[None, None, :]
     )
 
-    tomogram_sum = torch.zeros(volume_shape, dtype=torch.float32)
-    weight_sum = torch.zeros(volume_shape, dtype=torch.float32)
+    # accumulate on the compute device. The patch windows are separable and
+    # the patch centers lie on a regular grid, so the summed blending weight
+    # is an outer product of three 1D sums and never needs a volume of its own
+    tomogram = torch.zeros(volume_shape, dtype=torch.float32, device=device)
+    weight_z, weight_y, weight_x = (
+        _summed_window_1d(window_1d, centers, half, n)
+        for centers, n in ((z_centers, d), (y_centers, h), (x_centers, w))
+    )
 
-    centers_flat, _ = einops.pack([centers_voxel], "* zyx")
-    centers_ang_flat, _ = einops.pack([centers_zyx_ang], "* zyx")
     chunk_size = batch_size or len(centers_flat)
 
     for start in range(0, len(centers_flat), chunk_size):
@@ -311,37 +346,22 @@ def reconstruct_tomogram(
             chunk_centers_ang,
             patch_sidelength,
             output_pixel_spacing=output_pixel_spacing,
-        ).cpu()
+        )
+        patches_batch = patches_batch * window_3d
 
-        for j in range(len(patches_batch)):
-            cz, cy, cx = chunk_centers[j].tolist()
-            z0, y0, x0 = cz - half, cy - half, cx - half
-            z1, y1, x1 = (
-                z0 + patch_sidelength,
-                y0 + patch_sidelength,
-                x0 + patch_sidelength,
+        for patch, (cz, cy, cx) in zip(patches_batch, chunk_centers, strict=True):
+            (src_z, dst_z), (src_y, dst_y), (src_x, dst_x) = (
+                _clipped_placement(c, half, patch_sidelength, n)
+                for c, n in ((cz, d), (cy, h), (cx, w))
             )
-
-            # clip the patch's placement to the volume bounds
-            cz0, cy0, cx0 = max(z0, 0), max(y0, 0), max(x0, 0)
-            cz1, cy1, cx1 = min(z1, d), min(y1, h), min(x1, w)
-            if cz0 >= cz1 or cy0 >= cy1 or cx0 >= cx1:
-                continue
-
-            src = (
-                slice(cz0 - z0, cz1 - z0),
-                slice(cy0 - y0, cy1 - y0),
-                slice(cx0 - x0, cx1 - x0),
-            )
-            dst = (slice(cz0, cz1), slice(cy0, cy1), slice(cx0, cx1))
-            weight_block = window_3d[src]
-            tomogram_sum[dst] += patches_batch[j][src] * weight_block
-            weight_sum[dst] += weight_block
+            tomogram[dst_z, dst_y, dst_x].add_(patch[src_z, src_y, src_x])
 
         del patches_batch
-        if device.type != "cpu":
-            torch.cuda.empty_cache()
 
-    tomogram = tomogram_sum / weight_sum.clamp_min(1e-6)
+    # every voxel lies in the flat (weight 1) core of at least one patch, so
+    # each 1D weight sum is >= 1; the clamp only guards degenerate input
+    tomogram /= weight_z.clamp_min(1e-6)[:, None, None]
+    tomogram /= weight_y.clamp_min(1e-6)[:, None]
+    tomogram /= weight_x.clamp_min(1e-6)
 
-    return tomogram.to(device)
+    return tomogram
