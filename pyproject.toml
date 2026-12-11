@@ -53,6 +53,7 @@ dependencies = [
     "mdocfile",
     "starfile",
     "teamtomo-orientation-distribution",
+    "torch-segment-tomogram",
 ]
 
 # Force uv to use workspace versions of packages (instead of PyPI versions)
@@ -103,6 +104,7 @@ imodmodel = { workspace = true }
 mdocfile = { workspace = true }
 starfile = { workspace = true }
 teamtomo-orientation-distribution = { workspace = true }
+torch-segment-tomogram = { workspace = true }
 
 [tool.uv.workspace]
 members = [
