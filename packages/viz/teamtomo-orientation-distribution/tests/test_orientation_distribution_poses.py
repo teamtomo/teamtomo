@@ -5,12 +5,10 @@ from _orientation_distribution_angles import (
     direction_from_angles,
     poses_from_angles,
 )
-from scipy.spatial.transform import Rotation
 
 from teamtomo_orientation_distribution import (
     viewing_directions,
 )
-from teamtomo_orientation_distribution._io import _cryosparc_pose_to_rotation_matrix
 
 
 def _relion_euler_angles2matrix(rot, tilt, psi):
@@ -32,14 +30,6 @@ def _relion_euler_angles2matrix(rot, tilt, psi):
             [sc, ss, cb],
         ]
     )
-
-
-def _pyem_expmap(e):
-    """pyem.geom.expmap: the RELION matrix of a cryoSPARC rotation vector."""
-    theta = np.linalg.norm(e)
-    w = e / theta
-    k = np.array([[0, w[2], -w[1]], [-w[2], 0, w[0]], [w[1], -w[0], 0]])
-    return np.eye(3) + np.sin(theta) * k + (1 - np.cos(theta)) * k @ k
 
 
 @pytest.fixture
@@ -92,48 +82,18 @@ def test_rot_tilt_matrix_round_trip(relion_angles):
     assert np.all((rot2 >= 0) & (rot2 < 360))
 
 
-def test_cryosparc_pose_matches_pyem():
-    poses = Rotation.random(20, random_state=3).as_rotvec()
-    matrices = _cryosparc_pose_to_rotation_matrix(poses)
-    for matrix, pose in zip(matrices, poses, strict=True):
-        np.testing.assert_allclose(matrix, _pyem_expmap(pose)[::-1, ::-1], atol=1e-12)
-
-
-def test_cryosparc_pose_same_as_equivalent_relion_pose():
-    """A cryoSPARC pose and its pyem-converted RELION angles give the same matrix."""
-    pose = np.array([0.3, -1.1, 0.7])
-    a = _pyem_expmap(pose)
-    # RELION angles of A: A = Rzyz(rot, tilt, psi).T
-    rot, tilt, psi = Rotation.from_matrix(a.T).as_euler("ZYZ", degrees=True)
-    np.testing.assert_allclose(
-        _cryosparc_pose_to_rotation_matrix(pose),
-        poses_from_angles(rot, tilt, psi),
-        atol=1e-12,
-    )
-
-
-def test_cryosparc_pose_is_not_reversed():
-    """The gist reversed the rotation vector; that gives the wrong direction."""
-    pose = np.array([0.3, -1.1, 0.7])
-    right = viewing_directions(_cryosparc_pose_to_rotation_matrix(pose))
-    wrong = viewing_directions(_cryosparc_pose_to_rotation_matrix(pose[::-1]))
-    assert np.linalg.norm(right - wrong) > 0.1
-
-
 def test_bad_shapes_raise():
     with pytest.raises(ValueError):
         viewing_directions(np.eye(4))
-    with pytest.raises(ValueError):
-        _cryosparc_pose_to_rotation_matrix(np.zeros(4))
 
 
 def test_public_api_takes_rotation_matrices_only():
-    """No Euler-angle or rotation-vector helpers are public."""
+    """No Euler-angle helpers, file readers or CLI are public."""
     import teamtomo_orientation_distribution as tod
 
     for name in tod.__all__:
         assert not any(
-            word in name for word in ("euler", "relion_rot", "rot_tilt", "rotvec")
+            word in name
+            for word in ("euler", "relion", "rot_tilt", "rotvec", "read", "cli")
         ), name
     assert not hasattr(tod, "relion_euler_to_rotation_matrix")
-    assert not hasattr(tod, "cryosparc_pose_to_rotation_matrix")
