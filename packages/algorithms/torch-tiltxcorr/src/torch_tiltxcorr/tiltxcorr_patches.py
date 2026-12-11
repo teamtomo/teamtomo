@@ -110,7 +110,9 @@ def tiltxcorr_patches(
     order = torch.argsort(tilt_angles)
     position = int((order == reference).nonzero())
     for branch in (order[position:], order[: position + 1].flip(0)):
-        for previous, current in zip(branch[:-1].tolist(), branch[1:].tolist()):
+        for previous, current in zip(
+            branch[:-1].tolist(), branch[1:].tolist(), strict=False
+        ):
             tracks[:, current] = _track_to_next_tilt(
                 images=tilt_series,
                 positions=tracks[:, previous],
@@ -165,7 +167,7 @@ def chop_tracks(
     order = torch.argsort(torch.as_tensor(tilt_angles, device=tracks_yx.device))
     step = segment_length - segment_overlap
     pieces, pieces_observed = [], []
-    for track, seen in zip(tracks_yx, observed):
+    for track, seen in zip(tracks_yx, observed, strict=False):
         tilts = order[seen[order]]  # observed tilts in angle order
         n = len(tilts)
         if n == 0:

@@ -639,7 +639,7 @@ class TestPixelGridHoisting:
                     pixel_grid=coordinate_grid(image_shape=(h, w), device=frame.device),
                     pixel_spacing=1.0,
                 )
-                for frame, frame_t in zip(sample_image, normalized_t)
+                for frame, frame_t in zip(sample_image, normalized_t, strict=False)
             ],
             dim=0,
         )
@@ -906,7 +906,7 @@ class TestExactField:
         expected = torch.stack(
             [
                 sample_image_2d(frame, pixels + s, interpolation="bicubic")
-                for frame, s in zip(image, shifts)
+                for frame, s in zip(image, shifts, strict=False)
             ]
         )
         torch.testing.assert_close(actual, expected, atol=1e-4, rtol=0)

@@ -98,7 +98,7 @@ def test_chop_tracks():
     # every observed entry is kept, and kept values are unchanged
     for k in range(2):
         covered = torch.zeros(n_tilts, dtype=torch.bool)
-        for piece, seen in zip(pieces, pieces_observed):
+        for piece, seen in zip(pieces, pieces_observed, strict=False):
             same = (piece[seen] == tracks[k][seen]).all()
             if same and seen.any():
                 covered |= seen

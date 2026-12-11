@@ -1,7 +1,5 @@
 """Extract 2D subimages with subpixel precision."""
 
-from typing import Optional
-
 import einops
 import torch
 from torch_fourier_shift import fourier_shift_dft_2d, fourier_shift_image_2d
@@ -13,7 +11,7 @@ def subpixel_crop_2d(
     image: torch.Tensor,
     positions: torch.Tensor,
     sidelength: int,
-    mask: Optional[torch.Tensor] = None,
+    mask: torch.Tensor | None = None,
     return_rfft: bool = False,
     decenter: bool = False,
 ):
@@ -80,7 +78,7 @@ def _extract_patches_batched(
     images: torch.Tensor,  # (batch, h, w)
     positions: torch.Tensor,  # (n, batch, 2)
     output_image_sidelength: int,
-    mask: Optional[torch.Tensor] = None,
+    mask: torch.Tensor | None = None,
     return_rfft: bool = False,
     decenter: bool = False,
 ) -> torch.Tensor:  # (n, batch, ph, pw)

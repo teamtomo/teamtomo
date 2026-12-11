@@ -1,9 +1,9 @@
 import warnings
-from typing import Callable, Optional, Tuple
+from collections.abc import Callable
+from typing import Self
 
 import einops
 import torch
-from typing_extensions import Self
 
 from torch_cubic_spline_grids.utils import (
     MonotonicityType,
@@ -23,10 +23,10 @@ class CubicSplineGrid(torch.nn.Module):
 
     def __init__(
         self,
-        resolution: Optional[Tuple[int, ...]] = None,
+        resolution: tuple[int, ...] | None = None,
         n_channels: int = 1,
         minibatch_size: int = 1_000_000,
-        monotonicity: Optional[MonotonicityType] = None,
+        monotonicity: MonotonicityType | None = None,
     ):
         super().__init__()
         if resolution is None:
@@ -75,7 +75,7 @@ class CubicSplineGrid(torch.nn.Module):
 
     @classmethod
     def from_samples(
-        cls, points: torch.Tensor, values: torch.Tensor, resolution: Tuple[int, ...]
+        cls, points: torch.Tensor, values: torch.Tensor, resolution: tuple[int, ...]
     ) -> Self:
         """Instantiate a grid that best fits `values` sampled at `points`.
 
@@ -166,7 +166,7 @@ class CubicSplineGrid(torch.nn.Module):
         return int(self._data.size(0))
 
     @property
-    def resolution(self) -> Tuple[int, ...]:
+    def resolution(self) -> tuple[int, ...]:
         return tuple(self._data.shape[1:])
 
     def _coerce_to_batched_coordinates(self, u: torch.Tensor) -> torch.Tensor:
@@ -196,7 +196,7 @@ class CubicSplineGrid(torch.nn.Module):
         return interpolated
 
 
-def _grid_points(resolution: Tuple[int, ...]) -> torch.Tensor:
+def _grid_points(resolution: tuple[int, ...]) -> torch.Tensor:
     """`(n, ndim)` coordinates of every grid point, i / (r - 1) along each axis."""
     axes = [torch.linspace(0, 1, r) for r in resolution]
     grid_points = torch.stack(torch.meshgrid(*axes, indexing='ij'), dim=-1)

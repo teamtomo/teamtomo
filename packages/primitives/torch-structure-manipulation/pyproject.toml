@@ -56,7 +56,6 @@ dev = [
 
 [tool.ruff]
 line-length = 88
-target-version = "py311"
 src = ["src"]
 
 [tool.ruff.lint]

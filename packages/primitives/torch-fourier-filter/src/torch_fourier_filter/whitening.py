@@ -1,7 +1,5 @@
 """Noise whitening functions."""
 
-from typing import Optional
-
 import torch
 from torch_grid_utils import image_shape_from_dft_shape
 from torch_grid_utils.fftfreq_grid import fftfreq_grid
@@ -36,9 +34,9 @@ def power_spectral_density(
     rfft: bool = True,
     fftshift: bool = False,
     dim: int | tuple[int, ...] = (-2, -1),
-    num_freq_bins: Optional[int] = None,
-    max_freq: Optional[float] = None,
-    do_power_spectrum: Optional[bool] = True,
+    num_freq_bins: int | None = None,
+    max_freq: float | None = None,
+    do_power_spectrum: bool | None = True,
     image_shape: tuple[int, ...] | None = None,
 ) -> torch.Tensor:
     """Calculates the power spectral density of an image in 1-dimension.
@@ -156,12 +154,12 @@ def whitening_filter(
     rfft: bool = True,
     fftshift: bool = False,
     dim: int | tuple[int, ...] = (-2, -1),
-    num_freq_bins: Optional[int] = None,
-    max_freq: Optional[float] = None,
+    num_freq_bins: int | None = None,
+    max_freq: float | None = None,
     do_power_spectrum: bool = True,
-    output_shape: Optional[tuple[int, ...]] = None,
-    output_rfft: Optional[bool] = None,
-    output_fftshift: Optional[bool] = None,
+    output_shape: tuple[int, ...] | None = None,
+    output_rfft: bool | None = None,
+    output_fftshift: bool | None = None,
     image_shape: tuple[int, ...] | None = None,
 ) -> torch.Tensor:
     """Create a whitening filter the discrete Fourier transform of an input.
