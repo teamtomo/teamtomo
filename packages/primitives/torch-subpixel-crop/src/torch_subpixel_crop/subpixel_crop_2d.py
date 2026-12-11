@@ -4,11 +4,9 @@ from typing import Optional
 
 import einops
 import torch
-from torch.nn import functional as F
 from torch_fourier_shift import fourier_shift_dft_2d, fourier_shift_image_2d
-from torch_grid_utils import coordinate_grid, dft_center
 
-from torch_subpixel_crop.grid_sample_utils import array_to_grid_sample
+from torch_subpixel_crop._integer_crop import crop_integer_patches_2d
 
 
 def subpixel_crop_2d(
@@ -86,7 +84,7 @@ def _extract_patches_batched(
     return_rfft: bool = False,
     decenter: bool = False,
 ) -> torch.Tensor:  # (n, batch, ph, pw)
-    batch, h, w = images.shape
+    batch = images.shape[0]
     _, batch_check, _ = positions.shape
     if batch != batch_check:
         raise ValueError("Mismatch in batch size for images and positions.")
@@ -95,44 +93,13 @@ def _extract_patches_batched(
     integer_positions = torch.round(positions)
     shifts = integer_positions - positions  # (n_pos, batch, 2)
 
-    # Generate coordinate grid
+    # Extract integer-aligned patches, zero outside the image
     ph = pw = output_image_sidelength
-    center = dft_center((ph, pw), rfft=False, fftshift=True, device=images.device)
-    grid = coordinate_grid(
-        image_shape=(ph, pw), center=center, device=images.device
-    )  # (ph, pw, 2)
-
-    # Broadcast grid for all positions and batches
-    grid = einops.rearrange(grid, "ph pw yx -> 1 1 ph pw yx")
-    integer_positions = einops.rearrange(
-        integer_positions, "n_pos batch yx -> n_pos batch 1 1 yx"
-    )
-    grid = grid + integer_positions  # (n_pos, batch, ph, pw, 2)
-
-    # flip batch and n_pos, so that n_pos indexes depth
-    grid_flat = einops.rearrange(grid, "n_pos batch ph pw yx -> batch n_pos ph pw yx")
-    # add z=0 to trick the 3D case of grid_sample for our 2d application
-    # we end up with (batch n_pos ph pw zyx)
-    grid_flat = F.pad(grid_flat, [1, 0], mode="constant", value=0)
-
-    # add empty channel and depth dimension to images, depth is used to sample
-    # multiple positions simultaneously
-    images_rep = einops.rearrange(images, "batch h w -> batch 1 1 h w")
-
-    # Extract all patches at once
-    patches = F.grid_sample(
-        input=images_rep,
-        grid=array_to_grid_sample(grid_flat, array_shape=(0, h, w)),
-        mode="nearest",
-        padding_mode="zeros",
-        align_corners=True,
-    )  # (batch, 1, n_pos, ph, pw)
-
-    # rearrange to correct order
-    patches = einops.rearrange(
-        patches,
-        "batch 1 n_pos ph pw -> n_pos batch ph pw",
-    )
+    patches = crop_integer_patches_2d(
+        images=images,
+        integer_positions=integer_positions,
+        sidelength=output_image_sidelength,
+    )  # (n_pos, batch, ph, pw)
 
     if mask is not None:
         patches = patches * mask
