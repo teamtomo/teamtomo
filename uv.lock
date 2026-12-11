@@ -4429,6 +4429,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
+    { name = "scipy" },
     { name = "ttsim3d" },
     { name = "urllib3" },
 ]
@@ -4439,6 +4440,7 @@ examples = [
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "scipy" },
     { name = "ttsim3d" },
     { name = "urllib3" },
 ]
@@ -4499,6 +4501,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
+    { name = "scipy" },
     { name = "ttsim3d", specifier = ">=0.4.2" },
     { name = "urllib3" },
 ]
@@ -4509,6 +4512,7 @@ examples = [
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "scipy" },
     { name = "ttsim3d", specifier = ">=0.4.2" },
     { name = "urllib3" },
 ]

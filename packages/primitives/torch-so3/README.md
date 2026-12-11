@@ -50,3 +50,21 @@ angles = get_uniform_euler_angles(
 )
 angles.shape  # (103320, 3)
 ```
+
+### Point groups and symmetry-aware rotation distance
+
+`point_group_operators` returns the `(N, 3, 3)` rotation matrices of a point group (identity first), acting on zyx column vectors.
+Supported symbols are `C1`, `Cn`, `Dn`, `T`, `O` and the icosahedral settings `I1`-`I4` (RELION's settings; `I1` is SciPy's `I`, `I2` is RELION's default `I`).
+Bare `I` raises an error because the icosahedral setting is ambiguous.
+
+`symmetric_geodesic_distance` gives the angle (radians) between two rotations modulo the group, `min_S angle(R1^T R2 S)`.
+Operators right-multiply poses: `R @ S` places the same density as `R`.
+
+```python
+import torch
+from torch_so3 import point_group_operators, symmetric_geodesic_distance
+
+ops = point_group_operators("D7")  # (14, 3, 3)
+R = point_group_operators("O")[5]  # any rotation matrix acting on zyx vectors
+symmetric_geodesic_distance(R, R @ ops[3], ops)  # ~0 radians
+```
