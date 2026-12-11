@@ -15,6 +15,7 @@ We aim to build up community, not barriers, so these are not strict rules. Pleas
 * [Pull requests and review processes](#pull-requests-and-review-processes)
 * [Feature requests and additions](#feature-requests-and-additions)
 * [Testing the Mojo kernels on a GPU](#testing-the-mojo-kernels-on-a-gpu)
+* [Apple Silicon (MPS) pitfalls](#apple-silicon-mps-pitfalls)
 
 🚧 More topics and guides to come! 🚧
 
@@ -100,3 +101,35 @@ milliseconds first (idle GPUs run at reduced clocks), call
 `torch.cuda.synchronize()` before stopping the clock, and compare the torch
 backend on the CPU with at most 12 intra-op threads, where
 `torch.nn.functional.grid_sample` does not yet slow down for small inputs.
+
+### Apple Silicon (MPS) pitfalls
+
+PyTorch's `mps` backend is missing some operators and gets a few others wrong
+without raising. The list below was rechecked in December 2026 on an Apple M4
+Pro (macOS 15.6) with torch 2.10.0, the version in `uv.lock`. Re-run the check
+before relying on an entry with a newer torch.
+
+* **Run with `PYTORCH_ENABLE_MPS_FALLBACK=0`** (or leave it unset, which is the
+  default). With the fallback on, an unsupported operator silently runs on the
+  CPU, which hides it and can make a run 10-100x slower. With it off, the
+  operator raises `NotImplementedError` and names itself.
+* **Missing operators.** There is no float64 on MPS, and `torch.linalg.lstsq`,
+  `torch.linalg.eigh`, `grid_sampler_3d_backward` (the gradient of a 3-D
+  `grid_sample`) and `torch.gather` on complex tensors all raise. Solve small
+  linear systems on the CPU (in float64 if needed) and move the result back;
+  gather a complex tensor through its `torch.view_as_real` view.
+* **Very large reductions can be silently wrong.** `a @ a.T` with `a` of shape
+  `(17, 24_000_000)` in float32 had a maximum relative error of about 90%.
+  Accumulate such products over chunks of the long dimension, in float64 on the
+  CPU, and check against the CPU on a smaller case.
+* **`einsum` / `bmm` with a conjugate view are wrong.** `torch.bmm(a.conj(), b)`
+  and the matching `einsum` return wrong values when `a.conj()` is a lazy view
+  (`is_conj()` is `True`). Call `.resolve_conj()` first, or use `@`.
+* **The allocator keeps memory.** Freed tensors stay in PyTorch's cache; call
+  `torch.mps.empty_cache()` between large evaluations, or run long sweeps as
+  separate processes.
+
+Two problems seen on torch 2.9.1 did not reproduce on 2.10.0: `topk` failing
+for `k > 16`, and boolean-mask indexing of large tensors returning different
+element counts for the same mask. If something looks wrong on MPS, compare
+against the CPU before anything else.
