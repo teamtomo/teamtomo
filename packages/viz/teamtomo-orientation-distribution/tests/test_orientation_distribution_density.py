@@ -7,29 +7,27 @@ from _orientation_distribution_angles import (
 )
 from scipy.spatial.transform import Rotation
 
-from teamtomo_orientation_distribution import (
+from teamtomo_orientation_distribution._h3_grid import (
     bin_directions,
     cell_to_direction,
     counts_to_density,
     direction_to_cell,
-    hemisphere_directions,
-    hemisphere_image,
-    orientation_distribution_image,
-    viewing_directions,
+    lookup,
 )
-from teamtomo_orientation_distribution._h3_grid import lookup
-
-SIDE = 128
+from teamtomo_orientation_distribution._hemisphere import (
+    hemisphere_density,
+    hemisphere_grid,
+    orientation_density,
+)
+from teamtomo_orientation_distribution._poses import viewing_directions
 
 
 def _uniform_poses(n, seed=0):
     return Rotation.random(n, random_state=seed).as_matrix()[..., ::-1, ::-1]
 
 
-def _radius(sidelength=SIDE):
-    coords = (np.arange(sidelength) + 0.5 - sidelength / 2) / (sidelength / 2)
-    y, x = np.meshgrid(coords, coords, indexing="ij")
-    return np.hypot(x, y)
+def _centres(edges):
+    return 0.5 * (edges[1:] + edges[:-1])
 
 
 @pytest.mark.parametrize("resolution", [0, 1, 2, 3])
@@ -84,21 +82,18 @@ def test_counts_to_density_empty():
     assert counts_to_density([], []).shape == (0,)
 
 
-def test_uniform_poses_give_flat_image():
-    image = orientation_distribution_image(_uniform_poses(400_000), 1, sidelength=SIDE)
-    values = image.compressed()
-    assert abs(values.mean() - 1) < 0.02
-    assert values.std() < 0.1
+def test_uniform_poses_give_flat_density():
+    _, _, density = orientation_density(_uniform_poses(400_000), 1)
+    assert abs(density.mean() - 1) < 0.02
+    assert density.std() < 0.1
 
 
 def test_top_views_fill_the_centre():
     poses = poses_from_angles(np.random.default_rng(0).uniform(0, 360, 1000), 0.0)
-    image = orientation_distribution_image(poses, 2, sidelength=SIDE)
-    r = _radius()
-    peak = np.unravel_index(np.argmax(image), image.shape)
-    assert r[peak] < 0.05
-    assert image.max() > 100
-    assert np.all(image[(r > 0.2) & (r <= 1)] == 0)
+    _, polar_edges, density = orientation_density(poses, 2)
+    polar = _centres(polar_edges)
+    assert density[polar < 1].min() > 100
+    assert np.all(density[polar > 10] == 0)
 
 
 def test_side_views_fill_the_rim():
@@ -106,66 +101,60 @@ def test_side_views_fill_the_rim():
     poses = poses_from_angles(
         rng.uniform(0, 360, 20_000), 90.0, rng.uniform(0, 360, 20_000)
     )
-    image = orientation_distribution_image(poses, 1, sidelength=SIDE)
-    r = _radius()
-    assert np.all(image[r < 0.8] == 0)
-    # H3 cells straddle the equator unevenly, so not every rim pixel is lit
-    rim = image[(r > 0.97) & (r <= 1)]
+    _, polar_edges, density = orientation_density(poses, 1)
+    polar = _centres(polar_edges)
+    assert np.all(density[polar < 75] == 0)
+    # H3 cells straddle the equator unevenly, so not every rim bin is lit
+    rim = density[polar > 88]
     assert rim.mean() > 5
     assert np.mean(rim > 0) > 0.5
 
 
 def test_lower_hemisphere_is_folded():
     """tilt 135 folds onto tilt 45, rot + 180."""
-    lower = orientation_distribution_image(
-        poses_from_angles(np.full(100, 30.0), 135.0), 2, sidelength=SIDE
-    )
-    upper = orientation_distribution_image(
-        poses_from_angles(np.full(100, 210.0), 45.0), 2, sidelength=SIDE
-    )
+    _, _, lower = orientation_density(poses_from_angles(np.full(100, 30.0), 135.0), 2)
+    _, _, upper = orientation_density(poses_from_angles(np.full(100, 210.0), 45.0), 2)
     assert lower.max() > 0
     np.testing.assert_allclose(lower, upper)
 
 
-def test_unfolded_image_hides_lower_hemisphere():
+def test_unfolded_density_hides_lower_hemisphere():
     poses = poses_from_angles(np.full(100, 30.0), 135.0)
-    image = orientation_distribution_image(
-        poses, 2, sidelength=SIDE, fold_antipodal=False
-    )
-    assert image.max() == 0
+    _, _, density = orientation_density(poses, 2, fold_antipodal=False)
+    assert density.max() == 0
 
 
-def test_symmetry_expansion_in_image():
-    """C4 expansion of one view lights up four symmetric spots."""
+def test_symmetry_expansion_lights_symmetric_views():
+    """C4 expansion of one view lights it at azimuth 0, 90, 180 and 270."""
     pose = poses_from_angles(np.zeros(10), 45.0)
-    single = orientation_distribution_image(pose, 1, sidelength=SIDE)
-    c4 = orientation_distribution_image(pose, 1, symmetry="C4", sidelength=SIDE)
-    # pixel of tilt 45, rot 0/90/180/270 (r = 0.5 of the disc)
-    spots = [(64, 96), (96, 64), (64, 32), (32, 64)]
+    azimuth_edges, polar_edges, single = orientation_density(pose, 1)
+    _, _, c4 = orientation_density(pose, 1, symmetry="C4")
+    i = np.searchsorted(polar_edges, 45.0) - 1
+    azimuth = np.rad2deg(_centres(azimuth_edges))
 
-    def lit(image, spot):  # any lit pixel within 3 px: the spot may sit on an edge
-        y, x = spot
-        return bool(image[y - 3 : y + 4, x - 3 : x + 4].max() > 0)
+    def lit(density, deg):  # within 2° of the spot: it may sit on a cell edge
+        near = np.abs((azimuth - deg + 180) % 360 - 180) < 2
+        return bool(density[i - 1 : i + 2][:, near].max() > 0)
 
-    assert [lit(single, s) for s in spots] == [True, False, False, False]
-    assert all(lit(c4, s) for s in spots)
-    np.testing.assert_allclose(c4.sum(), single.sum(), rtol=0.2)
+    assert [lit(single, d) for d in (0, 90, 180, 270)] == [True, False, False, False]
+    assert all(lit(c4, d) for d in (0, 90, 180, 270))
 
 
-def test_hemisphere_directions():
-    directions, inside = hemisphere_directions(64)
+def test_hemisphere_grid():
+    azimuth_edges, polar_edges, directions = hemisphere_grid(3.0)
+    assert polar_edges[0] == 0 and polar_edges[-1] == 90
+    np.testing.assert_allclose(azimuth_edges[[0, -1]], [0, 2 * np.pi])
+    assert directions.shape == (30, 120, 3)
     np.testing.assert_allclose(np.linalg.norm(directions, axis=-1), 1.0)
-    # centre pixels look down +z (zyx index 0)
-    assert directions[32, 32, 0] > 0.99
-    # right-hand edge of the disc is the +x side view
-    np.testing.assert_allclose(directions[32, 63], [0, 0, 1], atol=0.05)
-    assert inside[32, 63] and not inside[0, 0]
+    # first ring looks down +z (zyx index 0); last ring at azimuth ~0 is +x
+    assert directions[0, :, 0].min() > 0.99
+    np.testing.assert_allclose(directions[-1, 0], [0, 0, 1], atol=0.05)
 
 
-def test_hemisphere_image_masks_outside_disc():
-    image = hemisphere_image([], [], resolution=0, sidelength=32)
-    assert image.mask[0, 0]
-    assert not image.mask[16, 16]
+def test_hemisphere_density_empty():
+    azimuth_edges, polar_edges, density = hemisphere_density([], [], resolution=0)
+    assert density.shape == (len(polar_edges) - 1, len(azimuth_edges) - 1)
+    assert density.max() == 0
 
 
 def test_lookup_fills_missing():

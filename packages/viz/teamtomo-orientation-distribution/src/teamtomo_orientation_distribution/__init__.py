@@ -1,7 +1,7 @@
-"""Plot the distribution of viewing directions in a cryo-EM particle set.
+"""Plot the distribution of viewing directions of a set of poses.
 
-Poses are zyx rotation matrices ``R``: the particle image is a projection along z
-of the volume rotated by ``R``, so its viewing direction is ``R[0, :]`` (zyx).
+One public function, :func:`plot_orientation_distribution`: zyx rotation
+matrices in, a matplotlib figure and polar axes out.
 """
 
 from importlib.metadata import PackageNotFoundError, version
@@ -11,37 +11,6 @@ try:
 except PackageNotFoundError:
     __version__ = "uninstalled"
 
-from teamtomo_orientation_distribution._h3_grid import (
-    MAX_RESOLUTION,
-    bin_directions,
-    cell_to_direction,
-    counts_to_density,
-    direction_to_cell,
-)
-from teamtomo_orientation_distribution._image import (
-    hemisphere_directions,
-    hemisphere_image,
-    orientation_distribution_image,
-)
 from teamtomo_orientation_distribution._plot import plot_orientation_distribution
-from teamtomo_orientation_distribution._poses import viewing_directions
-from teamtomo_orientation_distribution._symmetry import (
-    expand_symmetry,
-    symmetry_operators,
-)
 
-__all__ = [
-    "MAX_RESOLUTION",
-    "__version__",
-    "bin_directions",
-    "cell_to_direction",
-    "counts_to_density",
-    "direction_to_cell",
-    "expand_symmetry",
-    "hemisphere_directions",
-    "hemisphere_image",
-    "orientation_distribution_image",
-    "plot_orientation_distribution",
-    "symmetry_operators",
-    "viewing_directions",
-]
+__all__ = ["__version__", "plot_orientation_distribution"]

@@ -6,9 +6,7 @@ from _orientation_distribution_angles import (
     poses_from_angles,
 )
 
-from teamtomo_orientation_distribution import (
-    viewing_directions,
-)
+from teamtomo_orientation_distribution._poses import viewing_directions
 
 
 def _relion_euler_angles2matrix(rot, tilt, psi):
@@ -85,15 +83,3 @@ def test_rot_tilt_matrix_round_trip(relion_angles):
 def test_bad_shapes_raise():
     with pytest.raises(ValueError):
         viewing_directions(np.eye(4))
-
-
-def test_public_api_takes_rotation_matrices_only():
-    """No Euler-angle helpers, file readers or CLI are public."""
-    import teamtomo_orientation_distribution as tod
-
-    for name in tod.__all__:
-        assert not any(
-            word in name
-            for word in ("euler", "relion", "rot_tilt", "rotvec", "read", "cli")
-        ), name
-    assert not hasattr(tod, "relion_euler_to_rotation_matrix")

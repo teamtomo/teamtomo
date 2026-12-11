@@ -5,10 +5,10 @@ from _orientation_distribution_angles import (
     poses_from_angles,
 )
 
-from teamtomo_orientation_distribution import (
+from teamtomo_orientation_distribution._poses import viewing_directions
+from teamtomo_orientation_distribution._symmetry import (
     expand_symmetry,
     symmetry_operators,
-    viewing_directions,
 )
 
 
