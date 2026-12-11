@@ -6,97 +6,82 @@ Two extension modules are built from ``torch_fourier_slice/_backend/_mojo/``:
 * ``fourier_slice_gpu`` -- the GPU kernels, plus the ``DeviceSession`` holding a
   device's ``DeviceContext``.
 
-Each is compiled, cached and loaded on its first use, not at import (see
-:mod:`._mojo_build` for where a build is cached and what it is keyed on).
+Each is compiled, cached and loaded on its first use, not at import, by
+``teamtomo_mojo_utils.KernelLoader`` (see ``teamtomo_mojo_utils.build`` for
+where a build is cached and what it is keyed on). When a module can't be had --
+the ``mojo`` package is not installed, the build fails, the built library can't
+be loaded, the process was forked after it was loaded -- the error is kept, and
+the ``auto`` backend uses torch instead.
 
-When a module can't be had -- the ``mojo`` package is not installed, the build
-fails, the built library can't be loaded -- the error is kept, and the ``auto``
-backend uses torch instead. A warning says why, once per process and module,
-unless ``mojo`` simply isn't installed (the normal state of platforms without
-wheels).
-
-A process forked after a module was loaded can't use it: the Mojo runtime's
-worker threads don't exist in the child, and a kernel call would wait for them
-forever. The module counts as unavailable there (:class:`MojoForkedError`). A
-child forked *before* the first use loads its own runtime and is fine, as is
-one started with the ``spawn`` or ``forkserver`` method.
+teamtomo-mojo-utils is installed with this package where ``mojo`` is (Linux and
+Apple Silicon macOS). Where it isn't, the kernels are reported as not installed.
 """
 
 from __future__ import annotations
 
-import functools
-import os
 import pathlib
-import threading
 from typing import TYPE_CHECKING, Literal
 
-from ._mojo_build import MojoBuildError, load_extension
+try:
+    from teamtomo_mojo_utils import (
+        KernelLoader,
+        MojoForkedError,
+        MojoNotInstalledError,
+    )
+except ImportError:  # installed with mojo, on the platforms with its wheels
+    KernelLoader = None  # type: ignore[assignment,misc]
+
+    class MojoNotInstalledError(ImportError):  # type: ignore[no-redef]
+        """The ``mojo`` package (the compiler) is not installed."""
+
+    class MojoForkedError(ImportError):  # type: ignore[no-redef]
+        """The Mojo kernels were loaded before this process was forked."""
+
 
 if TYPE_CHECKING:
     from types import ModuleType
 
     import torch
 
-_MOJO_DIR = pathlib.Path(__file__).parent / "_mojo"
-_MODULE_NAMES = {"cpu": "fourier_slice_cpu", "gpu": "fourier_slice_gpu"}
+__all__ = [
+    "MojoForkedError",
+    "MojoNotInstalledError",
+    "cpu_kernels",
+    "device_session",
+    "gpu_kernels",
+    "kernel_kind",
+    "load_error",
+    "mojo_kernels_available",
+]
 
+_MOJO_DIR = pathlib.Path(__file__).parent / "_mojo"
 Kind = Literal["cpu", "gpu"]
 
+_MODULE_NAMES: dict[Kind, str] = {
+    "cpu": "fourier_slice_cpu",
+    "gpu": "fourier_slice_gpu",
+}
 
-class MojoForkedError(ImportError):
-    """The Mojo kernels were loaded before this process was forked."""
+#: the kernels, or None where teamtomo-mojo-utils (and mojo) isn't installed
+KERNELS = None if KernelLoader is None else KernelLoader(_MOJO_DIR, _MODULE_NAMES)
 
-    def __init__(self) -> None:
-        super().__init__(
-            "the Mojo kernels can't run in a process forked after they were "
-            "loaded (the Mojo runtime's threads don't survive fork()). Start "
-            "worker processes with the 'spawn' or 'forkserver' method, e.g. "
-            "DataLoader(..., multiprocessing_context='spawn'), to use the "
-            "kernels in them"
-        )
-
-
-_lock = threading.Lock()
-# per kind: the module or the error that stopped it loading, and the process
-# that loaded it
-_state: dict[str, tuple[ModuleType | ImportError, int]] = {}
-
-
-def _load(kind: Kind) -> ModuleType | ImportError:
-    """The ``kind`` kernels module, or the reason there is none (computed once)."""
-    state = _state.get(kind)
-    if state is None:
-        with _lock:
-            state = _state.get(kind)
-            if state is None:
-                result: ModuleType | ImportError
-                try:
-                    result = load_extension(_MODULE_NAMES[kind], _MOJO_DIR)
-                except ImportError as exc:
-                    result = exc
-                except Exception as exc:  # anything else the toolchain throws
-                    result = MojoBuildError(
-                        f"the Mojo {kind} kernels failed to build or load: {exc}"
-                    )
-                    result.__cause__ = exc
-                state = _state[kind] = (result, os.getpid())
-    result, pid = state
-    if pid != os.getpid() and not isinstance(result, ImportError):
-        return MojoForkedError()
-    return result
+_NOT_INSTALLED = (
+    "the Mojo kernels need the mojo and max packages, which are installed with "
+    "this package on Linux (glibc >= 2.34) and Apple Silicon macOS"
+)
 
 
 def load_error(kind: Kind = "cpu") -> ImportError | None:
     """Why the ``kind`` kernels can't be used in this process, or None if they can."""
-    result = _load(kind)
-    return result if isinstance(result, ImportError) else None
+    if KERNELS is None:
+        return MojoNotInstalledError(_NOT_INSTALLED)
+    return KERNELS.load_error(kind)
 
 
 def _kernels(kind: Kind) -> ModuleType:
-    result = _load(kind)
-    if isinstance(result, ImportError):
-        raise result
-    return result
+    if KERNELS is None:
+        raise MojoNotInstalledError(_NOT_INSTALLED)
+    return KERNELS.kernels(kind)
 
 
 def cpu_kernels() -> ModuleType:
@@ -141,17 +126,20 @@ def device_session(device: torch.device) -> object:
     in the context of the device the tensors live on, so a tensor on
     ``cuda:1`` must not be launched through device 0's context.
     """
+    if KERNELS is None:
+        raise MojoNotInstalledError(_NOT_INSTALLED)
     from ._device import device_index
 
-    return _device_session(device_index(device))
+    return KERNELS.device_session(device_index(device))
 
 
-@functools.cache
-def _device_session(index: int) -> object:
-    """The process-wide ``DeviceSession`` of GPU ``index`` (created once).
+def warn_fallback(
+    kind: Kind, error: ImportError, message: str, stacklevel: int
+) -> None:
+    """Warn ``message`` once per process and kernel kind; see ``KernelLoader``."""
+    from ..backend import MojoFallbackWarning
 
-    Sessions are cached because constructing a ``DeviceContext`` per call
-    leaked Metal command queues and crashed long training loops after ~1000
-    steps.
-    """
-    return gpu_kernels().DeviceSession(index)
+    if KERNELS is not None:
+        KERNELS.warn_fallback(
+            kind, error, message, MojoFallbackWarning, stacklevel=stacklevel + 1
+        )

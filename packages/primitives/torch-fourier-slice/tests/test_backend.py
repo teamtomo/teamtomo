@@ -11,13 +11,14 @@ import warnings
 import pytest
 import torch
 from _ops import requires_mojo
+from teamtomo_mojo_utils import MojoBuildError, MojoLoadError, MojoNotInstalledError
 
 import torch_fourier_slice as tfs
 from torch_fourier_slice import (
     backend,
     reference,
 )
-from torch_fourier_slice._backend import _loader, _mojo_build
+from torch_fourier_slice._backend import _loader
 
 
 def _volume_rfft_and_rotations():
@@ -38,8 +39,8 @@ def unavailable(monkeypatch):
 
     def make(error):
         state = {kind: (error, os.getpid()) for kind in ("cpu", "gpu")}
-        monkeypatch.setattr(_loader, "_state", state)
-        monkeypatch.setattr(backend, "_warned", set())
+        monkeypatch.setattr(_loader.KERNELS, "_state", state)
+        monkeypatch.setattr(_loader.KERNELS, "_warned", set())
 
     return make
 
@@ -149,7 +150,7 @@ def test_reference_and_torch_backend_agree_and_differ_from_mojo():
 
 def test_broken_kernels_fall_back_with_one_warning(unavailable):
     """A build or load failure costs the Mojo kernels: say so, once."""
-    unavailable(_mojo_build.MojoLoadError("libstdc++.so.6: GLIBCXX_3.4.30 not found"))
+    unavailable(MojoLoadError("libstdc++.so.6: GLIBCXX_3.4.30 not found"))
     volume_rfft, rotations = _volume_rfft_and_rotations()
 
     with pytest.warns(tfs.MojoFallbackWarning, match="GLIBCXX_3.4.30") as warned:
@@ -163,7 +164,7 @@ def test_broken_kernels_fall_back_with_one_warning(unavailable):
 
 
 def test_mojo_backend_raises_instead_of_falling_back(unavailable):
-    unavailable(_mojo_build.MojoNotInstalledError("the kernels need mojo and max"))
+    unavailable(MojoNotInstalledError("the kernels need mojo and max"))
     volume_rfft, rotations = _volume_rfft_and_rotations()
 
     with (
@@ -177,7 +178,7 @@ def test_torch_backend_never_touches_the_kernels(monkeypatch):
     def fail(kind):
         raise AssertionError("the torch backend must not load the Mojo kernels")
 
-    monkeypatch.setattr(_loader, "_load", fail)
+    monkeypatch.setattr(_loader.KERNELS, "load", fail)
     volume_rfft, rotations = _volume_rfft_and_rotations()
 
     with tfs.use_backend("torch"):
@@ -188,11 +189,11 @@ def test_torch_backend_never_touches_the_kernels(monkeypatch):
 def test_a_failed_gpu_build_leaves_the_cpu_kernels(monkeypatch):
     """The GPU kernels are their own build: when it fails (e.g. no Metal
     Toolchain), GPU tensors fall back to torch and CPU tensors keep the kernels."""
-    gpu_error = _mojo_build.MojoBuildError("Metal Compiler failed to compile metallib")
+    gpu_error = MojoBuildError("Metal Compiler failed to compile metallib")
     monkeypatch.setattr(
         _loader, "load_error", lambda kind="cpu": gpu_error if kind == "gpu" else None
     )
-    monkeypatch.setattr(backend, "_warned", set())
+    monkeypatch.setattr(_loader.KERNELS, "_warned", set())
 
     class OnGpu:
         device = torch.device("cuda:0")

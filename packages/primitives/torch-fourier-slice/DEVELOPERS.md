@@ -9,18 +9,26 @@ testing the kernels on a GPU, see the repository's
 ## Building and caching the kernels
 
 The kernels are two extension modules: `fourier_slice_cpu` and
-`fourier_slice_gpu`. `_backend/_mojo_build.py` runs `mojo build --emit shared-lib`
-on one the first time a function needs it, caches the shared library and loads
-it as a Python extension module. They are built separately, so that a broken GPU
+`fourier_slice_gpu`. The build, the cache and the loading are shared with
+torch-image-interpolation, in
+[teamtomo-mojo-utils](../../utils/teamtomo-mojo-utils) (installed with this
+package where `mojo` is): `teamtomo_mojo_utils.build` runs `mojo build --emit
+shared-lib` on one the first time a function needs it, caches the shared library
+and loads it as a Python extension module, and `_backend/_loader.py` holds this
+package's `KernelLoader`. They are built separately, so that a broken GPU
 compiler leaves the CPU kernels usable, and a machine that never puts a tensor on
-a GPU never builds the GPU module. torch-image-interpolation carries an identical copy of
-the file; `tests/test_mojo_build_in_sync.py` at the repository root fails when
-the two differ.
+a GPU never builds the GPU module.
+
+The GPU module imports `DeviceSession` from teamtomo-mojo-utils' Mojo sources
+(`teamtomo_device_session.mojo`), which the build puts on the include path
+(`mojo build -I`). Editors and `mojo` commands run by hand need that directory
+too: `-I $(python -c "import teamtomo_mojo_utils; print(teamtomo_mojo_utils.MOJO_INCLUDE_DIR)")`.
 
 - **Where.** `_mojo/__mojocache__/` next to the sources (gitignored), or the user
   cache (`$XDG_CACHE_HOME` or `~/.cache`, under `teamtomo-mojo/`) when the
   package directory is read-only. `TEAMTOMO_MOJO_CACHE_DIR` replaces both.
-- **Cache key.** Everything a build depends on: every `.mojo` source, the Mojo and
+- **Cache key.** Everything a build depends on: every `.mojo` source (the shared
+  ones in teamtomo-mojo-utils too), the Mojo and
   MAX versions, the Python environment (a build links the Mojo runtime by its
   path there) and the compiler's build target, i.e. the CPU model with its
   features and the GPU architecture. Machines sharing one environment, e.g. on a
@@ -50,7 +58,8 @@ the two differ.
 
 ## GPU launches
 
-`_backend/_device.py` prepares each launch:
+`teamtomo_mojo_utils.gpu` (re-exported by `_backend/_device.py`) prepares each
+launch:
 
 - **Metal heap residency.** macOS evicts idle GPU heaps after about a second,
   and Mojo doesn't declare foreign (torch-owned) buffers to its command

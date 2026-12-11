@@ -30,14 +30,12 @@ from __future__ import annotations
 
 import contextvars
 import os
-import warnings
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Literal
 
 import torch
 
 from ._backend import _loader
-from ._backend._mojo_build import MojoNotInstalledError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -92,24 +90,17 @@ class MojoFallbackWarning(RuntimeWarning):
     """The Mojo kernels are installed but unusable; the torch backend runs."""
 
 
-# (kernel kind, process) pairs that have been warned about
-_warned: set[tuple[str, int]] = set()
-
-
 def _warn_fallback(kind: _loader.Kind, error: ImportError) -> None:
     """Say once per process and kernel kind (CPU or GPU) why they aren't used.
 
     Not for a missing ``mojo`` package: that is the normal state of platforms
     without wheels for it.
     """
-    key = (kind, os.getpid())
-    if isinstance(error, MojoNotInstalledError) or key in _warned:
-        return
-    _warned.add(key)
-    warnings.warn(
+    _loader.warn_fallback(
+        kind,
+        error,
         "torch-fourier-slice is using its slower torch backend, because the "
         f"Mojo {kind} kernels are unavailable: {error}",
-        MojoFallbackWarning,
         stacklevel=5,
     )
 

@@ -22,6 +22,11 @@ from std.python.bindings import PythonModuleBuilder
 
 from max.gpu.host import DeviceContext
 
+from teamtomo_device_session import DeviceSession as _DeviceSession
+
+# this package's own specialisation: see teamtomo_device_session.mojo
+comptime DeviceSession = _DeviceSession["torch_fourier_slice"]
+
 from _common import (
     CUBIC,
     LINEAR,
@@ -147,41 +152,6 @@ def PyInit_fourier_slice_gpu() abi("C") -> PythonObject:
 # ===========================================================================
 # Shared GPU context
 # ===========================================================================
-
-
-struct DeviceSession(Movable, Writable):
-    """GPU context holder: one ``DeviceContext`` per device for all calls.
-
-    Constructing a fresh ``DeviceContext`` per kernel call leaks the underlying
-    Metal command queue; the queues accumulate until Metal's limit is hit and
-    long training loops crash after ~1000 steps. Python holds one cached
-    ``DeviceSession`` per device index (``DeviceSession(device_id)``, see
-    ``_loader.device_session``) and passes the one for the tensors' device into
-    every GPU entry point: the raw addresses and the stream handle it receives
-    are only valid in that device's context.
-    """
-
-    var ctx: DeviceContext
-    var device_id: Int
-
-    def write_to(self, mut writer: Some[Writer]):
-        writer.write("DeviceSession(device_id=", self.device_id, ")")
-
-    def write_repr_to(self, mut writer: Some[Writer]):
-        writer.write("DeviceSession(device_id=", self.device_id, ")")
-
-    def __init__(out self, device_id: Int = 0) raises:
-        self.ctx = DeviceContext(device_id=device_id)
-        self.device_id = device_id
-
-    @staticmethod
-    def py_init(
-        out self: DeviceSession, args: PythonObject, kwargs: PythonObject
-    ) raises:
-        var device_id = 0
-        if len(args) > 0:
-            device_id = Int(py=args[0])
-        self = DeviceSession(device_id)
 
 
 @always_inline

@@ -11,7 +11,7 @@ import types
 
 import pytest
 import torch
-from _gpu_devices import MojoDevices
+from teamtomo_mojo_utils.testing import MojoDevices
 
 from torch_image_interpolation import (
     insert_into_image_3d,
@@ -46,10 +46,10 @@ def dummy_gpu(monkeypatch):
     fake = types.SimpleNamespace(
         DeviceSession=_DummySession, sample_forward_gpu=_record
     )
-    monkeypatch.setattr(_kernels, "gpu_kernels", lambda: fake)
+    monkeypatch.setattr(_kernels.KERNELS, "kernels", lambda kind: fake)
     monkeypatch.setattr(_ops, "gpu_kernels", lambda: fake)
     monkeypatch.setattr(_ops, "prepare_launch", lambda device, bufs: (str(device),))
-    monkeypatch.setattr(_kernels, "_sessions", {})
+    monkeypatch.setattr(_kernels.KERNELS, "_sessions", {})
     return launches
 
 

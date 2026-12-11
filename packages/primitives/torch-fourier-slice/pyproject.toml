@@ -54,6 +54,8 @@ dependencies = [
     # the package falls back to the torch reference
     "max>=26.5.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "mojo==1.0.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    # builds, loads and launches the Mojo kernels; installed alongside mojo
+    "teamtomo-mojo-utils; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
 ]
 
 [project.urls]
@@ -65,6 +67,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 test = [
     "pytest",
     "pytest-cov",
+    "teamtomo-mojo-utils",             # For its test helpers (teamtomo_mojo_utils.testing)
     "numpy",
     "einops",
     "torch_image_interpolation",       # For the classic implementation in tests/_classic
