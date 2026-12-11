@@ -886,11 +886,14 @@ test = [
 name = "eerfile"
 source = { editable = "packages/io/eerfile" }
 dependencies = [
-    { name = "einops" },
     { name = "imagecodecs" },
+    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
+    { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "numpy" },
     { name = "pydantic" },
+    { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "tifffile" },
+    { name = "torch" },
 ]
 
 [package.dev-dependencies]
@@ -903,19 +906,24 @@ dev = [
     { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
+    { name = "teamtomo-mojo-utils" },
 ]
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "teamtomo-mojo-utils" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "einops" },
     { name = "imagecodecs" },
+    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = ">=26.7.0" },
+    { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = "==1.2.0" },
     { name = "numpy" },
     { name = "pydantic" },
+    { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "tifffile", specifier = ">=2025.10.16" },
+    { name = "torch" },
 ]
 
 [package.metadata.requires-dev]
@@ -928,10 +936,12 @@ dev = [
     { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
+    { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
 ]
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
 ]
 
 [[package]]

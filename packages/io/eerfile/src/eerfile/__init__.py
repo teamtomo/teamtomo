@@ -1,5 +1,17 @@
-"""Read electron event representation (EER) files in Python."""
+"""Read electron event representation (EER) files in Python.
 
+- :func:`read` / :func:`read_frames` -- EER frames as numpy arrays.
+- :func:`render` -- frames summed to a target dose per output frame (numpy).
+- :func:`render_groups` -- the fast path: decode, render (optionally at 2x / 4x
+  super-resolution) and sum groups of frames straight into a torch tensor, on
+  CPU or GPU.
+- :func:`read_header` -- the acquisition metadata (:class:`EERHeader`).
+
+The decoder is native Mojo code where it is installed (Linux, Apple Silicon
+macOS), else ``tifffile`` + ``imagecodecs``; see :mod:`eerfile.backend`.
+"""
+
+import os
 from importlib.metadata import PackageNotFoundError, version
 
 try:
@@ -9,7 +21,30 @@ except PackageNotFoundError:
 __author__ = "Alister Burt"
 __email__ = "alisterburt@gmail.com"
 
-from .read_eer import read
+from ._render import render_frame_groups, render_groups
+from .backend import get_backend, mojo_available, set_backend, use_backend
+from .data_models import EERHeader
+from .read_eer import read, read_frames
 from .render_eer import render
 
-__all__ = ["read", "render"]
+
+def read_header(file: str | os.PathLike) -> EERHeader:
+    """The acquisition metadata of an EER file (from its first page)."""
+    from ._tiff import read_layout
+
+    return EERHeader.from_metadata(read_layout(file).metadata())
+
+
+__all__ = [
+    "EERHeader",
+    "get_backend",
+    "mojo_available",
+    "read",
+    "read_frames",
+    "read_header",
+    "render",
+    "render_frame_groups",
+    "render_groups",
+    "set_backend",
+    "use_backend",
+]

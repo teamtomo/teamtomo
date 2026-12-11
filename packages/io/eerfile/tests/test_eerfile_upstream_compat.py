@@ -1,3 +1,9 @@
+"""The tests of eerfile 0.0.4 (github.com/teamtomo/eerfile), unchanged.
+
+They mock tifffile and the frame reader, so they exercise the reference
+backend, which keeps 0.0.4's implementation; the autouse fixture selects it.
+"""
+
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -6,6 +12,12 @@ import pytest
 import eerfile
 from eerfile.data_models import EERHeader
 from eerfile.render_eer import _render_frame
+
+
+@pytest.fixture(autouse=True)
+def _reference_backend():
+    with eerfile.use_backend("reference"):
+        yield
 
 
 class TestRenderFrame:
