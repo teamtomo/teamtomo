@@ -85,3 +85,60 @@ def test_refine_peaks_3d_odd_and_even_boxsize(boxsize):
         tolerance=1e-10,
     )
     torch.testing.assert_close(fitted[0, 1:4], peaks[0, 1:4], atol=0.05, rtol=0)
+
+
+DEVICES = [
+    "cpu",
+    pytest.param(
+        "mps",
+        marks=[
+            pytest.mark.skipif(
+                not torch.backends.mps.is_available(), reason="no MPS device"
+            ),
+            # torch-subpixel-crop samples with nearest 3D grid_sample, which MPS
+            # does not implement
+            pytest.mark.xfail(raises=RuntimeError, strict=True),
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_refine_peaks_2d_sigmas_are_yx(device):
+    """An anisotropic peak: the sigmas come back in the coordinates' yx order."""
+    peaks = torch.tensor([[4, 49.0, 52.0, 2.0, 4.0]])  # sigma_y=2, sigma_x=4
+    data = create_test_image(size=100, peaks=peaks, noise_level=0.0).to(device)
+    fitted = refine_peaks_2d(
+        data,
+        peak_coords=torch.tensor([[49.0, 52.0]], device=device),
+        boxsize=24,
+        max_iterations=1000,
+        learning_rate=0.05,
+        tolerance=1e-10,
+        sigma_y=2.5,
+        sigma_x=3.5,
+    )
+    torch.testing.assert_close(fitted[0, 3:].cpu(), peaks[0, 3:], atol=0.1, rtol=0)
+    df = refine_peaks_2d(
+        data.cpu(), peak_coords=peaks[:, 1:3], boxsize=24, return_as="dataframe"
+    )
+    assert list(df.columns) == ["amplitude", "y", "x", "sigma_y", "sigma_x"]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_refine_peaks_3d_sigmas_are_zyx(device):
+    """An anisotropic peak: the sigmas come back in the coordinates' zyx order."""
+    peaks = torch.tensor([[4, 47.0, 50.0, 49.0, 2.0, 3.0, 4.0]])  # z, y, x sigmas
+    data = create_test_volume(size=100, peaks=peaks, noise_level=0.0).to(device)
+    fitted = refine_peaks_3d(
+        data,
+        peak_coords=torch.tensor([[47.0, 50.0, 49.0]], device=device),
+        boxsize=24,
+        max_iterations=1000,
+        learning_rate=0.05,
+        tolerance=1e-10,
+        sigma_z=3.0,
+        sigma_y=3.0,
+        sigma_x=3.0,
+    )
+    torch.testing.assert_close(fitted[0, 4:].cpu(), peaks[0, 4:], atol=0.1, rtol=0)
