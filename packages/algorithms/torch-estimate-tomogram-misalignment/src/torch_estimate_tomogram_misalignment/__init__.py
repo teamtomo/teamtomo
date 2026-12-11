@@ -17,8 +17,10 @@ __email__ = "alisterburt@gmail.com"
 
 from torch_estimate_tomogram_misalignment._credits import CREDITS, Credits
 from torch_estimate_tomogram_misalignment.estimate import (
-    MisalignmentEstimate,
-    estimate_misalignment,
+    PatchMisalignmentEstimate,
+    TomogramMisalignmentEstimate,
+    estimate_patch_misalignment,
+    estimate_tomogram_misalignment,
     load_pretrained_model,
     score_patches,
 )
@@ -27,9 +29,11 @@ from torch_estimate_tomogram_misalignment.model import MisalignmentScorer
 __all__ = [
     "CREDITS",
     "Credits",
-    "MisalignmentEstimate",
     "MisalignmentScorer",
-    "estimate_misalignment",
+    "PatchMisalignmentEstimate",
+    "TomogramMisalignmentEstimate",
+    "estimate_patch_misalignment",
+    "estimate_tomogram_misalignment",
     "load_pretrained_model",
     "score_patches",
 ]

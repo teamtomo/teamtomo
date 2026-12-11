@@ -14,7 +14,8 @@ import pytest
 import torch
 
 from torch_estimate_tomogram_misalignment import (
-    estimate_misalignment,
+    estimate_patch_misalignment,
+    estimate_tomogram_misalignment,
     load_pretrained_model,
 )
 from torch_estimate_tomogram_misalignment._fetch import fetch_weights
@@ -53,7 +54,7 @@ def test_load_all_iterations(iteration):
 )
 def test_matches_easymode(case, iteration):
     expected = case["iterations"][str(iteration)]
-    result = estimate_misalignment(
+    result = estimate_tomogram_misalignment(
         _volume(case), case["pixel_spacing"], iteration=iteration
     )
     assert result.n_patches == expected["n_patches"]
@@ -72,3 +73,17 @@ def test_matches_easymode(case, iteration):
             atol=2e-3,
             rtol=0,
         )
+
+
+@pytest.mark.slow
+def test_patch_matches_easymode():
+    case = next(c for c in GOLDEN["cases"] if c["pixel_spacing"] == 10.0)
+    expected = case["iterations"]["8"]
+    z, y, x = expected["patch_centers_resampled"][0]
+    patch = _volume(case)[z - 48 : z + 48, y - 48 : y + 48, x - 48 : x + 48]
+    result = estimate_patch_misalignment(patch, 10.0, iteration=8)
+    assert result.iteration == 8
+    assert float(result.score) == pytest.approx(expected["patch_scores"][0], abs=2e-3)
+    assert float(result.log_precision) == pytest.approx(
+        expected["patch_log_precisions"][0], abs=2e-3
+    )

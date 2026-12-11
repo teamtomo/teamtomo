@@ -15,30 +15,50 @@ peripheries. See [Credits](#credits).
 
 ## Usage
 
+There are two entry points: one for a whole tomogram, one for a single local
+patch.
+
 ```python
 import mrcfile
 import torch
-from torch_estimate_tomogram_misalignment import estimate_misalignment
+from torch_estimate_tomogram_misalignment import (
+    estimate_patch_misalignment,
+    estimate_tomogram_misalignment,
+)
 
+# whole tomogram: easymode's `score`
 tomogram = torch.as_tensor(mrcfile.read("TS_01.mrc"))  # (z, y, x)
-result = estimate_misalignment(tomogram, pixel_spacing=10.0)
+result = estimate_tomogram_misalignment(tomogram, pixel_spacing=10.0)
 
 result.score              # tomogram score: lower = better aligned
 result.spread             # precision-weighted std of the patch scores
 result.patch_scores       # (n,) per-patch scores
 result.patch_centers      # (n, 3) patch centres, zyx voxels of the input
+
+# one local patch (subvolume), at any pixel spacing
+patch = tomogram[100:196, 300:396, 300:396]
+p = estimate_patch_misalignment(patch, pixel_spacing=10.0)
+p.score, p.log_precision  # 0-dim tensors
 ```
+
+`estimate_patch_misalignment` resamples the patch to 10 Å/px. It keeps the
+central 96³ voxels and reflect-pads any shorter axis. So the network sees a
+960 Å cube: pass about that much (96 px at 10 Å, 192 px at 5 Å). Its score is
+differentiable with respect to the patch, which allows MissAlignment-style
+optimisation through a differentiable reconstruction. A patch cut from the
+tomogram's patch grid gets the same score as the matching entry of
+`patch_scores`.
 
 The weights (27 MB) are downloaded from Hugging Face on first use, checked
 against a pinned sha256 and cached in `pooch.os_cache("torch-estimate-tomogram-misalignment")`.
 Set `TORCH_ESTIMATE_TOMOGRAM_MISALIGNMENT_CACHE` to use another directory.
 
-Options:
+Options (both functions):
 
 - `iteration` (default 8) selects one of the eight pretrained networks; see below.
 - `tta` (1 to 8, default 1, as in easymode) averages each patch over that many
   axis flips. The networks were trained with random flips of all three axes.
-- `device` sets where to compute. It defaults to the tomogram's device.
+- `device` sets where to compute. It defaults to the input's device.
 - `model` lets you supply your own `MisalignmentScorer`.
 
 Give it a plain reconstruction (weighted back-projection or similar) at any

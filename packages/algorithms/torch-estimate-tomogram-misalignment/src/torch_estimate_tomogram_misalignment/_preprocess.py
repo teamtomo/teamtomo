@@ -115,6 +115,14 @@ def central_slab(volume: torch.Tensor, thickness: int) -> tuple[torch.Tensor, in
     return volume[z0 : z0 + thickness], z0
 
 
+def central_crop(volume: torch.Tensor, size: int) -> torch.Tensor:
+    """The central ``size`` voxels of every axis longer than ``size``."""
+    for dim, n in enumerate(volume.shape):
+        if n > size:
+            volume = volume.narrow(dim, (n - size) // 2, size)
+    return volume
+
+
 def normalize_patches(patches: torch.Tensor) -> torch.Tensor:
     """Normalise each ``(..., d, h, w)`` patch to zero mean, unit population std."""
     dims = (-3, -2, -1)

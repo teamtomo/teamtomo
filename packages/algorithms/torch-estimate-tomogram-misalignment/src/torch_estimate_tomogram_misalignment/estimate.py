@@ -1,10 +1,11 @@
-"""Estimate how well a tomogram's tilt series was aligned.
+"""Estimate how well a tilt series was aligned, from a tomogram or a local patch.
 
-Reproduces ``easymode score`` (https://github.com/mgflast/easymode,
+:func:`estimate_tomogram_misalignment` reproduces ``easymode score`` (https://github.com/mgflast/easymode,
 ``easymode/score/inference.py``): the tomogram is resampled to 10 Å/px, the
 central 96-slice slab is cut into overlapping ``96^3`` patches, each patch is
 scored by the MissAlignment network, and the patch scores are averaged with
 weights given by the network's own precision (confidence) for each patch.
+:func:`estimate_patch_misalignment` scores one local patch at any pixel spacing.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from torch_estimate_tomogram_misalignment._fetch import fetch_weights
 from torch_estimate_tomogram_misalignment._load import load_model
 from torch_estimate_tomogram_misalignment._preprocess import (
     MODEL_PIXEL_SPACING,
+    central_crop,
     central_slab,
     normalize_patches,
     pad_to_min_size,
@@ -46,8 +48,8 @@ LOG_PRECISION_CLIP = 20.0
 
 
 @dataclass
-class MisalignmentEstimate:
-    """Result of :func:`estimate_misalignment`.
+class TomogramMisalignmentEstimate:
+    """Result of :func:`estimate_tomogram_misalignment`.
 
     Attributes
     ----------
@@ -85,6 +87,27 @@ class MisalignmentEstimate:
     iteration: int | None
 
 
+@dataclass
+class PatchMisalignmentEstimate:
+    """Result of :func:`estimate_patch_misalignment`.
+
+    Attributes
+    ----------
+    score: torch.Tensor
+        0-dim tensor: the patch's alignment penalty (lower = better aligned).
+        Differentiable with respect to the input patch.
+    log_precision: torch.Tensor
+        0-dim tensor: the network's log confidence in ``score``.
+    iteration: int | None
+        Which pretrained network produced the score (``None`` for a
+        user-supplied model).
+    """
+
+    score: torch.Tensor
+    log_precision: torch.Tensor
+    iteration: int | None
+
+
 @functools.cache
 def _cached_model(iteration: int) -> MisalignmentScorer:
     return load_model(fetch_weights(), iteration)
@@ -103,13 +126,27 @@ def load_pretrained_model(iteration: int = DEFAULT_ITERATION) -> MisalignmentSco
     Returns
     -------
     model: MisalignmentScorer
-        A new copy of the network on the CPU, in eval mode.
+        A new copy of the network on the CPU, in eval mode, with gradients
+        disabled for its parameters.
     """
     if iteration not in ITERATIONS:
         raise ValueError(f"iteration must be one of {list(ITERATIONS)}")
     model = MisalignmentScorer()
     model.load_state_dict(_cached_model(iteration).state_dict())
-    return model.eval()
+    return model.eval().requires_grad_(False)
+
+
+def _score_batch(
+    patches: torch.Tensor, model: MisalignmentScorer, tta: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Score ``(n, d, h, w)`` normalised patches, averaging over ``tta`` flips."""
+    if not 1 <= tta <= len(TTA_FLIPS):
+        raise ValueError(f"tta must be between 1 and {len(TTA_FLIPS)}")
+    x = patches[:, None]
+    scores, log_precisions = zip(
+        *(model(x.flip(dims) if dims else x) for dims in TTA_FLIPS[:tta]), strict=True
+    )
+    return torch.stack(scores).mean(0), torch.stack(log_precisions).mean(0)
 
 
 @torch.no_grad()
@@ -140,23 +177,15 @@ def score_patches(
     log_precisions: torch.Tensor
         ``(n,)`` log precisions.
     """
-    if not 1 <= tta <= len(TTA_FLIPS):
-        raise ValueError(f"tta must be between 1 and {len(TTA_FLIPS)}")
     scores, log_precisions = [], []
     for start in range(0, patches.shape[0], batch_size):
-        batch = patches[start : start + batch_size, None]
-        s = torch.zeros(batch.shape[0], device=batch.device)
-        lp = torch.zeros_like(s)
-        for dims in TTA_FLIPS[:tta]:
-            out = model(batch.flip(dims) if dims else batch)
-            s += out[0]
-            lp += out[1]
-        scores.append(s / tta)
-        log_precisions.append(lp / tta)
+        s, lp = _score_batch(patches[start : start + batch_size], model, tta)
+        scores.append(s)
+        log_precisions.append(lp)
     return torch.cat(scores), torch.cat(log_precisions)
 
 
-def estimate_misalignment(
+def estimate_tomogram_misalignment(
     tomogram: torch.Tensor,
     pixel_spacing: float,
     iteration: int = DEFAULT_ITERATION,
@@ -164,7 +193,7 @@ def estimate_misalignment(
     batch_size: int = 16,
     device: torch.device | str | None = None,
     model: MisalignmentScorer | None = None,
-) -> MisalignmentEstimate:
+) -> TomogramMisalignmentEstimate:
     """Estimate the tilt-series misalignment of a tomogram (lower = better).
 
     Parameters
@@ -188,7 +217,7 @@ def estimate_misalignment(
 
     Returns
     -------
-    estimate: MisalignmentEstimate
+    estimate: TomogramMisalignmentEstimate
         The weighted tomogram score, its spread, and per-patch results.
     """
     if tomogram.ndim != 3:
@@ -226,7 +255,7 @@ def estimate_misalignment(
     mean = (weights * scores).sum()
     spread = (weights * (scores - mean) ** 2).sum().sqrt()
     effective = precision.sum() ** 2 / (precision**2).sum()
-    return MisalignmentEstimate(
+    return TomogramMisalignmentEstimate(
         score=float(mean),
         spread=float(spread),
         n_patches=len(scores),
@@ -238,10 +267,71 @@ def estimate_misalignment(
     )
 
 
+def estimate_patch_misalignment(
+    patch: torch.Tensor,
+    pixel_spacing: float,
+    iteration: int = DEFAULT_ITERATION,
+    tta: int = 1,
+    device: torch.device | str | None = None,
+    model: MisalignmentScorer | None = None,
+) -> PatchMisalignmentEstimate:
+    """Estimate the tilt-series misalignment of one local patch (lower = better).
+
+    The patch is resampled to 10 Å/px as in
+    :func:`estimate_tomogram_misalignment`, its central ``96^3`` voxels are
+    kept (axes shorter than 96 are reflect-padded at the far end), and it is
+    normalised and scored. The network therefore sees the central 960 Å cube;
+    pass a patch of about that size (e.g. 96 px at 10 Å, 192 px at 5 Å).
+
+    Unlike the tomogram function this does not disable autograd: the score is
+    differentiable with respect to ``patch`` (e.g. to optimise an alignment
+    through a differentiable reconstruction, as MissAlignment does).
+
+    Parameters
+    ----------
+    patch: torch.Tensor
+        ``(d, h, w)`` reconstructed subvolume.
+    pixel_spacing: float
+        Its pixel spacing in Å.
+    iteration: int
+        Which pretrained network to use (1-8); see
+        :func:`load_pretrained_model`. Ignored if ``model`` is given.
+    tta: int
+        Number of axis-flip combinations to average over (1-8).
+    device: torch.device | str | None
+        Where to compute; defaults to the patch's device.
+    model: MisalignmentScorer | None
+        A network to use instead of a pretrained one.
+
+    Returns
+    -------
+    estimate: PatchMisalignmentEstimate
+        The patch score and log precision, as 0-dim tensors.
+    """
+    if patch.ndim != 3:
+        raise ValueError(f"expected a (d, h, w) patch, got shape {tuple(patch.shape)}")
+    if pixel_spacing <= 0:
+        raise ValueError("pixel_spacing must be positive")
+    device = patch.device if device is None else torch.device(device)
+    used_iteration = iteration if model is None else None
+    if model is None:
+        model = load_pretrained_model(iteration)
+    model = model.to(device).eval()
+
+    volume, _ = resample_to_model_spacing(patch.to(device), pixel_spacing)
+    volume = pad_to_min_size(central_crop(volume, PATCH_SIZE), PATCH_SIZE)
+    score, log_precision = _score_batch(normalize_patches(volume[None]), model, tta)
+    return PatchMisalignmentEstimate(
+        score=score[0], log_precision=log_precision[0], iteration=used_iteration
+    )
+
+
 __all__ = [
     "MODEL_PIXEL_SPACING",
-    "MisalignmentEstimate",
-    "estimate_misalignment",
+    "PatchMisalignmentEstimate",
+    "TomogramMisalignmentEstimate",
+    "estimate_patch_misalignment",
+    "estimate_tomogram_misalignment",
     "load_pretrained_model",
     "score_patches",
 ]

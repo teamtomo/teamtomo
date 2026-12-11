@@ -4,7 +4,8 @@ import torch
 from torch_estimate_tomogram_misalignment import (
     CREDITS,
     MisalignmentScorer,
-    estimate_misalignment,
+    estimate_patch_misalignment,
+    estimate_tomogram_misalignment,
     score_patches,
 )
 
@@ -17,7 +18,7 @@ def model():
 
 def test_patch_grid_and_centers(model):
     tomogram = torch.randn(150, 200, 120)
-    result = estimate_misalignment(tomogram, pixel_spacing=10.0, model=model)
+    result = estimate_tomogram_misalignment(tomogram, pixel_spacing=10.0, model=model)
     assert result.n_patches == 3 * 2  # y starts 0, 52, 104; x starts 0, 24
     assert result.iteration is None
     centers = result.patch_centers
@@ -29,7 +30,7 @@ def test_patch_grid_and_centers(model):
 
 def test_weighted_aggregation(model):
     tomogram = torch.randn(100, 180, 180)
-    r = estimate_misalignment(tomogram, pixel_spacing=10.0, model=model)
+    r = estimate_tomogram_misalignment(tomogram, pixel_spacing=10.0, model=model)
     s = r.patch_scores.double()
     p = r.patch_log_precisions.double().exp()
     w = p / p.sum()
@@ -46,7 +47,7 @@ def test_weighted_aggregation(model):
 
 def test_resampling_maps_centers_back(model):
     tomogram = torch.randn(60, 150, 150)
-    result = estimate_misalignment(tomogram, pixel_spacing=20.0, model=model)
+    result = estimate_tomogram_misalignment(tomogram, pixel_spacing=20.0, model=model)
     # 20 A -> 10 A doubles every axis: 120 x 300 x 300
     assert result.n_patches == 4 * 4
     assert result.patch_centers[:, 1].max() <= 149
@@ -54,7 +55,7 @@ def test_resampling_maps_centers_back(model):
 
 
 def test_small_tomogram_is_padded(model):
-    result = estimate_misalignment(
+    result = estimate_tomogram_misalignment(
         torch.randn(40, 70, 60), pixel_spacing=10.0, model=model
     )
     assert result.n_patches == 1
@@ -76,9 +77,9 @@ def test_tta(model):
 
 def test_bad_inputs(model):
     with pytest.raises(ValueError):
-        estimate_misalignment(torch.randn(10, 10), 10.0, model=model)
+        estimate_tomogram_misalignment(torch.randn(10, 10), 10.0, model=model)
     with pytest.raises(ValueError):
-        estimate_misalignment(torch.randn(10, 10, 10), 0.0, model=model)
+        estimate_tomogram_misalignment(torch.randn(10, 10, 10), 0.0, model=model)
 
 
 def test_credits():
@@ -86,3 +87,61 @@ def test_credits():
     assert "10.64898/2026.05.19.726344" in CREDITS.citation  # easymode
     assert CREDITS.weights_revision in CREDITS.weights_url
     assert "GPL" in CREDITS.weights_license
+
+
+def test_patch_matches_tomogram_patch(model):
+    tomogram = torch.randn(130, 200, 120)
+    r = estimate_tomogram_misalignment(tomogram, pixel_spacing=10.0, model=model)
+    # first patch of the grid: central 96 slices, y 0:96, x 0:96
+    patch = tomogram[17:113, :96, :96]
+    p = estimate_patch_misalignment(patch, pixel_spacing=10.0, model=model)
+    assert p.iteration is None
+    assert p.score.shape == ()
+    torch.testing.assert_close(p.score, r.patch_scores[0])
+    torch.testing.assert_close(p.log_precision, r.patch_log_precisions[0])
+
+
+def test_patch_central_crop_and_padding(model):
+    big = torch.randn(150, 130, 110)
+    cropped = big[27:123, 17:113, 7:103]
+    a = estimate_patch_misalignment(big, 10.0, model=model)
+    b = estimate_patch_misalignment(cropped, 10.0, model=model)
+    torch.testing.assert_close(a.score, b.score)
+    small = estimate_patch_misalignment(torch.randn(40, 50, 60), 10.0, model=model)
+    assert torch.isfinite(small.score)
+
+
+def test_patch_resampling(model):
+    # a 5 A patch of 192 px is resampled to the 96 px the network expects
+    patch = torch.randn(192, 192, 192)
+    a = estimate_patch_misalignment(patch, 5.0, model=model)
+    resampled = torch.nn.functional.interpolate(
+        patch[None, None], size=(96, 96, 96), mode="trilinear", align_corners=True
+    )[0, 0]
+    b = estimate_patch_misalignment(resampled, 10.0, model=model)
+    torch.testing.assert_close(a.score, b.score)
+
+
+def test_patch_tta_matches_score_patches(model):
+    from torch_estimate_tomogram_misalignment._preprocess import normalize_patches
+
+    patch = torch.randn(96, 96, 96)
+    p = estimate_patch_misalignment(patch, 10.0, model=model, tta=4)
+    s, lp = score_patches(normalize_patches(patch[None]), model, tta=4)
+    torch.testing.assert_close(p.score, s[0])
+    torch.testing.assert_close(p.log_precision, lp[0])
+
+
+def test_patch_is_differentiable(model):
+    patch = torch.randn(48, 48, 48, requires_grad=True)
+    estimate_patch_misalignment(patch, 20.0, model=model).score.backward()
+    assert patch.grad is not None
+    assert torch.isfinite(patch.grad).all()
+    assert patch.grad.abs().sum() > 0
+
+
+def test_patch_bad_inputs(model):
+    with pytest.raises(ValueError):
+        estimate_patch_misalignment(torch.randn(2, 10, 10, 10), 10.0, model=model)
+    with pytest.raises(ValueError):
+        estimate_patch_misalignment(torch.randn(10, 10, 10), -1.0, model=model)
