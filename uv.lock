@@ -8,6 +8,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "alnfile",
     "imodmodel",
     "mdocfile",
     "starfile",
@@ -157,15 +158,48 @@ wheels = [
 
 [[package]]
 name = "alnfile"
-version = "0.1.1"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "packages/io/alnfile" }
 dependencies = [
     { name = "pandas" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/09/fa/20227683447c56563380473879672175790f380a41bd239404acad5bda31/alnfile-0.1.1.tar.gz", hash = "sha256:446b51d909f07514f49e33e274456b8c0991a8926b863902329000f8176611fe", size = 28185, upload-time = "2025-10-22T15:47:34.858Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c9/3f/b1b312494849250a9ac646dffabebc2ae7f1ba63187d033e23e20362c08c/alnfile-0.1.1-py3-none-any.whl", hash = "sha256:c5858676a1df93c446318a6ba5c31e2e750e9a46a232b64e67b29a78251a2833", size = 12048, upload-time = "2025-10-22T15:47:33.838Z" },
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit-uv" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pandas", specifier = ">=1.5.0" },
+    { name = "pydantic", specifier = ">=2.0.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit-uv" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
 ]
 
 [[package]]
@@ -4100,6 +4134,7 @@ wheels = [
 name = "teamtomo"
 source = { editable = "." }
 dependencies = [
+    { name = "alnfile" },
     { name = "imodmodel" },
     { name = "mdocfile" },
     { name = "starfile" },
@@ -4164,6 +4199,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "alnfile", editable = "packages/io/alnfile" },
     { name = "imodmodel", editable = "packages/io/imodmodel" },
     { name = "mdocfile", editable = "packages/io/mdocfile" },
     { name = "starfile", editable = "packages/io/starfile" },
@@ -5914,7 +5950,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "alnfile", marker = "extra == 'io'" },
+    { name = "alnfile", marker = "extra == 'io'", editable = "packages/io/alnfile" },
     { name = "einops" },
     { name = "etomofiles", marker = "extra == 'io'" },
     { name = "mrcfile", marker = "extra == 'io'" },
@@ -5930,7 +5966,7 @@ provides-extras = ["io"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "alnfile" },
+    { name = "alnfile", editable = "packages/io/alnfile" },
     { name = "etomofiles" },
     { name = "ipython" },
     { name = "mrcfile" },
@@ -5944,7 +5980,7 @@ dev = [
     { name = "warpxmlfile" },
 ]
 test = [
-    { name = "alnfile" },
+    { name = "alnfile", editable = "packages/io/alnfile" },
     { name = "etomofiles" },
     { name = "mrcfile" },
     { name = "pytest" },
