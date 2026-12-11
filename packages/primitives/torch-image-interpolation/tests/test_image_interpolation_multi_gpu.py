@@ -48,7 +48,8 @@ def dummy_gpu(monkeypatch):
     )
     monkeypatch.setattr(_kernels.KERNELS, "kernels", lambda kind: fake)
     monkeypatch.setattr(_ops, "gpu_kernels", lambda: fake)
-    monkeypatch.setattr(_ops, "prepare_launch", lambda device, bufs: (str(device),))
+    monkeypatch.setattr(_ops, "pre_launch_sync", lambda device, *bufs: None)
+    monkeypatch.setattr(_ops, "stream_address", lambda device: str(device))
     monkeypatch.setattr(_kernels.KERNELS, "_sessions", {})
     return launches
 
@@ -73,7 +74,7 @@ def test_bare_cuda_uses_torchs_current_device(monkeypatch):
 def test_launch_uses_the_session_of_the_buffers_device(dummy_gpu):
     """A launch for buffers on ``cuda:1`` must not go through device 0's session."""
     for device in ("cuda:1", "cuda:0", "cuda:1"):
-        _ops._launch("sample_forward", (_DummyBuffer(device),), params=None)
+        _ops._launch("sample_forward", (_DummyBuffer(device),), (), params=None)
 
     assert [session.device_id for session, _ in dummy_gpu] == [1, 0, 1]
     assert [addrs for _, addrs in dummy_gpu] == [("cuda:1",), ("cuda:0",), ("cuda:1",)]

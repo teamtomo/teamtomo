@@ -1,4 +1,4 @@
-"""GPU interop helpers: raw device addresses, Metal heap residency, launch prep.
+"""GPU interop helpers: raw device addresses, Metal heap residency, the stream.
 
 They live in ``teamtomo_mojo_utils.gpu``, shared with torch-fourier-slice; see
 there. teamtomo-mojo-utils is installed with this package where ``mojo`` is.
@@ -14,7 +14,6 @@ try:
         device_index,
         gpu_address,
         pre_launch_sync,
-        prepare_launch,
         revive_heaps,
         stream_address,
     )
@@ -26,7 +25,8 @@ except ImportError:  # installed with mojo, on the platforms with its wheels
         gpu_kernels()  # raises MojoNotInstalledError
         raise AssertionError("unreachable")
 
-    device_index = prepare_launch = _unavailable  # type: ignore[assignment]
+    device_address = device_index = _unavailable  # type: ignore[assignment]
+    pre_launch_sync = stream_address = _unavailable  # type: ignore[assignment]
 
 
 __all__ = [
@@ -34,7 +34,6 @@ __all__ = [
     "device_index",
     "gpu_address",
     "pre_launch_sync",
-    "prepare_launch",
     "revive_heaps",
     "stream_address",
 ]

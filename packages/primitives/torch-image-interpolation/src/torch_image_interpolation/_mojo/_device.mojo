@@ -30,7 +30,7 @@ from std.math import ceildiv
 
 from max.gpu.host import DeviceContext, DeviceStream
 
-from _common import BLOCK, DeviceParams, F32Ptr, InterpParams
+from _common import BLOCK, Coords, DeviceParams, F32Ptr, Image, InterpParams, Samples
 from _interp import (
     _insert_backward_impl,
     _insert_one,
@@ -53,22 +53,22 @@ def _fill_zero_kernel(dst: F32Ptr, dp: DeviceParams):
 
 
 def _sample_forward_kernel[
-    ndim: Int, interp: Int
-](img: F32Ptr, coords: F32Ptr, dst: F32Ptr, dp: DeviceParams):
+    ndim: Int, interp: Int, unit_x: Bool
+](img: Image, coords: Coords, dst: F32Ptr, dp: DeviceParams):
     var s = global_idx.x
     if s >= Int(dp.total):
         return
     var p = dp.to_params(ndim, interp)
-    _sample_one[ndim, interp](img, coords, dst, s, p)
+    _sample_one[ndim, interp, unit_x=unit_x](img, coords, dst, s, p)
 
 
 def _sample_backward_kernel[
-    ndim: Int, interp: Int, grad_image: Bool, grad_coords: Bool
+    ndim: Int, interp: Int, grad_image: Bool, grad_coords: Bool, unit_x: Bool
 ](
-    img: F32Ptr,
-    coords: F32Ptr,
-    gout: F32Ptr,
-    gimg: F32Ptr,
+    img: Image,
+    coords: Coords,
+    gout: Samples,
+    gimg: Image,
     gcoords: F32Ptr,
     dp: DeviceParams,
 ):
@@ -76,14 +76,16 @@ def _sample_backward_kernel[
     if s >= Int(dp.total):
         return
     var p = dp.to_params(ndim, interp)
-    _sample_backward_impl[ndim, interp, True, grad_image, grad_coords](
+    _sample_backward_impl[
+        ndim, interp, True, grad_image, grad_coords, unit_x=unit_x
+    ](
         img, coords, gout, gimg, gcoords, s, p
     )
 
 
 def _insert_forward_kernel[
     ndim: Int, interp: Int
-](values: F32Ptr, coords: F32Ptr, img: F32Ptr, wimg: F32Ptr, dp: DeviceParams):
+](values: Samples, coords: Coords, img: Image, wimg: F32Ptr, dp: DeviceParams):
     var s = global_idx.x
     if s >= Int(dp.total):
         return
@@ -94,9 +96,9 @@ def _insert_forward_kernel[
 def _insert_backward_kernel[
     ndim: Int, interp: Int, grad_values: Bool, grad_coords: Bool
 ](
-    values: F32Ptr,
-    coords: F32Ptr,
-    gimg: F32Ptr,
+    values: Samples,
+    coords: Coords,
+    gimg: Image,
     gwimg: F32Ptr,
     gvalues: F32Ptr,
     gcoords: F32Ptr,
@@ -140,17 +142,19 @@ def _launch_fill_zero(
 
 @always_inline
 def _launch_sample_forward[
-    ndim: Int, interp: Int
+    ndim: Int, interp: Int, unit_x: Bool
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    img: F32Ptr,
-    coords: F32Ptr,
+    img: Image,
+    coords: Coords,
     dst: F32Ptr,
     p: InterpParams,
 ) raises:
     var dp = p.to_device(p.n)
-    var compiled = ctx.compile_function[_sample_forward_kernel[ndim, interp]]()
+    var compiled = ctx.compile_function[
+        _sample_forward_kernel[ndim, interp, unit_x]
+    ]()
     if stream:
         stream.value().enqueue_function(
             compiled,
@@ -175,19 +179,19 @@ def _launch_sample_forward[
 
 @always_inline
 def _enqueue_sample_backward[
-    ndim: Int, interp: Int, grad_image: Bool, grad_coords: Bool
+    ndim: Int, interp: Int, grad_image: Bool, grad_coords: Bool, unit_x: Bool
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    img: F32Ptr,
-    coords: F32Ptr,
-    gout: F32Ptr,
-    gimg: F32Ptr,
+    img: Image,
+    coords: Coords,
+    gout: Samples,
+    gimg: Image,
     gcoords: F32Ptr,
     dp: DeviceParams,
 ) raises:
     var compiled = ctx.compile_function[
-        _sample_backward_kernel[ndim, interp, grad_image, grad_coords]
+        _sample_backward_kernel[ndim, interp, grad_image, grad_coords, unit_x]
     ]()
     if stream:
         stream.value().enqueue_function(
@@ -217,29 +221,29 @@ def _enqueue_sample_backward[
 
 @always_inline
 def _launch_sample_backward[
-    ndim: Int, interp: Int
+    ndim: Int, interp: Int, unit_x: Bool
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    img: F32Ptr,
-    coords: F32Ptr,
-    gout: F32Ptr,
-    gimg: F32Ptr,
+    img: Image,
+    coords: Coords,
+    gout: Samples,
+    gimg: Image,
     gcoords: F32Ptr,
     p: InterpParams,
 ) raises:
     var dp = p.to_device(p.n)
     if p.need_grad_coords != 0:
         if p.need_grad_image != 0:
-            _enqueue_sample_backward[ndim, interp, True, True](
+            _enqueue_sample_backward[ndim, interp, True, True, unit_x](
                 ctx, stream, img, coords, gout, gimg, gcoords, dp
             )
         else:
-            _enqueue_sample_backward[ndim, interp, False, True](
+            _enqueue_sample_backward[ndim, interp, False, True, unit_x](
                 ctx, stream, img, coords, gout, gimg, gcoords, dp
             )
     else:
-        _enqueue_sample_backward[ndim, interp, True, False](
+        _enqueue_sample_backward[ndim, interp, True, False, unit_x](
             ctx, stream, img, coords, gout, gimg, gcoords, dp
         )
 
@@ -250,9 +254,9 @@ def _launch_insert_forward[
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    values: F32Ptr,
-    coords: F32Ptr,
-    img: F32Ptr,
+    values: Samples,
+    coords: Coords,
+    img: Image,
     wimg: F32Ptr,
     p: InterpParams,
 ) raises:
@@ -288,9 +292,9 @@ def _enqueue_insert_backward[
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    values: F32Ptr,
-    coords: F32Ptr,
-    gimg: F32Ptr,
+    values: Samples,
+    coords: Coords,
+    gimg: Image,
     gwimg: F32Ptr,
     gvalues: F32Ptr,
     gcoords: F32Ptr,
@@ -333,9 +337,9 @@ def _launch_insert_backward[
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    values: F32Ptr,
-    coords: F32Ptr,
-    gimg: F32Ptr,
+    values: Samples,
+    coords: Coords,
+    gimg: Image,
     gwimg: F32Ptr,
     gvalues: F32Ptr,
     gcoords: F32Ptr,

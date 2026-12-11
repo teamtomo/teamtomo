@@ -1,12 +1,21 @@
 """Shared types, constants and helpers for the image-interpolation kernels.
 
-Layouts (all C-contiguous float32; complex data is `torch.view_as_real`, so a
-complex image carries a trailing axis of length 2 and a real image of length 1):
+Layouts, in float32 scalars (complex data as its interleaved (re, im) pairs, so
+a complex image carries a trailing axis of length 2 and a real image of
+length 1):
 
-    image        [c, D_0, ..., D_{ndim-1}, inner]
-    coordinates  [n, ndim]          (array coordinates, ordered like the axes)
-    samples      [n, c, inner]      (values read from / written to the image)
+    image        [c, D_0, D_1, D_2, inner]   `Image` (axes past `ndim`: extent 1)
+    coordinates  [n, ndim]          `Coords` (array coordinates, ordered like the axes)
+    samples      [n, c, inner]      `Samples` (values read from the image / inserted)
     weights      [D_0, ..., D_{ndim-1}]   (real, insertion only)
+
+The inputs a kernel only reads arrive as `StridedTensor`s (see
+`teamtomo_strided.mojo`) and may have any strides: a transposed, sliced,
+stepped, expanded or channels-last tensor is read in place. Outputs the caller
+allocates -- the samples, the coordinate and value gradients, the weights --
+are contiguous and arrive as plain pointers (`F32Ptr`). An image that is
+written (inserted into, or an image gradient) has the layout of the image its
+stencil was built for: see `_interp.mojo`.
 
 The spatial axes are ordered like the tensor: `(z, y, x)` in 3D, `(y, x)` in 2D
 and `(x,)` in 1D. `ndim` and the interpolation kind are compile-time parameters
@@ -18,11 +27,18 @@ from std.atomic import Atomic, Ordering
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.python import PythonObject
 
+from teamtomo_strided import StridedTensor
+
 # Raw pointer into a contiguous float32 buffer (a torch tensor, on CPU or GPU).
 # Origin erased: it aliases foreign torch memory whose lifetime the Python caller
 # manages.
 comptime F32Ptr = Pointer[Scalar[DType.float32], UntrackedOrigin[mut=True]]
 comptime BLOCK = 256
+
+# Strided inputs (see the module docstring).
+comptime Image = StridedTensor[DType.float32, 5]
+comptime Coords = StridedTensor[DType.float32, 2]
+comptime Samples = StridedTensor[DType.float32, 3]
 
 # Interpolation kinds: compile-time parameters of the kernel chain. The runtime
 # `InterpParams.interp` code is read once at the entry-point boundary to select
@@ -175,14 +191,19 @@ def _read_params(params_obj: PythonObject) raises -> InterpParams:
 
 
 @always_inline
-def _ptr(t: PythonObject) raises -> F32Ptr:
-    """Typed float32 pointer to a contiguous CPU tensor's buffer."""
-    return F32Ptr(unsafe_from_address=Int(py=t.data_ptr()))
+def _unit_x(img: Image, p: InterpParams) -> Bool:
+    """Whether `img`'s innermost spatial axis is dense (one voxel per step).
+
+    True for every contiguous image, and for most views that are not (a slice
+    along the outer axes, a stepped or expanded outer axis). The kernels then
+    take the `unit_x` specialisation of `Stencil`.
+    """
+    return img.dim(p.ndim) == 1 or img.stride(p.ndim) == p.inner
 
 
 @always_inline
-def _dptr(addr: PythonObject) raises -> F32Ptr:
-    """Typed float32 pointer into GPU memory from a raw device virtual address."""
+def _ptr(addr: PythonObject) raises -> F32Ptr:
+    """Typed float32 pointer from a raw address (CPU, or a device virtual address)."""
     return F32Ptr(unsafe_from_address=Int(py=addr))
 
 
