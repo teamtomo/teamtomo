@@ -214,8 +214,8 @@ def _interpolate_padded_grid_nd(
     grid = grid.contiguous()
     strides = grid.stride()[1:]
 
-    flat_idx = None
-    weights = None
+    flat_idx: Optional[torch.Tensor] = None
+    weights: Optional[torch.Tensor] = None
     for dim in range(ndim):
         idx, t = interpolants_to_interpolation_data_1d(u[:, dim], resolution[dim])
         # (b, 4) per-axis weights for control points [p0, p1, p2, p3]
@@ -226,11 +226,12 @@ def _interpolate_padded_grid_nd(
         shape = (b,) + (1,) * dim + (4,)
         idx = idx.view(shape) * strides[dim]
         w = w.view(shape)
-        if flat_idx is None:
+        if flat_idx is None or weights is None:
             flat_idx, weights = idx, w
         else:
             flat_idx = flat_idx.unsqueeze(-1) + idx
             weights = weights.unsqueeze(-1) * w
+    assert flat_idx is not None and weights is not None  # ndim >= 1
     flat_idx = flat_idx.reshape(1, -1)  # (1, b * 4**ndim)
     weights = weights.reshape(b, -1)  # (b, 4**ndim)
 
