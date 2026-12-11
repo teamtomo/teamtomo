@@ -149,7 +149,6 @@ def test_backend_slices_match_periodic_reference(backend, interpolation, sidelen
         dft.contiguous(),
         rotations,
         fftfreq_max=1.0,
-        zyx_matrices=True,
         interpolation=interpolation,
     )
     expected = _reference_sample(dft.numpy(), k, interpolation)
@@ -169,9 +168,7 @@ def test_backend_lines_match_periodic_reference(backend, interpolation, sideleng
 
     # a line along direction u samples s * u, the second column of the rotation
     directions = rotations[..., :, 1].contiguous()
-    lines = extract(
-        dft.contiguous(), directions, yx_directions=True, interpolation=interpolation
-    )
+    lines = extract(dft.contiguous(), directions, interpolation=interpolation)
     _assert_matches(lines, _reference_sample(dft.numpy(), k, interpolation), dft)
 
 

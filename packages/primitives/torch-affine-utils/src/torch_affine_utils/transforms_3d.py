@@ -1,7 +1,10 @@
 """4x4 matrices for rotations and translations.
 
 Functions in this module generate matrices which left-multiply column vectors containing
-`xyzw` or `zyxw` homogenous coordinates.
+`zyxw` homogenous coordinates, ordered like the axes of a `(d, h, w)` array.
+
+Rotations are active and right-handed: `Rx` turns y towards z, `Ry` turns z
+towards x and `Rz` turns x towards y.
 """
 
 import torch
@@ -10,152 +13,9 @@ import einops
 
 def Rx(
     angles: torch.Tensor | list | tuple | float,
-    zyx: bool = False,
     device: torch.device | None = None,
 ) -> torch.Tensor:
     """4x4 matrices for a rotation of homogenous coordinates around the X-axis.
-
-    Matrix structure (xyzw):
-    ┌             ┐
-    │ 1  0   0  0 │
-    │ 0  c  -s  0 │
-    │ 0  s   c  0 │
-    │ 0  0   0  1 │
-    └             ┘
-
-    Matrix structure (zyxw):
-    ┌             ┐
-    │ 1  0   0  0 │
-    │ 0  c   s  0 │
-    │ 0 -s   c  0 │
-    │ 0  0   0  1 │
-    └             ┘
-    where c=cos(θ), s=sin(θ)
-
-    Parameters
-    ----------
-    angles: torch.Tensor | list | tuple | float
-        `(..., )` array, list-like, or single float of angles in degrees.
-    zyx: bool
-        Whether output should be compatible with `zyxw` (`True`) or `xyzw`
-        (`False`) homogenous coordinates.
-    device: torch.device, optional
-        The device on which to place the resulting tensor. If None, uses the
-        device of the input tensor or defaults to CPU.
-
-    Returns
-    -------
-    matrices: `(..., 4, 4)` array of 4x4 rotation matrices.
-    """
-    # shape (...) -> (n, )
-    angles = torch.as_tensor(angles, dtype=torch.float32)
-    device = device or angles.device  # Use provided device or input tensor's device
-    angles = angles.to(device)
-    angles_packed, ps = einops.pack([angles], pattern="*")  # to 1d
-    n = angles_packed.shape[0]
-
-    # calculate useful values
-    angles_radians = torch.deg2rad(angles_packed)
-    c = torch.cos(angles_radians)
-    s = torch.sin(angles_radians)
-
-    # construct matrices
-    matrices = einops.repeat(torch.eye(4, device=device), "i j -> n i j", n=n).clone()
-    matrices[:, 1, 1] = c
-    matrices[:, 1, 2] = -s
-    matrices[:, 2, 1] = s
-    matrices[:, 2, 2] = c
-
-    # operating on zyx coordinates?
-    if zyx is True:
-        matrices[:, :3, :3] = torch.flip(matrices[:, :3, :3], dims=(-2, -1))
-
-    # shape (n, 4, 4) -> (..., 4, 4)
-    [matrices] = einops.unpack(matrices, packed_shapes=ps, pattern="* i j")
-    return matrices
-
-
-def Ry(
-    angles: torch.Tensor | list | tuple | float,
-    zyx: bool = False,
-    device: torch.device | None = None,
-) -> torch.Tensor:
-    """4x4 matrices for a rotation of homogenous coordinates around the Y-axis.
-
-    Matrix structure (xyzw):
-    ┌             ┐
-    │ c  0  s  0  │
-    │ 0  1  0  0  │
-    │-s  0  c  0  │
-    │ 0  0  0  1  │
-    └             ┘
-
-    Matrix structure (zyxw):
-    ┌             ┐
-    │ c  0 -s  0  │
-    │ 0  1  0  0  │
-    │ s  0  c  0  │
-    │ 0  0  0  1  │
-    └             ┘
-    where c=cos(θ), s=sin(θ)
-
-    Parameters
-    ----------
-    angles: torch.Tensor | list | tuple | float
-        `(..., )` array, list-like, or single float of angles in degrees.
-    zyx: bool
-        Whether output should be compatible with `zyxw` (`True`) or `xyzw`
-        (`False`) homogenous coordinates.
-    device: torch.device, optional
-        The device on which to place the resulting tensor. If None, uses the
-        device of the input tensor or defaults to CPU.
-
-    Returns
-    -------
-    matrices: `(..., 4, 4)` array of 4x4 rotation matrices.
-    """
-    # shape (...) -> (n, )
-    angles = torch.as_tensor(angles, dtype=torch.float32)
-    device = device or angles.device  # Use provided device or input tensor's device
-    angles = angles.to(device)
-    angles_packed, ps = einops.pack([angles], pattern="*")  # to 1d
-    n = angles_packed.shape[0]
-
-    # calculate useful values
-    angles_radians = torch.deg2rad(angles_packed)
-    c = torch.cos(angles_radians)
-    s = torch.sin(angles_radians)
-
-    # construct matrices
-    matrices = einops.repeat(torch.eye(4, device=device), "i j -> n i j", n=n).clone()
-    matrices[:, 0, 0] = c
-    matrices[:, 0, 2] = s
-    matrices[:, 2, 0] = -s
-    matrices[:, 2, 2] = c
-
-    # operating on zyx coordinates?
-    if zyx is True:
-        matrices[:, :3, :3] = torch.flip(matrices[:, :3, :3], dims=(-2, -1))
-
-    # shape (n, 4, 4) -> (..., 4, 4)
-    [matrices] = einops.unpack(matrices, packed_shapes=ps, pattern="* i j")
-    return matrices
-
-
-def Rz(
-    angles: torch.Tensor | list | tuple | float,
-    zyx: bool = False,
-    device: torch.device | None = None,
-) -> torch.Tensor:
-    """4x4 matrices for a rotation of homogenous coordinates around the Z-axis.
-
-    Matrix structure (xyzw):
-    ┌             ┐
-    │ c -s  0  0  │
-    │ s  c  0  0  │
-    │ 0  0  1  0  │
-    │ 0  0  0  1  │
-    └             ┘
 
     Matrix structure (zyxw):
     ┌             ┐
@@ -170,9 +30,108 @@ def Rz(
     ----------
     angles: torch.Tensor | list | tuple | float
         `(..., )` array, list-like, or single float of angles in degrees.
-    zyx: bool
-        Whether output should be compatible with `zyxw` (`True`) or `xyzw`
-        (`False`) homogenous coordinates.
+    device: torch.device, optional
+        The device on which to place the resulting tensor. If None, uses the
+        device of the input tensor or defaults to CPU.
+
+    Returns
+    -------
+    matrices: `(..., 4, 4)` array of 4x4 rotation matrices.
+    """
+    # shape (...) -> (n, )
+    angles = torch.as_tensor(angles, dtype=torch.float32)
+    device = device or angles.device  # Use provided device or input tensor's device
+    angles = angles.to(device)
+    angles_packed, ps = einops.pack([angles], pattern="*")  # to 1d
+    n = angles_packed.shape[0]
+
+    # calculate useful values
+    angles_radians = torch.deg2rad(angles_packed)
+    c = torch.cos(angles_radians)
+    s = torch.sin(angles_radians)
+
+    # construct matrices
+    matrices = einops.repeat(torch.eye(4, device=device), "i j -> n i j", n=n).clone()
+    matrices[:, 0, 0] = c  # z' = c z + s y
+    matrices[:, 0, 1] = s
+    matrices[:, 1, 0] = -s  # y' = -s z + c y
+    matrices[:, 1, 1] = c
+
+    # shape (n, 4, 4) -> (..., 4, 4)
+    [matrices] = einops.unpack(matrices, packed_shapes=ps, pattern="* i j")
+    return matrices
+
+
+def Ry(
+    angles: torch.Tensor | list | tuple | float,
+    device: torch.device | None = None,
+) -> torch.Tensor:
+    """4x4 matrices for a rotation of homogenous coordinates around the Y-axis.
+
+    Matrix structure (zyxw):
+    ┌             ┐
+    │ c  0 -s  0  │
+    │ 0  1  0  0  │
+    │ s  0  c  0  │
+    │ 0  0  0  1  │
+    └             ┘
+    where c=cos(θ), s=sin(θ)
+
+    Parameters
+    ----------
+    angles: torch.Tensor | list | tuple | float
+        `(..., )` array, list-like, or single float of angles in degrees.
+    device: torch.device, optional
+        The device on which to place the resulting tensor. If None, uses the
+        device of the input tensor or defaults to CPU.
+
+    Returns
+    -------
+    matrices: `(..., 4, 4)` array of 4x4 rotation matrices.
+    """
+    # shape (...) -> (n, )
+    angles = torch.as_tensor(angles, dtype=torch.float32)
+    device = device or angles.device  # Use provided device or input tensor's device
+    angles = angles.to(device)
+    angles_packed, ps = einops.pack([angles], pattern="*")  # to 1d
+    n = angles_packed.shape[0]
+
+    # calculate useful values
+    angles_radians = torch.deg2rad(angles_packed)
+    c = torch.cos(angles_radians)
+    s = torch.sin(angles_radians)
+
+    # construct matrices
+    matrices = einops.repeat(torch.eye(4, device=device), "i j -> n i j", n=n).clone()
+    matrices[:, 0, 0] = c  # z' = c z - s x
+    matrices[:, 0, 2] = -s
+    matrices[:, 2, 0] = s  # x' = s z + c x
+    matrices[:, 2, 2] = c
+
+    # shape (n, 4, 4) -> (..., 4, 4)
+    [matrices] = einops.unpack(matrices, packed_shapes=ps, pattern="* i j")
+    return matrices
+
+
+def Rz(
+    angles: torch.Tensor | list | tuple | float,
+    device: torch.device | None = None,
+) -> torch.Tensor:
+    """4x4 matrices for a rotation of homogenous coordinates around the Z-axis.
+
+    Matrix structure (zyxw):
+    ┌             ┐
+    │ 1  0   0  0 │
+    │ 0  c   s  0 │
+    │ 0 -s   c  0 │
+    │ 0  0   0  1 │
+    └             ┘
+    where c=cos(θ), s=sin(θ)
+
+    Parameters
+    ----------
+    angles: torch.Tensor | list | tuple | float
+        `(..., )` array, list-like, or single float of angles in degrees.
     device: torch.device, optional
         The device on which to place the resulting tensor. If None, uses the
         device of the input tensor or defaults to CPU.
@@ -193,12 +152,10 @@ def Rz(
     c = torch.cos(angles_radians)
     s = torch.sin(angles_radians)
     matrices = einops.repeat(torch.eye(4, device=device), "i j -> n i j", n=n).clone()
-    matrices[:, 0, 0] = c
-    matrices[:, 0, 1] = -s
-    matrices[:, 1, 0] = s
-    matrices[:, 1, 1] = c
-    if zyx is True:
-        matrices[:, :3, :3] = torch.flip(matrices[:, :3, :3], dims=(-2, -1))
+    matrices[:, 1, 1] = c  # y' = c y + s x
+    matrices[:, 1, 2] = s
+    matrices[:, 2, 1] = -s  # x' = -s y + c x
+    matrices[:, 2, 2] = c
 
     # shape (n, 4, 4) -> (..., 4, 4)
     [matrices] = einops.unpack(matrices, packed_shapes=ps, pattern="* i j")
@@ -217,13 +174,13 @@ def T(
     │ 0  0  1  t2 │
     │ 0  0  0  1  │
     └             ┘
-    where t0, t1, t2 are translation components at indices 0, 1, 2 in the last
-    dimension of `shifts`.
+    where t0, t1, t2 are the z, y and x translation components at indices 0, 1, 2
+    in the last dimension of `shifts`.
 
     Parameters
     ----------
     shifts: torch.Tensor | list | tuple
-        `(..., 3)` array of shifts.
+        `(..., 3)` array of zyx shifts.
     device: torch.device, optional
         The device on which to place the resulting tensor. If None, uses the
         device of the input tensor or defaults to CPU.
@@ -267,8 +224,8 @@ def S(
     │ 0  0  s3 0  │
     │ 0  0  0  1  │
     └             ┘
-    where s1, s2, s3 are the scaling factors at indices 0, 1, 2 in the last
-    dimension of `scale_factors`.
+    where s1, s2, s3 are the z, y and x scaling factors at indices 0, 1, 2 in
+    the last dimension of `scale_factors`.
 
     Parameters
     ----------

@@ -35,10 +35,10 @@ def _gaussian_blobs(
 def _rotate(array: np.ndarray, rotation_matrix: np.ndarray) -> np.ndarray:
     """Actively rotate an image/volume about its center (DC position in the DFT).
 
-    `rotation_matrix` acts on xy(z) column vectors; arrays are indexed (z)yx, and
-    `affine_transform` pulls samples, hence the reversal and the transpose.
+    `rotation_matrix` acts on (z)yx column vectors, ordered like the array's axes;
+    `affine_transform` pulls samples, hence the transpose.
     """
-    matrix = rotation_matrix[::-1, ::-1].T
+    matrix = rotation_matrix.T
     center = np.full(array.ndim, array.shape[0] // 2)
     return affine_transform(array, matrix, offset=center - matrix @ center, order=1)
 
@@ -58,13 +58,18 @@ def _cc(a, b) -> float:
     return float(np.corrcoef(a, b)[0, 1])
 
 
+def _zyx(matrices: np.ndarray) -> np.ndarray:
+    """scipy's xyz (xy) matrices as the same rotations of zyx (yx) vectors."""
+    return np.ascontiguousarray(matrices[..., ::-1, ::-1])
+
+
 def _tensor(array: np.ndarray) -> torch.Tensor:
     return torch.tensor(np.ascontiguousarray(array), dtype=torch.float32)
 
 
 def _rotations_3d() -> np.ndarray:
     """The identity, which needs no interpolation in real space, and some others."""
-    random = Rotation.random(4, random_state=1).as_matrix()
+    random = _zyx(Rotation.random(4, random_state=1).as_matrix())
     return np.concatenate([np.eye(3)[None], random])
 
 
@@ -119,11 +124,16 @@ def test_project_3d_to_2d_transform_matrix_matches_real_space(backend, sidelengt
 def test_project_2d_to_1d_matches_real_space(backend, sidelength, pad_factor, min_cc):
     image = _gaussian_blobs(sidelength, ndim=2, n_blobs=8)
     angles = (0, 25, 70, 130, 200, 290)
-    rotations = np.stack(
-        [Rotation.from_euler("z", a, degrees=True).as_matrix()[:2, :2] for a in angles]
+    rotations = _zyx(
+        np.stack(
+            [
+                Rotation.from_euler("z", a, degrees=True).as_matrix()[:2, :2]
+                for a in angles
+            ]
+        )
     )
-    # the line runs along the first row of the active rotation
-    directions = _tensor(rotations[:, 0])
+    # the line runs along the x row (the last) of the active yx rotation
+    directions = _tensor(rotations[:, 1])
     lines = backend.project_2d_to_1d(_tensor(image), directions, pad_factor=pad_factor)
     for line, rotation in zip(lines, rotations, strict=True):
         assert _cc(line, _project(image, rotation)) > min_cc
@@ -138,7 +148,7 @@ def test_backproject_2d_to_3d_matches_real_space(
 ):
     # images of the volume made in real space
     volume = _gaussian_blobs(sidelength, ndim=3, n_blobs=12)
-    rotations = Rotation.random(200, random_state=2).as_matrix()
+    rotations = _zyx(Rotation.random(200, random_state=2).as_matrix())
     images = _tensor(np.stack([_project(volume, r) for r in rotations]))
     if multichannel:
         images = torch.stack([images, images], dim=-3)
@@ -153,7 +163,7 @@ def test_backproject_2d_to_3d_matches_real_space(
 
 
 def _float32_rotation(axis: str, degrees: float) -> np.ndarray:
-    """Rotation about x, y or z with its trig done in float32, as is common in torch.
+    """zyx rotation about x, y or z with its trig done in float32, as in torch.
 
     In float32, cos(90°) is -4.4e-8 rather than 0, so points of the x = 0 plane
     can land just below it.
@@ -163,7 +173,7 @@ def _float32_rotation(axis: str, degrees: float) -> np.ndarray:
     i, j = {"x": (1, 2), "y": (2, 0), "z": (0, 1)}[axis]
     matrix = np.eye(3, dtype=np.float32)
     matrix[i, i], matrix[i, j], matrix[j, i], matrix[j, j] = c, -s, s, c
-    return matrix
+    return _zyx(matrix)
 
 
 RIGHT_ANGLE_ROTATIONS = [
@@ -219,7 +229,7 @@ def test_project_3d_to_2d_right_angle_about_y_separates_blobs(
     if float32_trig:
         rotation = _float32_rotation("y", 90)
     else:
-        rotation = Rotation.from_euler("y", 90, degrees=True).as_matrix()
+        rotation = _zyx(Rotation.from_euler("y", 90, degrees=True).as_matrix())
 
     projection = backend.project_3d_to_2d(_tensor(volume), _tensor(rotation[None]))[
         0
@@ -243,16 +253,18 @@ def test_project_2d_to_1d_fftfreq_max_is_low_pass(backend, sidelength):
     image = _gaussian_blobs(sidelength, ndim=2, n_blobs=8)
     angles = (0, 25, 70, 130, 200, 290)
     rotations = _tensor(
-        np.stack(
-            [
-                Rotation.from_euler("z", a, degrees=True).as_matrix()[:2, :2]
-                for a in angles
-            ]
+        _zyx(
+            np.stack(
+                [
+                    Rotation.from_euler("z", a, degrees=True).as_matrix()[:2, :2]
+                    for a in angles
+                ]
+            )
         )
     )
 
-    # the line runs along the first row of the active rotation
-    directions = rotations[:, 0]
+    # the line runs along the x row (the last) of the active yx rotation
+    directions = rotations[:, 1]
 
     # without padding, the projection limited to fftfreq_max is the full projection
     # with every frequency above fftfreq_max removed

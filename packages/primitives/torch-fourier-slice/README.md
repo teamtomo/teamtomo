@@ -131,17 +131,17 @@ project_3d_to_2d(volume, R)  # volume rotated by R, projected along z
 extract_central_slices_rfft_3d(volume_rfft, R.mT)  # the same projection, in Fourier space
 ```
 
-Matrices left-multiply column vectors containing xyz coordinates (zyx with
-`zyx_matrices=True`). If you
+Matrices left-multiply column vectors containing zyx coordinates, ordered like
+the array axes, and shifts are zyx (3D) and yx (2D). If you
 build `R` from ZYZ Euler angles, e.g. with
 `scipy.spatial.transform.Rotation.from_euler("ZYZ", (phi, theta, psi))`, then
 `R.T` corresponds to `("ZYZ", (-psi, -theta, -phi))`.
 
 Central lines are posed by a direction instead. `project_2d_to_1d()` projects
 the image onto the direction: the line runs along it, and the image is summed
-perpendicular to it, so the direction `(1, 0)` gives the sum over y as a function
+perpendicular to it, so the direction `(0, 1)` gives the sum over y as a function
 of x. The Fourier-space line functions take the line's direction in frequency
-space. Directions are xy (or yx with `yx_directions=True`) unit vectors.
+space. Directions are yx unit vectors.
 
 > **Changed in 0.7.0:** the real-space functions used to take the passive rotation,
 > the same as the Fourier-space functions. To keep results from older code, pass
@@ -267,11 +267,18 @@ changes are **breaking**:
   Arbitrary leading dimensions raise `ValueError`. A single `(3, 3)` matrix is a
   batch of one, so it gives a `(1, h, w)` image where it used to give `(h, w)`.
 - **Central lines of 2D images are posed by directions.** `project_2d_to_1d()`
-  takes `(b, 2)` directions: the first rows of the 2D rotation matrices it used
-  to take (`R[..., 0, :]`), or their last rows with `yx_directions=True` for
-  matrices that were passed with `yx_matrices=True`.
+  takes `(b, 2)` yx directions: the first rows of the xy 2D rotation matrices it
+  used to take, reversed (`R[..., 0, :].flip(-1)`), or the last rows of
+  matrices that were passed with `yx_matrices=True` (`R[..., 1, :]`).
   `extract_central_slices_rfft_2d()` is now `extract_central_lines_rfft_2d()`,
   likewise posed by directions.
+- **Matrices, shifts and directions are ordered like the array axes: zyx in
+  3D, yx in 2D.** The `zyx_matrices`, `zyx_shifts`, `yx_shifts`,
+  `zyx_directions` and `yx_directions` options are removed; passing one raises
+  a `TypeError`. They used to default to xyz/xy. xyz users: flip `R` with
+  `torch.flip(R, dims=(-2, -1))` and reverse their vectors
+  (`torch.flip(v, dims=(-1,))`). Callers that passed `zyx_matrices=True` etc.
+  just drop the option.
 - **Everything after the data and the pose is keyword-only.** New parameters
   (`shifts_3d`, `shifts_2d`) come before `fftfreq_max` and `pad_factor`, so a
   call that passed those positionally raises a `TypeError`.

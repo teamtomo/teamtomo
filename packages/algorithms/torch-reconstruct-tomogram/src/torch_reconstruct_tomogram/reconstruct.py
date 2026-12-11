@@ -85,7 +85,6 @@ def _reconstruct_subvolume(
         image_rfft=particle_tilt_series_rfft,
         volume_shape=(sidelength_padded_output,) * 3,
         rotation_matrices=rotation_matrices,
-        zyx_matrices=True,
         fftfreq_max=0.5,
     )
 

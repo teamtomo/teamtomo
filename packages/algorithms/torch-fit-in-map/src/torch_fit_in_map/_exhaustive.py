@@ -63,7 +63,7 @@ def _euler_zyz_to_4x4_zyx(
     theta = euler_angles[:, 1]
     psi = euler_angles[:, 2]
     # ZYZ intrinsic: R = Rz(phi) @ Ry(theta) @ Rz(psi) in zyx convention
-    return Rz(phi, zyx=True) @ Ry(theta, zyx=True) @ Rz(psi, zyx=True)
+    return Rz(phi) @ Ry(theta) @ Rz(psi)
 
 
 def _batch_rotate_volume(

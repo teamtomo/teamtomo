@@ -100,7 +100,7 @@ def simulate_ribosome() -> torch.Tensor:
 
 
 def random_rotations(n: int, seed: int = 0) -> torch.Tensor:
-    """``(n, 3, 3)`` uniformly random (xyz) rotation matrices."""
+    """``(n, 3, 3)`` uniformly random (zyx) rotation matrices."""
     return torch.tensor(
         Rotation.random(n, random_state=seed).as_matrix(), dtype=torch.float32
     )

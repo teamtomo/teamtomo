@@ -74,6 +74,9 @@ cross_correlation = torch_2dtm.match_template_dft_2d(
 ## Changed in 0.7.0
 
 - Requires `torch-fourier-slice>=0.7.0` and `torch-grid-utils>=0.7.0`.
+- `rotation_matrices` are zyx: they act on zyx column vectors, ordered like the
+  template's axes, as torch-fourier-slice 0.7.0 takes them. They used to be
+  xyz. Nothing raises: flip xyz matrices with `torch.flip(R, dims=(-2, -1))`.
 - `match_template_dft_2d` takes the template's rfft with DC at the array origin,
   as `torch.fft.rfftn` returns it, following torch-fourier-slice 0.7.0. Drop the
   `fftshift` from the template's preparation: a template prepared the old way

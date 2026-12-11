@@ -34,6 +34,11 @@ ORIENTATION_SYMMETRY_PAIRS = [
 ]
 
 
+def _zyx(matrix: np.ndarray) -> np.ndarray:
+    """scipy's xyz matrix as the same rotation of zyx vectors."""
+    return np.ascontiguousarray(matrix[..., ::-1, ::-1])
+
+
 def setup_slice_volume(
     pixel_spacing: float = 1.0, volume_dim: int = 128
 ) -> torch.Tensor:
@@ -87,12 +92,10 @@ def test_shifts_apply_phase_ramp(backend):
     rfft, _ = rfft_layouts(volume)
     rot = torch.eye(3).reshape(1, 3, 3)
 
-    no_shift = backend.extract_central_slices_rfft_3d(
-        rfft, zyx_matrices=True, rotation_matrices=rot
-    )
+    no_shift = backend.extract_central_slices_rfft_3d(rfft, rotation_matrices=rot)
     shift = torch.tensor([[[2.0, -3.0]]])  # (1, 1, 2) xy
     with_shift = backend.extract_central_slices_rfft_3d(
-        rfft, zyx_matrices=True, rotation_matrices=rot, shifts_2d=shift, yx_shifts=True
+        rfft, rotation_matrices=rot, shifts_2d=shift
     )
 
     # Build the expected phase ramp: phase = -2pi/box * (ky*sx + kx*sy)
@@ -124,7 +127,6 @@ def test_cubic_is_more_accurate_than_linear(backend):
 
     truth = backend.extract_central_slices_rfft_3d(
         rfft,
-        zyx_matrices=True,
         rotation_matrices=torch.eye(3).reshape(1, 3, 3),
         fftfreq_max=cutoff,
     )[0]
@@ -136,7 +138,6 @@ def test_cubic_is_more_accurate_than_linear(backend):
     for interpolation in ("linear", "cubic"):
         out = backend.extract_central_slices_rfft_3d(
             rfft,
-            zyx_matrices=True,
             rotation_matrices=rotations,
             fftfreq_max=cutoff,
             interpolation=interpolation,
@@ -229,8 +230,8 @@ def test_extract_central_slices_rfft_3d_symmetry_cases(
 
     left_angles, right_angles = angle_pair
 
-    left_rot = Rotation.from_euler("ZYZ", left_angles, degrees=True).as_matrix()
-    right_rot = Rotation.from_euler("ZYZ", right_angles, degrees=True).as_matrix()
+    left_rot = _zyx(Rotation.from_euler("ZYZ", left_angles, degrees=True).as_matrix())
+    right_rot = _zyx(Rotation.from_euler("ZYZ", right_angles, degrees=True).as_matrix())
 
     left_rot = torch.from_numpy(left_rot).to(device)[None]
     right_rot = torch.from_numpy(right_rot).to(device)[None]
@@ -269,8 +270,8 @@ def test_extract_central_slices_rfft_3d_symmetry_cases_large_volume(
 
     left_angles, right_angles = angle_pair
 
-    left_rot = Rotation.from_euler("ZYZ", left_angles, degrees=True).as_matrix()
-    right_rot = Rotation.from_euler("ZYZ", right_angles, degrees=True).as_matrix()
+    left_rot = _zyx(Rotation.from_euler("ZYZ", left_angles, degrees=True).as_matrix())
+    right_rot = _zyx(Rotation.from_euler("ZYZ", right_angles, degrees=True).as_matrix())
 
     left_rot = torch.from_numpy(left_rot).to(device)[None]
     right_rot = torch.from_numpy(right_rot).to(device)[None]
@@ -312,12 +313,14 @@ def test_extract_central_slices_rfft_3d_symmetry_random_angles(backend, device: 
     volume_rfft = torch.fft.rfftn(volume_rfft, dim=(-3, -2, -1))
 
     # Angles on the right side are rotated 180 degrees for in-plane rotation
-    right_offset = Rotation.from_euler("ZYZ", [0, 0, 180], degrees=True).as_matrix()
+    right_offset = _zyx(
+        Rotation.from_euler("ZYZ", [0, 0, 180], degrees=True).as_matrix()
+    )
 
     for i in range(NUM_ORIENTATIONS):
-        left_rot = Rotation.from_euler(
-            "ZYZ", left_angles[i].numpy(), degrees=True
-        ).as_matrix()
+        left_rot = _zyx(
+            Rotation.from_euler("ZYZ", left_angles[i].numpy(), degrees=True).as_matrix()
+        )
         right_rot = left_rot @ right_offset
 
         left_rot = torch.from_numpy(left_rot).to(device)[None]

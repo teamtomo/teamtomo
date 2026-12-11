@@ -90,7 +90,7 @@ from typing import TYPE_CHECKING
 
 from ._backend._common import magnification_params
 from ._backend._validation import validate_volume_shape
-from ._conventions import ewald_coefficient, to_zyx_matrices, to_zyx_vectors
+from ._conventions import ewald_coefficient
 from .backend import use_mojo
 
 if TYPE_CHECKING:
@@ -138,9 +138,6 @@ def _insert_slices_3d(
     shifts_2d,
     volume_shape,
     fftfreq_max,
-    zyx_matrices,
-    zyx_shifts,
-    yx_shifts,
     interpolation,
     transform_matrix,
     apply_ewald_curvature,
@@ -156,9 +153,9 @@ def _insert_slices_3d(
     return insert(
         image_rfft,
         weights,
-        to_zyx_matrices(rotation_matrices, zyx_matrices),
-        to_zyx_vectors(shifts_2d, yx_shifts),
-        to_zyx_vectors(shifts_3d, zyx_shifts),
+        rotation_matrices,
+        shifts_2d,
+        shifts_3d,
         volume_shape,
         fftfreq_max,
         interpolation,
@@ -182,9 +179,6 @@ def insert_central_slices_rfft_3d(
     shifts_2d: torch.Tensor | None = None,
     weights: torch.Tensor | None = None,
     fftfreq_max: float | None = 0.5,
-    zyx_matrices: bool = False,
-    zyx_shifts: bool = False,
-    yx_shifts: bool = False,
     interpolation: str = "linear",
     transform_matrix: torch.Tensor | None = None,
     apply_ewald_curvature: bool = False,
@@ -221,9 +215,6 @@ def insert_central_slices_rfft_3d(
         shifts_2d,
         volume_shape,
         fftfreq_max,
-        zyx_matrices,
-        zyx_shifts,
-        yx_shifts,
         interpolation,
         transform_matrix,
         apply_ewald_curvature,
@@ -243,9 +234,6 @@ def insert_central_slices_rfft_3d_multichannel(
     shifts_2d: torch.Tensor | None = None,
     weights: torch.Tensor | None = None,
     fftfreq_max: float | None = 0.5,
-    zyx_matrices: bool = False,
-    zyx_shifts: bool = False,
-    yx_shifts: bool = False,
     interpolation: str = "linear",
     transform_matrix: torch.Tensor | None = None,
     apply_ewald_curvature: bool = False,
@@ -286,9 +274,6 @@ def insert_central_slices_rfft_3d_multichannel(
         shifts_2d,
         volume_shape,
         fftfreq_max,
-        zyx_matrices,
-        zyx_shifts,
-        yx_shifts,
         interpolation,
         transform_matrix,
         apply_ewald_curvature,
@@ -306,8 +291,6 @@ def _insert_lines_3d(
     shifts_3d,
     volume_shape,
     fftfreq_max,
-    zyx_directions,
-    zyx_shifts,
     interpolation,
     line_length,
 ):
@@ -316,8 +299,8 @@ def _insert_lines_3d(
     return insert(
         lines,
         weights,
-        to_zyx_vectors(directions, zyx_directions),
-        to_zyx_vectors(shifts_3d, zyx_shifts),
+        directions,
+        shifts_3d,
         volume_shape,
         fftfreq_max,
         interpolation,
@@ -334,18 +317,16 @@ def insert_central_lines_rfft_3d(
     weights: torch.Tensor | None = None,
     fftfreq_max: float | None = 0.5,
     line_length: int | None = None,
-    zyx_directions: bool = False,
-    zyx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 1D central lines into one 3D rfft volume.
 
     ``lines`` is ``(bp, w)`` complex rfft half-lines (DC at origin); its device
     selects the backend. ``directions`` are ``(3,)`` / ``(bp, 3)`` unit vectors
-    and ``shifts_3d`` volume-frame shifts, both xyz unless ``zyx_directions`` /
-    ``zyx_shifts`` is True. ``volume_shape`` is the real-space ``(d, d, d)``
-    shape of the volume. ``weights`` (optional, real, matching ``lines``, ones by
-    default) accumulate into a weight volume for density compensation.
+    and ``shifts_3d`` volume-frame shifts, both zyx. ``volume_shape`` is the
+    real-space ``(d, d, d)`` shape of the volume. ``weights`` (optional, real,
+    matching ``lines``, ones by default) accumulate into a weight volume for
+    density compensation.
 
     Returns ``(volume, weight_volume)`` -- complex accumulated data and real
     accumulated weights, both ``(d, d, d // 2 + 1)`` -- on the input device.
@@ -369,8 +350,6 @@ def insert_central_lines_rfft_3d(
         shifts_3d,
         volume_shape,
         fftfreq_max,
-        zyx_directions,
-        zyx_shifts,
         interpolation,
         line_length,
     )
@@ -386,8 +365,6 @@ def insert_central_lines_rfft_3d_multichannel(
     weights: torch.Tensor | None = None,
     fftfreq_max: float | None = 0.5,
     line_length: int | None = None,
-    zyx_directions: bool = False,
-    zyx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 1D central lines into a batch of 3D rfft volumes.
@@ -421,8 +398,6 @@ def insert_central_lines_rfft_3d_multichannel(
         shifts_3d,
         volume_shape,
         fftfreq_max,
-        zyx_directions,
-        zyx_shifts,
         interpolation,
         line_length,
     )
@@ -436,8 +411,6 @@ def _insert_lines_2d(
     shifts_2d,
     image_shape,
     fftfreq_max,
-    yx_directions,
-    yx_shifts,
     interpolation,
     line_length,
 ):
@@ -446,8 +419,8 @@ def _insert_lines_2d(
     return insert(
         lines,
         weights,
-        to_zyx_vectors(directions, yx_directions),
-        to_zyx_vectors(shifts_2d, yx_shifts),
+        directions,
+        shifts_2d,
         image_shape,
         fftfreq_max,
         interpolation,
@@ -464,18 +437,16 @@ def insert_central_lines_rfft_2d(
     weights: torch.Tensor | None = None,
     fftfreq_max: float | None = 0.5,
     line_length: int | None = None,
-    yx_directions: bool = False,
-    yx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 1D central lines into one 2D rfft image.
 
     ``lines`` is complex ``(bp, w)``; ``directions`` are ``(2,)`` / ``(bp, 2)``
     unit vectors; ``shifts_2d`` optional ``(bp, 2)`` translations (the
-    conjugate phase ramp is applied). Both are xy unless ``yx_directions`` /
-    ``yx_shifts`` is True. ``image_shape`` is the real-space ``(h, h)`` shape of
-    the image. Returns ``(image, weight_image)`` -- complex data and real weights
-    (ones by default), both ``(h, h // 2 + 1)``.
+    conjugate phase ramp is applied). Both are yx. ``image_shape`` is the
+    real-space ``(h, h)`` shape of the image. Returns ``(image, weight_image)``
+    -- complex data and real weights (ones by default), both
+    ``(h, h // 2 + 1)``.
 
     Notes
     -----
@@ -495,8 +466,6 @@ def insert_central_lines_rfft_2d(
         shifts_2d,
         image_shape,
         fftfreq_max,
-        yx_directions,
-        yx_shifts,
         interpolation,
         line_length,
     )
@@ -512,8 +481,6 @@ def insert_central_lines_rfft_2d_multichannel(
     weights: torch.Tensor | None = None,
     fftfreq_max: float | None = 0.5,
     line_length: int | None = None,
-    yx_directions: bool = False,
-    yx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 1D central lines into a batch of 2D rfft images.
@@ -545,8 +512,6 @@ def insert_central_lines_rfft_2d_multichannel(
         shifts_2d,
         image_shape,
         fftfreq_max,
-        yx_directions,
-        yx_shifts,
         interpolation,
         line_length,
     )

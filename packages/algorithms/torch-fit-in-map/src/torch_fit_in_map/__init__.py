@@ -226,7 +226,6 @@ def apply_alignment(
         mobile.float(),
         M_combined,
         interpolation=interpolation,
-        zyx_matrices=True,
     )
 
 

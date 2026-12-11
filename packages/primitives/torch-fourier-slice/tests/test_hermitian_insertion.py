@@ -74,9 +74,6 @@ def _backend_slices(
     """
     volume_shape = (round(sidelength * oversampling),) * 3
     options = {
-        "zyx_matrices": True,
-        "zyx_shifts": True,
-        "yx_shifts": True,
         "interpolation": interpolation,
         **shifts,
     }
@@ -127,14 +124,9 @@ def _backend_lines(
     ndim = directions.shape[-1]
     insert_fn = getattr(module, f"insert_central_lines_rfft_{ndim}d")
     extract_fn = getattr(module, f"extract_central_lines_rfft_{ndim}d")
-    if ndim == 3:
-        order = {"zyx_directions": True, "zyx_shifts": True}
-    else:
-        order = {"yx_directions": True, "yx_shifts": True}
     output_shape = (round(sidelength * oversampling),) * ndim
     options = {
         "interpolation": interpolation,
-        **order,
         **shifts,
     }
     if cutoff != DEFAULT_CUTOFF:

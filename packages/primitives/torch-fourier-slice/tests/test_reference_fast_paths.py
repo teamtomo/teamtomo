@@ -674,7 +674,7 @@ def test_extraction_under_torch_func_transforms(interpolation):
     per_pose = torch.func.vmap(torch.func.grad(pose_loss))(rotations, shifts)
     _assert_close(per_pose, expected, rtol=1e-4)
 
-    # a Hessian (forward over reverse) w.r.t. a shift (x, y), which is a phase
+    # a Hessian (forward over reverse) w.r.t. a shift (y, x), which is a phase
     # ramp exp(-2 pi i k . t / n) on the unshifted slice: known in closed form
     probe = _complex(*RFFT, seed=5)
 
@@ -684,11 +684,11 @@ def test_extraction_under_torch_func_transforms(interpolation):
     hessian = torch.func.hessian(phase_loss)(shifts[0])
     frequency = torch.stack(
         torch.meshgrid(
-            torch.arange(N // 2 + 1, dtype=torch.float32),
             torch.fft.fftfreq(N, d=1 / N),
-            indexing="xy",
+            torch.arange(N // 2 + 1, dtype=torch.float32),
+            indexing="ij",
         )
-    )  # (x, y) of each pixel
+    )  # (y, x) of each pixel
     summand = one_pose(rotations[0], shifts[0]) * probe
     expected_hessian = -((2 * math.pi / N) ** 2) * torch.einsum(
         "ahw,bhw,hw->ab", frequency, frequency, summand.real
