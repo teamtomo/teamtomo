@@ -3,12 +3,6 @@ from typing import Optional
 import einops
 import torch
 
-from torch_cubic_spline_grids.interpolate_pieces import (
-    interpolate_pieces_1d,
-    interpolate_pieces_2d,
-    interpolate_pieces_3d,
-    interpolate_pieces_4d,
-)
 from torch_cubic_spline_grids.pad_grids import (
     pad_grid_1d,
     pad_grid_2d,
@@ -58,15 +52,9 @@ def interpolate_grid_1d(
     # local gradients
     grid = pad_grid_1d(grid)
 
-    # find control point indices and interpolation coordinate
-    idx, t = interpolants_to_interpolation_data_1d(u[:, 0], n_samples=w)
     if monotonicity:
         grid = transform_to_monotonic_nd(grid, ndims=1, monotonicity=monotonicity)
-    control_points = grid[..., idx]  # (c, b, 4)
-    control_points = einops.rearrange(control_points, 'c b p -> b c p')
-
-    # interpolate
-    return interpolate_pieces_1d(control_points, t, matrix=matrix)
+    return _interpolate_padded_grid_nd(grid, u, matrix=matrix, resolution=(w,))
 
 
 def interpolate_grid_2d(
@@ -102,20 +90,9 @@ def interpolate_grid_2d(
     # pad grid to handle interpolation at edges.
     grid = pad_grid_2d(grid)
 
-    # find control point indices and interpolation coordinate in each dim
-    idx_h, t_h = interpolants_to_interpolation_data_1d(u[:, 0], n_samples=h)
-    idx_w, t_w = interpolants_to_interpolation_data_1d(u[:, 1], n_samples=w)
-
-    # construct (4, 4) grids of control points and 2D interpolant then interpolate
-    idx_h = einops.repeat(idx_h, 'b h -> b h w', w=4)
-    idx_w = einops.repeat(idx_w, 'b w -> b h w', h=4)
     if monotonicity:
         grid = transform_to_monotonic_nd(grid, ndims=2, monotonicity=monotonicity)
-    control_points = grid[..., idx_h, idx_w]  # (c, b, 4, 4)
-    control_points = einops.rearrange(control_points, 'c b h w -> b c h w')
-
-    t = einops.rearrange([t_h, t_w], 'hw b -> b hw')
-    return interpolate_pieces_2d(control_points, t, matrix=matrix)
+    return _interpolate_padded_grid_nd(grid, u, matrix=matrix, resolution=(h, w))
 
 
 def interpolate_grid_3d(
@@ -152,22 +129,10 @@ def interpolate_grid_3d(
     # expand grid to handle interpolation at edges
     grid = pad_grid_3d(grid)
 
-    # find control point indices and interpolation coordinate in each dim
-    idx_d, t_d = interpolants_to_interpolation_data_1d(u[:, 0], n_samples_d)
-    idx_h, t_h = interpolants_to_interpolation_data_1d(u[:, 1], n_samples_h)
-    idx_w, t_w = interpolants_to_interpolation_data_1d(u[:, 2], n_samples_w)
-
-    # construct (4, 4, 4) grids of control points and 3D interpolant then interpolate
-    idx_d = einops.repeat(idx_d, 'b d -> b d h w', h=4, w=4)
-    idx_h = einops.repeat(idx_h, 'b h -> b d h w', d=4, w=4)
-    idx_w = einops.repeat(idx_w, 'b w -> b d h w', d=4, h=4)
     if monotonicity:
         grid = transform_to_monotonic_nd(grid, ndims=3, monotonicity=monotonicity)
-    control_points = grid[:, idx_d, idx_h, idx_w]  # (c, b, 4, 4, 4)
-    control_points = einops.rearrange(control_points, 'c b d h w -> b c d h w')
-
-    t = einops.rearrange([t_d, t_h, t_w], 'dhw b -> b dhw')
-    return interpolate_pieces_3d(control_points, t, matrix=matrix)
+    resolution = (n_samples_d, n_samples_h, n_samples_w)
+    return _interpolate_padded_grid_nd(grid, u, matrix=matrix, resolution=resolution)
 
 
 def interpolate_grid_4d(
@@ -205,21 +170,73 @@ def interpolate_grid_4d(
     # expand grid to handle interpolation at edges
     grid = pad_grid_4d(grid)
 
-    # find control point indices and interpolation coordinate in each dim
-    idx_t, t_t = interpolants_to_interpolation_data_1d(u[:, 0], n_samples=t)
-    idx_d, t_d = interpolants_to_interpolation_data_1d(u[:, 1], n_samples=d)
-    idx_h, t_h = interpolants_to_interpolation_data_1d(u[:, 2], n_samples=h)
-    idx_w, t_w = interpolants_to_interpolation_data_1d(u[:, 3], n_samples=w)
-
-    # construct (4, 4, 4, 4) grids of control points and 4D interpolant then interpolate
-    idx_t = einops.repeat(idx_t, 'b t -> b t d h w', d=4, h=4, w=4)
-    idx_d = einops.repeat(idx_d, 'b d -> b t d h w', t=4, h=4, w=4)
-    idx_h = einops.repeat(idx_h, 'b h -> b t d h w', t=4, d=4, w=4)
-    idx_w = einops.repeat(idx_w, 'b w -> b t d h w', t=4, d=4, h=4)
     if monotonicity:
+        # note: only the last 3 dims are made monotonic, as before
         grid = transform_to_monotonic_nd(grid, ndims=3, monotonicity=monotonicity)
-    control_points = grid[:, idx_t, idx_d, idx_h, idx_w]  # (c, b, 4, 4, 4, 4)
-    control_points = einops.rearrange(control_points, 'c b t d h w -> b c t d h w')
+    return _interpolate_padded_grid_nd(grid, u, matrix=matrix, resolution=(t, d, h, w))
 
-    t = einops.rearrange([t_t, t_d, t_h, t_w], 'tdhw b -> b tdhw')
-    return interpolate_pieces_4d(control_points, t, matrix=matrix)
+
+def _interpolate_padded_grid_nd(
+    grid: torch.Tensor,
+    u: torch.Tensor,
+    matrix: torch.Tensor,
+    resolution: tuple,
+) -> torch.Tensor:
+    """Separable cubic spline interpolation on a padded `(c, *spatial)` grid.
+
+    The tensor-product spline is evaluated as a weighted sum of the `4**ndim`
+    neighbouring control points. The weights along each axis are
+    `[1, t, t^2, t^3] @ matrix`, so the result is the same as interpolating
+    pieces one axis at a time (`interpolate_pieces_nd`). The control points are
+    gathered with a single flat index into the grid and the characteristic
+    matrix is applied once per axis instead of once per 1D piece, which avoids
+    thousands of tiny batched matmuls and keeps everything on the grid's device.
+
+    Parameters
+    ----------
+    grid: torch.Tensor
+        `(c, *spatial)` padded multichannel grid, `spatial[i] = resolution[i] + 2`
+        (or `+3` when `resolution[i] == 1`).
+    u: torch.Tensor
+        `(b, ndim)` query points in `[0, 1]`.
+    matrix: torch.Tensor
+        `(4, 4)` characteristic matrix for the spline.
+    resolution: tuple
+        Size of each spatial dim before padding.
+
+    Returns
+    -------
+    `(b, c)` interpolated values in each channel.
+    """
+    ndim = len(resolution)
+    c = grid.shape[0]
+    b = u.shape[0]
+    grid = grid.contiguous()
+    strides = grid.stride()[1:]
+
+    flat_idx = None
+    weights = None
+    for dim in range(ndim):
+        idx, t = interpolants_to_interpolation_data_1d(u[:, dim], resolution[dim])
+        # (b, 4) per-axis weights for control points [p0, p1, p2, p3]
+        t2 = t * t
+        powers = torch.stack([torch.ones_like(t), t, t2, t2 * t], dim=-1)
+        w = powers @ matrix
+        # outer sum of flat indices / outer product of weights -> (b, 4, ..., 4)
+        shape = (b,) + (1,) * dim + (4,)
+        idx = idx.view(shape) * strides[dim]
+        w = w.view(shape)
+        if flat_idx is None:
+            flat_idx, weights = idx, w
+        else:
+            flat_idx = flat_idx.unsqueeze(-1) + idx
+            weights = weights.unsqueeze(-1) * w
+    flat_idx = flat_idx.reshape(1, -1)  # (1, b * 4**ndim)
+    weights = weights.reshape(b, -1)  # (b, 4**ndim)
+
+    # gather (backward: scatter_add) is much cheaper than advanced indexing
+    # (backward: index_put_ with accumulate) on CPU and similar on MPS
+    flat_idx = flat_idx.expand(c, -1)
+    control_points = grid.reshape(c, -1).gather(1, flat_idx).view(c, b, -1)
+    interpolated = (control_points * weights).sum(dim=-1)  # (c, b)
+    return einops.rearrange(interpolated, 'c b -> b c')

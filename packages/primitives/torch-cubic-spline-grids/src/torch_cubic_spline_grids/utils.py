@@ -73,6 +73,45 @@ def find_control_point_idx_1d(
     return einops.rearrange([s0_idx, s1_idx, s2_idx, s3_idx], 's b -> b s')
 
 
+def _find_control_point_idx_uniform_1d(
+    sample_positions: torch.Tensor, query_points: torch.Tensor, n_samples: int
+) -> torch.Tensor:
+    """`find_control_point_idx_1d` for sample positions on a uniform padded grid.
+
+    Gives exactly the same result as `torch.searchsorted(..., side='right')` for
+    query points in `[0, 1]` and the positions from
+    `generate_sample_positions_for_padded_grid_1d`, without a binary search
+    (`searchsorted` is very slow on MPS). The index of the upper bound of each
+    interval is estimated from the uniform spacing, then corrected against the
+    actual sample positions so that rounding and the epsilon adjustment at 0 and
+    1 are handled as before.
+
+    Parameters
+    ----------
+    sample_positions: torch.Tensor
+        `(n_samples + 2, )` positions from
+        `generate_sample_positions_for_padded_grid_1d`.
+    query_points: torch.Tensor
+        `(b, )` query points in `[0, 1]`.
+    n_samples: int
+        The number of samples on the grid prior to padding.
+
+    Returns
+    -------
+    control_point_idx: torch.Tensor
+        `(b, 4)` array of indices for control points.
+    """
+    # positions[1] < 0 and positions[n_samples] > 1, so for queries in [0, 1]
+    # the upper bound index lies in [2, n_samples]
+    iub_idx = torch.floor(query_points * (n_samples - 1)).long() + 2
+    iub_idx = torch.clamp(iub_idx, min=2, max=n_samples)
+    # correct the estimate by one step either way, as searchsorted(side='right')
+    iub_idx = iub_idx + (sample_positions[iub_idx] <= query_points).long()
+    iub_idx = iub_idx - (sample_positions[iub_idx - 1] > query_points).long()
+    offsets = torch.arange(-2, 2, device=iub_idx.device)
+    return iub_idx[:, None] + offsets  # (b, 4): [s0, s1, s2, s3]
+
+
 def interpolants_to_interpolation_data_1d(
     interpolants: torch.Tensor, n_samples: int
 ) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -108,18 +147,20 @@ def interpolants_to_interpolation_data_1d(
     device = interpolants.device
     if n_samples > 1:
         grid_u = generate_sample_positions_for_padded_grid_1d(n_samples, device=device)
-        control_point_idx = find_control_point_idx_1d(
-            sample_positions=grid_u, query_points=interpolants
+        control_point_idx = _find_control_point_idx_uniform_1d(
+            sample_positions=grid_u, query_points=interpolants, n_samples=n_samples
         )
         u_p1 = grid_u[control_point_idx[:, 1]]
         du = 1 / (n_samples - 1)
         interpolation_coordinate = (interpolants - u_p1) / du
     else:
         control_point_idx = einops.repeat(
-            torch.tensor([0, 1, 2, 3]), 'p -> b p', b=len(interpolants)
+            torch.arange(4, device=device), 'p -> b p', b=len(interpolants)
         )
         interpolation_coordinate = einops.repeat(
-            torch.tensor([0.5], device=device), '1 -> b', b=len(interpolants)
+            torch.tensor([0.5], device=device, dtype=interpolants.dtype),
+            '1 -> b',
+            b=len(interpolants),
         )
     return control_point_idx, interpolation_coordinate
 
