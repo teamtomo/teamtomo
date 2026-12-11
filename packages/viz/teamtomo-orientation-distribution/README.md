@@ -7,49 +7,39 @@
 
 Plot the distribution of viewing directions of a set of particle poses.
 
-Rotation matrices go in; viewing directions, symmetry expansion, binned density,
-a hemisphere image and a matplotlib figure come out. Each particle's viewing
+One function: rotation matrices in, a matplotlib figure out. Each pose's viewing
 direction (with its symmetry mates, optionally) is binned on an
 [H3](https://h3geo.org) equal-area hexagonal grid of the sphere and drawn as
-density relative to a uniform distribution (1 = uniform) on the upper hemisphere:
-the radius is the angle from the volume's z axis (0-90°) and the angle is the
-azimuth from x towards y.
-
-The package reads no files and has no command line tool: it is plotting
-infrastructure to call from your own code.
+density relative to a uniform distribution on polar axes over the upper
+hemisphere. The package reads no files and has no command line tool.
 
 ## Usage
 
-Build `(..., 3, 3)` zyx rotation matrices however you like, then plot them:
+Build `(..., 3, 3)` zyx rotation matrices `R` however you like, then:
 
 ```python
-import matplotlib
+from teamtomo_orientation_distribution import plot_orientation_distribution
 
-matplotlib.use("Agg")  # your choice: the library never selects a backend
-
-from scipy.spatial.transform import Rotation
-import teamtomo_orientation_distribution as tod
-
-poses = Rotation.random(10_000).as_matrix()[..., ::-1, ::-1]  # xyz -> zyx
-image = tod.orientation_distribution_image(poses, resolution=2, symmetry="C2")
-fig, image_ax, polar_ax = tod.plot_orientation_distribution(
-    image, colormap="cmocean:thermal", vmax=3, output_file="orientation_distribution.png"
-)
+fig, ax = plot_orientation_distribution(R, resolution=2, symmetry="D7")
+fig.savefig("orientation_distribution.png", dpi=150)
 ```
 
-`plot_orientation_distribution` returns the figure and its axes and saves only
-when given `output_file`. `colormap` takes any name from the
-[cmap catalog](https://cmap-docs.readthedocs.io/en/stable/catalog/) or a matplotlib
-colormap.
-
-`orientation_distribution_image` chains four steps that are public on their own:
+Options: `colormap` (any name from the
+[cmap catalog](https://cmap-docs.readthedocs.io/en/stable/catalog/), or a
+matplotlib colormap), `vmax` (top of the colour scale; the data maximum by
+default), `colorbar`, `figsize`, `fold_antipodal` and `ax`. Pass `ax` to draw
+into an existing figure, e.g. side by side:
 
 ```python
-directions = tod.viewing_directions(tod.expand_symmetry(poses, "D2"))  # (n, 4, 3)
-cells, counts = tod.bin_directions(directions, resolution=2)
-density = tod.counts_to_density(cells, counts)
-image = tod.hemisphere_image(cells, density, resolution=2, sidelength=1024)
+import matplotlib.pyplot as plt
+
+fig, (left, right) = plt.subplots(1, 2, figsize=(6, 3), layout="constrained")
+plot_orientation_distribution(R, ax=left)
+plot_orientation_distribution(R, symmetry="D7", ax=right)
 ```
+
+Polar axes are drawn into as they are; other axes are replaced by polar axes in
+the same place. The function never saves and never selects a matplotlib backend.
 
 `resolution` is the H3 resolution:
 
@@ -70,21 +60,20 @@ image = tod.hemisphere_image(cells, density, resolution=2, sidelength=1024)
   vectors with `R[..., ::-1, ::-1]`.
 - **Viewing direction**: the direction in the (unrotated) volume that is projected
   along, `R.T @ (1, 0, 0) = R[0, :]` (zyx).
-- **The plot** is an azimuthal equidistant projection of the upper (+z)
-  hemisphere seen from +z: the radius is the viewing direction's angle from z
-  (centre: top views; rim at 90°: side views) and the angle its azimuth,
-  counter-clockwise from +x.
-- **Density** is each cell's share of the directions divided by its share of the
-  sphere's area, so a uniform distribution is 1 everywhere.
-- **Folding**: a projection along `-d` is the mirror image of the projection
-  along `d`, so a direction in the lower hemisphere is shown at its opposite.
-  Binning is on the whole sphere, and each pixel shows the mean of the densities
-  of the cells at `d` and `-d`, so a uniform distribution is still 1 everywhere.
+- **The plot**: the radius is the viewing direction's angle from the volume's z
+  axis (centre: top views; rim at 90°: side views) and the angle its azimuth,
+  counter-clockwise from x towards y.
+- **Density relative to uniform**: each H3 cell's share of the directions
+  divided by its share of the sphere's area. A uniform set of directions is 1
+  everywhere; 2 means twice the uniform share, 0 means no views.
+- **Folding** (`fold_antipodal=True`, the default): a projection along `-d` is
+  the mirror image of the projection along `d`, so a direction in the lower
+  hemisphere is shown at its opposite. Binning is on the whole sphere and each
+  point shows the mean density at `d` and `-d`, so uniform stays 1.
 - **Symmetry**: pose `R` of a symmetric volume is equivalent to `R @ S` for each
-  point-group operator `S`, with viewing direction `S.T @ d`. `Cn` and `Dn` have
-  the n-fold axis along z and `Dn` a 2-fold along x, as in RELION. `T`, `O` and
-  `I` use scipy's orientation (`Rotation.create_group`), which need not match
-  RELION's settings.
+  point-group operator `S`. `Cn` and `Dn` have the n-fold axis along z and `Dn`
+  a 2-fold along x, as in RELION. `T`, `O` and `I` use scipy's orientation
+  (`Rotation.create_group`), which need not match RELION's settings.
 
 ### Matrices from RELION or cryoSPARC
 

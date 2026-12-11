@@ -1,94 +1,140 @@
-"""Plot a hemisphere image with a polar overlay."""
+"""Plot the distribution of viewing directions of a set of poses."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from os import PathLike
+from teamtomo_orientation_distribution._hemisphere import orientation_density
 
-    import numpy as np
+if TYPE_CHECKING:
     from matplotlib.axes import Axes
     from matplotlib.colors import Colormap as MplColormap
     from matplotlib.figure import Figure
     from matplotlib.projections.polar import PolarAxes
+    from numpy.typing import ArrayLike
 
 __all__ = ["plot_orientation_distribution"]
 
 
+def _polar_axes(ax: Axes | None, figsize: tuple[float, float]) -> PolarAxes:
+    """``ax`` if it is polar, else polar axes in its place, else a new figure's."""
+    from matplotlib import pyplot as plt
+
+    if ax is None:
+        fig = plt.figure(figsize=figsize, layout="constrained")
+        return fig.add_subplot(projection="polar")  # type: ignore[return-value]
+    if ax.name == "polar":
+        return ax  # type: ignore[return-value]
+    fig = ax.get_figure(root=False)
+    spec = ax.get_subplotspec()
+    if spec is not None:
+        polar = fig.add_subplot(spec, projection="polar")  # type: ignore[union-attr]
+    else:
+        polar = fig.add_axes(ax.get_position(), projection="polar")  # type: ignore[union-attr]
+    ax.remove()
+    return polar  # type: ignore[return-value]
+
+
 def plot_orientation_distribution(
-    image: np.ndarray,
+    rotation_matrices: ArrayLike,
+    resolution: int = 2,
+    symmetry: str | None = None,
     colormap: str | MplColormap = "viridis",
     vmax: float | None = None,
-    output_file: str | PathLike[str] | None = None,
+    ax: Axes | None = None,
     figsize: tuple[float, float] = (3.0, 3.0),
-    dpi: int = 512,
     colorbar: bool = False,
-) -> tuple[Figure, Axes, PolarAxes]:
-    """Show a hemisphere image under polar axes.
+    fold_antipodal: bool = True,
+) -> tuple[Figure, PolarAxes]:
+    """Plot the density of viewing directions of a set of poses.
 
-    The polar axes' angle is the azimuth of the viewing direction (from the
-    volume's x axis towards y) and their radius its angle from the z axis.
+    Each pose's viewing direction (with its symmetry mates if ``symmetry`` is
+    given) is binned on the H3 equal-area hexagonal grid of the sphere and drawn
+    on polar axes over the upper hemisphere: the radius is the direction's angle
+    from the volume's z axis (0° at the centre: top views; 90° at the rim: side
+    views) and the angle its azimuth, counter-clockwise from x towards y.
 
-    Never selects a matplotlib backend; pick one (e.g. ``matplotlib.use("Agg")``)
-    before calling this when there is no display.
+    Conventions:
+
+    - Poses are zyx rotation matrices ``R`` (acting on zyx column vectors): the
+      particle image is a projection along z of the volume rotated by ``R``, as
+      in ``torch_fourier_slice.project_3d_to_2d``. The viewing direction is the
+      direction in the unrotated volume that is projected along,
+      ``R.T @ (1, 0, 0) == R[0, :]`` (zyx).
+    - Colour is density relative to a uniform distribution: each cell's share of
+      the directions divided by its share of the sphere's area. A uniform set of
+      directions is 1 everywhere; 2 means twice the uniform share.
+    - With ``fold_antipodal`` (the default), a direction in the lower hemisphere
+      is shown at its opposite, since a projection along ``-d`` is the mirror
+      image of one along ``d``. Binning is on the whole sphere and each point
+      shows the mean density at ``d`` and ``-d``, so uniform stays 1.
+    - Pose ``R`` of a symmetric volume is equivalent to ``R @ S`` for each
+      point-group operator ``S``. ``Cn`` and ``Dn`` have their n-fold axis along
+      z and ``Dn`` a 2-fold along x, as in RELION; ``T``, ``O`` and ``I`` use
+      scipy's ``Rotation.create_group`` orientation.
+
+    The function never selects a matplotlib backend and never saves; call
+    ``fig.savefig`` on the result.
 
     Parameters
     ----------
-    image : np.ndarray
-        ``(n, n)`` image from :func:`hemisphere_image`, indexed ``[y, x]``. Masked
-        pixels are drawn white.
+    rotation_matrices : ArrayLike
+        ``(..., 3, 3)`` zyx rotation matrices; all leading axes are pooled.
+    resolution : int
+        H3 grid resolution, 0 (122 cells, ~20° apart) to 5 (2,016,842 cells,
+        ~0.17°): 1 is ~7.5°, 2 ~3°, 3 ~1°, 4 ~0.4°.
+    symmetry : str | None
+        Point group to expand the poses by: ``Cn``, ``Dn`` (n >= 1), ``T``, ``O``
+        or ``I``.
     colormap : str | matplotlib.colors.Colormap
         Any name in the ``cmap`` catalog
         (https://cmap-docs.readthedocs.io/en/stable/catalog/), which includes the
         matplotlib names, or a matplotlib colormap.
     vmax : float | None
-        Upper end of the colour scale; the image maximum if None. The lower end
+        Density at the top of the colour scale; the maximum if None. The bottom
         is 0.
-    output_file : str | PathLike[str] | None
-        If given, the figure is saved there.
+    ax : matplotlib.axes.Axes | None
+        Axes to draw into. Polar axes are used as they are; other axes are
+        replaced by polar axes in the same place. If None, a new figure is made.
     figsize : tuple[float, float]
-        Figure size in inches.
-    dpi : int
-        Resolution of the saved figure.
+        Size of the new figure in inches, when ``ax`` is None.
     colorbar : bool
-        Add a colorbar.
+        Add a colorbar of the density.
+    fold_antipodal : bool
+        Fold the lower hemisphere onto the upper one (see above). If False, only
+        directions in the upper hemisphere are shown.
 
     Returns
     -------
-    fig, image_ax, polar_ax : tuple[Figure, Axes, PolarAxes]
-        The figure, the axes holding the image and the polar axes drawn over it.
+    fig, ax : tuple[Figure, PolarAxes]
+        The figure and the polar axes drawn into.
     """
     from cmap import Colormap
-    from matplotlib import pyplot as plt
-    from matplotlib.patches import Circle
 
     if isinstance(colormap, str):
         mpl_colormap = Colormap(colormap).to_mpl()
     else:
-        mpl_colormap = colormap.copy()
-    mpl_colormap.set_bad(color="white")
+        mpl_colormap = colormap
 
-    fig, image_ax = plt.subplots(figsize=figsize, layout="constrained")
-    fig.get_layout_engine().set(w_pad=0.02, h_pad=0.02)  # type: ignore[call-arg, union-attr]
-    # image coordinates in degrees from the z axis: 90° at the rim, like polar_ax
-    mappable = image_ax.imshow(
-        image,
-        cmap=mpl_colormap,
-        interpolation="spline36",
-        origin="lower",
-        extent=(-90.0, 90.0, -90.0, 90.0),
-        vmin=0,
-        vmax=vmax,
+    azimuth_edges, polar_edges, density = orientation_density(
+        rotation_matrices,
+        resolution=resolution,
+        symmetry=symmetry,
+        fold_antipodal=fold_antipodal,
     )
-    mappable.set_clip_path(Circle((0.0, 0.0), 90.0, transform=image_ax.transData))
-    image_ax.set(xlim=(-90, 90), ylim=(-90, 90), xticks=[], yticks=[])
-    image_ax.set_aspect("equal")
-    for spine in image_ax.spines.values():
-        spine.set_visible(False)
 
-    polar_ax: PolarAxes = fig.add_subplot(111, projection="polar")  # type: ignore[assignment]
-    polar_ax.set_zorder(1)
+    polar_ax = _polar_axes(ax, figsize)
+    fig = polar_ax.get_figure(root=True)
+    mesh = polar_ax.pcolormesh(
+        azimuth_edges,
+        polar_edges,
+        density,
+        cmap=mpl_colormap,
+        vmin=0.0,
+        vmax=vmax,
+        shading="flat",
+        rasterized=True,
+    )
     polar_ax.set_rmax(90)
     polar_ax.set_rticks([30, 60, 90])
     polar_ax.set_yticklabels(["30°", "60°", "90°"])
@@ -96,10 +142,8 @@ def plot_orientation_distribution(
     polar_ax.grid(alpha=0.5)
     polar_ax.tick_params(axis="x", which="major", labelsize=9, pad=1)
     polar_ax.tick_params(axis="y", which="major", labelsize=7)
-    polar_ax.patch.set_alpha(0)
-
     if colorbar:
-        fig.colorbar(mappable, ax=[image_ax, polar_ax], shrink=0.7)
-    if output_file is not None:
-        fig.savefig(output_file, dpi=dpi)
-    return fig, image_ax, polar_ax
+        fig.colorbar(  # type: ignore[union-attr]
+            mesh, ax=polar_ax, shrink=0.7, label="density (1 = uniform)"
+        )
+    return fig, polar_ax  # type: ignore[return-value]
