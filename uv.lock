@@ -8,6 +8,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "starfile",
     "teamtomo",
     "teamtomo-basemodel",
     "teamtomo-mojo-utils",
@@ -3918,17 +3919,54 @@ wheels = [
 
 [[package]]
 name = "starfile"
-version = "0.5.13"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "packages/io/starfile" }
 dependencies = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "pyarrow" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8e/c5/83fd806f8a7c982fb4861171e6761cc1016649ffc3a7ff9cc3f9fd608419/starfile-0.5.13.tar.gz", hash = "sha256:c9562960b06558a35c12e0bd1b8a30b71c4b676733a8b9f222c8ee94a152dc15", size = 28533, upload-time = "2025-06-02T19:34:10.316Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/0b/d4/a4e3e0237574058d3b901971f185a22cb4d1751151b224d4cc44b023f1fa/starfile-0.5.13-py3-none-any.whl", hash = "sha256:2a8cd876121e9183b4594442bc3bd0818964aba66da964e5b2c373984b3c0ce7", size = 10614, upload-time = "2025-06-02T19:34:07.532Z" },
+
+[package.dev-dependencies]
+dev = [
+    { name = "black" },
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy" },
+    { name = "pandas", specifier = ">=2.1.1" },
+    { name = "pyarrow" },
+    { name = "typing-extensions" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "black" },
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
 ]
 
 [[package]]
@@ -3960,6 +3998,7 @@ wheels = [
 name = "teamtomo"
 source = { editable = "." }
 dependencies = [
+    { name = "starfile" },
     { name = "teamtomo-basemodel" },
     { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "torch-2dtm" },
@@ -4021,6 +4060,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "starfile", editable = "packages/io/starfile" },
     { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
     { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "torch-2dtm", editable = "packages/algorithms/torch-2dtm" },
@@ -4853,7 +4893,7 @@ dependencies = [
 requires-dist = [
     { name = "einops" },
     { name = "scipy" },
-    { name = "starfile" },
+    { name = "starfile", editable = "packages/io/starfile" },
     { name = "torch" },
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
