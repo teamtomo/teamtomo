@@ -23,7 +23,7 @@ Run twice over, to make two different points:
 Prerequisites::
 
     uv sync --group test                                 # ttsim3d, FSC, matplotlib
-    uv pip install 'mojo==1.0.0b2' --prerelease allow    # the Mojo kernels
+    uv pip install 'mojo==1.2.0' 'max>=26.7.0'   # the Mojo kernels
 
 Run::
 

@@ -244,10 +244,9 @@ def _run_cpu[func: def(Int) capturing[_] -> None](units: Int, workers: Int):
             func(unit)
         return
     var chunks = min(units, workers * CPU_CHUNKS_PER_WORKER)
-    var next_chunk = Atomic[DType.int64](0)
+    var next_chunk = Atomic[Int64](0)
 
-    @parameter
-    def take_chunks(worker: Int):
+    def take_chunks(worker: Int) {mut next_chunk, imm chunks, imm units}:
         while True:
             var chunk = Int(next_chunk.fetch_add(1))
             if chunk >= chunks:
@@ -257,7 +256,7 @@ def _run_cpu[func: def(Int) capturing[_] -> None](units: Int, workers: Int):
             ):
                 func(unit)
 
-    parallelize[take_chunks](workers, workers)
+    parallelize(take_chunks, workers, workers)
 
 
 # ===========================================================================
@@ -290,7 +289,7 @@ def extract_central_slices_rfft_3d(
     # A unit of work is one output row, not one pose: every pixel is its own
     # gather and store, so the rows of a pose can go to different workers (one
     # large slice then uses them all) without changing a bit of the result.
-    @parameter
+    @__parameter
     def worker[interp: Int](row: Int):
         var vp = row // p.proj_sidelength
         var y = row % p.proj_sidelength
@@ -333,7 +332,7 @@ def insert_central_slices_rfft_3d(
     var p = _insert_slice_3d_params(bufs, params_obj)
     var bv = Int(py=bufs[0].shape[0])
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -389,7 +388,7 @@ def extract_central_lines_rfft_3d(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -425,7 +424,7 @@ def insert_central_lines_rfft_3d(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -464,7 +463,7 @@ def extract_central_lines_rfft_2d(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -500,7 +499,7 @@ def insert_central_lines_rfft_2d(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -542,7 +541,7 @@ def extract_central_lines_rfft_2d_pose_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -587,7 +586,7 @@ def insert_central_lines_rfft_2d_pose_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -628,7 +627,7 @@ def insert_central_lines_rfft_2d_weight_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -670,7 +669,7 @@ def extract_central_lines_rfft_3d_pose_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -717,7 +716,7 @@ def insert_central_lines_rfft_3d_pose_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -760,7 +759,7 @@ def insert_central_lines_rfft_3d_weight_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -835,7 +834,7 @@ def extract_central_slices_rfft_3d_pose_grad(
     var p = _slice_3d_grad_params(bufs, params_obj, 0)
     var bv = Int(py=bufs[0].shape[0])
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -900,7 +899,7 @@ def insert_central_slices_rfft_3d_pose_grad(
     var p = _slice_3d_grad_params(bufs, params_obj, 0)
     var bv = Int(py=bufs[0].shape[0])
 
-    @parameter
+    @__parameter
     def worker[interp: Int](vp: Int):
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
@@ -953,7 +952,7 @@ def insert_central_slices_rfft_3d_weight_grad(
     var bv = Int(py=bufs[0].shape[0])
 
     # one unit of work per output row (see `extract_central_slices_rfft_3d`)
-    @parameter
+    @__parameter
     def worker[interp: Int](row: Int):
         var vp = row // p.proj_sidelength
         var y = row % p.proj_sidelength

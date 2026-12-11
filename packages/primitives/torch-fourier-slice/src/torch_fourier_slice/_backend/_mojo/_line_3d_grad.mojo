@@ -127,7 +127,7 @@ def _extract_line_3d_pose_grad_pixel[
     var k = _line_3d_k(direction, (db * p.bp + i_bp) * 3, sx)
     var half = _rfft_half(p.sidelength)
     var rec_b = TileTensor(
-        rec + i_bv * p.sidelength * p.sidelength * half * 2,
+        rec.unsafe_offset(i_bv * p.sidelength * p.sidelength * half * 2),
         row_major(p.sidelength, p.sidelength, half, 2),
     )
     var vg = _interp_3d_with_grad[interp](rec_b, k[0], k[1], k[2])
@@ -144,7 +144,8 @@ def _extract_line_3d_pose_grad_pixel[
     # read the cotangent through a tile view, as the forward/scatter kernels do:
     # a raw `C2(ptr[off], ptr[off + 1])` load reads zeros inside Metal kernels
     var grad_line_b = TileTensor(
-        grad_line + i_bv * p.bp * line_half * 2, row_major(p.bp, line_half, 2)
+        grad_line.unsafe_offset(i_bv * p.bp * line_half * 2),
+        row_major(p.bp, line_half, 2),
     )
     var gp = _load_c2_line(grad_line_b, i_bp, x)
     var pf = _line_3d_phase_factor(shifts_3d, i_bv, i_bp, k[0], k[1], k[2], p)
@@ -181,7 +182,7 @@ def _insert_line_3d_pose_grad_pixel[
     var k = _line_3d_k(direction, (db * p.bp + i_bp) * 3, sx)
     var half = _rfft_half(p.sidelength)
     var grad_rec_b = TileTensor(
-        grad_rec + i_bv * p.sidelength * p.sidelength * half * 2,
+        grad_rec.unsafe_offset(i_bv * p.sidelength * p.sidelength * half * 2),
         row_major(p.sidelength, p.sidelength, half, 2),
     )
     var vg = _interp_3d_with_grad[interp](grad_rec_b, k[0], k[1], k[2])
@@ -196,7 +197,7 @@ def _insert_line_3d_pose_grad_pixel[
         )
     var line_half = p.proj_sidelength_half()
     var lines_b = TileTensor(
-        lines + i_bv * p.bp * line_half * 2, row_major(p.bp, line_half, 2)
+        lines.unsafe_offset(i_bv * p.bp * line_half * 2), row_major(p.bp, line_half, 2)
     )
     var pv = _load_c2_line(lines_b, i_bp, x)
     var pf = _line_3d_phase_factor(shifts_3d, i_bv, i_bp, k[0], k[1], k[2], p)
@@ -306,6 +307,6 @@ def _insert_line_3d_weight_grad_pixel[
             )
         )
     var line_half = p.proj_sidelength_half()
-    grad_weight[(i_bv * p.bp + i_bp) * line_half + x] = (
+    grad_weight[unsafe_offset=(i_bv * p.bp + i_bp) * line_half + x] = (
         _input_line_scale(x, p.proj_sidelength) * acc
     )

@@ -9,10 +9,9 @@ raw device addresses (see `_mojo_backend/_gpu.py`), so nothing is staged.
 Every launcher enqueues on the `DeviceStream` it is handed, if any: torch's own
 CUDA stream (wrapped once per `DeviceSession`, see `image_interpolation_gpu.mojo`)
 so ordering with the surrounding torch ops is the stream's job. On Metal it is
-handed none (MAX has no stream object there: `ctx.stream()` raises "Metal
-stream not implemented") and launches on the `DeviceContext` itself, whose
-queue keeps the launches of one call in order; the entry point synchronises the
-context before returning.
+handed none (torch's MPS queue can't be wrapped as a `DeviceStream`) and
+launches on the `DeviceContext` itself, whose queue keeps the launches of one
+call in order; the entry point synchronises the context before returning.
 
 The backward kernels are specialised at compile time on which gradients they
 produce: the coordinate gradient needs `ndim` weight derivatives per tap and
@@ -26,7 +25,7 @@ body. The uniform runtime
 branch on `p.inner` is free, so the cores take it.
 """
 
-from std.gpu import global_idx
+from max.gpu import global_idx
 from std.math import ceildiv
 
 from max.gpu.host import DeviceContext, DeviceStream

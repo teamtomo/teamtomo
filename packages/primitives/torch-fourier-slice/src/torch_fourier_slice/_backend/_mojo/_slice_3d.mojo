@@ -57,7 +57,7 @@ def _extract_slice_3d_pixel[
     # per-volume 4D view of the rfft cube [d, h, w, 2] (zero-copy over `rec`)
     var half = _rfft_half(p.sidelength)
     var rec_b = TileTensor(
-        rec + i_bv * p.sidelength * p.sidelength * half * 2,
+        rec.unsafe_offset(i_bv * p.sidelength * p.sidelength * half * 2),
         row_major(p.sidelength, p.sidelength, half, 2),
     )
     var val = _interp_3d[interp](rec_b, k[0], k[1], k[2]) * p.mag_scale
@@ -80,7 +80,7 @@ def _extract_slice_3d_pixel[
     # per-volume 4D view of the projection block [bp, h, w, 2]
     var proj_half = p.proj_sidelength_half()
     var proj_b = TileTensor(
-        proj + i_bv * p.bp * p.proj_sidelength * proj_half * 2,
+        proj.unsafe_offset(i_bv * p.bp * p.proj_sidelength * proj_half * 2),
         row_major(p.bp, p.proj_sidelength, proj_half, 2),
     )
     _store_c2(proj_b, i_bp, y, x, val)
@@ -119,7 +119,7 @@ def _insert_slice_3d_pixel[
     # per-volume 4D view of the input projection block [bp, h, w, 2]
     var proj_half = p.proj_sidelength_half()
     var inp_b = TileTensor(
-        inp + i_bv * p.bp * p.proj_sidelength * proj_half * 2,
+        inp.unsafe_offset(i_bv * p.bp * p.proj_sidelength * proj_half * 2),
         row_major(p.bp, p.proj_sidelength, proj_half, 2),
     )
     var vin = _load_c2(inp_b, i_bp, y, x)
@@ -159,7 +159,7 @@ def _insert_slice_3d_pixel[
         wval = (
             scale
             * weights[
-                (
+                unsafe_offset=(
                     ((i_bv * p.bp + i_bp) * p.proj_sidelength + y)
                     * p.proj_sidelength_half()
                     + x
@@ -170,11 +170,11 @@ def _insert_slice_3d_pixel[
     # per-volume views: complex data [d, h, w, 2] and real weights [d, h, w]
     var half = _rfft_half(p.sidelength)
     var vol_b = TileTensor(
-        vol + i_bv * p.sidelength * p.sidelength * half * 2,
+        vol.unsafe_offset(i_bv * p.sidelength * p.sidelength * half * 2),
         row_major(p.sidelength, p.sidelength, half, 2),
     )
     var wvol_b = TileTensor(
-        wvol + i_bv * p.sidelength * p.sidelength * half,
+        wvol.unsafe_offset(i_bv * p.sidelength * p.sidelength * half),
         row_major(p.sidelength, p.sidelength, half),
     )
     _splat_3d[interp](

@@ -7,8 +7,8 @@ width. `bv` is the batch of volumes, `bp` the batch of projections.
 
 from std.atomic import Atomic, Ordering
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
-from std.gpu import WARP_SIZE, lane_id
-from std.gpu.primitives.warp import shuffle_idx, sum as _warp_sum
+from max.gpu import WARP_SIZE, lane_id
+from max.gpu.primitives.warp import shuffle_idx, sum as _warp_sum
 from std.python import PythonObject
 from std.sys import is_amd_gpu, is_apple_gpu, is_nvidia_gpu
 
@@ -27,9 +27,7 @@ comptime C8 = SIMD[
 # where a single buffer is passed. Origin erased (UntrackedOrigin) as it aliases foreign
 # torch memory the kernels read/write in place -- lifetime is managed explicitly by the
 # Python caller, not tracked by Mojo (and a struct field may not expose AnyOrigin).
-comptime Float32Ptr = UnsafePointer[
-    Scalar[DType.float32], UntrackedOrigin[mut=True]
-]
+comptime Float32Ptr = Pointer[Scalar[DType.float32], UntrackedOrigin[mut=True]]
 comptime BLOCK = 256
 comptime PI: Float32 = 3.14159265358979323846
 
@@ -742,12 +740,14 @@ def _grad_add(ptr: Float32Ptr, offset: Int, v: Float32, warp_uniform: Bool):
             var total = _warp_sum(v)
             if lane_id() == 0:
                 _ = Atomic.fetch_add[ordering=Ordering.RELAXED](
-                    ptr + offset, total
+                    ptr.unsafe_offset(offset), total
                 )
         else:
-            _ = Atomic.fetch_add[ordering=Ordering.RELAXED](ptr + offset, v)
+            _ = Atomic.fetch_add[ordering=Ordering.RELAXED](
+                ptr.unsafe_offset(offset), v
+            )
     else:
-        _ = Atomic.fetch_add[ordering=Ordering.RELAXED](ptr + offset, v)
+        _ = Atomic.fetch_add[ordering=Ordering.RELAXED](ptr.unsafe_offset(offset), v)
 
 
 @always_inline
@@ -979,13 +979,16 @@ def _slice_3d_shift_phase(
         var sb = 0 if p.bv_shift_2d == 1 else i_bv
         var sbase = (sb * p.bp + i_bp) * 2
         phase += (
-            coord_y * shifts_2d[sbase] + coord_x * shifts_2d[sbase + 1]
+            coord_y * shifts_2d[unsafe_offset=sbase]
+            + coord_x * shifts_2d[unsafe_offset=sbase + 1]
         ) * p.two_pi_over_proj_sidelength()
     if p.has_shifts_3d != 0:
         var sb3 = 0 if p.bv_shift_3d == 1 else i_bv
         var s3 = (sb3 * p.bp + i_bp) * 3
         phase += (
-            kz * shifts_3d[s3] + ky * shifts_3d[s3 + 1] + kx * shifts_3d[s3 + 2]
+            kz * shifts_3d[unsafe_offset=s3]
+            + ky * shifts_3d[unsafe_offset=s3 + 1]
+            + kx * shifts_3d[unsafe_offset=s3 + 2]
         ) * p.two_pi_over_sidelength()
     return phase
 
@@ -1005,9 +1008,9 @@ def _line_3d_k(
     Returns the sample coordinate (kz, ky, kx) in lanes 0..2 (lane 3 unused).
     """
     return SIMD[DType.float32, 4](
-        sx * direction[base + 0],
-        sx * direction[base + 1],
-        sx * direction[base + 2],
+        sx * direction[unsafe_offset=base + 0],
+        sx * direction[unsafe_offset=base + 1],
+        sx * direction[unsafe_offset=base + 2],
         0.0,
     )
 
@@ -1025,7 +1028,7 @@ def _line_2d_k(
     Returns the sample coordinate (ky, kx).
     """
     return SIMD[DType.float32, 2](
-        sx * direction[base + 0], sx * direction[base + 1]
+        sx * direction[unsafe_offset=base + 0], sx * direction[unsafe_offset=base + 1]
     )
 
 
@@ -1049,7 +1052,7 @@ def _line_2d_shift_phase(
     var sb = 0 if p.bv_shift_2d == 1 else i_bv
     var s2 = (sb * p.bp + i_bp) * 2
     return (
-        ky * shifts_2d[s2] + kx * shifts_2d[s2 + 1]
+        ky * shifts_2d[unsafe_offset=s2] + kx * shifts_2d[unsafe_offset=s2 + 1]
     ) * p.two_pi_over_sidelength()
 
 
@@ -1076,7 +1079,9 @@ def _line_3d_shift_phase(
     var sb3 = 0 if p.bv_shift_3d == 1 else i_bv
     var s3 = (sb3 * p.bp + i_bp) * 3
     return (
-        kz * shifts_3d[s3] + ky * shifts_3d[s3 + 1] + kx * shifts_3d[s3 + 2]
+        kz * shifts_3d[unsafe_offset=s3]
+        + ky * shifts_3d[unsafe_offset=s3 + 1]
+        + kx * shifts_3d[unsafe_offset=s3 + 2]
     ) * p.two_pi_over_sidelength()
 
 
@@ -1094,13 +1099,19 @@ def _rotated_coord(
     Returns the sample coordinate (kz, ky, kx) in lanes 0..2 (lane 3 unused).
     """
     var kz = (
-        rot[rot_base + 0] * sz + rot[rot_base + 1] * sy + rot[rot_base + 2] * sx
+        rot[unsafe_offset=rot_base + 0] * sz
+        + rot[unsafe_offset=rot_base + 1] * sy
+        + rot[unsafe_offset=rot_base + 2] * sx
     )
     var ky = (
-        rot[rot_base + 3] * sz + rot[rot_base + 4] * sy + rot[rot_base + 5] * sx
+        rot[unsafe_offset=rot_base + 3] * sz
+        + rot[unsafe_offset=rot_base + 4] * sy
+        + rot[unsafe_offset=rot_base + 5] * sx
     )
     var kx = (
-        rot[rot_base + 6] * sz + rot[rot_base + 7] * sy + rot[rot_base + 8] * sx
+        rot[unsafe_offset=rot_base + 6] * sz
+        + rot[unsafe_offset=rot_base + 7] * sy
+        + rot[unsafe_offset=rot_base + 8] * sx
     )
     return SIMD[DType.float32, 4](kz, ky, kx, 0.0)
 
