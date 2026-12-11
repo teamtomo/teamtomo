@@ -79,6 +79,12 @@ the default, always falls back.
   place. Raw device addresses (CUDA, and Metal's `gpuAddress`), torch's current
   CUDA stream (the default stream as `CU_STREAM_LEGACY`), and keeping Metal heaps
   resident and torch's MPS queue flushed before a launch.
+- `teamtomo_mojo_utils.strided`: `strided_arg(t)` describes a tensor as it lies
+  in memory (address with the storage offset, shape, strides in scalars; complex
+  as interleaved pairs with doubled strides) so that a kernel reads a
+  transposed, sliced, stepped, expanded or channels-last input in place,
+  without the `contiguous()` copy. `resolved(t)` applies lazy conjugate /
+  negative bits, which a raw-memory reader can't see.
 - `teamtomo_mojo_utils.testing`: `MojoDevices`, pytest skip marks for the kernel
   tests on each device.
 - `mojo/teamtomo_device_session.mojo`: `DeviceSession`, the per-device
@@ -86,6 +92,10 @@ the default, always falls back.
   through. A package builds its GPU module with this directory
   (`teamtomo_mojo_utils.MOJO_INCLUDE_DIR`) on the include path and imports it
   with `from teamtomo_device_session import DeviceSession`.
+- `mojo/teamtomo_strided.mojo`: `StridedTensor[dtype, rank]`, the Mojo side of
+  `strided_arg`: a pointer with runtime shape and strides, `DevicePassable` (a
+  kernel argument on CPU, CUDA and Metal), with `offset(i0, i1, ...)`, `load` and
+  `store`. Rebuilt in an entry point with `StridedTensor[...].from_python(arg)`.
 
 ## Development
 
