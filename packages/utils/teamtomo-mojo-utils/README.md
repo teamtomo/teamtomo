@@ -25,7 +25,7 @@ platform, for example:
 | Intel macOS | none natively; a Linux x86_64 container gives the CPU kernels only |
 | x86_64 Python under Rosetta on Apple silicon | a native arm64 Python |
 | macOS older than 15 | update macOS |
-| supported platform, `mojo` / `max` missing | `pip install 'mojo==1.0.0' 'max>=26.5.0'` |
+| supported platform, `mojo` / `max` missing | `pip install 'mojo==1.2.0' 'max>=26.7.0'` |
 | no Metal Toolchain (Xcode 26+) | `xcodebuild -downloadComponent MetalToolchain` |
 | `ptxas` failed (NVIDIA driver older than 580) | update the driver, or `MODULAR_NVPTX_COMPILER_PATH` |
 | the compiler failed | check the versions, clear the build cache (the warning prints it), retry, then open an issue |

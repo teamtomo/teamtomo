@@ -167,8 +167,8 @@ def test_missing_packages_on_a_supported_platform(here):
     message = _message(NOT_INSTALLED, here=here)
 
     assert diagnose(PKG, "cpu", NOT_INSTALLED, here=here).cause == "not-installed"
-    assert "pip install 'mojo==1.0.0' 'max>=26.5.0'" in message
-    assert "uv add 'mojo==1.0.0' 'max>=26.5.0'" in message
+    assert "pip install 'mojo==1.2.0' 'max>=26.7.0'" in message
+    assert "uv add 'mojo==1.2.0' 'max>=26.7.0'" in message
 
 
 def test_a_missing_mojo_now_warns():
@@ -325,4 +325,4 @@ def test_slow_calls_warn_once_per_reason():
 
 
 def test_requirements_come_from_the_package_metadata():
-    assert fallback._requirements() == ("mojo==1.0.0", "max>=26.5.0")
+    assert fallback._requirements() == ("mojo==1.2.0", "max>=26.7.0")

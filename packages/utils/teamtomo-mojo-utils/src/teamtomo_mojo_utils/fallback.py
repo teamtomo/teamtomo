@@ -18,7 +18,7 @@ Two environment variables change what happens:
   falling back.
 
 The platform facts quoted in the messages come from Modular's documentation
-for Mojo 1.0 (https://mojolang.org/1.0.0/docs/requirements/) and MAX
+for Mojo 1.2 (https://mojolang.org/docs/requirements/) and MAX 26.7
 (https://max.modular.com/stable/system-requirements/,
 https://max.modular.com/stable/gpu/hardware-compatibility/).
 """
@@ -56,7 +56,7 @@ MIN_GLIBC = (2, 34)
 MIN_MACOS = 15
 _GLIBC = f"{MIN_GLIBC[0]}.{MIN_GLIBC[1]}"
 # the pins of the mojo / max requirements, if the metadata can't be read
-_DEFAULT_REQUIREMENTS = ("mojo==1.0.0", "max>=26.5.0")
+_DEFAULT_REQUIREMENTS = ("mojo==1.2.0", "max>=26.7.0")
 
 _RULE = "=" * 70
 
@@ -181,8 +181,8 @@ def detect_gpu() -> str | None:
     return None
 
 
-#: The GPUs Mojo 1.0 can program, from Modular's GPU requirements
-#: (https://mojolang.org/1.0.0/docs/requirements/).
+#: The GPUs Mojo 1.2 can program, from Modular's GPU requirements
+#: (https://mojolang.org/docs/requirements/).
 SUPPORTED_GPUS = (
     "NVIDIA (driver 580 or newer): B200, B300, B100, DGX Spark, H200, H100, L4,\n"
     "    L40, A100, A10, A1000, T4, Jetson Thor / Orin / Orin Nano, and\n"
@@ -420,7 +420,7 @@ def diagnose(
             "no-gpu-target",
             "Mojo has no GPU code generation for this GPU:\n"
             f"  {gpu or 'not identified'}.\n"
-            "  Modular lists these GPUs as supported by Mojo 1.0:\n"
+            "  Modular lists these GPUs as supported by Mojo 1.2:\n"
             f"  {SUPPORTED_GPUS}",
             "run on one of the GPUs above (if yours is listed, check the\n"
             "  driver version), or keep the tensors on the CPU, where the Mojo\n"
