@@ -1,5 +1,6 @@
 """(sub-)tomogram reconstruction in pytorch."""
 
+import functools
 from typing import Any
 
 import einops
@@ -7,7 +8,6 @@ import numpy as np
 import torch
 from torch_fourier_rescale import fourier_rescale_rfft_2d
 from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
-from torch_grid_utils import fftfreq_grid
 from torch_tilt_series import (
     TiltSeries,
     load_tilt_series_images,
@@ -23,6 +23,29 @@ def _writable(data):
     if isinstance(data, np.ndarray) and not data.flags.writeable:
         data = data.copy()
     return data
+
+
+@functools.lru_cache(maxsize=8)
+def _sinc2_crop(n: int, sidelength: int, device: torch.device) -> torch.Tensor:
+    """sinc(|k|)^2 gridding correction over the central sidelength^3 crop.
+
+    Equal to cropping `sinc(fftfreq_grid((n,) * 3, fftshift=True, norm=True))**2`
+    to [lo:lo + sidelength] per axis, with lo = n // 2 - sidelength // 2, but
+    only evaluated at crop size. |k| is radial, so this is not separable.
+    """
+    lo = n // 2 - sidelength // 2
+    freq = torch.fft.fftshift(torch.fft.fftfreq(n, device=device))[lo : lo + sidelength]
+    s = sidelength
+    grid = torch.stack(
+        [
+            einops.repeat(freq, "d -> d h w", h=s, w=s),
+            einops.repeat(freq, "h -> d h w", d=s, w=s),
+            einops.repeat(freq, "w -> d h w", d=s, h=s),
+        ],
+        dim=-1,
+    )
+    grid = einops.reduce(grid**2, "... f -> ...", reduction="sum") ** 0.5
+    return torch.sinc(grid) ** 2
 
 
 def _reconstruct_subvolume(
@@ -99,23 +122,17 @@ def _reconstruct_subvolume(
         dim=(-3, -2, -1),
     )
 
-    patches = torch.fft.fftshift(patches, dim=(-3, -2, -1))
-
-    grid = fftfreq_grid(
-        image_shape=(sidelength_padded_output,) * 3,
-        rfft=False,
-        fftshift=True,
-        norm=True,
-        device=device,
-    )
-    patches = patches / torch.sinc(grid) ** 2
-
     # central crop keeping the centre [n // 2] at [sidelength // 2]; a symmetric
-    # crop of the (always even) padded box would leave sidelength + 1 when odd
-    lo = sidelength_padded_output // 2 - sidelength // 2
-    hi = lo + sidelength
-    patches = patches[..., lo:hi, lo:hi, lo:hi]
+    # crop of the (always even) padded box would leave sidelength + 1 when odd.
+    # The crop is taken straight from the un-fftshifted irfftn output: centred
+    # index lo + i of fftshift(patches) is index (i - sidelength // 2) mod n of
+    # patches, so only the kept voxels are gathered (no full-volume fftshift)
+    n = sidelength_padded_output
+    idx = (torch.arange(sidelength, device=device) - sidelength // 2) % n
+    patches = patches[..., idx[:, None, None], idx[None, :, None], idx[None, None, :]]
 
+    # gridding correction, evaluated only over the kept region
+    patches = patches / _sinc2_crop(n, sidelength, device)
     [patches] = einops.unpack(patches, ps, "* d h w")
 
     return patches
