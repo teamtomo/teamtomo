@@ -5,6 +5,56 @@ from typing import Optional
 import torch
 
 
+def _fftfreq_norm(
+    image_shape: tuple[int, ...],
+    rfft: bool,
+    fftshift: bool = False,
+    device: torch.device | None = None,
+) -> torch.Tensor:
+    """|k| at each DFT sample, in cycles per pixel.
+
+    Equal to ``torch_grid_utils.fftfreq_grid(image_shape, rfft, fftshift,
+    norm=True, device=device)``, but built by broadcasting the per-axis 1D
+    frequencies instead of materialising the ``(*shape, ndim)`` grid first.
+
+    Parameters
+    ----------
+    image_shape: tuple[int, ...]
+        Real-space shape of the image or volume.
+    rfft: bool
+        Whether the output is for a real FFT (last axis halved).
+    fftshift: bool
+        Whether the output is fftshifted (all axes but the last for an rfft).
+    device: torch.device | None
+        Device of the output.
+
+    Returns
+    -------
+    torch.Tensor
+        ``|k|`` with the shape of the (r)fft of ``image_shape``.
+    """
+    ndim = len(image_shape)
+    last_axis_freqs = torch.fft.rfftfreq if rfft else torch.fft.fftfreq
+    freqs = [torch.fft.fftfreq(n, device=device) for n in image_shape[:-1]]
+    freqs.append(last_axis_freqs(image_shape[-1], device=device))
+    if fftshift:
+        n_shifted = ndim - 1 if rfft else ndim
+        freqs = [
+            torch.fft.fftshift(f) if axis < n_shifted else f
+            for axis, f in enumerate(freqs)
+        ]
+
+    def _along(axis: int) -> torch.Tensor:
+        view = [1] * ndim
+        view[axis] = -1
+        return (freqs[axis] ** 2).view(view)
+
+    squared = _along(0)
+    for axis in range(1, ndim):
+        squared = squared + _along(axis)
+    return squared**0.5
+
+
 def _handle_dim(dim: int | tuple[int, ...], ndim: int) -> tuple[int, ...]:
     """Convert dim to positive and tuple.
 
