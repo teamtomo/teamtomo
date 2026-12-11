@@ -11,7 +11,10 @@ of a launch is a string of ~1us dispatcher calls and every one of them shows.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import torch
+from teamtomo_mojo_utils import report_slow_call
 from torch.autograd import forward_ad
 
 from torch_image_interpolation.backend import get_backend
@@ -23,7 +26,7 @@ from ._autograd import (
     InsertWeightsFunction,
     SampleFunction,
 )
-from ._kernels import kernels_available, load_error
+from ._kernels import PACKAGE, Kind, load_error, report_fallback
 
 _SUPPORTED_DTYPES = (torch.float32, torch.complex64)
 
@@ -53,6 +56,22 @@ def _has_tangent(*tensors: torch.Tensor | None) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class _Unsupported:
+    """Why the Mojo kernels can't serve a call.
+
+    ``kind`` names kernels that are unavailable. ``key`` marks a performance
+    cliff (an input the caller could change, or a mode the kernels lack) that
+    the ``auto`` backend warns about once per key; ``fix`` says what to do. The
+    rest (wrong shapes, mismatched devices, ...) the torch path raises for.
+    """
+
+    reason: str
+    kind: Kind | None = None
+    key: str | None = None
+    fix: str = ""
+
+
 _NEAREST, _LINEAR, _CUBIC = 0, 1, 2
 _INTERP_CODES: dict[tuple[str, int], dict[str, int]] = {
     ("sample", 1): {"nearest": _NEAREST, "linear": _LINEAR, "cubic": _CUBIC},
@@ -72,30 +91,76 @@ def _unsupported_reason(
     interpolation: str,
     values: torch.Tensor | None,
     weights: torch.Tensor | None,
-) -> str | None:
+) -> _Unsupported | None:
     """Why the Mojo kernels cannot serve this call, or None if they can."""
+    reason = _unsupported_input(
+        op, ndim, image, coordinates, interpolation, values, weights
+    )
+    if reason is not None:
+        return reason if isinstance(reason, _Unsupported) else _Unsupported(reason)
+    kind: Kind = "cpu" if image.device.type == "cpu" else "gpu"
+    error = load_error(kind)
+    if error is not None:
+        return _Unsupported(
+            f"the Mojo {kind} kernels are not available ({error!r})", kind=kind
+        )
+    return None
+
+
+def _unsupported_input(
+    op: str,
+    ndim: int,
+    image: torch.Tensor,
+    coordinates: torch.Tensor,
+    interpolation: str,
+    values: torch.Tensor | None,
+    weights: torch.Tensor | None,
+) -> _Unsupported | str | None:
+    """Why the kernels can't take these inputs (a cliff, or a plain reason)."""
     if interpolation not in _INTERP_CODES[op, ndim]:
         return (
             f"interpolation {interpolation!r} is not supported for a {ndim}D {op} "
             f"(one of {tuple(_INTERP_CODES[op, ndim])})"
         )
     if image.dtype not in _SUPPORTED_DTYPES:
-        return f"image dtype {image.dtype} is not supported (float32 / complex64 only)"
+        return _Unsupported(
+            f"the image dtype {image.dtype} is not supported by the Mojo kernels "
+            "(float32 / complex64 only)",
+            key=f"dtype:{image.dtype}",
+            fix="Convert the image with image.float() (or "
+            "image.to(torch.complex64)) to use them.",
+        )
     # Autograd modes the kernels' `autograd.Function`s do not implement. Inside
     # a torch.func transform the tensors are wrappers without a data pointer
     # and `Function.apply` requires a functorch-aware Function; a forward-mode
     # tangent would be dropped without a word. torch handles (or rejects) both.
     if _functorch_transforms_active():
-        return "a torch.func transform (grad, vmap, jvp, ...) is active"
+        return _Unsupported(
+            "a torch.func transform (grad, vmap, jvp, ...) is active, which the "
+            "Mojo kernels don't support",
+            key="torch.func",
+            fix="Use torch.autograd (loss.backward(), torch.autograd.grad) "
+            "instead of torch.func to keep the kernels.",
+        )
     if _has_tangent(image, coordinates, values, weights):
-        return "an input carries a forward-mode AD tangent"
+        return _Unsupported(
+            "an input carries a forward-mode AD tangent, which the Mojo kernels "
+            "don't support",
+            key="forward-ad",
+            fix="Use reverse-mode autodiff (torch.autograd) to keep the kernels.",
+        )
     # A lazy conjugate / negative view shares its base's memory and only carries
     # a flag: the kernels would read (and, inserting, write) the base's values.
     # Inputs that are only read are materialised before the launch (see
     # `_ops.materialized`); a lazy image is left to torch, which raises for a
     # conjugated image it samples and inserts through the view otherwise.
     if image.is_conj() or image.is_neg():
-        return "the image is a lazy conjugate / negative view"
+        return _Unsupported(
+            "the image is a lazy conjugate / negative view",
+            key="lazy-view",
+            fix="Materialise it with image.resolve_conj().resolve_neg() to use "
+            "the Mojo kernels.",
+        )
     device = image.device
     if coordinates.device != device:
         return "coordinates and image must be on the same device"
@@ -144,7 +209,13 @@ def _unsupported_reason(
                 f"coordinates and image, got {tuple(values.shape)}"
             )
         if not image.is_contiguous():
-            return "insertion requires a contiguous image (values are added in place)"
+            return _Unsupported(
+                "the Mojo insertion needs a contiguous image (values are added "
+                "in place)",
+                key="noncontiguous-image",
+                fix="Insert into a contiguous image (e.g. allocate it with "
+                "torch.zeros) to use the kernels.",
+            )
         if weights is not None:
             if weights.device != device:
                 return "weights and image must be on the same device"
@@ -154,7 +225,12 @@ def _unsupported_reason(
                     f"{tuple(spatial_shape)}, got {tuple(weights.shape)}"
                 )
             if weights.dtype != torch.float32 or not weights.is_contiguous():
-                return "weights must be a contiguous float32 tensor"
+                return _Unsupported(
+                    "the Mojo insertion needs contiguous float32 weights",
+                    key="weights",
+                    fix="Pass weights allocated as a contiguous float32 tensor "
+                    "to use the kernels.",
+                )
             if weights.is_neg():
                 return "the weights are a lazy negative view"
         # An in-place update of a leaf that requires grad is an error. Autograd
@@ -171,21 +247,25 @@ def _unsupported_reason(
     # fixed order.) torch's index_put_ switches to a deterministic algorithm
     # under this flag, and its grid_sample backward raises.
     if device_type != "cpu" and torch.are_deterministic_algorithms_enabled():
+        fix = (
+            "Turn torch.use_deterministic_algorithms off around these calls to "
+            "use the kernels, or keep the tensors on the CPU, where the Mojo "
+            "kernels are deterministic."
+        )
         if op == "insert":
-            return (
+            return _Unsupported(
                 "torch.use_deterministic_algorithms(True) is set and the Mojo "
-                "GPU insertion is not deterministic"
+                "GPU insertion is not deterministic",
+                key="deterministic-insert",
+                fix=fix,
             )
         if image.requires_grad and torch.is_grad_enabled():
-            return (
+            return _Unsupported(
                 "torch.use_deterministic_algorithms(True) is set and the Mojo "
-                "GPU image gradient of a sample is not deterministic"
+                "GPU image gradient of a sample is not deterministic",
+                key="deterministic-sample",
+                fix=fix,
             )
-    if device_type == "cpu":
-        if not kernels_available("cpu"):
-            return f"the Mojo cpu kernels are not available ({load_error('cpu')!r})"
-    elif not kernels_available("gpu"):
-        return f"the Mojo gpu kernels are not available ({load_error('gpu')!r})"
     return None
 
 
@@ -203,18 +283,24 @@ def should_use_mojo(
 
     Honours :func:`~torch_image_interpolation.backend.get_backend`: ``"torch"``
     never, ``"auto"`` when supported and available, ``"mojo"`` always -- raising
-    :class:`RuntimeError` with the reason if that is impossible.
+    :class:`RuntimeError` with the reason if that is impossible. When ``"auto"``
+    falls back for want of the kernels, or at a performance cliff, a
+    ``MojoFallbackWarning`` says why, once per process and reason.
     """
     backend = get_backend()
     if backend == "torch":
         return False
-    reason = _unsupported_reason(
+    unsupported = _unsupported_reason(
         op, ndim, image, coordinates, interpolation, values, weights
     )
-    if reason is None:
+    if unsupported is None:
         return True
     if backend == "mojo":
-        raise RuntimeError(f"backend 'mojo' requested but {reason}")
+        raise RuntimeError(f"backend 'mojo' requested but {unsupported.reason}")
+    if unsupported.kind is not None:
+        report_fallback(unsupported.kind)
+    elif unsupported.key is not None:
+        report_slow_call(PACKAGE, unsupported.key, unsupported.reason, unsupported.fix)
     return False
 
 

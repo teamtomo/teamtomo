@@ -11,12 +11,8 @@ Each is compiled, cached and loaded on its first use, not at import, by
 where a build is cached and what it is keyed on). When a module can't be had --
 the ``mojo`` package is not installed, the build fails, the built library can't
 be loaded, the process was forked after it was loaded -- the error is kept, and
-the ``auto`` backend uses torch instead. A warning says why, once per process
-and module, unless ``mojo`` simply isn't installed (the normal state of
-platforms without wheels).
-
-teamtomo-mojo-utils is installed with this package where ``mojo`` is (Linux and
-Apple Silicon macOS). Where it isn't, the kernels are reported as not installed.
+the ``auto`` backend uses torch instead, with a loud warning that says why and
+how to fix it, once per process and module (``teamtomo_mojo_utils.fallback``).
 """
 
 from __future__ import annotations
@@ -24,31 +20,27 @@ from __future__ import annotations
 import pathlib
 from typing import Literal
 
-try:
-    from teamtomo_mojo_utils import (
-        KernelLoader,
-        MojoForkedError,
-        MojoNotInstalledError,
-    )
-except ImportError:  # installed with mojo, on the platforms with its wheels
-    KernelLoader = None  # type: ignore[assignment,misc]
-
-    class MojoNotInstalledError(ImportError):  # type: ignore[no-redef]
-        """The ``mojo`` package (the compiler) is not installed."""
-
-    class MojoForkedError(ImportError):  # type: ignore[no-redef]
-        """The Mojo kernels were loaded before this process was forked."""
-
+from teamtomo_mojo_utils import (
+    KernelLoader,
+    MojoFallbackError,
+    MojoFallbackWarning,
+    MojoForkedError,
+    MojoNotInstalledError,
+    MojoSlowCallWarning,
+)
 
 __all__ = [
+    "MojoFallbackError",
     "MojoFallbackWarning",
     "MojoForkedError",
     "MojoNotInstalledError",
+    "MojoSlowCallWarning",
     "cpu_kernels",
     "device_session",
     "gpu_kernels",
     "kernels_available",
     "load_error",
+    "report_fallback",
 ]
 
 _MOJO_DIR = pathlib.Path(__file__).resolve().parent.parent / "_mojo"
@@ -59,29 +51,16 @@ _MODULE_NAMES: dict[Kind, str] = {
     "gpu": "image_interpolation_gpu",
 }
 
-#: the kernels, or None where teamtomo-mojo-utils (and mojo) isn't installed
-KERNELS = None if KernelLoader is None else KernelLoader(_MOJO_DIR, _MODULE_NAMES)
-
-_NOT_INSTALLED = (
-    "the Mojo kernels need the mojo and max packages, which are installed with "
-    "this package on Linux (glibc >= 2.34) and Apple Silicon macOS"
-)
-
-
-class MojoFallbackWarning(RuntimeWarning):
-    """The Mojo kernels are installed but unusable; the torch backend runs."""
+PACKAGE = "torch-image-interpolation"
+KERNELS = KernelLoader(_MOJO_DIR, _MODULE_NAMES, package=PACKAGE)
 
 
 def load_error(kind: Kind) -> ImportError | None:
     """Why the ``kind`` kernels can't be used in this process, if they can't."""
-    if KERNELS is None:
-        return MojoNotInstalledError(_NOT_INSTALLED)
     return KERNELS.load_error(kind)
 
 
 def _kernels(kind: Kind) -> object:
-    if KERNELS is None:
-        raise MojoNotInstalledError(_NOT_INSTALLED)
     return KERNELS.kernels(kind)
 
 
@@ -98,23 +77,20 @@ def gpu_kernels() -> object:
 def kernels_available(kind: Kind = "cpu") -> bool:
     """Return True if the ``kind`` Mojo kernels can be used in this process.
 
-    The first call for each ``kind`` triggers the (cached) compile. When the
-    kernels are installed but unusable, a :class:`MojoFallbackWarning` says why,
-    once per process.
+    The first call for each ``kind`` triggers the (cached) compile. Says
+    nothing: the dispatch warns when it falls back (:func:`report_fallback`).
+    """
+    return load_error(kind) is None
+
+
+def report_fallback(kind: Kind) -> None:
+    """Warn (once per process and kind) that the ``kind`` kernels aren't used.
+
+    See ``teamtomo_mojo_utils.fallback.report_fallback``.
     """
     error = load_error(kind)
-    if error is None:
-        return True
-    if KERNELS is not None:
-        KERNELS.warn_fallback(
-            kind,
-            error,
-            "torch-image-interpolation is using its torch backend, because the "
-            f"Mojo {kind} kernels are unavailable: {error}",
-            MojoFallbackWarning,
-            stacklevel=2,
-        )
-    return False
+    if error is not None:
+        KERNELS.report_fallback(kind, error)
 
 
 def device_session(index: int = 0) -> object:
@@ -126,6 +102,4 @@ def device_session(index: int = 0) -> object:
     through device 0's context. Sessions are cached because a fresh
     ``DeviceContext`` per call leaks the underlying Metal command queue.
     """
-    if KERNELS is None:
-        raise MojoNotInstalledError(_NOT_INSTALLED)
     return KERNELS.device_session(index)

@@ -11,10 +11,8 @@ Each is compiled, cached and loaded on its first use, not at import, by
 where a build is cached and what it is keyed on). When a module can't be had --
 the ``mojo`` package is not installed, the build fails, the built library can't
 be loaded, the process was forked after it was loaded -- the error is kept, and
-the ``auto`` backend uses torch instead.
-
-teamtomo-mojo-utils is installed with this package where ``mojo`` is (Linux and
-Apple Silicon macOS). Where it isn't, the kernels are reported as not installed.
+the ``auto`` backend uses torch instead, with a loud warning that says why and
+how to fix it (``teamtomo_mojo_utils.fallback``).
 """
 
 from __future__ import annotations
@@ -22,21 +20,11 @@ from __future__ import annotations
 import pathlib
 from typing import TYPE_CHECKING, Literal
 
-try:
-    from teamtomo_mojo_utils import (
-        KernelLoader,
-        MojoForkedError,
-        MojoNotInstalledError,
-    )
-except ImportError:  # installed with mojo, on the platforms with its wheels
-    KernelLoader = None  # type: ignore[assignment,misc]
-
-    class MojoNotInstalledError(ImportError):  # type: ignore[no-redef]
-        """The ``mojo`` package (the compiler) is not installed."""
-
-    class MojoForkedError(ImportError):  # type: ignore[no-redef]
-        """The Mojo kernels were loaded before this process was forked."""
-
+from teamtomo_mojo_utils import (
+    KernelLoader,
+    MojoForkedError,
+    MojoNotInstalledError,
+)
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -52,6 +40,7 @@ __all__ = [
     "kernel_kind",
     "load_error",
     "mojo_kernels_available",
+    "report_fallback",
 ]
 
 _MOJO_DIR = pathlib.Path(__file__).parent / "_mojo"
@@ -62,25 +51,16 @@ _MODULE_NAMES: dict[Kind, str] = {
     "gpu": "fourier_slice_gpu",
 }
 
-#: the kernels, or None where teamtomo-mojo-utils (and mojo) isn't installed
-KERNELS = None if KernelLoader is None else KernelLoader(_MOJO_DIR, _MODULE_NAMES)
-
-_NOT_INSTALLED = (
-    "the Mojo kernels need the mojo and max packages, which are installed with "
-    "this package on Linux (glibc >= 2.34) and Apple Silicon macOS"
-)
+PACKAGE = "torch-fourier-slice"
+KERNELS = KernelLoader(_MOJO_DIR, _MODULE_NAMES, package=PACKAGE)
 
 
 def load_error(kind: Kind = "cpu") -> ImportError | None:
     """Why the ``kind`` kernels can't be used in this process, or None if they can."""
-    if KERNELS is None:
-        return MojoNotInstalledError(_NOT_INSTALLED)
     return KERNELS.load_error(kind)
 
 
 def _kernels(kind: Kind) -> ModuleType:
-    if KERNELS is None:
-        raise MojoNotInstalledError(_NOT_INSTALLED)
     return KERNELS.kernels(kind)
 
 
@@ -126,20 +106,14 @@ def device_session(device: torch.device) -> object:
     in the context of the device the tensors live on, so a tensor on
     ``cuda:1`` must not be launched through device 0's context.
     """
-    if KERNELS is None:
-        raise MojoNotInstalledError(_NOT_INSTALLED)
     from ._device import device_index
 
     return KERNELS.device_session(device_index(device))
 
 
-def warn_fallback(
-    kind: Kind, error: ImportError, message: str, stacklevel: int
-) -> None:
-    """Warn ``message`` once per process and kernel kind; see ``KernelLoader``."""
-    from ..backend import MojoFallbackWarning
+def report_fallback(kind: Kind, error: ImportError) -> None:
+    """Warn (once per process and kind) that the ``kind`` kernels aren't used.
 
-    if KERNELS is not None:
-        KERNELS.warn_fallback(
-            kind, error, message, MojoFallbackWarning, stacklevel=stacklevel + 1
-        )
+    See ``teamtomo_mojo_utils.fallback.report_fallback``.
+    """
+    KERNELS.report_fallback(kind, error)

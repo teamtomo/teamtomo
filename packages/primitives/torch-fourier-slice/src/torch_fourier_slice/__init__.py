@@ -63,7 +63,14 @@ from ._removed import (
 from ._removed import (
     transform_slice_2d_multichannel as transform_slice_2d_multichannel,
 )
-from .backend import MojoFallbackWarning, get_backend, set_backend, use_backend
+from .backend import (
+    MojoFallbackError,
+    MojoFallbackWarning,
+    MojoSlowCallWarning,
+    get_backend,
+    set_backend,
+    use_backend,
+)
 from .backproject import (
     backproject_2d_to_3d,
     backproject_2d_to_3d_multichannel,
@@ -95,7 +102,9 @@ from .project import (
 from . import reference as reference  # isort: skip
 
 __all__ = [
+    "MojoFallbackError",
     "MojoFallbackWarning",
+    "MojoSlowCallWarning",
     "RemovedInTorchFourierSlice07Error",
     "backproject_2d_to_3d",
     "backproject_2d_to_3d_multichannel",

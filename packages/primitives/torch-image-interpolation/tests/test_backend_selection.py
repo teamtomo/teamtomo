@@ -6,6 +6,7 @@ import sys
 import textwrap
 import threading
 import types
+import warnings
 
 import pytest
 import teamtomo_mojo_utils
@@ -32,7 +33,6 @@ def auto_backend(monkeypatch):
 def fresh_kernels(monkeypatch):
     """Let the kernels load again under the test's fakes; restored afterwards."""
     monkeypatch.setattr(_kernels.KERNELS, "_state", {})
-    monkeypatch.setattr(_kernels.KERNELS, "_warned", set())
 
 
 def _fake_load_extension(monkeypatch, result):
@@ -108,19 +108,25 @@ def test_unknown_backend_raises():
 # ---------------------------------------------------------------------------
 
 
-def test_missing_mojo_falls_back_silently(monkeypatch, fresh_kernels, recwarn):
-    """The normal state of a platform without mojo wheels: no warning."""
+def test_missing_mojo_falls_back_with_a_warning(monkeypatch, fresh_kernels):
+    """auto keeps the functions running without mojo, and says so, once."""
     _fake_load_extension(
         monkeypatch, teamtomo_mojo_utils.MojoNotInstalledError("needs mojo and max")
     )
     image, coordinates = _image_and_coordinates()
 
-    assert not tii.mojo_available("cpu")
-    samples = sample_image_2d(image, coordinates)
+    assert not tii.mojo_available("cpu")  # asking doesn't warn
+    with pytest.warns(tii.MojoFallbackWarning) as warned:
+        samples = sample_image_2d(image, coordinates)
+        sample_image_2d(image, coordinates)
+    assert len(warned) == 1
+    message = str(warned[0].message)
+    assert "torch-image-interpolation is running WITHOUT its Mojo kernels" in message
+    assert "Mojo CPU kernels" in message
+    assert warned[0].filename == __file__  # points at the user's call
 
     with tii.use_backend("torch"):
         assert torch.equal(samples, sample_image_2d(image, coordinates))
-    assert not recwarn.list
     with tii.use_backend("mojo"), pytest.raises(RuntimeError, match="mojo and max"):
         sample_image_2d(image, coordinates)
 
@@ -137,8 +143,28 @@ def test_broken_kernels_fall_back_with_one_warning(monkeypatch, fresh_kernels):
         sample_image_2d(image, coordinates)
 
     assert len(warned) == 1
+    assert "import torch before numpy" in str(warned[0].message)
     with tii.use_backend("torch"):
         assert torch.equal(samples, sample_image_2d(image, coordinates))
+
+
+def test_quiet_silences_the_fallback(monkeypatch, fresh_kernels):
+    monkeypatch.setenv("TEAMTOMO_MOJO_QUIET", "1")
+    _fake_load_extension(monkeypatch, teamtomo_mojo_utils.MojoBuildError("boom"))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sample_image_2d(*_image_and_coordinates())
+
+
+def test_strict_raises_instead_of_falling_back(monkeypatch, fresh_kernels):
+    monkeypatch.setenv("TEAMTOMO_MOJO_STRICT", "1")
+    _fake_load_extension(monkeypatch, teamtomo_mojo_utils.MojoBuildError("boom"))
+
+    with pytest.raises(tii.MojoFallbackError, match="torch-image-interpolation"):
+        sample_image_2d(*_image_and_coordinates())
+    with tii.use_backend("torch"):  # an explicit choice of torch is no fallback
+        sample_image_2d(*_image_and_coordinates())
 
 
 def test_a_failed_gpu_module_leaves_the_cpu_kernels_alone(monkeypatch, fresh_kernels):
@@ -152,8 +178,9 @@ def test_a_failed_gpu_module_leaves_the_cpu_kernels_alone(monkeypatch, fresh_ker
     monkeypatch.setattr(build, "load_extension", load_extension)
 
     assert _kernels.cpu_kernels() is cpu_module
-    with pytest.warns(tii.MojoFallbackWarning, match="GPU compiler"):
-        assert not _kernels.kernels_available("gpu")
+    assert not _kernels.kernels_available("gpu")
+    with pytest.warns(tii.MojoFallbackWarning, match="(?s)GPU kernels.*GPU compiler"):
+        _kernels.report_fallback("gpu")
     assert _kernels.kernels_available("cpu")
 
 
@@ -166,8 +193,9 @@ def test_kernels_loaded_before_a_fork_are_unusable_in_the_child(
     parent = os.getpid()
     monkeypatch.setattr(os, "getpid", lambda: parent + 1)  # "the forked child"
 
-    with pytest.warns(tii.MojoFallbackWarning, match="fork"):
-        assert not _kernels.kernels_available("cpu")
+    assert not _kernels.kernels_available("cpu")
+    with pytest.warns(tii.MojoFallbackWarning, match="multiprocessing_context"):
+        sample_image_2d(*_image_and_coordinates())
     assert isinstance(_kernels.load_error("cpu"), _kernels.MojoForkedError)
     with pytest.raises(_kernels.MojoForkedError, match="spawn"):
         _kernels.cpu_kernels()
@@ -305,40 +333,5 @@ def test_child_pythons_start_when_another_python3_is_first_on_path(tmp_path):
         """,
         tmp_path,
         env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
-    )
-    assert result.returncode == 0 and "ok" in result.stdout, result.stderr
-
-
-def test_without_teamtomo_mojo_utils_the_torch_backend_runs_silently():
-    """Where mojo has no wheels (Windows, Intel macOS, old glibc) neither it nor
-    teamtomo-mojo-utils is installed: the package imports, reports the kernels
-    as not installed, and runs on torch without a warning."""
-    code = """
-import sys, warnings
-sys.modules["teamtomo_mojo_utils"] = None  # as if not installed
-warnings.simplefilter("error")
-import torch
-import torch_image_interpolation as tii
-from torch_image_interpolation._mojo_backend import _kernels
-
-assert _kernels.KERNELS is None
-assert not tii.mojo_available("cpu")
-assert not tii.mojo_available("mps")
-image = torch.randn(19, 23)
-coordinates = torch.rand(50, 2) * 18
-samples = tii.sample_image_2d(image, coordinates)
-with tii.use_backend("torch"):
-    assert torch.equal(samples, tii.sample_image_2d(image, coordinates))
-try:
-    with tii.use_backend("mojo"):
-        tii.sample_image_2d(image, coordinates)
-except RuntimeError as error:
-    assert "mojo and max" in str(error), error
-else:
-    raise AssertionError("the mojo backend must raise")
-print("ok")
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0 and "ok" in result.stdout, result.stderr

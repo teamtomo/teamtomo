@@ -9,9 +9,12 @@ Two backends exist:
   supports float32 / complex64 data.
 
 The default, ``"auto"``, uses the Mojo kernels whenever they can serve the
-call, and falls back to torch otherwise: for inputs they don't support, where
-they are not installed, where they failed to build or load (a warning says why,
-once), and in a process forked after they were loaded. The initial value can be
+call, and falls back to torch otherwise, so every function keeps working: for
+inputs they don't support, where they are not installed, where they failed to
+build or load, and in a process forked after they were loaded. A
+``MojoFallbackWarning`` says why and how to fix it, once per process and
+reason, whenever that costs speed (``TEAMTOMO_MOJO_QUIET=1`` silences it,
+``TEAMTOMO_MOJO_STRICT=1`` makes it an error). The initial value can be
 set with the ``TORCH_IMAGE_INTERPOLATION_BACKEND`` environment variable.
 
 >>> import torch_image_interpolation as tii

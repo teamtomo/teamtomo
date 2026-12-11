@@ -101,39 +101,3 @@ def test_importing_the_package_does_not_load_the_kernels():
         "assert 'mojo' not in sys.modules\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
-
-
-def test_without_teamtomo_mojo_utils_the_torch_backend_runs_silently():
-    """Where mojo has no wheels (Windows, Intel macOS, old glibc) neither it nor
-    teamtomo-mojo-utils is installed: the package imports, reports the kernels
-    as not installed, and runs on torch without a warning."""
-    code = """
-import sys, warnings
-sys.modules["teamtomo_mojo_utils"] = None  # as if not installed
-warnings.simplefilter("error")
-import torch
-import torch_fourier_slice as tfs
-from torch_fourier_slice._backend import _loader
-
-assert _loader.KERNELS is None
-assert not tfs.mojo_kernels_available()
-assert not tfs.mojo_kernels_available("mps")
-assert isinstance(_loader.load_error("gpu"), _loader.MojoNotInstalledError)
-volume = torch.randn(8, 8, 8)
-rotations = torch.eye(3)[None]
-projections = tfs.project_3d_to_2d(volume, rotations)
-with tfs.use_backend("torch"):
-    assert torch.equal(projections, tfs.project_3d_to_2d(volume, rotations))
-try:
-    with tfs.use_backend("mojo"):
-        tfs.project_3d_to_2d(volume, rotations)
-except RuntimeError as error:
-    assert "mojo and max" in str(error), error
-else:
-    raise AssertionError("the mojo backend must raise")
-print("ok")
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0 and "ok" in result.stdout, result.stderr
