@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import einops
 import torch
-from torch_grid_utils.fftfreq_grid import fftfreq_grid
+
+from torch_fourier_filter.utils import _fftfreq_norm
 
 
 def bandpass_filter(
@@ -48,29 +48,24 @@ def bandpass_filter(
         Bandpass filter.
     """
     # get the frequency grid
-    frequency_grid = fftfreq_grid(
+    frequency_grid = _fftfreq_norm(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,
-        norm=True,
         device=device,
     )
-    # get the frequency band
-    band = torch.logical_and(frequency_grid > low, frequency_grid <= high)
-    band_float = band.float()
-
-    # add cosine falloff
-    band_with_falloff = torch.logical_and(
-        frequency_grid > low - falloff, frequency_grid <= high + falloff
-    )
-    falloff_mask = torch.logical_and(band_with_falloff, ~band)
-    cutoffs = torch.tensor([low, high], dtype=torch.float32, device=device)
-    cutoffs = einops.rearrange(cutoffs, pattern="cutoffs -> cutoffs 1")
-    distance = torch.abs(frequency_grid[falloff_mask] - cutoffs)
-    distance = einops.reduce(distance, "cutoffs b -> b", reduction="min")
-    softened_values = torch.cos((distance / falloff) * (torch.pi / 2))
-    band_float[falloff_mask] = softened_values
-    return band_float
+    # flat response on (low, high], quarter-cosine ramps within `falloff` of it
+    in_band = (frequency_grid > low) & (frequency_grid <= high)
+    band_float = in_band.float()
+    if falloff <= 0:  # no ramps
+        return band_float
+    in_falloff = (frequency_grid > low - falloff) & (frequency_grid <= high + falloff)
+    in_falloff &= ~in_band
+    # cos(distance to the nearest cutoff / falloff * pi / 2), in place
+    softened = (frequency_grid - low).abs_()
+    softened = torch.minimum(softened, (frequency_grid - high).abs_(), out=softened)
+    softened = softened.div_(falloff).mul_(torch.pi / 2).cos_()
+    return torch.where(in_falloff, softened, band_float)
 
 
 def low_pass_filter(
@@ -197,11 +192,10 @@ def bandpass_filter_hyptan(
     bandpass: torch.Tensor
         Values in ``[0, 1]``, same shape as the frequency grid.
     """
-    frequency_grid = fftfreq_grid(
+    frequency_grid = _fftfreq_norm(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,
-        norm=True,
         device=device,
     )
     span = high - low
