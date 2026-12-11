@@ -7,7 +7,6 @@ GPU.
 import os
 import threading
 import types
-import warnings
 
 import pytest
 
@@ -15,24 +14,22 @@ from teamtomo_mojo_utils import (
     MOJO_INCLUDE_DIR,
     KernelLoader,
     MojoBuildError,
+    MojoFallbackWarning,
     MojoForkedError,
     MojoLoadError,
     MojoNotInstalledError,
     build,
+    fallback,
 )
 
 NAMES = {"cpu": "pkg_cpu", "gpu": "pkg_gpu"}
-
-
-class FallbackWarning(RuntimeWarning):
-    pass
 
 
 @pytest.fixture
 def loader(tmp_path):
     for name in NAMES.values():
         (tmp_path / f"{name}.mojo").write_text("")
-    return KernelLoader(tmp_path, NAMES)
+    return KernelLoader(tmp_path, NAMES, package="pkg")
 
 
 def _fake_load_extension(monkeypatch, result, gpu_result=None):
@@ -205,45 +202,51 @@ def test_no_session_without_the_gpu_kernels(monkeypatch, loader):
 
 
 # ---------------------------------------------------------------------------
-# the fallback warning
+# the fallback warning (the messages are tested in test_mojo_utils_fallback.py)
 # ---------------------------------------------------------------------------
 
 
-def _warn(loader, kind, error):
-    loader.warn_fallback(kind, error, f"no {kind}: {error}", FallbackWarning)
+@pytest.fixture
+def fresh_warnings(monkeypatch):
+    monkeypatch.setattr(fallback, "_warned", set())
+    monkeypatch.delenv(fallback.QUIET_ENV, raising=False)
+    monkeypatch.delenv(fallback.STRICT_ENV, raising=False)
 
 
-def test_fallback_warns_once_per_kind_and_process(monkeypatch, loader):
+def test_fallback_warns_once_per_kind_and_process(monkeypatch, loader, fresh_warnings):
     error = MojoLoadError("libstdc++.so.6: GLIBCXX_3.4.30")
-    with pytest.warns(FallbackWarning) as warned:
-        _warn(loader, "cpu", error)
-        _warn(loader, "cpu", error)
-        _warn(loader, "gpu", error)
-    assert [str(w.message) for w in warned] == [
-        f"no cpu: {error}",
-        f"no gpu: {error}",
-    ]
+    with pytest.warns(MojoFallbackWarning) as warned:
+        loader.report_fallback("cpu", error)
+        loader.report_fallback("cpu", error)
+        loader.report_fallback("gpu", error)
+    assert len(warned) == 2
+    assert "Mojo CPU kernels" in str(warned[0].message)
+    assert "Mojo GPU kernels" in str(warned[1].message)
+    assert all("pkg is running WITHOUT" in str(w.message) for w in warned)
 
     parent = os.getpid()
     monkeypatch.setattr(os, "getpid", lambda: parent + 1)
-    with pytest.warns(FallbackWarning):
-        _warn(loader, "cpu", error)
+    with pytest.warns(MojoFallbackWarning):
+        loader.report_fallback("cpu", error)
 
 
-def test_a_missing_mojo_package_is_not_warned_about(loader):
-    """The normal state of platforms without mojo wheels."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        _warn(loader, "cpu", MojoNotInstalledError("needs mojo and max"))
+def test_a_missing_mojo_package_is_warned_about(loader, fresh_warnings):
+    with pytest.warns(MojoFallbackWarning, match="pkg is running WITHOUT"):
+        loader.report_fallback("cpu", MojoNotInstalledError("needs mojo and max"))
 
 
-def test_fallback_warning_points_at_the_caller(loader):
+def test_build_failures_name_the_cache_to_clear(loader, fresh_warnings):
+    with pytest.warns(MojoFallbackWarning) as warned:
+        loader.report_fallback("cpu", MojoBuildError("error: boom"))
+    for directory in build.cache_dirs("pkg_cpu", loader.source_dir):
+        assert str(directory) in str(warned[0].message)
+
+
+def test_fallback_warning_points_at_the_caller(loader, fresh_warnings):
     def public_function():
-        loader.warn_fallback(
-            "cpu", MojoBuildError("x"), "fallback", FallbackWarning, stacklevel=2
-        )
+        loader.report_fallback("cpu", MojoBuildError("x"), stacklevel=2)
 
-    with pytest.warns(FallbackWarning) as warned:
+    with pytest.warns(MojoFallbackWarning) as warned:
         public_function()  # the warning should point at this line
     assert warned[0].filename == __file__
-    assert warned[0].lineno == public_function.__code__.co_firstlineno + 6
+    assert warned[0].lineno == public_function.__code__.co_firstlineno + 4

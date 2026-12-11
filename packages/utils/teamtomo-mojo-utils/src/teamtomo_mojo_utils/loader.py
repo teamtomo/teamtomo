@@ -12,9 +12,9 @@ on a GPU never builds the GPU module.
 When a module can't be had -- the ``mojo`` package is not installed, the build
 fails, the built library can't be loaded -- the error is kept and returned by
 :meth:`KernelLoader.load_error`, so that the package can fall back to its torch
-implementation. :meth:`KernelLoader.warn_fallback` says why, once per process
-and module, unless ``mojo`` simply isn't installed (the normal state of
-platforms without wheels).
+implementation. :meth:`KernelLoader.report_fallback` says so loudly, with the
+cause and a fix, once per process, package and kind of kernels (see
+:mod:`teamtomo_mojo_utils.fallback`).
 
 A process forked after a module was loaded can't use it: the Mojo runtime's
 worker threads don't exist in the child, and a kernel call would wait for them
@@ -28,11 +28,10 @@ from __future__ import annotations
 import os
 import pathlib
 import threading
-import warnings
 from typing import TYPE_CHECKING, Literal
 
-from . import build
-from .build import MOJO_INCLUDE_DIR, MojoBuildError, MojoNotInstalledError
+from . import build, fallback
+from .build import MOJO_INCLUDE_DIR, MojoBuildError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -69,6 +68,9 @@ class KernelLoader:
         Directories the sources import Mojo modules from (``mojo build -I``).
         Defaults to :data:`~teamtomo_mojo_utils.build.MOJO_INCLUDE_DIR`, the
         Mojo sources of this package.
+    package
+        The distribution name of the package, e.g. ``"torch-fourier-slice"``,
+        for the fallback warnings.
     """
 
     def __init__(
@@ -76,7 +78,10 @@ class KernelLoader:
         source_dir: pathlib.Path,
         module_names: Mapping[Kind, str],
         include_dirs: Iterable[pathlib.Path] = (MOJO_INCLUDE_DIR,),
+        *,
+        package: str,
     ) -> None:
+        self.package = package
         self.source_dir = pathlib.Path(source_dir)
         self.module_names = dict(module_names)
         self.include_dirs = tuple(include_dirs)
@@ -84,8 +89,6 @@ class KernelLoader:
         # per kind: the module or the error that stopped it loading, and the
         # process that loaded it
         self._state: dict[str, tuple[ModuleType | ImportError, int]] = {}
-        # (kind, process) pairs that have been warned about
-        self._warned: set[tuple[str, int]] = set()
         self._sessions: dict[int, object] = {}
         # separate from `_lock`, which creating a session's module may take
         self._sessions_lock = threading.Lock()
@@ -153,22 +156,23 @@ class KernelLoader:
                     self._sessions[index] = session
         return session
 
-    def warn_fallback(
-        self,
-        kind: Kind,
-        error: ImportError,
-        message: str,
-        category: type[Warning],
-        stacklevel: int = 1,
+    def report_fallback(
+        self, kind: Kind, error: ImportError, stacklevel: int | None = None
     ) -> None:
-        """Warn ``message`` once per process and ``kind`` (CPU or GPU kernels).
+        """Report that the package runs on torch because the ``kind`` kernels failed.
 
-        Not for a missing ``mojo`` package (:class:`MojoNotInstalledError`):
-        that is the normal state of platforms without wheels for it.
-        ``stacklevel`` counts from the caller, as for :func:`warnings.warn`.
+        A :class:`~teamtomo_mojo_utils.fallback.MojoFallbackWarning` naming the
+        cause and a fix, once per process and ``kind``; see
+        :func:`teamtomo_mojo_utils.fallback.report_fallback` (which also covers
+        ``TEAMTOMO_MOJO_QUIET`` and ``TEAMTOMO_MOJO_STRICT``, and where the
+        warning points by default). An explicit ``stacklevel`` counts from the
+        caller, as for :func:`warnings.warn`.
         """
-        key = (kind, os.getpid())
-        if isinstance(error, MojoNotInstalledError) or key in self._warned:
-            return
-        self._warned.add(key)
-        warnings.warn(message, category, stacklevel=stacklevel + 1)
+        name = self.module_names.get(kind, "")
+        fallback.report_fallback(
+            self.package,
+            kind,
+            error,
+            cache_dirs=build.cache_dirs(name, self.source_dir) if name else (),
+            stacklevel=None if stacklevel is None else stacklevel + 1,
+        )

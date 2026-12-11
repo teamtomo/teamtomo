@@ -85,6 +85,10 @@ class MojoBuildError(ImportError):
     """The Mojo compiler is installed but could not build the kernels."""
 
 
+class MojoCacheError(MojoBuildError):
+    """There is no writable directory to cache the compiled kernels in."""
+
+
 class MojoLoadError(ImportError):
     """The kernels were built but the shared library could not be loaded."""
 
@@ -287,7 +291,7 @@ def _cached_or_built_library(
             _build(root_file, library, include_dirs)
             _prune(directory, name, keep=library)
             return library
-    raise MojoBuildError(
+    raise MojoCacheError(
         "no writable directory to cache the compiled Mojo kernels in (tried "
         + ", ".join(str(directory) for directory in candidates)
         + f"); set {CACHE_DIR_ENV} to one"
