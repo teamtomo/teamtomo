@@ -17,12 +17,14 @@ float32 CPU tensors (see each docstring for the order) and `params` a
 """
 
 from std.math import ceildiv, floor, round
+from std.memory.alloc import unsafe_alloc
 from std.os import abort
 from std.python import PythonObject
 from std.python.bindings import PythonModuleBuilder
 from std.sys import num_physical_cores
 
 from max.algorithm import parallelize
+from teamtomo_spline import BSPLINE, CATMULL_ROM
 
 from _common import (
     CUBIC,
@@ -32,6 +34,13 @@ from _common import (
     InterpParams,
     _ptr,
     _read_params,
+)
+from _deform import (
+    DeformParams,
+    I32Ptr,
+    _x_interval,
+    deform_row_cpu,
+    read_deform_params,
 )
 from _interp import (
     _base_index,
@@ -481,6 +490,120 @@ def insert_backward(
     return PythonObject(0)
 
 
+# ---------------------------------------------------------------------------
+# apply_deformation_field: bufs = (frames, shifts, out, acc)
+# ---------------------------------------------------------------------------
+
+# Fewest frame pixels a worker is given; rows are dealt out in this many items
+# per worker, to balance rows that cost more (a sample's taps spread over more
+# cache lines where the shifts vary more).
+comptime MIN_PIXELS_PER_WORKER = 65536
+comptime ROW_ITEMS_PER_WORKER = 8
+
+
+def _deform_cpu[
+    kind: Int, interp: Int, write: Bool, sum: Bool
+](frames: F32Ptr, shifts: F32Ptr, dst: F32Ptr, acc: F32Ptr, p: DeformParams):
+    var h = Int(p.h)
+    var wd = Int(p.w)
+    # each column's x knot interval and the position in it: the same in every
+    # row and frame
+    var x_interval = unsafe_alloc[Int32](wd)
+    var x_t = unsafe_alloc[Float32](wd)
+    for x in range(wd):
+        var i = 0
+        var t: Float32 = 0.0
+        _x_interval(x, p, i, t)
+        x_interval[unsafe_offset=x] = Int32(i)
+        x_t[unsafe_offset=x] = t
+    var xi = I32Ptr(unsafe_from_address=Int(x_interval))
+    var xt = F32Ptr(unsafe_from_address=Int(x_t))
+    var table_size = 8 * p.intervals()
+    var workers = min(Int(p.threads), num_physical_cores())
+    var pixels = Int(p.t) * h * wd
+    workers = max(min(workers, pixels // MIN_PIXELS_PER_WORKER, h), 1)
+    var n_items = min(h, workers * ROW_ITEMS_PER_WORKER)
+    var rows_per_item = ceildiv(h, n_items)
+    n_items = ceildiv(h, rows_per_item)
+
+    def item(
+        ci: Int,
+    ) {imm h, imm rows_per_item, imm table_size, imm frames, imm shifts, imm dst, imm acc, imm xi, imm xt, imm p}:
+        var table_mem = unsafe_alloc[Float32](table_size)
+        var table = F32Ptr(unsafe_from_address=Int(table_mem))
+        for y in range(ci * rows_per_item, min(h, (ci + 1) * rows_per_item)):
+            deform_row_cpu[kind, interp, write, sum](
+                y, frames, shifts, dst, acc, xi, xt, table, p
+            )
+        table_mem.unsafe_free()
+
+    if workers <= 1:
+        for ci in range(n_items):
+            item(ci)
+    else:
+        parallelize(item, n_items, workers)
+    x_interval.unsafe_free()
+    x_t.unsafe_free()
+
+
+def _deform_dispatch_output[
+    kind: Int, interp: Int
+](
+    frames: F32Ptr,
+    shifts: F32Ptr,
+    dst: F32Ptr,
+    acc: F32Ptr,
+    p: DeformParams,
+    write: Bool,
+    sum: Bool,
+):
+    if write and sum:
+        _deform_cpu[kind, interp, True, True](frames, shifts, dst, acc, p)
+    elif sum:
+        _deform_cpu[kind, interp, False, True](frames, shifts, dst, acc, p)
+    else:
+        _deform_cpu[kind, interp, True, False](frames, shifts, dst, acc, p)
+
+
+def apply_deformation_field(
+    bufs: PythonObject, params_obj: PythonObject
+) raises -> PythonObject:
+    """Resample frames through per-frame spline shift fields.
+
+    bufs = (frames, shifts, out, acc); see `_deform.mojo`.
+    """
+    var p = read_deform_params(params_obj)
+    var kind = Int(py=params_obj.spline)
+    var interp = Int(py=params_obj.interp)
+    var write = Int(py=params_obj.write) != 0
+    var sum = Int(py=params_obj.sum) != 0
+    if p.t == 0 or p.h == 0 or p.w == 0:
+        return PythonObject(0)
+    var frames = _ptr(bufs[0])
+    var shifts = _ptr(bufs[1])
+    var dst = _ptr(bufs[2])
+    var acc = _ptr(bufs[3])
+    if kind == BSPLINE:
+        if interp == LINEAR:
+            _deform_dispatch_output[BSPLINE, LINEAR](
+                frames, shifts, dst, acc, p, write, sum
+            )
+        else:
+            _deform_dispatch_output[BSPLINE, CUBIC](
+                frames, shifts, dst, acc, p, write, sum
+            )
+    else:
+        if interp == LINEAR:
+            _deform_dispatch_output[CATMULL_ROM, LINEAR](
+                frames, shifts, dst, acc, p, write, sum
+            )
+        else:
+            _deform_dispatch_output[CATMULL_ROM, CUBIC](
+                frames, shifts, dst, acc, p, write, sum
+            )
+    return PythonObject(0)
+
+
 @export
 def PyInit_image_interpolation_cpu() abi("C") -> PythonObject:
     try:
@@ -496,6 +619,10 @@ def PyInit_image_interpolation_cpu() abi("C") -> PythonObject:
         )
         m.def_function[insert_backward](
             "insert_backward", docstring="Adjoint of insert_forward (CPU)."
+        )
+        m.def_function[apply_deformation_field](
+            "apply_deformation_field",
+            docstring="Resample frames through spline shift fields (CPU).",
         )
         return m.finalize()
     except e:

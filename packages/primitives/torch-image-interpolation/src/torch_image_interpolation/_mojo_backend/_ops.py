@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import functools
 import warnings
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import torch
 
@@ -310,3 +310,73 @@ def insert_weights_backward(
     )
     assert grad_coords is not None
     return grad_coords
+
+
+# ---------------------------------------------------------------------------
+# deformation fields
+# ---------------------------------------------------------------------------
+
+
+class DeformParams(NamedTuple):
+    """Scalar parameters of an ``apply_deformation_field`` launch (read by NAME)."""
+
+    t: int
+    h: int
+    w: int
+    nh: int
+    nw: int
+    threads: int
+    spline: int
+    interp: int
+    write: int
+    sum: int
+
+
+def apply_deformation_field(
+    frames: torch.Tensor,
+    shifts: torch.Tensor,
+    spline: int,
+    interp: int,
+    *,
+    write: bool,
+    sum: bool,
+) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+    """Resampled ``(t, h, w)`` frames and/or their ``(h, w)`` sum, in one pass.
+
+    ``frames`` is contiguous float32 ``(t, h, w)``, ``shifts`` contiguous
+    float32 ``(t, 2, nh, nw)`` on the same device; see ``_mojo/_deform.mojo``.
+    """
+    t, h, w = frames.shape
+    nh, nw = shifts.shape[-2:]
+    dev = frames.device
+    out = torch.empty_like(frames) if write else _dummy(dev)
+    acc = torch.empty((h, w), dtype=torch.float32, device=dev) if sum else _dummy(dev)
+    params = DeformParams(
+        t, h, w, nh, nw, torch.get_num_threads(), spline, interp, int(write), int(sum)
+    )
+    if t == 0 and sum:
+        acc.zero_()
+    _launch_deform(frames, shifts, out, acc, params)
+    return (out if write else None, acc if sum else None)
+
+
+def _launch_deform(
+    frames: torch.Tensor,
+    shifts: torch.Tensor,
+    out: torch.Tensor,
+    acc: torch.Tensor,
+    params: DeformParams,
+) -> None:
+    bufs = (frames, shifts, out, acc)
+    device = frames.device
+    kernels: Any
+    if device.type == "cpu":
+        kernels = cpu_kernels()
+        kernels.apply_deformation_field(bufs, params)
+    else:
+        # load (and on first use, build) the kernels before the launch prep:
+        # a build in between would let Metal evict the heaps it made resident
+        kernels = gpu_kernels()
+        session = device_session(device_index(device))
+        addrs = prepare_launch(device, bufs)
+        kernels.apply_deformation_field_gpu(session, bufs, params, addrs)
