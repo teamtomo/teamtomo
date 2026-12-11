@@ -1,0 +1,49 @@
+# --- NEP 29 minimum-version bump ---
+#
+# Monthly, raises the minimum supported Python and NumPy versions to follow NEP 29
+# (https://numpy.org/neps/nep-0029-deprecation_policy.html) with
+# `scripts/nep29.py --apply`, and opens (or updates) a single PR with the bumps.
+# This is not a required check; `uv run scripts/nep29.py --check` shows the drift.
+#
+# Token: GITHUB_TOKEN cannot push changes to .github/workflows/ (needed when the CI
+# matrix drops a Python), and PRs it opens do not trigger CI. Set the optional
+# NEP29_BUMP_TOKEN secret (contents, pull-requests and workflows write) to fix both.
+
+name: NEP 29 version bump
+
+on:
+  schedule:
+    - cron: "0 4 1 * *" # 04:00 UTC on the 1st of each month
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    name: Raise minimum Python and NumPy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+
+      # Rewrites requires-python, classifiers, numpy lower bounds, ruff/mypy
+      # targets, the CI matrix and .python-version, then runs `uv lock`.
+      - name: Apply NEP 29
+        id: nep29
+        run: uv run scripts/nep29.py --apply
+
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          token: ${{ secrets.NEP29_BUMP_TOKEN || github.token }}
+          branch: chore/nep29-version-bump
+          delete-branch: true
+          title: "chore: raise minimum Python and NumPy versions per NEP 29"
+          commit-message: |
+            chore: raise minimum Python to ${{ steps.nep29.outputs.python }} and NumPy to ${{ steps.nep29.outputs.numpy }} per NEP 29
+          body: |
+            Raises the minimum supported versions to Python ${{ steps.nep29.outputs.python }} and NumPy ${{ steps.nep29.outputs.numpy }}, following [NEP 29](https://numpy.org/neps/nep-0029-deprecation_policy.html), via `scripts/nep29.py --apply` ([run log](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) lists each change). Dropping a version breaks users still on it, so merge this ahead of a minor release, never a patch release.
