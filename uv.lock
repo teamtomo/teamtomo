@@ -9,6 +9,7 @@ resolution-markers = [
 [manifest]
 members = [
     "alnfile",
+    "etomofiles",
     "imodmodel",
     "mdocfile",
     "starfile",
@@ -850,17 +851,52 @@ wheels = [
 
 [[package]]
 name = "etomofiles"
-version = "0.1.2"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "packages/io/etomofiles" }
 dependencies = [
     { name = "mrcfile" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d1/4d/be07d1b7f19bc61818fe9bada35b15935104c1f03a9267997510bb01a0bb/etomofiles-0.1.2.tar.gz", hash = "sha256:2e5778145378a0b748f0c6eff39e751e8e426ce88c5167b16ffcfb9b693f19c7", size = 18245, upload-time = "2026-06-30T23:52:03.824Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b5/74/ccef45630e9eebab4c594caeba2bf9dfafd637028fcd11896bdc0a2f0886/etomofiles-0.1.2-py3-none-any.whl", hash = "sha256:a066b0272b5946a29c4f681b9e90878bf769880a675b69dd71b824d01a19cbf8", size = 9691, upload-time = "2026-06-30T23:52:02.413Z" },
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit-uv" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "mrcfile", specifier = ">=1.3.0" },
+    { name = "numpy", specifier = ">=1.19.0" },
+    { name = "pandas", specifier = ">=1.3.0" },
+    { name = "pydantic", specifier = ">=2.0.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit-uv" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
 ]
 
 [[package]]
@@ -4135,6 +4171,7 @@ name = "teamtomo"
 source = { editable = "." }
 dependencies = [
     { name = "alnfile" },
+    { name = "etomofiles" },
     { name = "imodmodel" },
     { name = "mdocfile" },
     { name = "starfile" },
@@ -4200,6 +4237,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "alnfile", editable = "packages/io/alnfile" },
+    { name = "etomofiles", editable = "packages/io/etomofiles" },
     { name = "imodmodel", editable = "packages/io/imodmodel" },
     { name = "mdocfile", editable = "packages/io/mdocfile" },
     { name = "starfile", editable = "packages/io/starfile" },
@@ -5952,7 +5990,7 @@ test = [
 requires-dist = [
     { name = "alnfile", marker = "extra == 'io'", editable = "packages/io/alnfile" },
     { name = "einops" },
-    { name = "etomofiles", marker = "extra == 'io'" },
+    { name = "etomofiles", marker = "extra == 'io'", editable = "packages/io/etomofiles" },
     { name = "mrcfile", marker = "extra == 'io'" },
     { name = "numpy" },
     { name = "torch" },
@@ -5967,7 +6005,7 @@ provides-extras = ["io"]
 [package.metadata.requires-dev]
 dev = [
     { name = "alnfile", editable = "packages/io/alnfile" },
-    { name = "etomofiles" },
+    { name = "etomofiles", editable = "packages/io/etomofiles" },
     { name = "ipython" },
     { name = "mrcfile" },
     { name = "mypy" },
@@ -5981,7 +6019,7 @@ dev = [
 ]
 test = [
     { name = "alnfile", editable = "packages/io/alnfile" },
-    { name = "etomofiles" },
+    { name = "etomofiles", editable = "packages/io/etomofiles" },
     { name = "mrcfile" },
     { name = "pytest" },
     { name = "pytest-cov" },
