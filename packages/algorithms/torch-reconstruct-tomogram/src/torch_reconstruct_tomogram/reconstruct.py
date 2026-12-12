@@ -121,6 +121,20 @@ def _reconstruct_subvolume(
     return patches
 
 
+def _box_highpass(
+    tilt_series: TiltSeries, sidelength: int, output_pixel_spacing: float | None
+) -> float:
+    """High-pass cutoff, in cycles per input pixel, of one period per box.
+
+    A box of `sidelength` output voxels spans
+    `sidelength * output_pixel_spacing` Angstroms.
+    """
+    input_pixel_spacing = tilt_series.pixel_spacing  # raises if unset
+    if output_pixel_spacing is None:
+        output_pixel_spacing = input_pixel_spacing
+    return min(0.5, input_pixel_spacing / (sidelength * output_pixel_spacing))
+
+
 def _resolve_images(
     tilt_series: TiltSeries,
     images: torch.Tensor | None,
@@ -184,14 +198,23 @@ def reconstruct_subvolume(
       data is left wherever the caller put it
     - preprocess, if True (default), applies
       `torch_tilt_series.preprocess_tilt_series_images` to the loaded images
-      before reconstruction - by default plane subtraction, a DC-excluding
-      bandpass with no low-pass, i.e. up to Nyquist, and central-crop
-      normalization
+      before reconstruction: plane subtraction, a hard high-pass and
+      central-crop normalization, with no low-pass. The high-pass removes
+      structure larger than the subvolume, which the subvolume could only
+      hold as an offset or gradient. Its cutoff `low` defaults to one period
+      per subvolume: `input_pixel_spacing / (sidelength *
+      output_pixel_spacing)` cycles per input pixel. Pass `low=` to set
+      another cutoff, or `low=0` to remove only the mean (the previous
+      default)
     - `**preprocessing_kwargs` are forwarded to `preprocess_tilt_series_images`,
       overriding any of its defaults (`low`, `high`, `falloff`,
       `bandpass_padding`, `subtract_background`, `normalize`) - see that
       function's docstring for details
     """
+    if preprocess:
+        preprocessing_kwargs.setdefault(
+            "low", _box_highpass(tilt_series, sidelength, output_pixel_spacing)
+        )
     images = _resolve_images(tilt_series, images, preprocess, **preprocessing_kwargs)
     return _reconstruct_subvolume(
         tilt_series,
@@ -255,14 +278,24 @@ def reconstruct_tomogram(
       caller-supplied data is left wherever the caller put it
     - preprocess, if True (default), applies
       `torch_tilt_series.preprocess_tilt_series_images` to the loaded images
-      before reconstruction - by default plane subtraction, a DC-excluding
-      bandpass with no low-pass, i.e. up to Nyquist, and central-crop
-      normalization
+      before reconstruction: plane subtraction, a hard high-pass and
+      central-crop normalization, with no low-pass. Patches are reconstructed
+      independently, so structure larger than a patch would show up as a
+      low-frequency field, strongest at the edges of the tomogram; the
+      high-pass removes it.
+      Its cutoff `low` defaults to one period per patch: `input_pixel_spacing
+      / (sidelength * output_pixel_spacing)` cycles per input pixel. Pass
+      `low=` to set another cutoff, or `low=0` to remove only the mean (the
+      previous default)
     - `**preprocessing_kwargs` are forwarded to `preprocess_tilt_series_images`,
       overriding any of its defaults (`low`, `high`, `falloff`,
       `bandpass_padding`, `subtract_background`, `normalize`) - see that
       function's docstring for details
     """
+    if preprocess:
+        preprocessing_kwargs.setdefault(
+            "low", _box_highpass(tilt_series, sidelength, output_pixel_spacing)
+        )
     images = _resolve_images(tilt_series, images, preprocess, **preprocessing_kwargs)
 
     pixel_spacing = tilt_series.pixel_spacing  # raises if unset
