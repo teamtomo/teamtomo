@@ -13,8 +13,7 @@ from typing import TYPE_CHECKING, cast
 
 import starfile
 import torch
-
-from torch_fourier_filter.utils import _fftfreq_norm
+from torch_grid_utils.fftfreq_grid import fftfreq_norm
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -110,7 +109,7 @@ def make_mtf_grid(
         The MTF grid.
     """
     # Calculate the FFT frequency grid (normalized to physical units)
-    fft_freqgrid = _fftfreq_norm(
+    fft_freqgrid = fftfreq_norm(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,

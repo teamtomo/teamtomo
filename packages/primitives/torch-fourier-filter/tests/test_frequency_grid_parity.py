@@ -7,7 +7,6 @@ from torch_grid_utils.fftfreq_grid import fftfreq_grid
 
 from torch_fourier_filter.bandpass import bandpass_filter, bandpass_filter_hyptan
 from torch_fourier_filter.envelopes import b_envelope
-from torch_fourier_filter.utils import _fftfreq_norm
 
 DEVICES = [
     "cpu",
@@ -27,10 +26,16 @@ DEVICES = [
 SHAPES = [(64, 64), (63, 65), (2, 1), (31, 34, 33), (32, 32, 32)]
 
 
+def _full_grid_norm(image_shape, rfft, fftshift=False, device=None):
+    """|k| computed from the full ``(*shape, ndim)`` frequency grid."""
+    grid = fftfreq_grid(image_shape, rfft=rfft, fftshift=fftshift, device=device)
+    return einops.reduce(grid**2, "... freq -> ...", reduction="sum") ** 0.5
+
+
 def _old_bandpass_filter(low, high, falloff, image_shape, rfft, fftshift, device):
     """The previous implementation: full grid + boolean-mask indexing."""
-    frequency_grid = fftfreq_grid(
-        image_shape=image_shape, rfft=rfft, fftshift=fftshift, norm=True, device=device
+    frequency_grid = _full_grid_norm(
+        image_shape=image_shape, rfft=rfft, fftshift=fftshift, device=device
     )
     band = torch.logical_and(frequency_grid > low, frequency_grid <= high)
     band_float = band.float()
@@ -51,20 +56,6 @@ def _old_bandpass_filter(low, high, falloff, image_shape, rfft, fftshift, device
 @pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("rfft", [True, False])
 @pytest.mark.parametrize("fftshift", [True, False])
-def test_fftfreq_norm_matches_fftfreq_grid(device, shape, rfft, fftshift):
-    expected = fftfreq_grid(
-        image_shape=shape, rfft=rfft, fftshift=fftshift, norm=True, device=device
-    )
-    result = _fftfreq_norm(shape, rfft=rfft, fftshift=fftshift, device=device)
-    assert result.shape == expected.shape
-    assert result.device == expected.device
-    assert torch.equal(result, expected)
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("shape", SHAPES)
-@pytest.mark.parametrize("rfft", [True, False])
-@pytest.mark.parametrize("fftshift", [True, False])
 @pytest.mark.parametrize(
     ("low", "high", "falloff"),
     [(0.1, 0.3, 0.05), (0.0, 0.25, 0.0), (0.2, 1.0, 0.1), (0.05, 0.4, 0.2)],
@@ -79,7 +70,7 @@ def test_bandpass_filter_matches_old(device, shape, rfft, fftshift, low, high, f
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("shape", SHAPES)
 def test_hyptan_matches_full_grid(device, shape):
-    frequency_grid = fftfreq_grid(shape, rfft=True, norm=True, device=device)
+    frequency_grid = _full_grid_norm(shape, rfft=True, device=device)
     low, high, falloff = 0.1, 0.3, 0.5
     scale = falloff * (high - low)
     d = frequency_grid
@@ -103,7 +94,7 @@ def test_b_envelope_value_and_gradient_match_full_grid(device):
     (grad,) = torch.autograd.grad(result.sum(), B)
 
     B_ref = torch.tensor(80.0, device=device, requires_grad=True)
-    frequency = fftfreq_grid(shape, rfft=True, norm=True, device=device) / pixel_size
+    frequency = _full_grid_norm(shape, rfft=True, device=device) / pixel_size
     expected = torch.exp(-(B_ref * frequency**2) / 4)
     (grad_ref,) = torch.autograd.grad(expected.sum(), B_ref)
 

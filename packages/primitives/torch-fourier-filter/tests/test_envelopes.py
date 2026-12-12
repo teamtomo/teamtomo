@@ -1,5 +1,5 @@
 import torch
-from torch_grid_utils.fftfreq_grid import fftfreq_grid
+from torch_grid_utils.fftfreq_grid import fftfreq_norm
 
 from torch_fourier_filter.envelopes import (
     Cc_envelope,
@@ -132,9 +132,7 @@ def test_bfactor_2d_low_level():
     image = torch.zeros((4, 4))
     image[1:, :] = 1
     dft = torch.fft.rfftn(image, dim=(-2, -1))
-    frequency_grid_px = fftfreq_grid(
-        image_shape=image.shape, rfft=True, fftshift=False, norm=True
-    )
+    frequency_grid_px = fftfreq_norm(image_shape=image.shape, rfft=True, fftshift=False)
     b_env = _b_envelope(frequency_grid_px, B=10)
     bfactored_dft = dft * b_env
     result = torch.real(torch.fft.irfftn(bfactored_dft, dim=(-2, -1)))
@@ -160,9 +158,7 @@ def test_dose_envelope_low_level():
     image = torch.zeros((4, 4))
     image[1:, :] = 1
     dft = torch.fft.rfftn(image, dim=(-2, -1))
-    frequency_grid_px = fftfreq_grid(
-        image_shape=image.shape, rfft=True, fftshift=False, norm=True
-    )
+    frequency_grid_px = fftfreq_norm(image_shape=image.shape, rfft=True, fftshift=False)
     dose_env = _dose_envelope(frequency_grid_px, fluence=fluence)
     dft_env = dft * dose_env
     result = torch.real(torch.fft.irfftn(dft_env, dim=(-2, -1)))
@@ -186,9 +182,7 @@ def test_Cc_envelope_low_level():
     deltaV_V = 0.06e-6
     deltaI_I = 0.01e-6
 
-    frequency_grid_px = fftfreq_grid(
-        image_shape=image_shape, rfft=True, fftshift=False, norm=True
-    )
+    frequency_grid_px = fftfreq_norm(image_shape=image_shape, rfft=True, fftshift=False)
     Cc_env = _Cc_envelope(
         frequency_grid_px,
         chromatic_aberration,
@@ -229,9 +223,7 @@ def test_Cs_envelope_low_level():
     voltage = 300  # in kV
     alpha = 0.005  # in mrad
 
-    frequency_grid_px = fftfreq_grid(
-        image_shape=image_shape, rfft=True, fftshift=False, norm=True
-    )
+    frequency_grid_px = fftfreq_norm(image_shape=image_shape, rfft=True, fftshift=False)
     Cs_env = _Cs_envelope(
         frequency_grid_px,
         spherical_aberration,

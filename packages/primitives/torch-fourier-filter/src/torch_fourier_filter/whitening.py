@@ -1,10 +1,9 @@
 """Noise whitening functions."""
 
 import torch
-from torch_grid_utils import image_shape_from_dft_shape
+from torch_grid_utils import fftfreq_norm, image_shape_from_dft_shape
 
 from torch_fourier_filter.utils import (
-    _fftfreq_norm,
     _handle_dim,
     bin_1dim_with_lerp,
     curve_1dim_to_ndim,
@@ -119,7 +118,7 @@ def power_spectral_density(
             f"power_spectral_density only supports 2 or 3 dimensions, got "
             f"dim={dim} (resolves to {len(real_space_shape)} dimensions)"
         )
-    freq_grid = _fftfreq_norm(
+    freq_grid = fftfreq_norm(
         image_shape=grid_shape,
         rfft=rfft,
         fftshift=fftshift,
@@ -275,7 +274,7 @@ def whitening_filter(
             f"whitening_filter only supports 2 or 3 dimensional output_shape, got "
             f"{output_shape}"
         )
-    freq_grid = _fftfreq_norm(
+    freq_grid = fftfreq_norm(
         image_shape=output_grid_shape,
         rfft=output_rfft,
         fftshift=output_fftshift,
