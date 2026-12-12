@@ -95,9 +95,10 @@ DEVICES = [
             pytest.mark.skipif(
                 not torch.backends.mps.is_available(), reason="no MPS device"
             ),
-            # torch-subpixel-crop samples with nearest 3D grid_sample, which MPS
-            # does not implement
-            pytest.mark.xfail(raises=RuntimeError, strict=True),
+            # PyTorch's own FFTs on MPS warn about resizing an output
+            pytest.mark.filterwarnings(
+                "ignore:An output with one or more elements was resized:UserWarning"
+            ),
         ],
     ),
 ]
