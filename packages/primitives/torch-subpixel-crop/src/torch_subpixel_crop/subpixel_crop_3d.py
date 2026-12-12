@@ -4,11 +4,9 @@ from typing import Optional
 
 import einops
 import torch
-import torch.nn.functional as F
 from torch_fourier_shift import fourier_shift_dft_3d, fourier_shift_image_3d
-from torch_grid_utils import coordinate_grid, dft_center
 
-from torch_subpixel_crop.grid_sample_utils import array_to_grid_sample
+from torch_subpixel_crop._integer_crop import crop_integer_patches_3d
 
 
 def subpixel_crop_3d(
@@ -54,34 +52,17 @@ def subpixel_crop_3d(
         `(..., sidelength, sidelength, sidelength)` array of cropped regions from
         `volume` with their centers at `positions`.
     """
-    d, h, w = image.shape
     positions, ps = einops.pack([positions], pattern="* zyx")
-    b, _ = positions.shape
 
     # find integer positions and shifts to be applied
     integer_positions = torch.round(positions)
     shifts = integer_positions - positions
 
-    # generate coordinate grids for sampling around each integer position
+    # extract integer-aligned patches, zero outside the volume
     pd, ph, pw = (sidelength, sidelength, sidelength)
-    center = dft_center((pd, ph, pw), rfft=False, fftshift=True, device=image.device)
-    grid = coordinate_grid(
-        image_shape=(pd, ph, pw), center=center, device=image.device
-    )  # (d, h, w, 2)
-    broadcastable_positions = einops.rearrange(
-        integer_positions, "b zyx -> b 1 1 1 zyx"
-    )
-    grid = grid + broadcastable_positions  # (b, d, h, w, 3)
-
-    # extract patches, grid sample handles boundaries
-    patches = F.grid_sample(
-        input=einops.repeat(image, "d h w -> b 1 d h w", b=b),
-        grid=array_to_grid_sample(grid, array_shape=(d, h, w)),
-        mode="nearest",
-        padding_mode="zeros",
-        align_corners=True,
-    )
-    patches = einops.rearrange(patches, "b 1 d h w -> b d h w")
+    patches = crop_integer_patches_3d(
+        image=image, integer_positions=integer_positions, sidelength=sidelength
+    )  # (b, pd, ph, pw)
 
     if mask is not None:
         patches = patches * mask
