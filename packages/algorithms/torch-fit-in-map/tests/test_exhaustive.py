@@ -14,7 +14,6 @@ from torch_fit_in_map._exhaustive import (
     _argmax_to_shift,
     _euler_zyz_to_4x4_zyx,
     _exhaustive_topk,
-    _parse_symmetry,
 )
 
 
@@ -71,34 +70,17 @@ def test_config_pixel_size_angstroms():
     assert result.translation_angstroms.shape == (3,)
 
 
-def test_parse_symmetry_cyclic():
-    assert _parse_symmetry("C1") == ("C", 1)
-    assert _parse_symmetry("C4") == ("C", 4)
-    assert _parse_symmetry("c6") == ("C", 6)
-
-
-def test_parse_symmetry_dihedral():
-    assert _parse_symmetry("D2") == ("D", 2)
-
-
-def test_parse_symmetry_special():
-    assert _parse_symmetry("T") == ("T", 1)
-    assert _parse_symmetry("O") == ("O", 1)
-    assert _parse_symmetry("I") == ("I", 1)
-
-
-def test_parse_symmetry_invalid():
-    with pytest.raises(ValueError):
-        _parse_symmetry("X3")
-    with pytest.raises(ValueError):
-        _parse_symmetry("C0")
+def test_invalid_symmetry_raises():
+    ref = torch.rand(8, 8, 8)
+    with pytest.raises(ValueError, match="Symmetry group not recognized"):
+        exhaustive_search(ref, ref, config=ExhaustiveSearchConfig(symmetry="X3"))
 
 
 def test_symmetry_reduces_search_space():
     """C4 symmetry should sample fewer orientations than C1."""
     step = 15.0
-    r_c1 = get_symmetry_ranges("C", 1)
-    r_c4 = get_symmetry_ranges("C", 4)
+    r_c1 = get_symmetry_ranges("C1")
+    r_c4 = get_symmetry_ranges("C4")
     n_c1 = get_uniform_euler_angles(
         psi_step=step, theta_step=step, **r_c1._asdict()
     ).shape[0]
