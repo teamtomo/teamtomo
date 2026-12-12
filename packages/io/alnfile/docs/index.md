@@ -49,7 +49,7 @@ df = alnfile.read("path/to/your/file.aln")
 xf_matrices = alnfile.df_to_xf(df)  # Returns (n_tilts, 2, 3) array
 # Each matrix is [[A11, A12, DX], [A21, A22, DY]]
 
-# Use yx convention (swap rows) if needed for specific applications
+# Use yx convention for matrices that act on yx coordinates
 xf_matrices_yx = alnfile.df_to_xf(df, yx=True)  # Returns (n_tilts, 2, 3) array
 # Each matrix is [[A22, A21, DY], [A12, A11, DX]]
 ```
