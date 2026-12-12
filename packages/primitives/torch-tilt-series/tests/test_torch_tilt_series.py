@@ -393,6 +393,20 @@ def test_project_points_local_shifts_2d_applied_per_tilt():
     assert torch.allclose(shifted, unshifted + shift, atol=1e-5)
 
 
+def test_project_points_local_shifts_2d_shift_yx_of_zyxw_output():
+    ts = make_tilt_series()
+    point = torch.tensor([[0.0, 7.0, -4.0]])
+    unshifted = ts.project_points(point, output_zyxw=True)
+
+    def shift_fn(projected_yx):
+        return 0.1 * projected_yx
+
+    ts.local_shifts_2d = shift_fn
+    zyxw = ts.project_points(point, output_zyxw=True)
+    assert torch.allclose(zyxw[..., [1, 2]], ts.project_points(point), atol=1e-6)
+    assert torch.equal(zyxw[..., [0, 3]], unshifted[..., [0, 3]])
+
+
 def test_pixel_spacing_setter():
     ts = make_tilt_series()
     with pytest.raises(ValueError, match="pixel_spacing is not set"):
@@ -415,6 +429,31 @@ def test_device_move():
     assert "cuda" in str(ts.x_tilts.device)
     assert "cuda" in str(ts.sample2levelled.device)
     assert "cuda" in str(ts.levelled2tomo.device)
+
+
+def test_to_returns_the_tilt_series():
+    ts = make_tilt_series()
+    assert ts.to("cpu") is ts
+
+
+def test_to_moves_module_local_shifts_as_a_copy():
+    model = torch.nn.Linear(2, 2)
+    ts = make_tilt_series()
+    ts.local_shifts_2d = model
+    moved = ts.copy().to("cpu")
+    # the copy gets its own model; the series it was shared with keeps this one
+    assert ts.local_shifts_2d is model
+    assert moved.local_shifts_2d is not model
+    assert torch.equal(moved.local_shifts_2d.weight, model.weight)
+
+
+def test_to_keeps_function_local_shifts():
+    def shift_fn(points_sample):
+        return torch.zeros_like(points_sample)
+
+    ts = make_tilt_series()
+    ts.local_shifts = shift_fn
+    assert ts.to("cpu").local_shifts is shift_fn
 
 
 def test_from_aretomo_output(tmp_path):

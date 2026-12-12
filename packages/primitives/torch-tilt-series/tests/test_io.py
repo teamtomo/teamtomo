@@ -164,7 +164,7 @@ def test_from_warp_xml_applies_local_grids_by_default(tmp_path):
     plain = from_warp_xml(path, apply_local_shifts=False)
     assert plain.local_shifts_2d is None
 
-    point = torch.zeros(1, 3)  # the tomogram centre projects to the image centre
+    point = torch.zeros(1, 3)  # the tomogram center projects to the image center
     shifted = tilt_series.project_points(point)
     unshifted = plain.project_points(point)
     # Warp subtracts the movement: x moves by -1.5 A, y is unchanged; (y, x) output
@@ -176,6 +176,32 @@ def test_from_warp_xml_applies_local_grids_by_default(tmp_path):
         path, local_shifts_2d=lambda projected: torch.zeros_like(projected)
     )
     assert torch.allclose(custom.project_points(point), unshifted)
+
+
+def test_from_warp_xml_local_grids_are_a_module(tmp_path):
+    pytest.importorskip("warpxmlfile")
+    path = tmp_path / "TS_1.xml"
+    path.write_text(_warp_xml(grid_x_value="1.5"))
+
+    local_shifts_2d = from_warp_xml(path).local_shifts_2d
+    assert isinstance(local_shifts_2d, torch.nn.Module)
+    assert len(local_shifts_2d.grids) == 3  # one grid per tilt
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+def test_from_warp_xml_local_grids_follow_the_tilt_series_to_device(tmp_path):
+    pytest.importorskip("warpxmlfile")
+    path = tmp_path / "TS_1.xml"
+    path.write_text(_warp_xml(grid_x_value="1.5"))
+
+    point = torch.tensor([[10.0, 20.0, 30.0]])
+    expected = from_warp_xml(path).project_points(point)
+    moved = from_warp_xml(path).to("cuda")
+    loaded = from_warp_xml(path, device="cuda")
+    for tilt_series in (moved, loaded):
+        projected = tilt_series.project_points(point)
+        assert projected.device.type == "cuda"
+        assert torch.allclose(projected.cpu(), expected, atol=1e-4)
 
 
 def test_from_warp_xml_non_square_grid_orientation(tmp_path):
@@ -200,7 +226,7 @@ def test_from_warp_xml_non_square_grid_orientation(tmp_path):
     tilt_series = from_warp_xml(path)
     kept_tilts = [0, 2]  # UseTilt drops tilt 1
 
-    # every node position, (y, x) in Angstroms relative to the image centre
+    # every node position, (y, x) in Angstroms relative to the image center
     nodes = [(x, y) for y in range(grid_h) for x in range(grid_w)]
     yx = torch.tensor(
         [
