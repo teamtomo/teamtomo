@@ -44,7 +44,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 # add your package dependencies here
-dependencies = ["torch", "numpy", "healpy; platform_system != 'Windows'"]
+dependencies = ["torch", "numpy", "scipy", "healpy; platform_system != 'Windows'"]
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
@@ -116,6 +116,11 @@ disallow_any_generics = false
 disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
+
+# scipy doesn't ship a py.typed marker
+[[tool.mypy.overrides]]
+module = ["scipy", "scipy.*"]
+ignore_missing_imports = true
 
 # # module specific overrides
 # [[tool.mypy.overrides]]

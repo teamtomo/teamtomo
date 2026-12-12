@@ -6010,6 +6010,7 @@ source = { editable = "packages/primitives/torch-so3" }
 dependencies = [
     { name = "healpy", marker = "sys_platform != 'win32'" },
     { name = "numpy" },
+    { name = "scipy" },
     { name = "torch" },
 ]
 
@@ -6033,6 +6034,7 @@ test = [
 requires-dist = [
     { name = "healpy", marker = "sys_platform != 'win32'" },
     { name = "numpy" },
+    { name = "scipy" },
     { name = "torch" },
 ]
 
