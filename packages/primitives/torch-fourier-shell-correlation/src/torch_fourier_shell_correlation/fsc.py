@@ -3,7 +3,7 @@
 from typing import Sequence
 
 import torch
-from torch_grid_utils import fftfreq_grid, fftfreq_shell_centers
+from torch_grid_utils import fftfreq_norm, fftfreq_shell_centers
 
 from .utils import (
     _compute_shell_sums,
@@ -160,11 +160,10 @@ def _fourier_shell_sums(
         raise ValueError(
             f"fourier_correlation only supports 2D or 3D image_shape, got {image_shape}"
         )
-    frequency_grid = fftfreq_grid(
+    frequency_grid = fftfreq_norm(
         image_shape=grid_shape,
         rfft=rfft,
         fftshift=False,
-        norm=True,
         device=a_fft.device,
     )
 

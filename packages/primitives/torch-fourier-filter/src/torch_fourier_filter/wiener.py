@@ -5,8 +5,7 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as F
 from torch_ctf import calculate_total_phase_shift
-
-from torch_fourier_filter.utils import _fftfreq_norm
+from torch_grid_utils.fftfreq_grid import fftfreq_norm
 
 
 def wiener_filter(
@@ -193,7 +192,7 @@ def ctf_deconvolution_filter(
     if device is None:
         device = defocus.device if isinstance(defocus, torch.Tensor) else "cpu"
 
-    frequency = _fftfreq_norm(
+    frequency = fftfreq_norm(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,

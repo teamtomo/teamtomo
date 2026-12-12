@@ -5,7 +5,7 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as F
 from torch_fourier_rescale import fourier_rescale_3d
-from torch_grid_utils import fftfreq_grid
+from torch_grid_utils import fftfreq_norm
 
 
 def normalize_voxel_sizes(
@@ -119,11 +119,10 @@ def make_spherical_mask(
     mask : torch.Tensor
         ``(d, h, w)`` float32 mask with values in ``[0, 1]``.
     """
-    freq_grid = fftfreq_grid(
+    freq_grid = fftfreq_norm(
         image_shape=shape,
         rfft=False,
         fftshift=True,
-        norm=True,
         device=device,
     )  # (d, h, w), values in [0, 0.5] (normalized spatial frequency = radius / box)
     r = freq_grid * 2.0  # rescale so box-inscribed sphere has radius 1

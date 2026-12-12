@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from torch_fourier_rescale import fourier_rescale_rfft_2d
 from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
-from torch_grid_utils import fftfreq_grid
+from torch_grid_utils import fftfreq_norm
 from torch_tilt_series import (
     TiltSeries,
     load_tilt_series_images,
@@ -101,11 +101,10 @@ def _reconstruct_subvolume(
 
     patches = torch.fft.fftshift(patches, dim=(-3, -2, -1))
 
-    grid = fftfreq_grid(
+    grid = fftfreq_norm(
         image_shape=(sidelength_padded_output,) * 3,
         rfft=False,
         fftshift=True,
-        norm=True,
         device=device,
     )
     patches = patches / torch.sinc(grid) ** 2

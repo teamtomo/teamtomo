@@ -1,6 +1,6 @@
 import pytest
 import torch
-from torch_grid_utils import fftfreq_grid
+from torch_grid_utils import fftfreq_norm
 
 from torch_fourier_filter.dose_weight import (
     critical_exposure,
@@ -316,7 +316,7 @@ def test_cumulative_dose_filter_3d():
 
 def _reference_mean_filter(shape, pixel_size, start, end, n=20001):
     """exp(-N / 2 Ne) averaged numerically over N in [start, end], float64."""
-    freq = fftfreq_grid(image_shape=shape, rfft=True, norm=True).double() / pixel_size
+    freq = fftfreq_norm(image_shape=shape, rfft=True).double() / pixel_size
     ne = critical_exposure(freq.clamp(min=1e-10)).double()
     exposures = torch.linspace(start, end, n, dtype=torch.float64)
     decay = torch.exp(-exposures[:, None] / (2 * ne.reshape(-1)[None]))
@@ -398,7 +398,7 @@ def test_cumulative_dose_filter_3d_single_exposure_and_bad_range():
     at_five = cumulative_dose_filter_3d(
         volume_shape=shape, pixel_size=1.0, start_exposure=5.0, end_exposure=5.0
     )
-    freq = fftfreq_grid(image_shape=shape, rfft=True, norm=True)
+    freq = fftfreq_norm(image_shape=shape, rfft=True)
     expected = torch.exp(-5.0 / (2 * critical_exposure(freq)))
     assert torch.allclose(at_five, expected, rtol=1e-5, atol=1e-6)
     with pytest.raises(ValueError):

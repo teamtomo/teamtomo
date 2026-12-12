@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import torch
-
-from torch_fourier_filter.utils import _fftfreq_norm
+from torch_grid_utils.fftfreq_grid import fftfreq_norm
 
 
 def bandpass_filter(
@@ -48,7 +47,7 @@ def bandpass_filter(
         Bandpass filter.
     """
     # get the frequency grid
-    frequency_grid = _fftfreq_norm(
+    frequency_grid = fftfreq_norm(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,
@@ -192,7 +191,7 @@ def bandpass_filter_hyptan(
     bandpass: torch.Tensor
         Values in ``[0, 1]``, same shape as the frequency grid.
     """
-    frequency_grid = _fftfreq_norm(
+    frequency_grid = fftfreq_norm(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,

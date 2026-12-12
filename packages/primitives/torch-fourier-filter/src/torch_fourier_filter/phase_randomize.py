@@ -1,9 +1,7 @@
 """Phase randomization and permutation (fixed magnitude spectrum)."""
 
 import torch
-from torch_grid_utils.fftfreq_grid import fftshift_2d, fftshift_3d
-
-from torch_fourier_filter.utils import _fftfreq_norm
+from torch_grid_utils.fftfreq_grid import fftfreq_norm, fftshift_2d, fftshift_3d
 
 
 def _random_hermitian_phase_factors(
@@ -78,7 +76,7 @@ def phase_randomize(
         return magnitudes * random_phase_factors
 
     # Create frequency grid
-    freq_grid = _fftfreq_norm(
+    freq_grid = fftfreq_norm(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,
@@ -138,7 +136,7 @@ def phase_permutation(
         permuted_phases = _permute_all_phases(original_phases)
     else:
         # Create frequency grid
-        freq_grid = _fftfreq_norm(
+        freq_grid = fftfreq_norm(
             image_shape=image_shape,
             rfft=rfft,
             fftshift=fftshift,

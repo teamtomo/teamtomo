@@ -2,7 +2,7 @@
 
 import pytest
 import torch
-from torch_grid_utils import fftfreq_grid
+from torch_grid_utils import fftfreq_norm
 
 from torch_scattering._core import fresnel_propagator, interaction_parameter
 from torch_scattering.rytov import rytov
@@ -37,9 +37,7 @@ def test_rytov_matches_explicit_per_slice_loop():
 
     sigma = interaction_parameter(voltage=voltage)
     wavelength = 0.019687  # relativistic wavelength at 300 kV, Angstroms
-    frequency_grid = fftfreq_grid(
-        image_shape=(8, 8), rfft=False, spacing=pixel_size, norm=True
-    )
+    frequency_grid = fftfreq_norm(image_shape=(8, 8), rfft=False, spacing=pixel_size)
     n_slices = potential.shape[-3]
     scattered_sum = torch.zeros(1, 8, 8, dtype=torch.complex64)
     for i in range(n_slices):

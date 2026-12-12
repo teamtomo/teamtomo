@@ -44,7 +44,7 @@ dependencies = [
     "torch-fourier-rescale",
     "torch-affine-utils",
     "torch-transform-image",
-    "torch-grid-utils",
+    "torch-grid-utils>=0.7.0",
     "torch-image-interpolation",
     "tqdm",
     "torch-calculate-electrostatic-potential",

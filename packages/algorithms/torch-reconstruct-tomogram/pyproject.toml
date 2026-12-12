@@ -52,7 +52,7 @@ dependencies = [
     "torch-fourier-slice>=0.7.0",
     "torch-fourier-rescale",
     "torch-ctf",
-    "torch-grid-utils>=0.0.8",
+    "torch-grid-utils>=0.7.0",
     "torch-subpixel-crop",
     "torch-tilt-series[io]",
 ]

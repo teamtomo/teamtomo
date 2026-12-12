@@ -3,6 +3,7 @@ import torch
 
 from torch_grid_utils import (
     fftfreq_grid,
+    fftfreq_norm,
     fftfreq_shell_centers,
     fftfreq_to_dft_coordinates,
     transform_fftfreq_grid,
@@ -81,11 +82,10 @@ def test_fftfreq_grid_2d_with_spacing():
     assert torch.allclose(grid, expected)
 
 
-def test_fftfreq_grid_2d_with_norm():
-    grid = fftfreq_grid(
+def test_fftfreq_norm_2d():
+    grid = fftfreq_norm(
         image_shape=(4, 4),
         rfft=False,
-        norm=True,
     )
     assert tuple(grid.shape) == (4, 4)  # (image_h, image_w, freq_hw)
     expected = torch.tensor(
@@ -468,11 +468,10 @@ def test_fftfreq_grid_3d_with_spacing():
     assert torch.allclose(grid, expected)
 
 
-def test_fftfreq_grid_3d_with_norm():
-    grid = fftfreq_grid(
+def test_fftfreq_norm_3d():
+    grid = fftfreq_norm(
         image_shape=(4, 4, 4),
         rfft=False,
-        norm=True,
     )
     assert tuple(grid.shape) == (4, 4, 4)  # (image_h, image_w, freq_hw)
     expected = torch.tensor(
@@ -729,9 +728,27 @@ def test_fftfreq_grid_1d(w, rfft, fftshift):
     assert grid.shape == (expected.shape[0], 1)
     torch.testing.assert_close(grid[..., 0], expected)
     torch.testing.assert_close(
-        fftfreq_grid((w,), rfft=rfft, fftshift=fftshift, spacing=2.0, norm=True),
+        fftfreq_norm((w,), rfft=rfft, fftshift=fftshift, spacing=2.0),
         expected.abs(),
     )
+
+
+@pytest.mark.parametrize("image_shape", [(7,), (20, 21), (2, 1), (21, 20), (5, 20, 21)])
+@pytest.mark.parametrize("rfft", [True, False])
+@pytest.mark.parametrize("fftshift", [True, False])
+@pytest.mark.parametrize("anisotropic", [True, False])
+def test_fftfreq_norm_is_norm_of_fftfreq_grid(image_shape, rfft, fftshift, anisotropic):
+    spacing = (1.5, 2.0, 0.7)[: len(image_shape)] if anisotropic else 1.3
+    grid = fftfreq_grid(image_shape, rfft=rfft, fftshift=fftshift, spacing=spacing)
+    norm = fftfreq_norm(image_shape, rfft=rfft, fftshift=fftshift, spacing=spacing)
+    assert norm.shape == grid.shape[:-1]
+    torch.testing.assert_close(norm, torch.linalg.vector_norm(grid, dim=-1))
+
+
+@pytest.mark.parametrize("function", [fftfreq_grid, fftfreq_norm])
+def test_fftfreq_grids_reject_more_than_3_dimensions(function):
+    with pytest.raises(NotImplementedError, match="1D, 2D and 3D"):
+        function((4, 4, 4, 4), rfft=False)
 
 
 @pytest.mark.parametrize(

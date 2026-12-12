@@ -17,15 +17,13 @@ def fftfreq_grid(
     | tuple[float]
     | tuple[float, float]
     | tuple[float, float, float] = 1,
-    norm: bool = False,
     device: torch.device | None = None,
 ) -> torch.Tensor:
     """Construct a 1D, 2D or 3D grid of DFT sample frequencies.
 
     For a 2D image with shape `(h, w)` and `rfft=False` this function will produce
     a `(h, w, 2)` array of DFT sample frequencies in the `h` and `w` dimensions.
-    If `norm` is True the Euclidean norm will be calculated over the last dimension
-    leaving a `(h, w)` grid.
+    Use `fftfreq_norm` for the magnitude of the frequency at each sample.
 
     Parameters
     ----------
@@ -38,63 +36,63 @@ def fftfreq_grid(
     spacing: float | tuple[float] | tuple[float, float] | tuple[float, float, float]
         Spacing between samples in each dimension. Sampling is considered to be
         isotropic if a single value is passed.
-    norm: bool
-        Whether to compute the Euclidean norm over the last dimension.
     device: torch.device | None
         PyTorch device on which the returned grid will be stored.
 
     Returns
     -------
     frequency_grid: torch.Tensor
-        `(*image_shape, ndim)` array of DFT sample frequencies in each
-        image dimension if `norm` is `False` else `(*image_shape, )`.
+        `(*dft_shape, ndim)` array of DFT sample frequencies in each image
+        dimension, ordered like the dimensions of the image.
     """
-    if len(image_shape) == 1:
-        frequency_grid = _construct_fftfreq_grid_1d(
-            image_shape=image_shape,  # type: ignore[arg-type]
-            rfft=rfft,
-            spacing=spacing,  # type: ignore[arg-type]
-            device=device,
-        )
-        if fftshift is True:
-            frequency_grid = einops.rearrange(frequency_grid, "... freq -> freq ...")
-            frequency_grid = fftshift_1d(frequency_grid, rfft=rfft)
-            frequency_grid = einops.rearrange(frequency_grid, "freq ... -> ... freq")
-    elif len(image_shape) == 2:
-        frequency_grid = _construct_fftfreq_grid_2d(
-            image_shape=image_shape,
-            rfft=rfft,
-            spacing=spacing,  # type: ignore[arg-type]
-            device=device,
-        )
-        if fftshift is True:
-            frequency_grid = einops.rearrange(frequency_grid, "... freq -> freq ...")
-            frequency_grid = fftshift_2d(frequency_grid, rfft=rfft)
-            frequency_grid = einops.rearrange(frequency_grid, "freq ... -> ... freq")
-    elif len(image_shape) == 3:
-        frequency_grid = _construct_fftfreq_grid_3d(
-            image_shape=image_shape,
-            rfft=rfft,
-            spacing=spacing,  # type: ignore[arg-type]
-            device=device,
-        )
-        if fftshift is True:
-            frequency_grid = einops.rearrange(frequency_grid, "... freq -> freq ...")
-            frequency_grid = fftshift_3d(frequency_grid, rfft=rfft)
-            frequency_grid = einops.rearrange(frequency_grid, "freq ... -> ... freq")
-    else:
-        raise NotImplementedError(
-            "Construction of fftfreq grids is currently only supported for "
-            "1D, 2D and 3D images."
-        )
-    if norm is True:
-        frequency_grid = (
-            einops.reduce(
-                frequency_grid**2, "... squared_freqs -> ...", reduction="sum"
-            )
-            ** 0.5
-        )
-    return frequency_grid
+    frequencies = _fftfreq_per_dimension(
+        image_shape, rfft=rfft, fftshift=fftshift, spacing=spacing, device=device
+    )
+    return torch.stack(torch.meshgrid(*frequencies, indexing="ij"), dim=-1)
+
+
+def fftfreq_norm(
+    image_shape: tuple[int] | tuple[int, int] | tuple[int, int, int],
+    rfft: bool,
+    fftshift: bool = False,
+    spacing: float
+    | tuple[float]
+    | tuple[float, float]
+    | tuple[float, float, float] = 1,
+    device: torch.device | None = None,
+) -> torch.Tensor:
+    """Construct a 1D, 2D or 3D grid of DFT sample frequency magnitudes, `|k|`.
+
+    This is the Euclidean norm of `fftfreq_grid` over its last dimension, computed
+    by broadcasting the 1D frequencies of each dimension so the full
+    `(*dft_shape, ndim)` grid is never held in memory.
+
+    Parameters
+    ----------
+    image_shape: tuple[int] | tuple[int, int] | tuple[int, int, int]
+        Shape of the 1D, 2D or 3D image before computing the DFT.
+    rfft: bool
+        Whether the output should contain frequencies for a real-valued DFT.
+    fftshift: bool
+        Whether to fftshift the output grid.
+    spacing: float | tuple[float] | tuple[float, float] | tuple[float, float, float]
+        Spacing between samples in each dimension. Sampling is considered to be
+        isotropic if a single value is passed.
+    device: torch.device | None
+        PyTorch device on which the returned grid will be stored.
+
+    Returns
+    -------
+    frequency_norm: torch.Tensor
+        `(*dft_shape, )` array of DFT sample frequency magnitudes.
+    """
+    first, *rest = _fftfreq_per_dimension(
+        image_shape, rfft=rfft, fftshift=fftshift, spacing=spacing, device=device
+    )
+    squared_norm = first**2
+    for frequencies in rest:
+        squared_norm = squared_norm[..., None] + frequencies**2
+    return squared_norm**0.5
 
 
 def transform_fftfreq_grid(
@@ -155,95 +153,31 @@ def transform_fftfreq_grid(
     return transformed_grid
 
 
-def _construct_fftfreq_grid_1d(
-    image_shape: tuple[int],
-    rfft: bool,
-    spacing: float | tuple[float] = 1,
-    device: torch.device | None = None,
-) -> torch.Tensor:
-    """Construct a `(w, 1)` grid of DFT sample freqs for a 1D signal `(w, )`."""
-    (dw,) = spacing if isinstance(spacing, Sequence) else [spacing]
-    frequency_func = torch.fft.rfftfreq if rfft is True else torch.fft.fftfreq
-    (w,) = image_shape
-    return frequency_func(w, d=dw, device=device).unsqueeze(-1)
-
-
-def _construct_fftfreq_grid_2d(
-    image_shape: tuple[int, int],
-    rfft: bool,
-    spacing: float | tuple[float, float] = 1,
-    device: torch.device = None,
-) -> torch.Tensor:
-    """Construct a grid of DFT sample freqs for a 2D image.
-
-    Parameters
-    ----------
-    image_shape: Sequence[int]
-        A 2D shape `(h, w)` of the input image for which a grid of DFT sample freqs
-        should be calculated.
-    rfft: bool
-        Whether the frequency grid is for a real fft (rfft).
-    spacing: float | tuple[float, float]
-        Sample spacing in `h` and `w` dimensions of the grid.
-    device: torch.device
-        Torch device for the resulting grid.
-
-    Returns
-    -------
-    frequency_grid: torch.Tensor
-        `(h, w, 2)` array of DFT sample freqs.
-        Order of freqs in the last dimension corresponds to the order of
-        the two dimensions of the grid.
-    """
-    dh, dw = spacing if isinstance(spacing, Sequence) else [spacing] * 2
-    last_axis_frequency_func = torch.fft.rfftfreq if rfft is True else torch.fft.fftfreq
-    h, w = image_shape
-    freq_y = torch.fft.fftfreq(h, d=dh, device=device)
-    freq_x = last_axis_frequency_func(w, d=dw, device=device)
-    h, w = rfft_shape(image_shape) if rfft is True else image_shape
-    freq_yy = einops.repeat(freq_y, "h -> h w", w=w)
-    freq_xx = einops.repeat(freq_x, "w -> h w", h=h)
-    return einops.rearrange([freq_yy, freq_xx], "freq h w -> h w freq")
-
-
-def _construct_fftfreq_grid_3d(
+def _fftfreq_per_dimension(
     image_shape: Sequence[int],
     rfft: bool,
-    spacing: float | tuple[float, float, float] = 1,
-    device: torch.device = None,
-) -> torch.Tensor:
-    """Construct a grid of DFT sample freqs for a 3D image.
-
-    Parameters
-    ----------
-    image_shape: Sequence[int]
-        A 3D shape `(d, h, w)` of the input image for which a grid of DFT sample freqs
-        should be calculated.
-    rfft: bool
-        Controls Whether the frequency grid is for a real fft (rfft).
-    spacing: float | tuple[float, float, float]
-        Sample spacing in `d`, `h` and `w` dimensions of the grid.
-    device: torch.device
-        Torch device for the resulting grid.
-
-    Returns
-    -------
-    frequency_grid: torch.Tensor
-        `(h, w, 3)` array of DFT sample freqs.
-        Order of freqs in the last dimension corresponds to the order of dimensions
-        of the grid.
-    """
-    dd, dh, dw = spacing if isinstance(spacing, Sequence) else [spacing] * 3
-    last_axis_frequency_func = torch.fft.rfftfreq if rfft is True else torch.fft.fftfreq
-    d, h, w = image_shape
-    freq_z = torch.fft.fftfreq(d, d=dd, device=device)
-    freq_y = torch.fft.fftfreq(h, d=dh, device=device)
-    freq_x = last_axis_frequency_func(w, d=dw, device=device)
-    d, h, w = rfft_shape(image_shape) if rfft is True else image_shape
-    freq_zz = einops.repeat(freq_z, "d -> d h w", h=h, w=w)
-    freq_yy = einops.repeat(freq_y, "h -> d h w", d=d, w=w)
-    freq_xx = einops.repeat(freq_x, "w -> d h w", d=d, h=h)
-    return einops.rearrange([freq_zz, freq_yy, freq_xx], "freq ... -> ... freq")
+    fftshift: bool,
+    spacing: float | Sequence[float],
+    device: torch.device | None,
+) -> list[torch.Tensor]:
+    """1D DFT sample frequencies along each dimension of a 1D, 2D or 3D image."""
+    ndim = len(image_shape)
+    if ndim not in (1, 2, 3):
+        raise NotImplementedError(
+            "Construction of fftfreq grids is currently only supported for "
+            "1D, 2D and 3D images."
+        )
+    spacings = spacing if isinstance(spacing, Sequence) else [spacing] * ndim
+    frequencies = []
+    for dim, (n, d) in enumerate(zip(image_shape, spacings, strict=True)):
+        if rfft is True and dim == ndim - 1:  # starts at DC, never fftshifted
+            frequencies.append(torch.fft.rfftfreq(n, d=d, device=device))
+            continue
+        dim_frequencies = torch.fft.fftfreq(n, d=d, device=device)
+        if fftshift is True:
+            dim_frequencies = torch.fft.fftshift(dim_frequencies)
+        frequencies.append(dim_frequencies)
+    return frequencies
 
 
 def fftfreq_shell_centers(

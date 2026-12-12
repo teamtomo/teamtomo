@@ -2,7 +2,7 @@ import math
 
 import pytest
 import torch
-from torch_grid_utils.fftfreq_grid import fftfreq_grid
+from torch_grid_utils.fftfreq_grid import fftfreq_norm
 
 from torch_fourier_filter.phase_randomize import phase_permutation, phase_randomize
 
@@ -40,8 +40,8 @@ def test_phase_randomize():
     )
 
     # Ensure phases are randomized only at or above cuton
-    freq_grid_2d = fftfreq_grid(
-        image_shape_2d, rfft=False, fftshift=False, norm=True, device=device
+    freq_grid_2d = fftfreq_norm(
+        image_shape_2d, rfft=False, fftshift=False, device=device
     )
     freq_mask_2d = torch.abs(freq_grid_2d) >= cuton
     original_phases_2d = torch.angle(dft_2d)
@@ -53,8 +53,8 @@ def test_phase_randomize():
         original_phases_2d[freq_mask_2d], randomized_phases_2d[freq_mask_2d]
     ), "Phases not randomized at or above cuton for 2D input"
 
-    freq_grid_3d = fftfreq_grid(
-        image_shape_3d, rfft=False, fftshift=False, norm=True, device=device
+    freq_grid_3d = fftfreq_norm(
+        image_shape_3d, rfft=False, fftshift=False, device=device
     )
     freq_mask_3d = torch.abs(freq_grid_3d) >= cuton
     original_phases_3d = torch.angle(dft_3d)
@@ -95,8 +95,8 @@ def test_phase_permutation():
     )
     assert torch.allclose(torch.abs(dft_2d_rfft), torch.abs(permuted_rfft))
 
-    freq_grid_2d = fftfreq_grid(
-        image_shape_2d, rfft=False, fftshift=False, norm=True, device=device
+    freq_grid_2d = fftfreq_norm(
+        image_shape_2d, rfft=False, fftshift=False, device=device
     )
     freq_mask_2d = torch.abs(freq_grid_2d) >= cuton
     op = torch.angle(dft_2d)
@@ -153,9 +153,7 @@ def test_phase_randomize_fftshift():
     dft = torch.fft.fftshift(torch.fft.fft2(x), dim=(-2, -1))
     out = phase_randomize(dft, image_shape, cuton=cuton, fftshift=True, device=device)
     assert torch.allclose(torch.abs(dft), torch.abs(out))
-    freq_grid = fftfreq_grid(
-        image_shape, rfft=False, fftshift=True, norm=True, device=device
-    )
+    freq_grid = fftfreq_norm(image_shape, rfft=False, fftshift=True, device=device)
     freq_mask = torch.abs(freq_grid) >= cuton
     op = torch.angle(dft)
     out_phases = torch.angle(out)
@@ -171,9 +169,7 @@ def test_phase_permutation_fftshift():
     dft = torch.fft.fftshift(torch.fft.fft2(x), dim=(-2, -1))
     out = phase_permutation(dft, image_shape, cuton=cuton, fftshift=True, device=device)
     assert torch.allclose(torch.abs(dft), torch.abs(out))
-    freq_grid = fftfreq_grid(
-        image_shape, rfft=False, fftshift=True, norm=True, device=device
-    )
+    freq_grid = fftfreq_norm(image_shape, rfft=False, fftshift=True, device=device)
     freq_mask = torch.abs(freq_grid) >= cuton
     op = torch.angle(dft)
     out_phases = torch.angle(out)

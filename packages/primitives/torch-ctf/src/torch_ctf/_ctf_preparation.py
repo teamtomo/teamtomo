@@ -84,7 +84,6 @@ def prepare_frequency_grid_2d(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,
-        norm=False,
         device=device,
     )
     if transform_matrix is not None:

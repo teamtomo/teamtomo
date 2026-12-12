@@ -522,7 +522,7 @@ def test_make_laser_coords_axis_convention(angle_deg):
     """
     from torch_grid_utils.fftfreq_grid import fftfreq_grid
 
-    grid = fftfreq_grid(image_shape=(32, 32), rfft=False, fftshift=False, norm=False)
+    grid = fftfreq_grid(image_shape=(32, 32), rfft=False, fftshift=False)
     laser_coords = make_laser_coords(
         fft_freq_grid_angstrom=grid,
         electron_wavelength_angstrom=1.0,

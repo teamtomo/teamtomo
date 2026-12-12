@@ -2,7 +2,7 @@
 
 import pytest
 import torch
-from torch_grid_utils import fftfreq_grid
+from torch_grid_utils import fftfreq_norm
 
 from torch_fourier_filter.dft_utils import (
     rotational_average_dft_2d,
@@ -104,7 +104,7 @@ def test_rotational_average_dft_2d_bins_are_dft_sample_frequencies(
     image_shape, sidelength, rfft
 ):
     """Shells sit at k / n for the smallest dimension n, ending at (n // 2) / n."""
-    dft = fftfreq_grid(image_shape, rfft=rfft, norm=True)
+    dft = fftfreq_norm(image_shape, rfft=rfft)
     average, bins = rotational_average_dft_2d(dft, image_shape=image_shape, rfft=rfft)
     assert torch.allclose(bins, torch.fft.rfftfreq(sidelength), atol=1e-6)
     # the mean |k| in each shell is close to the shell center
@@ -115,7 +115,7 @@ def test_rotational_average_dft_2d_bins_are_dft_sample_frequencies(
 @pytest.mark.parametrize("n", [20, 21])
 def test_rotational_average_dft_3d_bins_are_dft_sample_frequencies(n, rfft):
     image_shape = (n, n, n)
-    dft = fftfreq_grid(image_shape, rfft=rfft, norm=True)
+    dft = fftfreq_norm(image_shape, rfft=rfft)
     average, bins = rotational_average_dft_3d(dft, image_shape=image_shape, rfft=rfft)
     assert torch.allclose(bins, torch.fft.rfftfreq(n), atol=1e-6)
     assert torch.allclose(average[1:], bins[1:], atol=0.3 / n)
@@ -126,7 +126,7 @@ def test_rotational_average_dft_3d_bins_are_dft_sample_frequencies(n, rfft):
 def test_rotational_average_dft_2d_on_axis_samples_keep_their_shell(n, rfft):
     """Samples on the kx axis at k / n are averaged into shell k, at either parity."""
     image_shape = (n, n)
-    dft = fftfreq_grid(image_shape, rfft=rfft, norm=True)
+    dft = fftfreq_norm(image_shape, rfft=rfft)
     average_2d, bins_2d = rotational_average_dft_2d(
         dft, image_shape=image_shape, rfft=rfft, return_1d_average=False
     )

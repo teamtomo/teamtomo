@@ -17,8 +17,7 @@ For large movies that don't fit in memory, use `memory_efficient=True` in
 
 import einops
 import torch
-
-from torch_fourier_filter.utils import _fftfreq_norm
+from torch_grid_utils.fftfreq_grid import fftfreq_norm
 
 
 def critical_exposure(
@@ -84,7 +83,7 @@ def _critical_exposure_grid(
     device: torch.device | None = None,
 ) -> torch.Tensor:
     """Per-frequency critical exposure Ne(k), unscaled (no Eq. 5 factor of 2)."""
-    fft_freq_px = _fftfreq_norm(
+    fft_freq_px = fftfreq_norm(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,

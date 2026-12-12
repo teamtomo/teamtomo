@@ -16,6 +16,9 @@
   give the same number of columns), `fftfreq_shell_centers` (shell centers at
   `k / n`) and `fftfreq_to_dft_coordinates` (frequencies to array indices).
   `fftfreq_grid` now also builds 1D grids.
+- New `fftfreq_norm`: the magnitude of the frequency at each DFT sample, without
+  building the full `(*shape, ndim)` grid. It replaces `fftfreq_grid(..., norm=True)`;
+  the `norm` parameter of `fftfreq_grid` is removed.
 - New `soft_circle`: a circular mask whose cosine edge is computed from each
   pixel's distance to the circle. Unlike `circle`, it needs no distance transform
   on the CPU, so it stays fast for large masks and on the GPU.
