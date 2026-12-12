@@ -9,6 +9,7 @@ except PackageNotFoundError:
 __author__ = "Marten Chaillet, Davide Torre"
 __email__ = "martenchaillet@gmail.com, davidetorre99@gmail.com"
 
+from torch_tilt_series.dose import exposure_order_and_dose
 from torch_tilt_series.io import (
     from_aretomo_output,
     from_etomo_directory,
@@ -31,6 +32,7 @@ TiltSeries.from_warp_xml = classmethod(  # type: ignore[attr-defined]
 
 __all__ = [
     "TiltSeries",
+    "exposure_order_and_dose",
     "load_tilt_series_images",
     "normalize_on_central_crop",
     "preprocess_tilt_series_images",
