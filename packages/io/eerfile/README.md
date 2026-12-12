@@ -77,7 +77,7 @@ images = eerfile.render_frame_groups("movie.eer", [[0, 1, 2], [3, 4], [7]])
 | `super_resolution` | `1` | `1`, `2`, `4` (each axis capped at the file's sub-pixel resolution, as in tifffile) |
 | `start`, `stop` | all | range of EER frames |
 | `drop_incomplete` | `True` | drop a last, short group |
-| `dtype` | `float32` | `float32`, `float16`, `int32`, `int16`, `uint16`, `uint8`; integer outputs wrap on overflow, as numpy does |
+| `dtype` | `float32` | `float32`, `float16`, `int32`, `int16`, `uint16`, `uint8` or any other torch dtype; integer outputs wrap on overflow, as numpy does; `float16` rounds above 2048 counts |
 | `device` | `"cpu"` | output device; on a GPU the frames are decoded there |
 | `backend` | `None` | `"auto"`, `"mojo"` or `"reference"` (see below) |
 | `io` | `"auto"` | `"mmap"`, `"read"` or `"pread"` (see [Design](#design)) |

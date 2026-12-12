@@ -54,7 +54,9 @@ def _read_reference(filename: os.PathLike, super_resolution: int = 1) -> np.ndar
         with TiffFile(filename) as tiff:
             eer_frames = tiff.asarray()
         return eer_frames
-    with TiffFile(filename, superres=super_resolution.bit_length() - 1) as tiff:
+    from ._render import superres_level
+
+    with TiffFile(filename, superres=superres_level(super_resolution)) as tiff:
         return tiff.asarray()
 
 
@@ -88,13 +90,17 @@ def read_frames(
         Array of EER frames for the specified range
     """
     if _backend.resolve(backend) == "reference":
-        level = super_resolution.bit_length() - 1
+        from ._render import superres_level
+
+        level = superres_level(super_resolution)
         kwargs = {"superres": level} if level else {}
         with TiffFile(filename, **kwargs) as tiff:
+            # series 0 holds the EER frames only: without it, keys index every
+            # page, including an integrated image stored before the frames
             if end_frame is None:
-                eer_frames = tiff.asarray(key=slice(start_frame, None))
+                eer_frames = tiff.asarray(key=slice(start_frame, None), series=0)
             else:
-                eer_frames = tiff.asarray(key=slice(start_frame, end_frame))
+                eer_frames = tiff.asarray(key=slice(start_frame, end_frame), series=0)
         return eer_frames
     from ._render import read_layout, render_frame_groups
 

@@ -37,7 +37,6 @@ from std.sys import num_physical_cores
 from max.algorithm import parallelize
 
 from eer_decode import (
-    OUT_F16,
     OUT_F32,
     OUT_I16,
     OUT_I32,
@@ -148,8 +147,6 @@ def _render_dtype[
         _render[superres, DType.int16](data, frames, goff, p, cp, out_addr)
     elif code == OUT_I32:
         _render[superres, DType.int32](data, frames, goff, p, cp, out_addr)
-    elif code == OUT_F16:
-        _render[superres, DType.float16](data, frames, goff, p, cp, out_addr)
     else:
         _render[superres, DType.float32](data, frames, goff, p, cp, out_addr)
 

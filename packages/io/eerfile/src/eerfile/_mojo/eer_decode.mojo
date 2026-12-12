@@ -42,11 +42,12 @@ comptime ERR_OVERRUN: Int64 = -1  # a run passes the end of the frame
 # checkpoint bit position meaning "the frame has no codes left"
 comptime NO_CODES: UInt32 = 0xFFFFFFFF
 
-# output dtypes (`EerParams.out_dtype`)
+# output dtypes (`EerParams.out_dtype`). Counts are added straight into the
+# output, so only dtypes that hold them exactly (or wrap, as the reference's
+# integer conversion does) are here; others are rendered as int32 and converted.
 comptime OUT_U8 = 0
 comptime OUT_I16 = 1  # also uint16: +1 is the same bits either way
 comptime OUT_I32 = 2
-comptime OUT_F16 = 3
 comptime OUT_F32 = 4
 
 

@@ -128,11 +128,14 @@ def _render_reference(
         eer_header, dose_per_output_frame, total_fluence
     )
 
-    # allocate output array
-    h, w = (
-        eer_header.image_height_pixels * super_resolution,
-        eer_header.image_width_pixels * super_resolution,
-    )
+    # allocate output array; at super-resolution each axis is capped at the
+    # sub-pixel resolution of the file, as tifffile renders it
+    h, w = eer_header.image_height_pixels, eer_header.image_width_pixels
+    if super_resolution != 1:
+        from ._render import read_layout, super_resolution_factors
+
+        hs, vs = super_resolution_factors(read_layout(file), super_resolution)
+        h, w = h * vs, w * hs
     image = np.empty(shape=(n_output_frames, h, w), dtype=np.uint16)
 
     # process frames - either all at once (default) or in chunks if specified
@@ -151,17 +154,19 @@ def _render_reference(
                 eer_header.n_frames,
             )
 
-            # Load only the slice of frames we need for this chunk
-            if super_resolution == 1:
-                eer_chunk = read_frames(file, first_eer_frame, last_eer_frame)
-            else:
-                eer_chunk = read_frames(
-                    file,
-                    first_eer_frame,
-                    last_eer_frame,
-                    super_resolution=super_resolution,
-                    backend="reference",
-                )
+            # Load only the slice of frames we need for this chunk, with the
+            # reference decoder whatever the process-wide backend (the 1x call
+            # keeps 0.0.4's signature)
+            with _backend.use_backend("reference"):
+                if super_resolution == 1:
+                    eer_chunk = read_frames(file, first_eer_frame, last_eer_frame)
+                else:
+                    eer_chunk = read_frames(
+                        file,
+                        first_eer_frame,
+                        last_eer_frame,
+                        super_resolution=super_resolution,
+                    )
 
             # process frames in this chunk with threading
             with ThreadPoolExecutor(max_workers=max_workers) as executor:

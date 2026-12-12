@@ -27,15 +27,20 @@ if TYPE_CHECKING:
 DecodeOn = str  # "auto" | "cpu" | "device"
 
 
+def superres_level(factor: int) -> int:
+    """``log2(factor)``, tifffile's ``superres``; ``factor`` must be 1, 2, 4, ..."""
+    if factor < 1 or factor & (factor - 1):
+        raise ValueError(f"super_resolution must be 1, 2, 4, ...; got {factor}")
+    return factor.bit_length() - 1
+
+
 def super_resolution_factors(layout: EERLayout, factor: int) -> tuple[int, int]:
     """(horizontal, vertical) factors for a requested ``factor``, as tifffile.
 
     ``factor`` must be a power of two; each axis is capped at the sub-pixel
     resolution its code carries (``2**horzbits`` / ``2**vertbits``).
     """
-    if factor < 1 or factor & (factor - 1):
-        raise ValueError(f"super_resolution must be 1, 2, 4, ...; got {factor}")
-    level = factor.bit_length() - 1
+    level = superres_level(factor)
     return 2 ** min(layout.horzbits, level), 2 ** min(layout.vertbits, level)
 
 
@@ -127,27 +132,76 @@ def render_groups_from_layout(
         target = torch.empty(shape, dtype=dtype)
     else:
         target = out
-    p = _ops.params(
-        n_frames=len(frames),
-        n_groups=n_groups,
-        height=layout.height,
-        width=layout.width,
-        bits=bits,
-        factors=(hs, vs),
-        dtype=dtype,
-        band_pixels_out=_ops.cpu_band_pixels(dtype),
-        zero_output=True,
-        threads=threads,
-    )
-    if p.n_frames == 0:
-        target.zero_()
-    else:
-        _ops.render_cpu(data.buffer, data.table(), offsets, frames, target, p)
+    _render_on_cpu(data, frames, offsets, layout, (hs, vs), threads, target)
     if out is not None:
         if target is not out:
             out.copy_(target)
         return out
     return target.to(device)
+
+
+# bytes of int32 counts rendered at once for an output dtype the CPU kernel
+# doesn't write directly (see `_ops.OUT_DTYPES`), before their conversion
+_CONVERT_CHUNK_BYTES = 256 * 1024 * 1024
+
+
+def _render_on_cpu(
+    data: FrameData,
+    frames: np.ndarray,
+    offsets: np.ndarray,
+    layout: EERLayout,
+    factors: tuple[int, int],
+    threads: int | None,
+    target: torch.Tensor,
+) -> None:
+    """Decode on the CPU into ``target`` (contiguous, on the CPU, any dtype).
+
+    The kernel writes the dtypes of ``_ops.OUT_DTYPES`` directly. Any other is
+    rendered as int32 counts, a few groups at a time, and converted as the
+    reference converts its int64 sums (``float16`` rounds above 2048, ``bool``
+    is True where there is an event, ...).
+    """
+    from ._mojo_backend import _ops
+
+    table = data.table()
+
+    def launch(g0: int, g1: int, dst: torch.Tensor) -> None:
+        f0, f1 = int(offsets[g0]), int(offsets[g1])
+        p = _ops.params(
+            n_frames=f1 - f0,
+            n_groups=g1 - g0,
+            height=layout.height,
+            width=layout.width,
+            bits=(layout.skipbits, layout.horzbits, layout.vertbits),
+            factors=factors,
+            dtype=dst.dtype,
+            band_pixels_out=_ops.cpu_band_pixels(dst.dtype),
+            zero_output=True,
+            threads=threads,
+        )
+        if p.n_frames == 0:
+            dst.zero_()
+        else:
+            _ops.render_cpu(
+                data.buffer,
+                table[f0:f1],
+                offsets[g0 : g1 + 1] - f0,
+                frames[f0:f1],
+                dst,
+                p,
+            )
+
+    n_groups = len(offsets) - 1
+    if target.dtype in _ops.OUT_DTYPES:
+        launch(0, n_groups, target)
+        return
+    plane_bytes = 4 * target.shape[1] * target.shape[2]
+    per_chunk = max(1, _CONVERT_CHUNK_BYTES // max(plane_bytes, 1))
+    for g0 in range(0, n_groups, per_chunk):
+        g1 = min(n_groups, g0 + per_chunk)
+        counts = torch.empty((g1 - g0, *target.shape[1:]), dtype=torch.int32)
+        launch(g0, g1, counts)
+        target[g0:g1].copy_(counts)
 
 
 def _decode_on_device(name: str, device: torch.device, decode_on: DecodeOn) -> bool:
@@ -303,8 +357,10 @@ def render_groups(
         or keep it.
     dtype: torch.dtype
         Output dtype: ``torch.float32`` (default), ``float16``, ``int32``,
-        ``int16``, ``uint16`` or ``uint8``. Integer outputs wrap on overflow, as
-        the reference does; ``float16`` is exact up to 2048 counts per pixel.
+        ``int16``, ``uint16``, ``uint8`` or any other torch dtype; the counts
+        are converted as torch converts integers. Integer outputs wrap on
+        overflow, as the reference does; ``float16`` is exact up to 2048 counts
+        per pixel and rounds above.
     device: torch.device or str
         Device of the output. On a GPU the frames are decoded there by default.
     backend: str

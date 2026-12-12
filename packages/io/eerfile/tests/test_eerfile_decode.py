@@ -15,6 +15,7 @@ from eerfile_test_data import VARIANTS, make_movie
 from teamtomo_mojo_utils.testing import MojoDevices
 
 import eerfile
+from eerfile import _render
 from eerfile._mojo_backend import _ops, load_error
 from eerfile.testing import FrameEvents, render_events, write_eer
 
@@ -276,3 +277,94 @@ def test_invalid_arguments(movie):
         eerfile.render_frame_groups(movie, [[100]])
     with pytest.raises(ValueError, match="decode_on"):
         eerfile.render_groups(movie, 1, device="meta", decode_on="gpu")
+
+
+# -- the reference backend, other output dtypes ----------------------------------
+
+
+def test_render_reference_backend_runs_no_mojo(movie, monkeypatch):
+    """``render(backend="reference")`` decodes with tifffile, whatever the
+    process-wide backend (here "auto")."""
+    factors = [f for f in (1, 2) if f <= max_factor(movie)]
+    expected = {
+        f: eerfile.render(movie, 2.0, total_fluence=4.0, super_resolution=f)
+        for f in factors
+    }
+
+    def no_mojo(*args, **kwargs):
+        raise AssertionError("the Mojo decoder ran")
+
+    monkeypatch.setattr(_render, "render_groups_from_layout", no_mojo)
+    for f in factors:
+        got = eerfile.render(
+            movie, 2.0, total_fluence=4.0, super_resolution=f, backend="reference"
+        )
+        np.testing.assert_array_equal(got, expected[f])
+
+
+@pytest.mark.parametrize("chunk_bytes", [1, None])
+@pytest.mark.parametrize(
+    "dtype", [torch.float16, torch.bool, torch.float64, torch.int64, torch.int8]
+)
+def test_other_output_dtypes_match_reference(movie, dtype, chunk_bytes, monkeypatch):
+    """Dtypes the CPU kernel doesn't write are counted in int32 and converted
+    (``chunk_bytes=1``: one group at a time)."""
+    if chunk_bytes is not None:
+        monkeypatch.setattr(_render, "_CONVERT_CHUNK_BYTES", chunk_bytes)
+    kwargs = {"super_resolution": 2, "dtype": dtype, "drop_incomplete": False}
+    expected = eerfile.render_groups(movie, 3, backend="reference", **kwargs)
+    got = eerfile.render_groups(movie, 3, backend="mojo", **kwargs)
+    assert got.dtype == expected.dtype == dtype
+    if dtype == torch.bool:  # the bytes too: 0 / 1, not event counts
+        got, expected = got.view(torch.uint8), expected.view(torch.uint8)
+    assert torch.equal(got, expected)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_float16_rounds_past_2048_as_the_reference(tmp_path, device):
+    """One pixel hit in every frame: float16 sums past 2048 round, as the
+    reference's int64 -> float16 conversion does; they don't stop at 2048."""
+    events = FrameEvents(np.array([5]), np.array([0]), np.array([0]))
+    path = tmp_path / "hot.eer"
+    write_eer(path, [events] * 3001, 4, 8, 65001)
+    for k in (2049, 3000, 3001):
+        expected = eerfile.render_groups(
+            path, k, dtype=torch.float16, backend="reference"
+        )
+        got = eerfile.render_groups(path, k, dtype=torch.float16, device=device)
+        assert torch.equal(got.cpu(), expected)
+    assert float(got.flatten()[5]) == 3000.0  # 3001 -> nearest float16
+
+
+def test_read_frames_and_render_skip_an_integrated_image(tmp_path):
+    image = np.arange(24 * 96, dtype=np.uint16).reshape(24, 96)
+    path = _movie_with(tmp_path, integrated_image=image)
+    for start, stop in [(0, 3), (2, 5), (6, None), (-2, None), (3, 4)]:
+        got = eerfile.read_frames(path, start, stop, backend="reference")
+        assert got.dtype == np.bool_
+        np.testing.assert_array_equal(
+            got, eerfile.read_frames(path, start, stop, backend="mojo")
+        )
+    expected = eerfile.render(path, 1.0, total_fluence=4.0, backend="mojo")
+    with eerfile.use_backend("reference"):
+        got = eerfile.render(path, 1.0, total_fluence=4.0)
+    np.testing.assert_array_equal(got, expected)
+
+
+def test_reference_super_resolution_checked_and_capped(tmp_path):
+    path = _movie_with(tmp_path)  # 2 bits of sub-pixel position on each axis
+    for backend in ("reference", "mojo"):
+        with pytest.raises(ValueError, match="super_resolution"):
+            eerfile.read(path, super_resolution=3, backend=backend)
+        with pytest.raises(ValueError, match="super_resolution"):
+            eerfile.read_frames(path, 0, 2, super_resolution=3, backend=backend)
+        with pytest.raises(ValueError, match="super_resolution"):
+            eerfile.render(
+                path, 1.0, total_fluence=4.0, super_resolution=3, backend=backend
+            )
+    # 8x is capped at 4x on each axis, as tifffile renders it
+    kwargs = {"total_fluence": 4.0, "super_resolution": 8}
+    expected = eerfile.render(path, 1.0, backend="mojo", **kwargs)
+    got = eerfile.render(path, 1.0, backend="reference", **kwargs)
+    assert got.shape == expected.shape == (4, 96, 384)
+    np.testing.assert_array_equal(got, expected)
