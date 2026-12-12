@@ -9,10 +9,13 @@ Two backends compute the same results:
   and differentiable to any order.
 
 The default, ``"auto"``, uses the Mojo kernels and falls back to torch when
-they can't be used: they are not installed, they failed to build or load (a
-warning says why, once), the process was forked after they were loaded, or an
-input belongs to a ``torch.func`` transform or to forward-mode autodiff, which
-the kernels don't support. ``"mojo"`` raises instead of falling back.
+they can't be used, so every function keeps working: they are not installed,
+they failed to build or load, the process was forked after they were loaded,
+or an input belongs to a ``torch.func`` transform or to forward-mode autodiff,
+which the kernels don't support. Each of these warns a
+:class:`MojoFallbackWarning` once per process, saying why and how to fix it
+(``TEAMTOMO_MOJO_QUIET=1`` silences it, ``TEAMTOMO_MOJO_STRICT=1`` makes it an
+error). ``"mojo"`` raises instead of falling back.
 
 The initial setting comes from the ``TORCH_FOURIER_SLICE_BACKEND`` environment
 variable.
@@ -31,9 +34,16 @@ from __future__ import annotations
 import contextvars
 import os
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 import torch
+from teamtomo_mojo_utils import (
+    MojoFallbackError,
+    MojoFallbackWarning,
+    MojoSlowCallWarning,
+    report_slow_call,
+)
 
 from ._backend import _loader
 
@@ -86,23 +96,29 @@ def use_backend(name: Backend) -> Iterator[None]:
         _override.reset(token)
 
 
-class MojoFallbackWarning(RuntimeWarning):
-    """The Mojo kernels are installed but unusable; the torch backend runs."""
+__all__ = [
+    "Backend",
+    "MojoFallbackError",
+    "MojoFallbackWarning",
+    "MojoSlowCallWarning",
+    "get_backend",
+    "set_backend",
+    "use_backend",
+    "use_mojo",
+]
 
 
-def _warn_fallback(kind: _loader.Kind, error: ImportError) -> None:
-    """Say once per process and kernel kind (CPU or GPU) why they aren't used.
+@dataclass(frozen=True)
+class _Unusable:
+    """Why the Mojo kernels can't run a call."""
 
-    Not for a missing ``mojo`` package: that is the normal state of platforms
-    without wheels for it.
-    """
-    _loader.warn_fallback(
-        kind,
-        error,
-        "torch-fourier-slice is using its slower torch backend, because the "
-        f"Mojo {kind} kernels are unavailable: {error}",
-        stacklevel=5,
-    )
+    reason: str
+    # kernels that are unavailable, and why
+    kind: _loader.Kind | None = None
+    error: ImportError | None = None
+    # a performance cliff the caller should hear about: the warning's key, the fix
+    key: str | None = None
+    fix: str = ""
 
 
 def _in_forward_ad(tensor: torch.Tensor) -> bool:
@@ -112,25 +128,35 @@ def _in_forward_ad(tensor: torch.Tensor) -> bool:
     return forward_ad.unpack_dual(tensor).tangent is not None
 
 
-def _unusable_reason(tensors: tuple[torch.Tensor | None, ...]) -> str | None:
+def _unusable_reason(tensors: tuple[torch.Tensor | None, ...]) -> _Unusable | None:
     """Why the Mojo kernels can't run this call, or None if they can."""
     on_gpu = False
     for tensor in tensors:
         if tensor is None:
             continue
         if torch._C._functorch.is_functorch_wrapped_tensor(tensor):
-            return "the Mojo kernels don't support torch.func transforms"
+            return _Unusable(
+                "the Mojo kernels don't support torch.func transforms",
+                key="torch.func",
+                fix="Use torch.autograd (loss.backward(), torch.autograd.grad) "
+                "instead of torch.func (grad, vmap, jvp, ...) to keep the kernels.",
+            )
         if _in_forward_ad(tensor):
-            return "the Mojo kernels don't support forward-mode autodiff"
+            return _Unusable(
+                "the Mojo kernels don't support forward-mode autodiff",
+                key="forward-ad",
+                fix="Use reverse-mode autodiff (torch.autograd) to keep the kernels.",
+            )
         device_type = tensor.device.type
         if device_type not in ("cpu", "cuda", "mps"):
-            return f"the Mojo kernels don't support {device_type!r} tensors"
+            return _Unusable(f"the Mojo kernels don't support {device_type!r} tensors")
         on_gpu = on_gpu or device_type != "cpu"
     kind: _loader.Kind = "gpu" if on_gpu else "cpu"
     error = _loader.load_error(kind)
     if error is not None:
-        _warn_fallback(kind, error)
-        return f"the Mojo {kind} kernels are unavailable: {error}"
+        return _Unusable(
+            f"the Mojo {kind} kernels are unavailable: {error}", kind=kind, error=error
+        )
     return None
 
 
@@ -138,14 +164,19 @@ def use_mojo(*tensors: torch.Tensor | None) -> bool:
     """Decide whether a call with these tensor arguments runs on the Mojo kernels.
 
     Raises ``RuntimeError`` when the ``"mojo"`` backend is selected and can't
-    serve the call.
+    serve the call. The ``"auto"`` backend falls back to torch, warning (once
+    per reason) when that costs speed.
     """
     backend = get_backend()
     if backend == "torch":
         return False
-    reason = _unusable_reason(tensors)
-    if reason is None:
+    unusable = _unusable_reason(tensors)
+    if unusable is None:
         return True
     if backend == "mojo":
-        raise RuntimeError(f"backend 'mojo' was requested, but {reason}")
+        raise RuntimeError(f"backend 'mojo' was requested, but {unusable.reason}")
+    if unusable.error is not None and unusable.kind is not None:
+        _loader.report_fallback(unusable.kind, unusable.error)
+    elif unusable.key is not None:
+        report_slow_call(_loader.PACKAGE, unusable.key, unusable.reason, unusable.fix)
     return False

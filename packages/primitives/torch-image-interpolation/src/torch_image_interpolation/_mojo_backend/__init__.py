@@ -8,10 +8,17 @@ first use (see :mod:`._kernels`). The public functions in
 """
 
 from ._api import insert_into_image, sample_image, should_use_mojo
-from ._kernels import MojoFallbackWarning, kernels_available
+from ._kernels import (
+    MojoFallbackError,
+    MojoFallbackWarning,
+    MojoSlowCallWarning,
+    kernels_available,
+)
 
 __all__ = [
+    "MojoFallbackError",
     "MojoFallbackWarning",
+    "MojoSlowCallWarning",
     "insert_into_image",
     "kernels_available",
     "sample_image",

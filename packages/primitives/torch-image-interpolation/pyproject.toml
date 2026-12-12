@@ -55,8 +55,9 @@ dependencies = [
     # separate `max` package as of Mojo 1.0.
     "max>=26.7.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "mojo==1.2.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
-    # builds, loads and launches the Mojo kernels; installed alongside mojo
-    "teamtomo-mojo-utils; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    # builds, loads and launches the Mojo kernels, and says why when they cannot
+    # be used; installed everywhere, so that a missing Mojo is reported too
+    "teamtomo-mojo-utils",
 ]
 
 [project.urls]
@@ -143,7 +144,12 @@ pretty = true
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # calls the kernels can't serve (float64, torch.func, ...) are tested on
+    # purpose; tests/test_fallback_rules.py checks the warning itself
+    "ignore::teamtomo_mojo_utils.MojoSlowCallWarning",
+]
 
 # https://coverage.readthedocs.io/
 [tool.coverage.report]

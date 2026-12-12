@@ -54,8 +54,9 @@ dependencies = [
     # the package falls back to the torch reference
     "max>=26.7.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "mojo==1.2.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
-    # builds, loads and launches the Mojo kernels; installed alongside mojo
-    "teamtomo-mojo-utils; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    # builds, loads and launches the Mojo kernels, and says why when they cannot
+    # be used; installed everywhere, so that a missing Mojo is reported too
+    "teamtomo-mojo-utils",
 ]
 
 [project.urls]
@@ -158,6 +159,9 @@ filterwarnings = [
     # torch 2.10-2.12's own rfftn on mps warns about resizing its output (fixed in
     # 2.13); drop once the lock has torch >= 2.13
     "ignore:An output with one or more elements was resized:UserWarning",
+    # calls the kernels can't serve (torch.func, ...) are tested on purpose;
+    # tests/test_backend.py checks the warning itself
+    "ignore::teamtomo_mojo_utils.MojoSlowCallWarning",
 ]
 
 # https://coverage.readthedocs.io/

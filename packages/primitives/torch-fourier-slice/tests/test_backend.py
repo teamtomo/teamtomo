@@ -11,7 +11,12 @@ import warnings
 import pytest
 import torch
 from _ops import requires_mojo
-from teamtomo_mojo_utils import MojoBuildError, MojoLoadError, MojoNotInstalledError
+from teamtomo_mojo_utils import (
+    MojoBuildError,
+    MojoLoadError,
+    MojoNotInstalledError,
+    fallback,
+)
 
 import torch_fourier_slice as tfs
 from torch_fourier_slice import (
@@ -29,8 +34,12 @@ def _volume_rfft_and_rotations():
 
 @pytest.fixture(autouse=True)
 def auto_backend(monkeypatch):
-    """Start from the default backend, whatever the environment variable says."""
+    """Start from the default backend, whatever the environment variables say,
+    with no fallback warned about yet."""
     monkeypatch.setattr(backend, "_default", "auto")
+    monkeypatch.setattr(fallback, "_warned", set())
+    monkeypatch.delenv(fallback.QUIET_ENV, raising=False)
+    monkeypatch.delenv(fallback.STRICT_ENV, raising=False)
 
 
 @pytest.fixture
@@ -40,7 +49,6 @@ def unavailable(monkeypatch):
     def make(error):
         state = {kind: (error, os.getpid()) for kind in ("cpu", "gpu")}
         monkeypatch.setattr(_loader.KERNELS, "_state", state)
-        monkeypatch.setattr(_loader.KERNELS, "_warned", set())
 
     return make
 
@@ -158,9 +166,55 @@ def test_broken_kernels_fall_back_with_one_warning(unavailable):
         tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
 
     assert len(warned) == 1
+    message = str(warned[0].message)
+    assert "torch-fourier-slice is running WITHOUT its Mojo kernels" in message
+    assert "import torch before numpy" in message
+    assert warned[0].filename == __file__  # points at the user's call
     assert torch.equal(
         slices, reference.extract_central_slices_rfft_3d(volume_rfft, rotations)
     )
+
+
+def test_a_missing_mojo_warns_and_falls_back(unavailable):
+    """auto keeps every function running; the warning comes on top."""
+    unavailable(MojoNotInstalledError("the kernels need mojo and max"))
+    volume_rfft, rotations = _volume_rfft_and_rotations()
+
+    with pytest.warns(tfs.MojoFallbackWarning, match="WITHOUT its Mojo kernels"):
+        slices = tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
+    assert torch.equal(
+        slices, reference.extract_central_slices_rfft_3d(volume_rfft, rotations)
+    )
+
+
+def test_the_warning_points_at_the_users_call_however_deep(unavailable):
+    """project_3d_to_2d reaches the backend through more layers than extract_*."""
+    unavailable(MojoBuildError("error: boom"))
+
+    with pytest.warns(tfs.MojoFallbackWarning) as warned:
+        tfs.project_3d_to_2d(torch.randn(8, 8, 8), torch.eye(3)[None])
+    assert warned[0].filename == __file__
+
+
+def test_quiet_silences_the_fallback(unavailable, monkeypatch):
+    monkeypatch.setenv(fallback.QUIET_ENV, "1")
+    unavailable(MojoNotInstalledError("the kernels need mojo and max"))
+    volume_rfft, rotations = _volume_rfft_and_rotations()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
+
+
+def test_strict_raises_instead_of_falling_back(unavailable, monkeypatch):
+    monkeypatch.setenv(fallback.STRICT_ENV, "1")
+    unavailable(MojoBuildError("error: boom"))
+    volume_rfft, rotations = _volume_rfft_and_rotations()
+
+    with pytest.raises(tfs.MojoFallbackError, match="torch-fourier-slice"):
+        tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
+    with tfs.use_backend("torch"):  # an explicit choice of torch is no fallback
+        tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
 
 
 def test_mojo_backend_raises_instead_of_falling_back(unavailable):
@@ -193,7 +247,6 @@ def test_a_failed_gpu_build_leaves_the_cpu_kernels(monkeypatch):
     monkeypatch.setattr(
         _loader, "load_error", lambda kind="cpu": gpu_error if kind == "gpu" else None
     )
-    monkeypatch.setattr(_loader.KERNELS, "_warned", set())
 
     class OnGpu:
         device = torch.device("cuda:0")
@@ -203,7 +256,7 @@ def test_a_failed_gpu_build_leaves_the_cpu_kernels(monkeypatch):
     )
     monkeypatch.setattr(backend, "_in_forward_ad", lambda tensor: False)
 
-    with pytest.warns(tfs.MojoFallbackWarning, match=r"gpu kernels.*metallib"):
+    with pytest.warns(tfs.MojoFallbackWarning, match=r"(?s)GPU kernels.*metallib"):
         assert not backend.use_mojo(OnGpu())
     assert backend.use_mojo(torch.zeros(1))
     with (
@@ -238,7 +291,10 @@ def test_torch_func_transforms_run_on_the_torch_backend():
     def loss(poses):
         return tfs.extract_central_slices_rfft_3d(volume_rfft, poses).abs().sum()
 
-    grad = torch.func.grad(loss)(rotations)
+    with pytest.warns(tfs.MojoFallbackWarning, match=r"torch\.func") as warned:
+        grad = torch.func.grad(loss)(rotations)
+        torch.func.grad(loss)(rotations)
+    assert len(warned) == 1  # once per reason
 
     poses = rotations.clone().requires_grad_(True)
     reference.extract_central_slices_rfft_3d(volume_rfft, poses).abs().sum().backward()
@@ -257,7 +313,8 @@ def test_forward_mode_autodiff_runs_on_the_torch_backend():
             # torch's own jvp decompositions use the deprecated torch.jit.script
             warnings.simplefilter("ignore", DeprecationWarning)
             dual = torch.autograd.forward_ad.make_dual(volume_rfft, tangent)
-        out = tfs.extract_central_slices_rfft_3d(dual, rotations)
+        with pytest.warns(tfs.MojoFallbackWarning, match="forward-mode"):
+            out = tfs.extract_central_slices_rfft_3d(dual, rotations)
         jvp = torch.autograd.forward_ad.unpack_dual(out).tangent
 
     # the extraction is linear in the volume
@@ -408,7 +465,7 @@ def test_fftfreq_max_defaults_to_nyquist():
 
 def test_falls_back_to_torch_without_mojo():
     """Where the mojo package isn't installed, every function runs on the torch
-    backend, silently: that is the normal state of such a platform."""
+    backend, with one warning that says so."""
     code = (
         "import sys, warnings\n"
         "warnings.simplefilter('error')\n"
@@ -418,7 +475,12 @@ def test_falls_back_to_torch_without_mojo():
         "assert not tfs.mojo_kernels_available()\n"
         "volume = torch.randn(8, 8, 8)\n"
         "rotations = torch.eye(3)[None]\n"
-        "images = tfs.project_3d_to_2d(volume, rotations)\n"
+        "with warnings.catch_warnings(record=True) as caught:\n"
+        "    warnings.simplefilter('always')\n"
+        "    images = tfs.project_3d_to_2d(volume, rotations)\n"
+        "    tfs.project_3d_to_2d(volume, rotations)\n"
+        "assert [w.category for w in caught] == [tfs.MojoFallbackWarning], caught\n"
+        "assert 'WITHOUT its Mojo kernels' in str(caught[0].message)\n"
         "expected = tfs.reference.project_3d_to_2d(volume, rotations)\n"
         "assert torch.equal(images, expected)\n"
         "try:\n"

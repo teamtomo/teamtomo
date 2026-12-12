@@ -5468,7 +5468,7 @@ source = { editable = "packages/primitives/torch-fourier-slice" }
 dependencies = [
     { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
-    { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
+    { name = "teamtomo-mojo-utils" },
     { name = "torch" },
     { name = "torch-ctf" },
     { name = "torch-grid-utils" },
@@ -5512,7 +5512,7 @@ test = [
 requires-dist = [
     { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = ">=26.7.0" },
     { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = "==1.2.0" },
-    { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", editable = "packages/utils/teamtomo-mojo-utils" },
+    { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "torch" },
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
@@ -5610,7 +5610,7 @@ dependencies = [
     { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "numpy" },
-    { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
+    { name = "teamtomo-mojo-utils" },
     { name = "torch" },
 ]
 
@@ -5638,7 +5638,7 @@ requires-dist = [
     { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = ">=26.7.0" },
     { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = "==1.2.0" },
     { name = "numpy" },
-    { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", editable = "packages/utils/teamtomo-mojo-utils" },
+    { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "torch" },
 ]
 

@@ -29,20 +29,29 @@ pip install torch-image-interpolation
 ```
 
 On Linux (x86-64 and aarch64, glibc 2.34 or newer, e.g. Ubuntu 22.04, Debian 12,
-RHEL 9) and Apple Silicon macOS 13 or newer, this installs the Mojo compiler and
+RHEL 9) and Apple Silicon macOS 15 or newer, this installs the Mojo compiler and
 runtime (`mojo` and `max`, about 1 GB) for the Mojo kernels. On Windows and Intel
-macOS they are not installed and the PyTorch backend runs.
+macOS they are not installed and the PyTorch backend runs, with a
+`MojoFallbackWarning` that says what, if anything, gets you the kernels there.
 
 `mojo` and `max` have no wheels for Linux with an older glibc (RHEL / Rocky 8,
 Ubuntu 20.04), and pip then cannot install this package with its dependencies.
 Install it without them, and its other dependencies yourself:
 
 ```shell
-pip install --no-deps torch-image-interpolation
+pip install --no-deps torch-image-interpolation teamtomo-mojo-utils
 pip install torch numpy einops
 ```
 
-The PyTorch backend then runs.
+The PyTorch backend then runs. To use the kernels there, run in a container
+with a newer glibc, which can still use the GPU. On a Rocky Linux 8 A100 cluster
+this works with Apptainer (Docker: `docker run --gpus all -it gcc:13`):
+
+```shell
+apptainer exec --nv docker://gcc:13 bash  # Debian 12, glibc 2.36; bring your own Python
+# or docker://python:3.12-bookworm, the same base with Python 3.12
+pip install torch-image-interpolation
+```
 
 On macOS the GPU kernels are compiled with Apple's Metal Toolchain, which Xcode
 26 and newer download separately:
@@ -74,14 +83,29 @@ the PyTorch backend otherwise. That is the case:
   the PyTorch backend would reject, which it then rejects as before;
 * on a GPU while `torch.use_deterministic_algorithms(True)` is set, for
   insertion and for the image gradient of a sample;
-* where `mojo` isn't installed, silently;
-* when the kernels fail to build or load. A `MojoFallbackWarning` says why, once
-  per process;
-* in a process forked after the kernels were loaded, with the same warning. The
+* where `mojo` isn't installed;
+* when the kernels fail to build or load;
+* in a process forked after the kernels were loaded. The
   Mojo runtime's threads don't survive `fork()`. Start workers with the `spawn`
   method, e.g. `DataLoader(..., multiprocessing_context="spawn")`, to use the
   kernels in them. A worker forked before the parent's first sampling or
   insertion call is fine.
+
+When `auto` falls back, every function keeps working, and a
+`MojoFallbackWarning` says so, once per process (per reason for single calls):
+what happened, the cause, and a fix that works on your platform. For example,
+on Linux with a glibc older than 2.34 it explains how to run in a container
+that has the Mojo kernels. Two environment variables change this, for every
+TeamTomo package with Mojo kernels:
+
+```shell
+export TEAMTOMO_MOJO_QUIET=1   # no fallback warnings
+export TEAMTOMO_MOJO_STRICT=1  # raise MojoFallbackError instead of falling back
+```
+
+The warnings about single calls (e.g. a `float64` input) are
+`MojoSlowCallWarning`s, a kind of `MojoFallbackWarning`, so you can filter them
+on their own, e.g. `warnings.simplefilter("ignore", tii.MojoSlowCallWarning)`.
 
 ```python
 import torch_image_interpolation as tii

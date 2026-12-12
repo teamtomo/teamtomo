@@ -102,13 +102,25 @@ def test_insert_interpolation_names(ndim, name, backend):
 def test_unsupported_dtype_falls_back_in_auto_and_raises_in_mojo():
     image = torch.rand(19, 23, dtype=torch.float64)
     coords = spilling_coords(2).double()
-    with use_backend("auto"):
+    warns = pytest.warns(tii.MojoSlowCallWarning, match=r"image\.float\(\)")
+    with use_backend("auto"), warns as warned:
         out = sample_image_2d(image, coords)
+        sample_image_2d(image, coords)
+    assert len(warned) == 1  # once per reason
+    assert "torch-image-interpolation ran a call" in str(warned[0].message)
+    assert warned[0].filename == __file__  # points at the user's call
     with use_backend("torch"):
         ref = sample_image_2d(image, coords)
     assert torch.equal(out, ref) and out.dtype == torch.float64
     with use_backend("mojo"), pytest.raises(RuntimeError, match="float32"):
         sample_image_2d(image, coords)
+
+
+def test_strict_raises_for_an_unsupported_dtype(monkeypatch):
+    monkeypatch.setenv("TEAMTOMO_MOJO_STRICT", "1")
+    image = torch.rand(19, 23, dtype=torch.float64)
+    with pytest.raises(tii.MojoFallbackError, match="float64"):
+        sample_image_2d(image, spilling_coords(2).double())
 
 
 def test_float64_weights_fall_back_to_torch():
