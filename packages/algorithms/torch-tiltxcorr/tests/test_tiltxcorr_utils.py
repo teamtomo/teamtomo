@@ -27,7 +27,7 @@ def test_taper_image_edges_broadcasts_over_leading_dims():
     assert torch.allclose(tapered[1, 2], taper_image_edges(images[1, 2]))
 
 
-def test_accumulate_shifts_is_a_cumulative_sum_without_foreshortening():
+def test_accumulate_shifts_matches_cumsum_at_zero_tilt():
     torch.manual_seed(0)
     pairwise_shifts = torch.randn(6, 2)
     pairwise_shifts[0] = 0
