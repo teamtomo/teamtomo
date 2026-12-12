@@ -1,19 +1,27 @@
-"""Non-differentiable kernel calls: prepare buffers, pick CPU/GPU, launch.
+"""Non-differentiable kernel calls: describe the buffers, pick CPU/GPU, launch.
 
-Every function here takes contiguous tensors that the kernels read as flat
-float32 memory, in the layouts documented in ``_mojo/_common.mojo``::
+The kernels read float32 memory in the layouts documented in
+``_mojo/_common.mojo``::
 
     image   (c, *spatial) or (*spatial)   float32 or complex64
     coords  (n, ndim)                     float32
     samples n * c elements                image dtype (any shape)
     weights (*spatial,)                   float32
 
-A complex64 tensor is handed over as is: its memory is interleaved (re, im)
-float32 pairs, which is exactly the trailing ``inner = 2`` axis the kernels
-index -- no ``view_as_real`` views are materialised (each such view is a torch
-dispatcher call, and the host path of a small launch is dispatcher-bound).
-Scalars cross the boundary once, as a :class:`KernelParams` read by field name
-on the Mojo side.
+The inputs a kernel only reads -- the image it samples, the coordinates, the
+values it inserts, the gradient of the samples -- are handed over as
+descriptions of the tensors as they lie
+(:class:`~teamtomo_mojo_utils.strided.StridedArg`), so a transposed, sliced,
+stepped, expanded or channels-last input reaches the kernel without a copy (one
+layout is still copied where that is faster: see :func:`_gather_source`). A
+complex64 tensor is described as its interleaved (re, im) float32 pairs, the
+trailing ``inner = 2`` axis the kernels index, without a ``view_as_real`` view
+(each view is a torch dispatcher call, and the host path of a small launch is
+dispatcher-bound). Outputs are allocated here, contiguous,
+and passed as bare addresses; an image the kernel writes (inserted into, or an
+image gradient) has the layout of the image its stencil is built for. Scalars
+cross the boundary once, as a :class:`KernelParams` read by field name on the
+Mojo side.
 """
 
 from __future__ import annotations
@@ -24,8 +32,9 @@ from typing import NamedTuple
 
 import torch
 
-from ._gpu import device_index, prepare_launch
+from ._gpu import device_address, device_index, pre_launch_sync, stream_address
 from ._kernels import cpu_kernels, device_session, gpu_kernels
+from ._strided import StridedArg, is_dense, resolved, strided_arg
 
 
 class KernelParams(NamedTuple):
@@ -103,21 +112,101 @@ def materialized(t: torch.Tensor) -> torch.Tensor:
     return t.contiguous()
 
 
-def _launch(name: str, bufs: tuple[torch.Tensor, ...], params: KernelParams) -> None:
-    """Run kernel ``name`` on ``bufs``.
+def _address(t: torch.Tensor) -> int:
+    """Address of a contiguous output buffer's first element, for the kernel."""
+    return device_address(t) if t.is_mps else t.data_ptr()
 
-    The callers guarantee that every buffer is contiguous, float32 or
-    complex64, holds its actual values (see :func:`materialized`), has the
-    shape the ``params`` imply, and is on ``bufs[0]``'s device: the kernels
-    only ever see raw addresses, so nothing is re-checked here.
+
+def _image_arg(image: torch.Tensor, ndim: int) -> StridedArg:
+    """``image`` (``(c, *spatial)`` or ``(*spatial)``) as the kernels' 5-D ``Image``.
+
+    ``(c, d0, d1, d2, inner)``: a missing channel axis in front and missing
+    spatial axes behind the given ones, all of extent 1.
+    """
+    arg = strided_arg(image, rank=ndim + 2, inner_axis=True)
+    if ndim == 3:
+        return arg
+    address, shape, strides, dtype, device = arg
+    pad = _PADDING[ndim]
+    return StridedArg(
+        address,
+        shape[:-1] + pad[0] + shape[-1:],
+        strides[:-1] + pad[1] + strides[-1:],
+        dtype,
+        device,
+    )
+
+
+# the (extents, strides) of the spatial axes `_image_arg` adds behind `ndim`
+_PADDING = {1: ((1, 1), (0, 0)), 2: ((1,), (0,))}
+
+
+# A sparse image (see `_gather_source`) is packed first when there is at least one
+# point per this many voxels.
+_VOXELS_PER_POINT = 4
+
+
+def _gather_source(image: torch.Tensor, ndim: int, n: int) -> torch.Tensor:
+    """``image``, packed first if gathering ``n`` points from it in place is slower.
+
+    In a sparse view (``x[..., ::2]``, one channel of a channels-last image) no
+    two voxels are adjacent in memory, so a gather fetches cache lines it only
+    partly uses. With enough points that costs more than a copy: 4 channels of
+    2048 x 1024, stepped along x, at 1M points took 946 us in place on CUDA
+    against 472 us + 188 us for the copy. Both costs grow with the channels, so
+    points per voxel decide; they break even around 1 in 5 there and between 1
+    in 7 and 1 in 2 on CPUs. Never on MPS, where a copy costs a command-buffer
+    round trip and in place was faster or on a par.
+
+    A channels-last, transposed or expanded image is not sparse (some axis steps
+    one voxel), whatever the stride of its innermost axis: it stays in place.
+    """
+    strides = image.stride()
+    if strides[-1] == 1 and image.shape[-1] > 1:  # the common case, checked first
+        return image
+    if image.is_mps or n * _VOXELS_PER_POINT < image.shape[-ndim:].numel():
+        return image
+    for stride, extent in zip(strides, image.shape, strict=True):
+        if stride == 1 and extent > 1:
+            return image
+    return image.contiguous()
+
+
+def _samples_arg(samples: torch.Tensor, c: int) -> StridedArg:
+    """``n * c`` samples (any shape) as the kernels' ``(n, c, inner)`` ``Samples``.
+
+    The reshape is a view whenever the layout allows one (the gradient of a
+    ``sum()`` is an expanded tensor: it is one), a copy otherwise.
+    """
+    if samples.dim() != 2 or samples.shape[1] != c:
+        samples = samples.reshape(-1, c)
+    return strided_arg(samples, inner_axis=True)
+
+
+def _launch(
+    name: str,
+    bufs: tuple[torch.Tensor, ...],
+    args: tuple[StridedArg | int, ...],
+    params: KernelParams,
+) -> None:
+    """Run kernel ``name`` on ``args``, the descriptions of ``bufs``.
+
+    The callers guarantee that every buffer is float32 or complex64, holds its
+    actual values (see :func:`~teamtomo_mojo_utils.strided.resolved`), has the
+    shape the ``params`` imply and is on ``bufs[0]``'s device, and that every
+    output is contiguous: the kernels index raw memory, so nothing is
+    re-checked here. ``bufs`` are
+    the tensors behind ``args``, for the GPU queue's bookkeeping.
     """
     device = bufs[0].device
     if device.type == "cpu":
-        getattr(cpu_kernels(), name)(bufs, params)
+        getattr(cpu_kernels(), name)(args, params)
     else:
-        addrs = prepare_launch(device, bufs)
+        pre_launch_sync(device, *bufs)
         session = device_session(device_index(device))
-        getattr(gpu_kernels(), name + "_gpu")(session, bufs, params, addrs)
+        getattr(gpu_kernels(), name + "_gpu")(
+            session, bufs, params, (*args, stream_address(device))
+        )
 
 
 @functools.lru_cache(maxsize=None)
@@ -170,9 +259,11 @@ def sample_forward(
     contiguous ``(n, c)`` block, so pass the caller's final ``(..., c)`` /
     ``(...)`` shape and no reshape is needed afterwards.
     """
+    image = _gather_source(image, ndim, coords.shape[0])
     params = _params(image, coords, ndim, interp)
     out = torch.empty(out_shape, dtype=image.dtype, device=image.device)
-    _launch("sample_forward", (image, coords, out), params)
+    args = (_image_arg(image, ndim), strided_arg(coords), _address(out))
+    _launch("sample_forward", (image, coords, out), args, params)
     return out
 
 
@@ -190,12 +281,25 @@ def sample_backward(
     dev = image.device
     if need_grad_image and dev.type != "cpu":
         _check_deterministic("the image gradient of a sample")
-    # GPU: the kernel zeroes grad_image itself and every thread writes its own
+    # CUDA: the kernel zeroes grad_image itself and every thread writes its own
     # grad_coords slot, so both buffers can start uninitialised -- a torch fill
-    # would cost a queue round trip before the launch. CPU: the partitioned
-    # kernel never visits samples outside the image, so grad_coords must start
-    # at zero; a memset is cheap there.
+    # would cost a queue round trip before the launch. MPS: torch zeroes
+    # grad_image. Mojo can't declare torch's buffers to its Metal encoder, so
+    # Metal tracks no hazard between the zeroing kernel and the scatter kernel
+    # after it: they overlapped now and then, leaving stale memory in the
+    # gradient. The fill is flushed by the queue sync every launch does anyway.
+    # CPU: the partitioned kernel never visits samples outside the image, so
+    # grad_coords must start at zero; a memset is cheap there.
     on_gpu = dev.type != "cpu"
+    zero_in_kernel = dev.type == "cuda"
+    # The image gradient is written with the image's stencil, so it must have
+    # the image's layout: `empty_like` keeps the strides of a dense layout (any
+    # permutation, any storage offset). An expanded or stepped image is not
+    # dense -- its gradient can't share its strides -- and is copied here.
+    if not need_grad_image:
+        image = _gather_source(image, ndim, coords.shape[0])
+    elif not is_dense(tuple(image.shape), image.stride()):
+        image = image.contiguous()
     params = _params(
         image,
         coords,
@@ -203,14 +307,28 @@ def sample_backward(
         interp,
         need_grad_image=need_grad_image,
         need_grad_coords=need_grad_coords,
-        zero_grad_image=on_gpu,
+        zero_grad_image=zero_in_kernel,
     )
-    alloc = torch.empty_like if on_gpu else torch.zeros_like
-    grad_image = alloc(image) if need_grad_image else _dummy(dev)
-    grad_coords = alloc(coords) if need_grad_coords else _dummy(dev)
+    alloc_like = torch.empty_like if zero_in_kernel else torch.zeros_like
+    alloc = torch.empty if on_gpu else torch.zeros
+    grad_image = alloc_like(image) if need_grad_image else _dummy(dev)
+    grad_coords = (
+        alloc(coords.shape, dtype=coords.dtype, device=dev)  # contiguous
+        if need_grad_coords
+        else _dummy(dev)
+    )
+    grad_samples = resolved(grad_samples)
+    args = (
+        _image_arg(image, ndim),
+        strided_arg(coords),
+        _samples_arg(grad_samples, params.c),
+        _image_arg(grad_image, ndim),
+        _address(grad_coords),
+    )
     _launch(
         "sample_backward",
-        (image, coords, materialized(grad_samples), grad_image, grad_coords),
+        (image, coords, grad_samples, grad_image, grad_coords),
+        args,
         params,
     )
     return (
@@ -238,7 +356,13 @@ def insert_forward(
     """
     params = _params(image, coords, ndim, interp, has_weights=weights is not None)
     w = weights if weights is not None else _dummy(image.device)
-    _launch("insert_forward", (values, coords, image, w), params)
+    args = (
+        _samples_arg(values, params.c),
+        strided_arg(coords),
+        _image_arg(image, ndim),
+        _address(w),
+    )
+    _launch("insert_forward", (values, coords, image, w), args, params)
 
 
 def insert_backward(
@@ -263,12 +387,33 @@ def insert_backward(
         has_grad_weights=grad_weights is not None,
     )
     dev = grad_image.device
-    grad_values = torch.empty_like(values) if need_grad_values else _dummy(dev)
-    grad_coords = torch.empty_like(coords) if need_grad_coords else _dummy(dev)
+    # contiguous outputs, whatever the layout of the values and coordinates
+    grad_values = (
+        torch.empty(values.shape, dtype=values.dtype, device=dev)
+        if need_grad_values
+        else _dummy(dev)
+    )
+    grad_coords = (
+        torch.empty(coords.shape, dtype=coords.dtype, device=dev)
+        if need_grad_coords
+        else _dummy(dev)
+    )
+    # the weights gradient is indexed with the image gradient's stencil, which
+    # holds when both are contiguous (see `_insert_one` in `_interp.mojo`)
     gw = materialized(grad_weights) if grad_weights is not None else _dummy(dev)
+    gi = materialized(grad_image)
+    args = (
+        _samples_arg(values, params.c),
+        strided_arg(coords),
+        _image_arg(gi, ndim),
+        _address(gw),
+        _address(grad_values),
+        _address(grad_coords),
+    )
     _launch(
         "insert_backward",
-        (values, coords, materialized(grad_image), gw, grad_values, grad_coords),
+        (values, coords, gi, gw, grad_values, grad_coords),
+        args,
         params,
     )
     return (

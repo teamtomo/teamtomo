@@ -27,6 +27,7 @@ from ._autograd import (
     SampleFunction,
 )
 from ._kernels import PACKAGE, Kind, load_error, report_fallback
+from ._strided import resolved
 
 _SUPPORTED_DTYPES = (torch.float32, torch.complex64)
 
@@ -151,9 +152,10 @@ def _unsupported_input(
         )
     # A lazy conjugate / negative view shares its base's memory and only carries
     # a flag: the kernels would read (and, inserting, write) the base's values.
-    # Inputs that are only read are materialised before the launch (see
-    # `_ops.materialized`); a lazy image is left to torch, which raises for a
-    # conjugated image it samples and inserts through the view otherwise.
+    # Inputs that are only read are resolved before the launch (see
+    # `teamtomo_mojo_utils.strided.resolved`); a lazy image is left to torch,
+    # which raises for a conjugated image it samples and inserts through the
+    # view otherwise.
     if image.is_conj() or image.is_neg():
         return _Unsupported(
             "the image is a lazy conjugate / negative view",
@@ -307,10 +309,13 @@ def should_use_mojo(
 def _flatten_coordinates(
     coordinates: torch.Tensor, ndim: int
 ) -> tuple[torch.Tensor, tuple[int, ...]]:
-    """(..., ndim) [or (...) for 1D] -> contiguous float32 (n, ndim), batch shape.
+    """(..., ndim) [or (...) for 1D] -> float32 (n, ndim), batch shape.
 
-    Plain ``reshape`` rather than ``einops.pack``: pack concatenates and so
-    always copies, which on MPS costs a full command-buffer round trip per call.
+    Any strides: the kernels read the coordinates in place. ``reshape`` is a
+    view whenever the layout allows (e.g. the ``(h, w, 2)`` permute of a
+    stacked ``(2, h, w)`` grid), and a copy otherwise. Plain ``reshape`` rather
+    than ``einops.pack``: pack concatenates and so always copies, which on MPS
+    costs a full command-buffer round trip per call.
     No-op conversions are skipped outright: the host path of a launch is a
     string of ~1us dispatcher calls, and every one of them shows.
     """
@@ -322,7 +327,7 @@ def _flatten_coordinates(
         coords = coordinates if coordinates.ndim == 2 else coordinates.reshape(-1, ndim)
     if coords.dtype is not torch.float32:
         coords = coords.to(torch.float32)
-    return _ops.materialized(coords), batch_shape
+    return resolved(coords), batch_shape
 
 
 def sample_image(
@@ -337,11 +342,11 @@ def sample_image(
     image's dtype -- the same contract as the public ``sample_image_*d``.
 
     The kernel writes its ``(n, c)`` block straight into a tensor of that final
-    shape, and complex images are passed as they are (the kernels read them as
-    interleaved float pairs), so no views are created on the way in or out.
+    shape, and the image and coordinates are read as they lie -- any strides,
+    complex as interleaved float pairs -- so nothing is copied on the way in
+    (but see ``_ops._gather_source``) and no views are created on the way out.
     """
     coords, batch_shape = _flatten_coordinates(coordinates, ndim)
-    image = image.contiguous()
     out_shape = (
         (*batch_shape, image.shape[0]) if image.ndim == ndim + 1 else batch_shape
     )
@@ -371,7 +376,7 @@ def insert_into_image(
         )
 
     c = image.shape[0] if is_multichannel else 1
-    values_r = _ops.materialized(values.reshape(-1, c))  # (n, c), image dtype
+    values_r = resolved(values.reshape(-1, c))  # (n, c), image dtype, any strides
     coords, _ = _flatten_coordinates(coordinates, ndim)
     code = _INTERP_CODES["insert", ndim][interpolation]
 
