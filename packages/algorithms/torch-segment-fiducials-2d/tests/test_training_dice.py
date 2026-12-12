@@ -1,10 +1,13 @@
+import sys
+from pathlib import Path
+
 import torch
 import torch.nn.functional as F
 from einops import rearrange
-import warnings
 
-warnings.filterwarnings(action="ignore", category=UserWarning, module="tiler")
-from torch_segment_fiducials_2d.model.dice import dice_coefficient  # noqa: E402
+# training/ holds scripts, not an installed package; dice.py only needs torch
+sys.path.insert(0, str(Path(__file__).parents[1] / "training"))
+from dice import dice_coefficient  # noqa: E402
 
 
 def test_dice_coefficient():

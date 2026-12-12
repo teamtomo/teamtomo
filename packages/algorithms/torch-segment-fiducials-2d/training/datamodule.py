@@ -5,7 +5,7 @@ from pathlib import Path
 import lightning as L
 from torch.utils.data import DataLoader, random_split
 
-from .training_dataset import FiducialSegmentationDataset
+from dataset import FiducialSegmentationDataset
 
 
 class FiducialDataModule(L.LightningDataModule):
