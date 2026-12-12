@@ -17,9 +17,9 @@ The contents of a file are represented as a small set of
 These are simple classes containing data that provide guarantees about the types of those 
 data based on type hints.
 
-- [Mdoc](https://github.com/teamtomo/mdocfile/blob/a7015de82fb511f4a76be6326b2b15c0ab27245c/mdocfile/data_models.py#L161-L164) - the whole file
-- [MdocGlobalData](https://github.com/teamtomo/mdocfile/blob/a7015de82fb511f4a76be6326b2b15c0ab27245c/mdocfile/data_models.py#L8-L19) - global data applying to all sections
-- [MdocSectionData](https://github.com/teamtomo/mdocfile/blob/a7015de82fb511f4a76be6326b2b15c0ab27245c/mdocfile/data_models.py#L55-L108) - data pertaining to each section
+- `Mdoc` - the whole file
+- `MdocGlobalData` - global data applying to all sections
+- `MdocSectionData` - data pertaining to each section
 
 These models can be explicitly constructed and used to write an mdoc file.
 
@@ -30,7 +30,7 @@ In this section, we will write a simple mdoc file with data for two sections.
 The attribute names for each model reflect those found in the 
 [SerialEM documentation](https://bio3d.colorado.edu/SerialEM/hlp/html/about_formats.htm).
 The expected types can be seen by inspecting the model definitions in 
-[data_models.py](https://github.com/teamtomo/mdocfile/blob/main/mdocfile/data_models.py).
+[data_models.py](https://github.com/teamtomo/teamtomo/blob/main/packages/io/mdocfile/src/mdocfile/data_models.py).
 
 ```python
 from pathlib import Path

@@ -3,9 +3,9 @@ site_url: https://teamtomo.org/mdocfile
 site_author: teamtomo
 site_description: >-
   Documentation for mdocfile: SerialEM mdoc file IO in Python.
-repo_name: teamtomo/mdocfile
-repo_url: https://github.com/teamtomo/mdocfile
-edit_uri: edit/main/docs/
+repo_name: teamtomo/teamtomo
+repo_url: https://github.com/teamtomo/teamtomo
+edit_uri: edit/main/packages/io/mdocfile/docs/
 
 copyright: Copyright &copy; 2022 - 2022 teamtomo
 
