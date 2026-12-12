@@ -4846,11 +4846,13 @@ dev = [
     { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
+    { name = "torch-fourier-rescale" },
     { name = "types-tqdm" },
 ]
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "torch-fourier-rescale" },
 ]
 
 [package.metadata]
@@ -4874,11 +4876,13 @@ dev = [
     { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
+    { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
     { name = "types-tqdm" },
 ]
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
 ]
 
 [[package]]

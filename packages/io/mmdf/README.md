@@ -42,6 +42,13 @@ import mmdf
 df = mmdf.read("pdb:1crn")
 ```
 
+Crystal structures deposit the asymmetric unit, which can be a fraction of the particle.
+Pass `assembly` to build a biological assembly instead:
+
+```python
+df = mmdf.read("pdb:1dat", assembly="1")  # ferritin: 1 deposited chain -> 24-mer
+```
+
 ## Changelog
 
 ### v0.0.4 (05/12/25)
