@@ -16,6 +16,7 @@ from .base_s2_grid import (
     healpix_sectored_base_grid,
     uniform_base_grid,
 )
+from .covering import covering_radius, grid_for_covering_radius
 from .hierarchical_s2_grid import GridLevel, HierarchicalS2Grid
 from .local_so3_sampling import get_local_high_resolution_angles, get_roll_angles
 from .uniform_so3_sampling import get_sectored_euler_angles, get_uniform_euler_angles
@@ -25,11 +26,13 @@ __all__ = [
     "HierarchicalS2Grid",
     "SymmetryRanges",
     "cartesian_base_grid",
+    "covering_radius",
     "get_local_high_resolution_angles",
     "get_roll_angles",
     "get_sectored_euler_angles",
     "get_symmetry_ranges",
     "get_uniform_euler_angles",
+    "grid_for_covering_radius",
     "healpix_base_grid",
     "healpix_sectored_base_grid",
     "uniform_base_grid",

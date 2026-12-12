@@ -50,3 +50,27 @@ angles = get_uniform_euler_angles(
 )
 angles.shape  # (103320, 3)
 ```
+
+### Worst-case angular error of a grid
+
+The covering radius of a set of rotations is the largest angular distance from any rotation to its nearest member, i.e. the worst-case error of a search over the set.
+It is close to the angular step of a uniform grid, not half of it:
+
+| `theta_step` = `psi_step` | rotations | covering radius |
+| ---: | ---: | ---: |
+| 30° | 552 | 23.92° |
+| 15° | 4,416 | 12.45° |
+| 10° | 14,832 | 8.42° |
+| 7.5° | 35,136 | 6.36° |
+| 5° | 118,944 | 4.27° |
+| 3° | 550,320 | 2.58° |
+
+`covering_radius` measures it in degrees for any `(N, 3, 3)` rotation matrices, and `grid_for_covering_radius` returns the smallest uniform grid which meets a target, as rotation matrices acting on zyx column vectors.
+
+```python
+from torch_so3 import covering_radius, grid_for_covering_radius
+
+grid = grid_for_covering_radius(10.0)  # every rotation is within 10 degrees
+grid.shape  # (N, 3, 3)
+covering_radius(grid)
+```
