@@ -258,3 +258,60 @@ class InsertWeightsFunction(torch.autograd.Function):
             )
             (grad_coords,) = _first_order_only((coords, grad_weights), (grad_coords,))
         return grad_weights, grad_coords, None, None
+
+
+class DeformFunction(torch.autograd.Function):
+    """``(t, h, w)`` frames resampled through ``(t, 2, nh, nw)`` shift splines.
+
+    Returns ``(frames, sum)``, None for the one not asked for. ``weights_y`` are
+    the spline's ``(h, nh)`` y weights, which the backward pass needs. Saves
+    the shifts and, for their gradient, the frames: nothing per pixel.
+    """
+
+    @staticmethod
+    def forward(  # type: ignore[override]
+        ctx: Any,
+        frames: torch.Tensor,
+        shifts: torch.Tensor,
+        weights_y: torch.Tensor,
+        spline: int,
+        interp: int,
+        write: bool,
+        total: bool,
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+        ctx.save_for_backward(
+            frames if ctx.needs_input_grad[1] else None, shifts, weights_y
+        )
+        ctx.set_materialize_grads(False)  # an unused output costs nothing
+        ctx.shape = tuple(frames.shape)
+        ctx.spline = spline
+        ctx.interp = interp
+        return _ops.apply_deformation_field(
+            frames, shifts, spline, interp, write=write, sum=total
+        )
+
+    @staticmethod
+    def backward(  # type: ignore[override]
+        ctx: Any, grad_out: torch.Tensor | None, grad_acc: torch.Tensor | None
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None, None, None, None, None, None]:
+        frames, shifts, weights_y = ctx.saved_tensors
+        need_frames, need_shifts = ctx.needs_input_grad[:2]
+        grad_frames = grad_shifts = None
+        if grad_out is not None or grad_acc is not None:
+            with torch.no_grad():
+                grad_frames, grad_shifts = _ops.apply_deformation_field_backward(
+                    frames,
+                    shifts,
+                    grad_out,
+                    grad_acc,
+                    ctx.shape,
+                    weights_y,
+                    ctx.spline,
+                    ctx.interp,
+                    need_grad_frames=need_frames,
+                    need_grad_shifts=need_shifts,
+                )
+            grad_frames, grad_shifts = _first_order_only(
+                (frames, shifts, grad_out, grad_acc), (grad_frames, grad_shifts)
+            )
+        return grad_frames, grad_shifts, None, None, None, None, None

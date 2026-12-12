@@ -17,12 +17,14 @@ float32 CPU tensors (see each docstring for the order) and `params` a
 """
 
 from std.math import ceildiv, floor, round
+from std.memory.alloc import unsafe_alloc
 from std.os import abort
 from std.python import PythonObject
 from std.python.bindings import PythonModuleBuilder
 from std.sys import num_physical_cores
 
 from max.algorithm import parallelize
+from teamtomo_spline import BSPLINE, CATMULL_ROM
 
 from _common import (
     CUBIC,
@@ -33,6 +35,14 @@ from _common import (
     _ptr,
     _read_params,
 )
+from _deform import (
+    DeformParams,
+    I32Ptr,
+    _x_interval,
+    deform_row_cpu,
+    read_deform_params,
+)
+from _deform_grad import deform_backward_row_cpu, row_tap_range
 from _interp import (
     _base_index,
     _insert_backward_one,
@@ -481,6 +491,337 @@ def insert_backward(
     return PythonObject(0)
 
 
+# ---------------------------------------------------------------------------
+# apply_deformation_field: bufs = (frames, shifts, out, acc)
+# ---------------------------------------------------------------------------
+
+# Fewest frame pixels a worker is given; rows are dealt out in this many items
+# per worker, to balance rows that cost more (a sample's taps spread over more
+# cache lines where the shifts vary more).
+comptime MIN_PIXELS_PER_WORKER = 65536
+comptime ROW_ITEMS_PER_WORKER = 8
+
+
+def _fill_columns(x_interval: I32Ptr, x_t: F32Ptr, p: DeformParams):
+    """Each column's x knot interval and the position in it."""
+    for x in range(Int(p.w)):
+        var i = 0
+        var t: Float32 = 0.0
+        _x_interval(x, p, i, t)
+        x_interval[unsafe_offset=x] = Int32(i)
+        x_t[unsafe_offset=x] = t
+
+
+def _deform_cpu[
+    kind: Int, interp: Int, write: Bool, sum: Bool
+](frames: F32Ptr, shifts: F32Ptr, dst: F32Ptr, acc: F32Ptr, p: DeformParams):
+    var h = Int(p.h)
+    var wd = Int(p.w)
+    # each column's x knot interval and the position in it: the same in every
+    # row and frame
+    var x_interval = unsafe_alloc[Int32](wd)
+    var x_t = unsafe_alloc[Float32](wd)
+    var xi = I32Ptr(unsafe_from_address=Int(x_interval))
+    var xt = F32Ptr(unsafe_from_address=Int(x_t))
+    _fill_columns(xi, xt, p)
+    var table_size = 8 * p.intervals()
+    var workers = min(Int(p.threads), num_physical_cores())
+    var pixels = Int(p.t) * h * wd
+    workers = max(min(workers, pixels // MIN_PIXELS_PER_WORKER, h), 1)
+    var n_items = min(h, workers * ROW_ITEMS_PER_WORKER)
+    var rows_per_item = ceildiv(h, n_items)
+    n_items = ceildiv(h, rows_per_item)
+
+    def item(
+        ci: Int,
+    ) {imm h, imm rows_per_item, imm table_size, imm frames, imm shifts, imm dst, imm acc, imm xi, imm xt, imm p}:
+        var table_mem = unsafe_alloc[Float32](table_size)
+        var table = F32Ptr(unsafe_from_address=Int(table_mem))
+        for y in range(ci * rows_per_item, min(h, (ci + 1) * rows_per_item)):
+            deform_row_cpu[kind, interp, write, sum](
+                y, frames, shifts, dst, acc, xi, xt, table, p
+            )
+        table_mem.unsafe_free()
+
+    if workers <= 1:
+        for ci in range(n_items):
+            item(ci)
+    else:
+        parallelize(item, n_items, workers)
+    x_interval.unsafe_free()
+    x_t.unsafe_free()
+
+
+def _deform_dispatch_output[
+    kind: Int, interp: Int
+](
+    frames: F32Ptr,
+    shifts: F32Ptr,
+    dst: F32Ptr,
+    acc: F32Ptr,
+    p: DeformParams,
+    write: Bool,
+    sum: Bool,
+):
+    if write and sum:
+        _deform_cpu[kind, interp, True, True](frames, shifts, dst, acc, p)
+    elif sum:
+        _deform_cpu[kind, interp, False, True](frames, shifts, dst, acc, p)
+    else:
+        _deform_cpu[kind, interp, True, False](frames, shifts, dst, acc, p)
+
+
+def apply_deformation_field(
+    bufs: PythonObject, params_obj: PythonObject
+) raises -> PythonObject:
+    """Resample frames through per-frame spline shift fields.
+
+    bufs = (frames, shifts, out, acc); see `_deform.mojo`.
+    """
+    var p = read_deform_params(params_obj)
+    var kind = Int(py=params_obj.spline)
+    var interp = Int(py=params_obj.interp)
+    var write = Int(py=params_obj.write) != 0
+    var sum = Int(py=params_obj.sum) != 0
+    if p.t == 0 or p.h == 0 or p.w == 0:
+        return PythonObject(0)
+    var frames = _ptr(bufs[0])
+    var shifts = _ptr(bufs[1])
+    var dst = _ptr(bufs[2])
+    var acc = _ptr(bufs[3])
+    if kind == BSPLINE:
+        if interp == LINEAR:
+            _deform_dispatch_output[BSPLINE, LINEAR](
+                frames, shifts, dst, acc, p, write, sum
+            )
+        else:
+            _deform_dispatch_output[BSPLINE, CUBIC](
+                frames, shifts, dst, acc, p, write, sum
+            )
+    else:
+        if interp == LINEAR:
+            _deform_dispatch_output[CATMULL_ROM, LINEAR](
+                frames, shifts, dst, acc, p, write, sum
+            )
+        else:
+            _deform_dispatch_output[CATMULL_ROM, CUBIC](
+                frames, shifts, dst, acc, p, write, sum
+            )
+    return PythonObject(0)
+
+
+# ---------------------------------------------------------------------------
+# apply_deformation_field_backward:
+# bufs = (frames, shifts, grad_out, grad_acc, grad_frames, grad_rows)
+#
+# Rows write disjoint parts of `grad_rows`, but their samples overlap in
+# `grad_frames`. So with a frames gradient, either whole frames are dealt out to
+# the workers or, where that would leave many of them idle (few frames), bands
+# of rows of one frame at a time: each band scatters into a buffer of its own
+# that spans the frame rows it samples, and the buffers are then added up, in
+# order. Either way the result does not depend on thread timing.
+# ---------------------------------------------------------------------------
+
+# Least fraction of the workers kept busy for whole frames to be dealt out.
+comptime MIN_FRAME_EFFICIENCY = 0.8
+comptime BANDS_PER_WORKER = 4
+
+
+def _deform_backward_cpu[
+    kind: Int, interp: Int, grad_frames: Bool, grad_shifts: Bool
+](
+    frames: F32Ptr,
+    shifts: F32Ptr,
+    grad_out: F32Ptr,
+    grad_acc: F32Ptr,
+    dst: F32Ptr,
+    grad_rows: F32Ptr,
+    p: DeformParams,
+):
+    var T = Int(p.t)
+    var h = Int(p.h)
+    var wd = Int(p.w)
+    var plane = h * wd
+    var x_interval = unsafe_alloc[Int32](wd)
+    var x_t = unsafe_alloc[Float32](wd)
+    var xi = I32Ptr(unsafe_from_address=Int(x_interval))
+    var xt = F32Ptr(unsafe_from_address=Int(x_t))
+    _fill_columns(xi, xt, p)
+    var table_size = 16 * p.intervals()
+    var workers = min(Int(p.threads), num_physical_cores())
+    workers = max(min(workers, T * plane // MIN_PIXELS_PER_WORKER), 1)
+
+    # rows [y0, y1) of frame f, its gradient written to `out` from row `row0` on
+    def run_rows(
+        f: Int, y0: Int, y1: Int, out_address: Int, row0: Int
+    ) {imm table_size, imm frames, imm shifts, imm grad_out, imm grad_acc, imm grad_rows, imm xi, imm xt, imm p}:
+        var table_mem = unsafe_alloc[Float32](table_size)
+        var table = F32Ptr(unsafe_from_address=Int(table_mem))
+        for y in range(y0, y1):
+            deform_backward_row_cpu[kind, interp, grad_frames, grad_shifts](
+                f,
+                y,
+                frames,
+                shifts,
+                grad_out,
+                grad_acc,
+                F32Ptr(unsafe_from_address=out_address),
+                row0,
+                grad_rows,
+                xi,
+                xt,
+                table,
+                p,
+            )
+        table_mem.unsafe_free()
+
+    var rounds = ceildiv(T, workers)
+    var efficiency = Float64(T) / Float64(rounds * workers)
+    var base = Int(dst)
+    if workers == 1:
+        for f in range(T):
+            var at = base + 4 * f * plane if grad_frames else base
+            run_rows(f, 0, h, at, 0)
+    elif not grad_frames:
+        # nothing shared: items are (frame, rows), as many as balance well
+        var bands = min(h, ceildiv(workers * ROW_ITEMS_PER_WORKER, T))
+        var rows = ceildiv(h, bands)
+        bands = ceildiv(h, rows)
+
+        def band_of_any_frame(
+            item: Int,
+        ) {imm run_rows, imm bands, imm rows, imm h, imm base}:
+            var b = item % bands
+            run_rows(item // bands, b * rows, min(h, (b + 1) * rows), base, 0)
+
+        parallelize(band_of_any_frame, T * bands, workers)
+    elif efficiency >= MIN_FRAME_EFFICIENCY:
+
+        def whole_frame(f: Int) {imm run_rows, imm h, imm base, imm plane}:
+            run_rows(f, 0, h, base + 4 * f * plane, 0)
+
+        parallelize(whole_frame, T, workers)
+    else:
+        var bands = min(h, workers * BANDS_PER_WORKER)
+        var rows = ceildiv(h, bands)
+        bands = ceildiv(h, rows)
+        var lo = List[Int](length=bands, fill=0)
+        var hi = List[Int](length=bands, fill=0)
+        var buffers = List[Int](length=bands, fill=0)
+        for f in range(T):
+
+            def scatter_band(
+                b: Int,
+            ) {mut lo, mut hi, mut buffers, imm run_rows, imm f, imm rows, imm h, imm wd, imm table_size, imm shifts, imm xi, imm xt, imm p}:
+                var y0 = b * rows
+                var y1 = min(h, y0 + rows)
+                var first = h
+                var last = 0
+                var table_mem = unsafe_alloc[Float32](table_size)
+                var table = F32Ptr(unsafe_from_address=Int(table_mem))
+                for y in range(y0, y1):
+                    row_tap_range[kind](
+                        f, y, shifts, xi, xt, table, p, first, last
+                    )
+                table_mem.unsafe_free()
+                var size = (last - first) * wd
+                var mem = unsafe_alloc[Float32](size)
+                for j in range(size):
+                    mem[unsafe_offset=j] = 0.0
+                run_rows(f, y0, y1, Int(mem), first)
+                lo[b] = first
+                hi[b] = last
+                buffers[b] = Int(mem)
+
+            def add_bands(
+                b: Int,
+            ) {imm lo, imm hi, imm buffers, imm f, imm rows, imm bands, imm h, imm wd, imm dst, imm plane}:
+                for other in range(bands):
+                    var src = F32Ptr(unsafe_from_address=buffers[other])
+                    var begin = max(b * rows, lo[other])
+                    var end = min(min(h, (b + 1) * rows), hi[other])
+                    for y in range(begin, end):
+                        var to = dst.unsafe_offset(f * plane + y * wd)
+                        var row = src.unsafe_offset((y - lo[other]) * wd)
+                        for x in range(wd):
+                            to[unsafe_offset=x] += row[unsafe_offset=x]
+
+            parallelize(scatter_band, bands, workers)
+            parallelize(add_bands, bands, workers)
+            for b in range(bands):
+                F32Ptr(unsafe_from_address=buffers[b]).unsafe_free()
+    x_interval.unsafe_free()
+    x_t.unsafe_free()
+
+
+def _deform_backward_dispatch[
+    kind: Int, interp: Int
+](
+    frames: F32Ptr,
+    shifts: F32Ptr,
+    grad_out: F32Ptr,
+    grad_acc: F32Ptr,
+    dst: F32Ptr,
+    grad_rows: F32Ptr,
+    p: DeformParams,
+    need_frames: Bool,
+    need_shifts: Bool,
+):
+    if need_frames and need_shifts:
+        _deform_backward_cpu[kind, interp, True, True](
+            frames, shifts, grad_out, grad_acc, dst, grad_rows, p
+        )
+    elif need_frames:
+        _deform_backward_cpu[kind, interp, True, False](
+            frames, shifts, grad_out, grad_acc, dst, grad_rows, p
+        )
+    else:
+        _deform_backward_cpu[kind, interp, False, True](
+            frames, shifts, grad_out, grad_acc, dst, grad_rows, p
+        )
+
+
+def apply_deformation_field_backward(
+    bufs: PythonObject, params_obj: PythonObject
+) raises -> PythonObject:
+    """Adjoint of `apply_deformation_field`; see `_deform_grad.mojo`.
+
+    bufs = (frames, shifts, grad_out, grad_acc, grad_frames, grad_rows).
+    """
+    var p = read_deform_params(params_obj)
+    if p.t == 0 or p.h == 0 or p.w == 0:
+        return PythonObject(0)
+    var kind = Int(py=params_obj.spline)
+    var interp = Int(py=params_obj.interp)
+    var need_frames = Int(py=params_obj.need_grad_frames) != 0
+    var need_shifts = Int(py=params_obj.need_grad_shifts) != 0
+    var frames = _ptr(bufs[0])
+    var shifts = _ptr(bufs[1])
+    var grad_out = _ptr(bufs[2])
+    var grad_acc = _ptr(bufs[3])
+    var dst = _ptr(bufs[4])
+    var grad_rows = _ptr(bufs[5])
+    if kind == BSPLINE:
+        if interp == LINEAR:
+            _deform_backward_dispatch[BSPLINE, LINEAR](
+                frames, shifts, grad_out, grad_acc, dst, grad_rows, p, need_frames, need_shifts
+            )
+        else:
+            _deform_backward_dispatch[BSPLINE, CUBIC](
+                frames, shifts, grad_out, grad_acc, dst, grad_rows, p, need_frames, need_shifts
+            )
+    else:
+        if interp == LINEAR:
+            _deform_backward_dispatch[CATMULL_ROM, LINEAR](
+                frames, shifts, grad_out, grad_acc, dst, grad_rows, p, need_frames, need_shifts
+            )
+        else:
+            _deform_backward_dispatch[CATMULL_ROM, CUBIC](
+                frames, shifts, grad_out, grad_acc, dst, grad_rows, p, need_frames, need_shifts
+            )
+    return PythonObject(0)
+
+
 @export
 def PyInit_image_interpolation_cpu() abi("C") -> PythonObject:
     try:
@@ -496,6 +837,14 @@ def PyInit_image_interpolation_cpu() abi("C") -> PythonObject:
         )
         m.def_function[insert_backward](
             "insert_backward", docstring="Adjoint of insert_forward (CPU)."
+        )
+        m.def_function[apply_deformation_field](
+            "apply_deformation_field",
+            docstring="Resample frames through spline shift fields (CPU).",
+        )
+        m.def_function[apply_deformation_field_backward](
+            "apply_deformation_field_backward",
+            docstring="Adjoint of apply_deformation_field (CPU).",
         )
         return m.finalize()
     except e:

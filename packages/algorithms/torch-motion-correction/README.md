@@ -12,7 +12,7 @@ Movie motion estimation and correction using PyTorch. Implements a spline-based 
 
 - Cross-correlation-based global motion estimation (see `estimate_global_motion` in [estimate_motion_xc.py](src/torch_motion_correction/estimate_motion_xc.py))
 - Spline-based local motion estimation (see `estimate_local_motion` in [estimate_motion_optimizer.py](src/torch_motion_correction/estimate_motion_optimizer.py))
-- Motion correction of movie (not summation to final micrograph) using estimated deformation field (see `correct_motion` in [correct_motion.py](src/torch_motion_correction/correct_motion.py))
+- Motion correction of movie (not summation to final micrograph) using estimated deformation field (see `correct_motion` in [correct_motion.py](src/torch_motion_correction/correct_motion.py)). The field is evaluated exactly at every pixel, with torch-image-interpolation's `apply_deformation_field`. Up to 0.6 it was upsampled from a grid of 10 x 10 points per control point, which was off by up to a few tenths of a pixel where the field bends sharply. The same goes for `correct_motion_two_grids`.
 
 ## Authors
 
