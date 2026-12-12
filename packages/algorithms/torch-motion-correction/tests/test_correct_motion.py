@@ -2,6 +2,7 @@
 
 import pytest
 import torch
+from torch_image_interpolation import mojo_available, sample_image_2d, use_backend
 
 from torch_motion_correction.correct_motion import (
     correct_motion,
@@ -841,3 +842,99 @@ class TestExactField:
         )
         assert streamed.device == image.device
         torch.testing.assert_close(streamed, expected, atol=1e-4, rtol=0)
+
+    @pytest.mark.parametrize("backend", ["auto", "torch", "mojo"])
+    @pytest.mark.parametrize("grid_type", ["catmull_rom", "bspline"])
+    def test_gradients_match_correct_motion_slow(self, grid_type, backend):
+        """grad=True works on every backend, "mojo" included."""
+        if backend == "mojo" and not mojo_available("cpu"):
+            pytest.skip("no Mojo kernels")
+        image, field = self._rough(grid_type)
+        expected = self._gradients(correct_motion_slow, image, field)
+        with use_backend(backend):
+            actual = self._gradients(correct_motion, image, field)
+        for a, e in zip(actual, expected, strict=True):
+            torch.testing.assert_close(a, e, atol=2e-4 * e.abs().max().item(), rtol=0)
+
+    @pytest.mark.parametrize("device", _gpu_devices())
+    def test_gpu_gradients_match_cpu(self, device):
+        image, field = self._rough("catmull_rom")
+        expected = self._gradients(correct_motion, image, field)
+        actual = self._gradients(correct_motion, image.to(device), field.to(device))
+        for a, e in zip(actual, expected, strict=True):
+            atol = 2e-4 * e.abs().max().item()
+            torch.testing.assert_close(a.cpu(), e, atol=atol, rtol=0)
+
+    @staticmethod
+    def _gradients(correct, image, field):
+        """Gradients for the image and the field of a weighted sum of the result."""
+        image = image.detach().clone().requires_grad_()
+        data = next(field.parameters())
+        corrected = correct(image, field, pixel_spacing=2.0, grad=True)
+        weights = torch.randn(
+            corrected.shape, generator=torch.Generator().manual_seed(2)
+        )
+        loss = (corrected * weights.to(corrected.device)).sum()
+        return torch.autograd.grad(loss, (image, data))
+
+    @pytest.mark.parametrize(
+        ("base_type", "base_resolution"),
+        [("catmull_rom", 7), ("catmull_rom", 4), ("bspline", 7)],
+    )
+    def test_two_grids_evaluates_the_sum_exactly(self, base_type, base_resolution):
+        """With one kernel pass or, for fields that differ, two dense ones."""
+        image, new = self._rough("catmull_rom")
+        t, h, w = image.shape
+        generator = torch.Generator().manual_seed(5)
+        n = base_resolution
+        base = DeformationField(
+            data=4.0 * torch.randn((2, 3, n, n), generator=generator),
+            grid_type=base_type,
+        )
+        actual = correct_motion_two_grids(image, new, base, 2.0, grad=True)
+        tyx = torch.stack(
+            torch.meshgrid(
+                torch.linspace(0, 1, t),
+                torch.linspace(0, 1, h),
+                torch.linspace(0, 1, w),
+                indexing="ij",
+            ),
+            dim=-1,
+        )
+        shifts = (new(tyx) + base(tyx).detach()) / 2.0
+        pixels = tyx[0, ..., 1:] * torch.tensor([h - 1, w - 1])
+        expected = torch.stack(
+            [
+                sample_image_2d(frame, pixels + s, interpolation="bicubic")
+                for frame, s in zip(image, shifts)
+            ]
+        )
+        torch.testing.assert_close(actual, expected, atol=1e-4, rtol=0)
+        data = next(new.parameters())
+        weights = torch.randn(actual.shape, generator=generator)
+        (a,) = torch.autograd.grad((actual * weights).sum(), data)
+        (e,) = torch.autograd.grad((expected * weights).sum(), data)
+        torch.testing.assert_close(a, e, atol=2e-4 * e.abs().max().item(), rtol=0)
+
+    def test_two_grids_matches_correct_motion(self):
+        image, field = self._rough("catmull_rom")
+        zero = DeformationField(data=torch.zeros_like(field.data))
+        torch.testing.assert_close(
+            correct_motion_two_grids(image, field, zero, 2.0, grad=False),
+            correct_motion(image, field, 2.0),
+        )
+
+
+@pytest.mark.parametrize("backend", ["auto", "torch"])
+@pytest.mark.parametrize("grad", [True, False])
+def test_empty_movie(backend, grad):
+    image = torch.zeros((0, 16, 18))
+    field = DeformationField(data=torch.zeros((2, 3, 2, 2)))
+    other = DeformationField(data=torch.zeros((2, 3, 4, 4)))
+    with use_backend(backend):
+        for corrected in (
+            correct_motion(image, field, 1.0, grad=grad),
+            correct_motion_two_grids(image, field, field, 1.0, grad=grad),
+            correct_motion_two_grids(image, field, other, 1.0, grad=grad),
+        ):
+            assert corrected.shape == image.shape

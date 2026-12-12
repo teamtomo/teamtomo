@@ -7,7 +7,11 @@ import torch
 import torch.nn.functional as F
 from torch_fourier_shift import fourier_shift_dft_2d
 from torch_grid_utils import coordinate_grid
-from torch_image_interpolation import apply_deformation_field, sample_image_2d
+from torch_image_interpolation import (
+    apply_deformation_field,
+    dense_shift_field,
+    sample_image_2d,
+)
 
 from torch_motion_correction.deformation_field import (
     DeformationField,
@@ -52,8 +56,9 @@ def correct_motion(
         Pixel spacing in Angstroms
     grad: bool
         Whether to enable gradients. Default is False. When True, the frames are
-        returned on ``device`` and keep their autograd history (the correction
-        then runs frame by frame in torch).
+        returned on ``device`` and keep their autograd history, with respect to
+        the image and the field's control points. The Mojo kernels have the
+        gradients too, so this does not change the backend.
     device: torch.device, optional
         Device for computation. Default is None, which uses the device of the input
         image.
@@ -69,9 +74,7 @@ def correct_motion(
 
     deformation_field = deformation_field.to(device)
     t = image.shape[0]
-    spline: Literal["catmull_rom", "bspline"] = (
-        "bspline" if deformation_field.grid_type == "bspline" else "catmull_rom"
-    )
+    spline = _spline(deformation_field)
 
     if grad:
         with torch.enable_grad():
@@ -88,6 +91,10 @@ def correct_motion(
                 image[frame_idx].to(device), shifts[frame_idx], spline=spline
             ).to(image.device)
     return corrected_frames  # (t, h, w), on image.device
+
+
+def _spline(deformation_field: DeformationField) -> Literal["catmull_rom", "bspline"]:
+    return "bspline" if deformation_field.grid_type == "bspline" else "catmull_rom"
 
 
 def _frame_control_points(
@@ -111,50 +118,6 @@ def _frame_control_points(
         data.shape[1], frame_t.to(data.dtype), deformation_field.grid_type
     )  # (n_frames, nt)
     return torch.einsum("ft,cthw->fchw", weights, data)
-
-
-def _correct_frame(
-    frame: torch.Tensor,
-    pixel_spacing: float,
-    frame_deformation_grid: torch.Tensor,  # (yx, h, w)
-    pixel_grid: torch.Tensor,
-) -> torch.Tensor:
-    """Correct a single frame using a deformation grid.
-
-    Parameters
-    ----------
-    frame: torch.Tensor
-        (h, w) frame to correct
-    pixel_spacing: float
-        Pixel spacing in Angstroms
-    frame_deformation_grid: torch.Tensor
-        (yx, h, w) deformation grid
-    pixel_grid: torch.Tensor
-        (h, w, 2) yx pixel coordinate grid.
-
-    Returns
-    -------
-    corrected_frame: torch.Tensor
-        (h, w) corrected frame
-    """
-    pixel_shifts = get_pixel_shifts(
-        frame=frame,
-        pixel_spacing=pixel_spacing,
-        frame_deformation_grid=frame_deformation_grid,
-    )  # (h, w, yx)
-
-    # TODO: make sure semantics around deformation field interpolants
-    # (i.e. spatiotemporally resolved shifts) are crystal clear
-    deformed_pixel_coords = pixel_grid + pixel_shifts
-
-    # sample original image data
-    corrected_frame = sample_image_2d(
-        image=frame,
-        coordinates=deformed_pixel_coords,
-        interpolation="bicubic",
-    )
-
-    return corrected_frame
 
 
 def get_pixel_shifts(
@@ -207,7 +170,16 @@ def correct_motion_two_grids(
     grad: bool = True,
     device: torch.device = None,
 ) -> torch.Tensor:
-    """Correct movie motion using two deformation fields.
+    """Correct movie motion using the sum of two deformation fields.
+
+    Both fields are evaluated exactly at every pixel, as in
+    :func:`correct_motion`. Up to torch-motion-correction 0.6 their sum was
+    upsampled from a coarser grid, as it was there.
+
+    Two fields of the same grid type and spatial resolution (as
+    :meth:`DeformationField.from_initial_field` returns) are added up as control
+    points and corrected in a single pass. Others are evaluated one by one, which
+    takes a dense shift field per frame.
 
     Parameters
     ----------
@@ -252,99 +224,33 @@ def correct_motion_two_grids(
     base_deformation_field = base_deformation_field.to(device)
 
     t, h, w = image.shape
+    spline = _spline(new_deformation_field)
+    base_spline = _spline(base_deformation_field)
 
-    # Derive oversampled grid resolution from the deformation field
-    _, _nt, nh, nw = new_deformation_field.data.shape
-    gh, gw = nh, nw
+    with torch.enable_grad() if grad else torch.no_grad():
+        shifts = _frame_control_points(new_deformation_field, t) / pixel_spacing
+        base = _frame_control_points(base_deformation_field, t).detach()
+        base = base / pixel_spacing
+        if spline == base_spline and shifts.shape == base.shape:
+            return apply_deformation_field(image, shifts + base, spline=spline)
 
-    normalized_t = torch.linspace(0, 1, steps=t, device=device)
-
-    # Grid depends only on (h, w, device). Compute only once outside per-frame loop.
-    pixel_grid = coordinate_grid(
-        image_shape=(h, w),
-        device=device,
-    )  # (h, w, 2) yx coords
-
-    gradient_context = torch.enable_grad() if grad else torch.no_grad()
-
-    with gradient_context:
-        corrected_frames = [
-            _correct_frame_two_grids(
-                frame=frame,
-                new_field=new_deformation_field,
-                base_field=base_deformation_field,
-                frame_t=frame_t,
-                grid_shape=(10 * gh, 10 * gw),
-                pixel_spacing=pixel_spacing,
-                pixel_grid=pixel_grid,
+        pixel_grid = coordinate_grid(image_shape=(h, w), device=image.device)
+        corrected_frames = []
+        for frame, new_points, base_points in zip(image, shifts, base):
+            frame_shifts = dense_shift_field(new_points, (h, w), spline)
+            frame_shifts = frame_shifts + dense_shift_field(
+                base_points, (h, w), base_spline
+            )  # (yx, h, w)
+            corrected_frames.append(
+                sample_image_2d(
+                    image=frame,
+                    coordinates=pixel_grid + frame_shifts.movedim(0, -1),
+                    interpolation="bicubic",
+                )
             )
-            for frame, frame_t in zip(image, normalized_t)
-        ]
-
-    corrected_frames = torch.stack(corrected_frames, dim=0)
-
-    return corrected_frames  # (t, h, w)
-
-
-def _correct_frame_two_grids(
-    frame: torch.Tensor,
-    new_field: DeformationField,  # optimizable, gradients preserved
-    base_field: DeformationField,  # frozen reference
-    frame_t: float,
-    grid_shape: tuple[int, int],
-    pixel_spacing: float,
-    pixel_grid: torch.Tensor,
-) -> torch.Tensor:
-    """Correct a single frame using two deformation fields.
-
-    Parameters
-    ----------
-    frame: torch.Tensor
-        (h, w) frame to correct
-    new_field: DeformationField
-        Optimizable deformation field with gradients
-    base_field: DeformationField
-        Frozen base deformation field
-    frame_t: float
-        Timepoint to evaluate at [0, 1]
-    grid_shape: tuple[int, int]
-        (h, w) shape of the grid to evaluate at
-    pixel_spacing: float
-        Pixel spacing in Angstroms
-    pixel_grid: torch.Tensor
-        (h, w, 2) yx pixel coordinate grid.
-
-    Returns
-    -------
-    corrected_frame: torch.Tensor
-        (h, w) corrected frame
-    """
-    h, w = grid_shape
-
-    y = torch.linspace(0, 1, steps=h, device=frame.device)
-    x = torch.linspace(0, 1, steps=w, device=frame.device)
-    yy, xx = torch.meshgrid(y, x, indexing="ij")
-    yx_grid = einops.rearrange([yy, xx], "yx h w -> (h w) yx")
-    tyx_grid = F.pad(yx_grid, (1, 0), value=frame_t)  # (h*w, 3)
-
-    new_shifts = new_field(tyx_grid)  # (h*w, 2) with gradients
-    base_shifts = base_field(tyx_grid).detach()  # (h*w, 2) no gradients
-
-    # Combine shifts (addition preserves gradients from new_shifts)
-    combined_shifts = new_shifts + base_shifts  # (h*w, 2)
-
-    # Reshape back to spatial grid
-    combined_shifts = einops.rearrange(combined_shifts, "(h w) yx -> yx h w", h=h, w=w)
-
-    # Now apply the combined shifts to the frame
-    corrected_frame = _correct_frame(
-        frame=frame,
-        frame_deformation_grid=combined_shifts,
-        pixel_spacing=pixel_spacing,
-        pixel_grid=pixel_grid,
-    )
-
-    return corrected_frame
+    if not corrected_frames:
+        return torch.empty_like(image)
+    return torch.stack(corrected_frames, dim=0)  # (t, h, w)
 
 
 def correct_motion_slow(
