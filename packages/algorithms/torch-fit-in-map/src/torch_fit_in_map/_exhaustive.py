@@ -19,31 +19,6 @@ from ._preprocess import _normalize_volume
 from ._result import AlignmentResult
 
 
-def _parse_symmetry(sym: str) -> tuple[str, int]:
-    """Parse a point-group string into a ``(group, order)`` pair.
-
-    Raises ``ValueError`` for unrecognised strings.
-    """
-    sym = sym.strip().upper()
-    if sym in {"T", "O", "I"}:
-        return sym, 1
-    if len(sym) < 2 or sym[0] not in {"C", "D"}:
-        raise ValueError(
-            f"Unrecognised symmetry '{sym}'.  "
-            "Expected 'C<n>', 'D<n>', 'T', 'O', or 'I' (e.g. 'C1', 'C4', 'D2')."
-        )
-    try:
-        order = int(sym[1:])
-    except ValueError:
-        raise ValueError(
-            f"Unrecognised symmetry '{sym}'.  "
-            "Expected 'C<n>' or 'D<n>' where <n> is a positive integer."
-        ) from None
-    if order < 1:
-        raise ValueError(f"Symmetry order must be >= 1, got {order}.")
-    return sym[0], order
-
-
 def _euler_zyz_to_4x4_zyx(
     euler_angles: torch.Tensor,
 ) -> torch.Tensor:
@@ -131,8 +106,7 @@ def _exhaustive_topk(
     n_start = config.n_start
 
     # Common orientation grid generation
-    sym_group, sym_order = _parse_symmetry(config.symmetry)
-    sym_ranges = get_symmetry_ranges(symmetry_group=sym_group, symmetry_order=sym_order)
+    sym_ranges = get_symmetry_ranges(config.symmetry)
     euler_angles = get_uniform_euler_angles(
         psi_step=config.angular_step_degrees,
         theta_step=config.angular_step_degrees,

@@ -58,9 +58,11 @@ class ExhaustiveSearchConfig(BaseModelTeamTomo):
         run out of VRAM; increase for faster throughput.
     symmetry : str
         Point-group symmetry of the *reference* map, e.g. ``"C1"``, ``"C4"``,
-        ``"D2"``, ``"T"``, ``"O"``, ``"I"``.  The SO(3) search is restricted to
-        the corresponding asymmetric unit, reducing runtime by the symmetry
-        order.  Default ``"C1"`` performs a full SO(3) search.
+        ``"D2"``, ``"T"``, ``"O"``, ``"I1"``-``"I4"``, in the frames of
+        ``torch_so3.point_group_operators`` (``"I"`` covers ``"I1"`` and
+        ``"I2"``).  The SO(3) search is restricted to the corresponding
+        asymmetric unit, reducing runtime by up to the symmetry order.
+        Default ``"C1"`` performs a full SO(3) search.
     pixel_size_angstroms : float or None
         If provided, ``AlignmentResult.translation_angstroms`` is populated.
     """
