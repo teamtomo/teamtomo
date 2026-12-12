@@ -328,8 +328,12 @@ class DeformParams(NamedTuple):
     threads: int
     spline: int
     interp: int
-    write: int
-    sum: int
+    write: int = 0
+    sum: int = 0
+    has_grad_out: int = 0
+    has_grad_acc: int = 0
+    need_grad_frames: int = 0
+    need_grad_shifts: int = 0
 
 
 def apply_deformation_field(
@@ -356,27 +360,81 @@ def apply_deformation_field(
     )
     if t == 0 and sum:
         acc.zero_()
-    _launch_deform(frames, shifts, out, acc, params)
+    _launch_deform("apply_deformation_field", (frames, shifts, out, acc), params)
     return (out if write else None, acc if sum else None)
 
 
-def _launch_deform(
-    frames: torch.Tensor,
+def apply_deformation_field_backward(
+    frames: torch.Tensor | None,
     shifts: torch.Tensor,
-    out: torch.Tensor,
-    acc: torch.Tensor,
-    params: DeformParams,
+    grad_out: torch.Tensor | None,
+    grad_acc: torch.Tensor | None,
+    shape: tuple[int, int, int],
+    weights_y: torch.Tensor,
+    spline: int,
+    interp: int,
+    *,
+    need_grad_frames: bool,
+    need_grad_shifts: bool,
+) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+    """Adjoint of :func:`apply_deformation_field`: ``(grad_frames, grad_shifts)``.
+
+    ``shape`` is the frames' ``(t, h, w)``. ``grad_out`` and ``grad_acc`` are the
+    gradients of the frames and of the sum (None for an output that has none).
+    ``frames`` is only read for the gradient of the shifts and may be None
+    without it. ``weights_y`` are the ``(h, nh)`` spline weights of the control
+    point rows at each pixel row: the kernel reduces each row's gradient to the
+    control point columns (``_mojo/_deform_grad.mojo``), they reduce the rows.
+    """
+    t, h, w = shape
+    nh, nw = shifts.shape[-2:]
+    dev = shifts.device
+    if dev.type != "cpu":
+        _check_deterministic("the gradient of apply_deformation_field")
+    dummy = _dummy(dev)
+    grad_frames = torch.zeros(shape, device=dev) if need_grad_frames else dummy
+    grad_rows = torch.zeros((t, 2, h, nw), device=dev) if need_grad_shifts else dummy
+    params = DeformParams(
+        t,
+        h,
+        w,
+        nh,
+        nw,
+        torch.get_num_threads(),
+        spline,
+        interp,
+        has_grad_out=int(grad_out is not None),
+        has_grad_acc=int(grad_acc is not None),
+        need_grad_frames=int(need_grad_frames),
+        need_grad_shifts=int(need_grad_shifts),
+    )
+    bufs = (
+        dummy if frames is None else frames,
+        shifts,
+        dummy if grad_out is None else materialized(grad_out),
+        dummy if grad_acc is None else materialized(grad_acc),
+        grad_frames,
+        grad_rows,
+    )
+    _launch_deform("apply_deformation_field_backward", bufs, params)
+    grad_shifts = None
+    if need_grad_shifts:
+        grad_shifts = weights_y.T @ grad_rows  # (t, 2, nh, nw)
+    return (grad_frames if need_grad_frames else None, grad_shifts)
+
+
+def _launch_deform(
+    name: str, bufs: tuple[torch.Tensor, ...], params: DeformParams
 ) -> None:
-    bufs = (frames, shifts, out, acc)
-    device = frames.device
+    device = bufs[1].device
     kernels: Any
     if device.type == "cpu":
         kernels = cpu_kernels()
-        kernels.apply_deformation_field(bufs, params)
+        getattr(kernels, name)(bufs, params)
     else:
         # load (and on first use, build) the kernels before the launch prep:
         # a build in between would let Metal evict the heaps it made resident
         kernels = gpu_kernels()
         session = device_session(device_index(device))
         addrs = prepare_launch(device, bufs)
-        kernels.apply_deformation_field_gpu(session, bufs, params, addrs)
+        getattr(kernels, name + "_gpu")(session, bufs, params, addrs)

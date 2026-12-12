@@ -4,7 +4,9 @@ Resamples ``t`` random ``(size, size)`` frames through a random Catmull-Rom
 shift field (``(t, 2, 5, 5)`` control points, a few pixels) and reports the
 median wall time of a call over ``--repeats`` runs, after one warm-up call
 that builds and loads the kernels. Each row is one (device, backend, size,
-frames, interpolation, output) combination. The torch backend is skipped on
+frames, interpolation, output, grad) combination. ``--grads`` also times the
+forward and backward pass together, for the gradient of the shifts (``shifts``)
+or of the frames and the shifts (``both``). The torch backend is skipped on
 ``mps`` for bicubic sampling, which ``grid_sample`` can't do there with border
 padding.
 
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import itertools
 import statistics
 import time
 
@@ -47,6 +50,28 @@ def _time(fn, device: torch.device, repeats: int) -> float:
     return statistics.median(times)
 
 
+def _call(
+    frames: torch.Tensor,
+    shifts: torch.Tensor,
+    backend: str,
+    interpolation: str,
+    output: str,
+    grad: str,
+) -> None:
+    """One call and, if ``grad`` is not ``none``, its backward pass."""
+    frames = frames.detach().requires_grad_(grad == "both")
+    shifts = shifts.detach().requires_grad_(grad != "none")
+    with tii.use_backend(backend):
+        result = tii.apply_deformation_field(
+            frames, shifts, interpolation=interpolation, output=output
+        )
+        if grad != "none":
+            # the input as the cotangent: not constant, and free
+            result.backward(
+                frames.detach() if output == "frames" else frames[0].detach()
+            )
+
+
 def main() -> None:
     """Run the benchmark and print CSV rows."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -56,6 +81,7 @@ def main() -> None:
     parser.add_argument("--backends", default="torch,mojo")
     parser.add_argument("--interpolations", default="bicubic,bilinear")
     parser.add_argument("--outputs", default="frames,sum")
+    parser.add_argument("--grads", default="none", help="of none,shifts,both")
     parser.add_argument("--repeats", type=int, default=5)
     args = parser.parse_args()
 
@@ -68,7 +94,7 @@ def main() -> None:
     else:
         devices = args.devices.split(",")
 
-    print("device,backend,size,frames,interpolation,output,ms,ms_per_frame")
+    print("device,backend,size,frames,interpolation,output,grad,ms,ms_per_frame")
     for device_name in devices:
         device = torch.device(device_name)
         for size in map(int, args.sizes.split(",")):
@@ -84,27 +110,19 @@ def main() -> None:
                             "bicubic",
                         ):
                             continue
-                        for output in args.outputs.split(","):
-
-                            def call(
-                                frames=frames,
-                                shifts=shifts,
-                                backend=backend,
-                                interpolation=interpolation,
-                                output=output,
-                            ):
-                                with tii.use_backend(backend):
-                                    return tii.apply_deformation_field(
-                                        frames,
-                                        shifts,
-                                        interpolation=interpolation,
-                                        output=output,
-                                    )
-
-                            seconds = _time(call, device, args.repeats)
+                        for output, grad in itertools.product(
+                            args.outputs.split(","), args.grads.split(",")
+                        ):
+                            call = functools.partial(
+                                _call, frames, shifts, backend, interpolation, output
+                            )
+                            seconds = _time(
+                                functools.partial(call, grad), device, args.repeats
+                            )
                             print(
                                 f"{device_name},{backend},{size},{t},{interpolation},"
-                                f"{output},{1e3 * seconds:.1f},{1e3 * seconds / t:.2f}"
+                                f"{output},{grad},{1e3 * seconds:.1f},"
+                                f"{1e3 * seconds / t:.2f}"
                             )
 
 

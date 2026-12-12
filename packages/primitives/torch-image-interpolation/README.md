@@ -84,7 +84,8 @@ the PyTorch backend otherwise. That is the case:
   transforms or forward-mode autodiff, lazily conjugated images, and anything
   the PyTorch backend would reject, which it then rejects as before;
 * on a GPU while `torch.use_deterministic_algorithms(True)` is set, for
-  insertion and for the image gradient of a sample;
+  insertion, for the image gradient of a sample and for the gradients of
+  `apply_deformation_field`;
 * where `mojo` isn't installed;
 * when the kernels fail to build or load;
 * in a process forked after the kernels were loaded. The
@@ -163,7 +164,7 @@ Paths are relative to `src/torch_image_interpolation/`.
 | `insert_into_image_1d` | `image_interpolation_1d.py`: `_insert_nearest_1d`, `_insert_linear_1d` (`index_put_`) | `_mojo_backend/_api.py`: `insert_into_image` → `_mojo/_interp.mojo`: `_insert_one` |
 | `insert_into_image_2d` | `image_interpolation_2d.py`: `_insert_nearest_2d`, `_insert_linear_2d` (`index_put_`) | `_mojo_backend/_api.py`: `insert_into_image` → `_mojo/_interp.mojo`: `_insert_one` |
 | `insert_into_image_3d` | `image_interpolation_3d.py`: `_insert_nearest_3d`, `_insert_linear_3d` (`index_put_`) | `_mojo_backend/_api.py`: `insert_into_image` → `_mojo/_interp.mojo`: `_insert_one` |
-| `apply_deformation_field` | `deformation.py`: `_apply_torch` (`dense_shift_field`, then `sample_image_2d`) | `_mojo_backend/_ops.py`: `apply_deformation_field` → `_mojo/_deform.mojo`: `deform_row_cpu`, `deform_kernel` |
+| `apply_deformation_field` | `deformation.py`: `_apply_torch` (`dense_shift_field`, then `sample_image_2d`) | `_mojo_backend/_ops.py`: `apply_deformation_field` → `_mojo/_deform.mojo`: `deform_row_cpu`, `deform_kernel` (gradients in `_mojo/_deform_grad.mojo`) |
 
 On the Mojo backend the entry points wrap the kernels in `autograd.Function`s
 (`_mojo_backend/_autograd.py`), which launch the CPU loop
@@ -301,12 +302,15 @@ is the other option).
 
 On the Mojo backend one kernel evaluates the field exactly at each pixel and
 samples every frame there. The kernel writes the frames and/or accumulates
-their sum, without ever storing the field. It has no gradients: a call that
-needs them takes the PyTorch backend, which is differentiable with respect to
-both the frames and the shifts. On an M4 Pro, 40 frames of 4096 x 4096 take
-59 ms on MPS (45 ms for the sum alone) and 0.46 s on the CPU, with bicubic
-sampling. The GPU kernel takes fields of up to 129 control points along x and
-leaves finer ones to the PyTorch backend.
+their sum, without ever storing the field. On an M4 Pro, 40 frames of
+4096 x 4096 take 59 ms on MPS (45 ms for the sum alone) and 0.46 s on the CPU,
+with bicubic sampling. The GPU kernel takes fields of up to 129 control points
+along x and leaves finer ones to the PyTorch backend, with a warning.
+
+Both backends are differentiable with respect to the frames and the shifts. The
+Mojo backend's gradients are kernels too. They keep nothing per pixel for the
+backward pass, where PyTorch keeps every frame's sampling positions, and are
+differentiable once (use the PyTorch backend for higher orders).
 
 ## Similar packages
 

@@ -48,6 +48,7 @@ from _common import (
     _read_params,
 )
 from _deform import DeformParams, deform_kernel, read_deform_params
+from _deform_grad import deform_backward_kernel
 from _device import (
     _launch_fill_zero,
     _launch_insert_backward,
@@ -536,6 +537,132 @@ def apply_deformation_field_gpu(
     return PythonObject(0)
 
 
+# ---------------------------------------------------------------------------
+# apply_deformation_field_backward:
+# bufs = (frames, shifts, grad_out, grad_acc, grad_frames, grad_rows)
+# ---------------------------------------------------------------------------
+
+
+def _launch_deform_backward[
+    kind: Int, interp: Int, grad_frames: Bool, grad_shifts: Bool
+](
+    ctx: DeviceContext,
+    stream: Optional[DeviceStream],
+    frames: F32Ptr,
+    shifts: F32Ptr,
+    grad_out: F32Ptr,
+    grad_acc: F32Ptr,
+    dst: F32Ptr,
+    grad_rows: F32Ptr,
+    p: DeformParams,
+) raises:
+    var compiled = ctx.compile_function[
+        deform_backward_kernel[kind, interp, grad_frames, grad_shifts]
+    ]()
+    var grid = (ceildiv(Int(p.w), BLOCK), Int(p.h))
+    if stream:
+        stream.value().enqueue_function(
+            compiled,
+            frames,
+            shifts,
+            grad_out,
+            grad_acc,
+            dst,
+            grad_rows,
+            p,
+            grid_dim=grid,
+            block_dim=BLOCK,
+        )
+    else:  # Metal: the context's own queue
+        ctx.enqueue_function(
+            compiled,
+            frames,
+            shifts,
+            grad_out,
+            grad_acc,
+            dst,
+            grad_rows,
+            p,
+            grid_dim=grid,
+            block_dim=BLOCK,
+        )
+
+
+def _dispatch_deform_backward[
+    kind: Int, interp: Int
+](
+    ctx: DeviceContext,
+    stream: Optional[DeviceStream],
+    addrs: PythonObject,
+    p: DeformParams,
+    need_frames: Bool,
+    need_shifts: Bool,
+) raises:
+    var frames = _dptr(addrs[0])
+    var shifts = _dptr(addrs[1])
+    var grad_out = _dptr(addrs[2])
+    var grad_acc = _dptr(addrs[3])
+    var dst = _dptr(addrs[4])
+    var grad_rows = _dptr(addrs[5])
+    if need_frames and need_shifts:
+        _launch_deform_backward[kind, interp, True, True](
+            ctx, stream, frames, shifts, grad_out, grad_acc, dst, grad_rows, p
+        )
+    elif need_frames:
+        _launch_deform_backward[kind, interp, True, False](
+            ctx, stream, frames, shifts, grad_out, grad_acc, dst, grad_rows, p
+        )
+    else:
+        _launch_deform_backward[kind, interp, False, True](
+            ctx, stream, frames, shifts, grad_out, grad_acc, dst, grad_rows, p
+        )
+
+
+def apply_deformation_field_backward_gpu(
+    session_obj: PythonObject,
+    bufs: PythonObject,
+    params_obj: PythonObject,
+    addrs_obj: PythonObject,
+) raises -> PythonObject:
+    """GPU `apply_deformation_field_backward`, same bufs; see `_deform_grad.mojo`.
+    """
+    var p = read_deform_params(params_obj)
+    if p.t == 0 or p.h == 0 or p.w == 0:
+        return PythonObject(0)
+    var kind = Int(py=params_obj.spline)
+    var interp = Int(py=params_obj.interp)
+    var need_frames = Int(py=params_obj.need_grad_frames) != 0
+    var need_shifts = Int(py=params_obj.need_grad_shifts) != 0
+    var sess = session_obj.downcast_value_ptr[DeviceSession]()
+    var ctx = sess[].ctx
+    var sa = Int(py=addrs_obj[6])
+    var stream: Optional[DeviceStream] = None
+    if sa != 0:
+        sess[].ensure_stream(sa)
+        stream = sess[].stream
+    if kind == BSPLINE:
+        if interp == LINEAR:
+            _dispatch_deform_backward[BSPLINE, LINEAR](
+                ctx, stream, addrs_obj, p, need_frames, need_shifts
+            )
+        else:
+            _dispatch_deform_backward[BSPLINE, CUBIC](
+                ctx, stream, addrs_obj, p, need_frames, need_shifts
+            )
+    else:
+        if interp == LINEAR:
+            _dispatch_deform_backward[CATMULL_ROM, LINEAR](
+                ctx, stream, addrs_obj, p, need_frames, need_shifts
+            )
+        else:
+            _dispatch_deform_backward[CATMULL_ROM, CUBIC](
+                ctx, stream, addrs_obj, p, need_frames, need_shifts
+            )
+    if sa == 0:
+        ctx.synchronize()
+    return PythonObject(0)
+
+
 @export
 def PyInit_image_interpolation_gpu() abi("C") -> PythonObject:
     try:
@@ -559,6 +686,10 @@ def PyInit_image_interpolation_gpu() abi("C") -> PythonObject:
         m.def_function[apply_deformation_field_gpu](
             "apply_deformation_field_gpu",
             docstring="Resample frames through spline shift fields (GPU).",
+        )
+        m.def_function[apply_deformation_field_backward_gpu](
+            "apply_deformation_field_backward_gpu",
+            docstring="Adjoint of apply_deformation_field (GPU).",
         )
         return m.finalize()
     except e:

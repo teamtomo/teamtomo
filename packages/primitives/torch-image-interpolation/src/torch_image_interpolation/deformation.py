@@ -7,6 +7,8 @@ from typing import Literal, overload
 import torch
 
 from torch_image_interpolation._mojo_backend import _api, _kernels, _ops
+from torch_image_interpolation._mojo_backend._api import _Unsupported
+from torch_image_interpolation._mojo_backend._autograd import DeformFunction
 from torch_image_interpolation.backend import get_backend
 
 from .image_interpolation_2d import sample_image_2d
@@ -107,10 +109,12 @@ def apply_deformation_field(
     Implementation:
 
     - torch: :func:`dense_shift_field` per frame, then :func:`sample_image_2d`
-      (differentiable)
     - Mojo: ``_mojo/_deform.mojo``, one pass over the frames with the field
-      evaluated in-kernel; no gradients, so a call that needs them takes the
-      torch path
+      evaluated in-kernel, and ``_mojo/_deform_grad.mojo`` for the gradients
+
+    Both are differentiable with respect to the image and the shifts, the Mojo
+    kernels once. They save the image and the shifts for the backward pass, where
+    torch saves every frame's sampling positions.
     """
     if spline not in _SPLINE_CODES:
         raise ValueError(
@@ -144,14 +148,21 @@ def apply_deformation_field(
     total = output != "frames"
 
     if _use_mojo(frames, field):
-        out, acc = _ops.apply_deformation_field(
-            _ops.materialized(frames),
-            _ops.materialized(field.to(torch.float32)),
-            _SPLINE_CODES[spline],
-            _INTERP_CODES[interpolation],
-            write=write,
-            sum=total,
-        )
+        contiguous = _ops.materialized(frames)
+        control = _ops.materialized(field.to(torch.float32))
+        codes = _SPLINE_CODES[spline], _INTERP_CODES[interpolation]
+        if _needs_grad(frames, field):
+            with torch.no_grad():
+                weights_y = _spline_weights(
+                    frames.shape[1], control.shape[2], spline, control
+                )
+            out, acc = DeformFunction.apply(
+                contiguous, control, weights_y, *codes, write, total
+            )
+        else:
+            out, acc = _ops.apply_deformation_field(
+                contiguous, control, *codes, write=write, sum=total
+            )
     else:
         out, acc = _apply_torch(frames, field, spline, interpolation, write, total)
 
@@ -246,6 +257,12 @@ def _apply_torch(
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
     """The reference: a dense shift field and a sample per frame."""
     t, h, w = frames.shape
+    if t == 0:  # empty frames and a sum of zeros, attached to the inputs' graph
+        zero = shifts.sum()
+        return (
+            frames + zero if write else None,
+            frames.sum(0) + zero if total else None,
+        )
     y = torch.arange(h, dtype=torch.float32, device=frames.device)
     x = torch.arange(w, dtype=torch.float32, device=frames.device)
     pixels = torch.stack(torch.meshgrid(y, x, indexing="ij"), dim=-1)  # (h, w, 2)
@@ -260,54 +277,78 @@ def _apply_torch(
             corrected.append(frame)
         if total:
             acc = frame if acc is None else acc + frame
-    if total and acc is None:
-        acc = frames.new_zeros((h, w))
     return (torch.stack(corrected) if write else None, acc)
 
 
-def _unsupported_reason(frames: torch.Tensor, shifts: torch.Tensor) -> str | None:
-    """Why the Mojo kernel can't serve this call, or None if it can."""
+def _needs_grad(frames: torch.Tensor, shifts: torch.Tensor) -> bool:
+    return torch.is_grad_enabled() and (frames.requires_grad or shifts.requires_grad)
+
+
+def _unsupported_reason(
+    frames: torch.Tensor, shifts: torch.Tensor
+) -> _Unsupported | None:
+    """Why the Mojo kernels can't serve this call, or None if they can."""
     if frames.dtype != torch.float32:
-        return f"image dtype {frames.dtype} is not supported (float32 only)"
+        return _Unsupported(
+            f"the image dtype {frames.dtype} is not supported by the Mojo "
+            "deformation kernels (float32 only)",
+            key=f"deform-dtype:{frames.dtype}",
+            fix="Convert the image with image.float() to use them.",
+        )
     if not shifts.is_floating_point():
-        return f"shifts dtype {shifts.dtype} is not a floating point type"
-    if torch.is_grad_enabled() and (frames.requires_grad or shifts.requires_grad):
-        return "a gradient is required (the kernel has none)"
+        return _Unsupported(f"shifts dtype {shifts.dtype} is not a floating point type")
     if _api._functorch_transforms_active():
-        return "a torch.func transform (grad, vmap, jvp, ...) is active"
+        return _Unsupported(
+            "a torch.func transform (grad, vmap, jvp, ...) is active, which the "
+            "Mojo kernels don't support",
+            key="torch.func",
+            fix="Use torch.autograd (loss.backward(), torch.autograd.grad) "
+            "instead of torch.func to keep the kernels.",
+        )
     if _api._has_tangent(frames, shifts):
-        return "an input carries a forward-mode AD tangent"
-    if frames.is_neg():
-        return "the image is a lazy negative view"
+        return _Unsupported(
+            "an input carries a forward-mode AD tangent, which the Mojo kernels "
+            "don't support",
+            key="forward-ad",
+            fix="Use reverse-mode autodiff (torch.autograd) to keep the kernels.",
+        )
     device_type = frames.device.type
     if device_type not in ("cpu", "cuda", "mps"):
-        return f"device {device_type!r} is not supported"
+        return _Unsupported(f"device {device_type!r} is not supported")
     _, h, w = frames.shape
     if h * w >= 2**31:
-        return "frames of 2**31 pixels or more are not supported"
-    if device_type == "cpu":
-        if not _kernels.kernels_available("cpu"):
-            error = _kernels.load_error("cpu")
-            return f"the Mojo cpu kernels are not available ({error!r})"
-    else:
+        return _Unsupported("frames of 2**31 pixels or more are not supported")
+    if device_type != "cpu":
         if shifts.shape[-1] - 1 > _MAX_GPU_INTERVALS:
-            return (
-                f"the GPU kernel takes at most {_MAX_GPU_INTERVALS + 1} control "
-                f"points along x, got {shifts.shape[-1]}"
+            return _Unsupported(
+                "the Mojo GPU deformation kernels take at most "
+                f"{_MAX_GPU_INTERVALS + 1} control points along x, got "
+                f"{shifts.shape[-1]}",
+                key="deform-control-points",
+                fix="Use a coarser field, or keep the tensors on the CPU, where "
+                "the kernels have no limit.",
             )
-        if not _kernels.kernels_available("gpu"):
-            error = _kernels.load_error("gpu")
-            return f"the Mojo gpu kernels are not available ({error!r})"
+        # atomic adds, in whatever order the threads get there
+        if _needs_grad(frames, shifts) and torch.are_deterministic_algorithms_enabled():
+            return _Unsupported(
+                "torch.use_deterministic_algorithms(True) is set and the Mojo GPU "
+                "gradient of apply_deformation_field is not deterministic",
+                key="deterministic-deform",
+                fix="Turn torch.use_deterministic_algorithms off around these "
+                "calls to use the kernels, or keep the tensors on the CPU, where "
+                "the Mojo kernels are deterministic.",
+            )
+    kind: _kernels.Kind = "cpu" if device_type == "cpu" else "gpu"
+    error = _kernels.load_error(kind)
+    if error is not None:
+        return _Unsupported(
+            f"the Mojo {kind} kernels are not available ({error!r})", kind=kind
+        )
     return None
 
 
 def _use_mojo(frames: torch.Tensor, shifts: torch.Tensor) -> bool:
-    backend = get_backend()
-    if backend == "torch":
+    """Whether the Mojo kernels run this call; see ``_api.should_use_mojo``."""
+    if get_backend() == "torch":
         return False
-    reason = _unsupported_reason(frames, shifts)
-    if reason is None:
-        return True
-    if backend == "mojo":
-        raise RuntimeError(f"backend 'mojo' requested but {reason}")
-    return False
+    return _api.accept_or_report(_unsupported_reason(frames, shifts))

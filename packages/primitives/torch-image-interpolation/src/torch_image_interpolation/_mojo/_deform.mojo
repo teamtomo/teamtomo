@@ -76,6 +76,9 @@ struct DeformParams(Copyable, DevicePassable, Movable):
     var nh: Int64  # control points of the shift field, per frame
     var nw: Int64
     var threads: Int64  # CPU only: torch.get_num_threads()
+    # backward only: which outputs have a cotangent
+    var has_grad_out: Int64
+    var has_grad_acc: Int64
 
     def _to_device_type(
         self, mut encoder: Some[DeviceTypeEncoder], target: MutOpaquePointer[_]
@@ -101,6 +104,8 @@ def read_deform_params(p: PythonObject) raises -> DeformParams:
         Int64(Int(py=p.nh)),
         Int64(Int(py=p.nw)),
         Int64(Int(py=p.threads)),
+        Int64(Int(py=p.has_grad_out)),
+        Int64(Int(py=p.has_grad_acc)),
     )
 
 
@@ -161,6 +166,16 @@ def _horner[w: Int](c: W4, t: SIMD[DType.float32, w]) -> SIMD[DType.float32, w]:
 # ---------------------------------------------------------------------------
 
 
+# The Keys weights of the taps at offsets -1, 0, 1, 2 as cubics in `t`: the
+# weights are `KEYS_0 + KEYS_1 t + KEYS_2 t^2 + KEYS_3 t^3`.
+comptime KEYS_0 = W4(0.0, 1.0, 0.0, 0.0)
+comptime KEYS_1 = W4(CUBIC_A, 0.0, -CUBIC_A, 0.0)
+comptime KEYS_2 = W4(
+    -2.0 * CUBIC_A, -(CUBIC_A + 3.0), 2.0 * CUBIC_A + 3.0, CUBIC_A
+)
+comptime KEYS_3 = W4(CUBIC_A, CUBIC_A + 2.0, -(CUBIC_A + 2.0), -CUBIC_A)
+
+
 @always_inline
 def _cubic_taps[
     w: Int
@@ -171,14 +186,9 @@ def _cubic_taps[
     branch-free: on each tap the kernel's argument stays on one piece of it, a
     fixed cubic in `t`.
     """
-    comptime a = CUBIC_A
     var out = Array[SIMD[DType.float32, w], 4](fill=SIMD[DType.float32, w](0))
-    comptime c0 = W4(0.0, 1.0, 0.0, 0.0)
-    comptime c1 = W4(a, 0.0, -a, 0.0)
-    comptime c2 = W4(-2.0 * a, -(a + 3.0), 2.0 * a + 3.0, a)
-    comptime c3 = W4(a, a + 2.0, -(a + 2.0), -a)
     comptime for k in range(4):
-        out[k] = ((c3[k] * t + c2[k]) * t + c1[k]) * t + c0[k]
+        out[k] = ((KEYS_3[k] * t + KEYS_2[k]) * t + KEYS_1[k]) * t + KEYS_0[k]
     return out^
 
 

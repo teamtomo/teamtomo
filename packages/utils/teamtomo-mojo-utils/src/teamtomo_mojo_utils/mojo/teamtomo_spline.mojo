@@ -29,7 +29,9 @@ adjoint (`scatter`) is the gradient with respect to the control points.
 Where many points share a knot interval, as do the pixels of an image row,
 `fold_taps` and `interval_polynomial` turn the interval's 4 control points into
 the coefficients of the cubic in `t` that the spline is there, so that each
-point costs a Horner evaluation instead of a contraction.
+point costs a Horner evaluation instead of a contraction. Their adjoints
+(`interval_polynomial_adjoint`, then `fold_taps_adjoint`) take the gradient with
+respect to those coefficients back to the 4 control points.
 
 All arithmetic is float32. `F32Ptr` addresses raw (torch) memory, on the CPU or
 a GPU.
@@ -213,3 +215,31 @@ def interval_polynomial[kind: Int](p: W4) -> W4:
         (m[2] * p).reduce_add(),
         (m[3] * p).reduce_add(),
     )
+
+
+@always_inline
+def interval_polynomial_adjoint[kind: Int](g: W4) -> W4:
+    """Adjoint of `interval_polynomial`: gradient of the padded control points.
+
+    `g` is the gradient with respect to the coefficients `c`.
+    """
+    var m = basis_coefficients[kind]()
+    return g[0] * m[0] + g[1] * m[1] + g[2] * m[2] + g[3] * m[3]
+
+
+@always_inline
+def fold_taps_adjoint(g: W4, i: Int, n: Int) -> W4:
+    """Adjoint of `fold_taps`: gradient of the clamped taps `v` from that of `p`.
+
+    Tap `k` of the result belongs to control point `clamp(i - 1 + k, 0, n - 1)`.
+    """
+    var v = g
+    if i == 0:
+        v[0] = 0.0
+        v[1] += 2.0 * g[0]
+        v[2] -= g[0]
+    if i == n - 2:
+        v[3] = 0.0
+        v[2] += 2.0 * g[3]
+        v[1] -= g[3]
+    return v

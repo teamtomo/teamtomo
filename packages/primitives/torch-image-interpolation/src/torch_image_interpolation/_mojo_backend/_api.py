@@ -287,15 +287,24 @@ def should_use_mojo(
     falls back for want of the kernels, or at a performance cliff, a
     ``MojoFallbackWarning`` says why, once per process and reason.
     """
-    backend = get_backend()
-    if backend == "torch":
+    if get_backend() == "torch":
         return False
-    unsupported = _unsupported_reason(
-        op, ndim, image, coordinates, interpolation, values, weights
+    return accept_or_report(
+        _unsupported_reason(
+            op, ndim, image, coordinates, interpolation, values, weights
+        )
     )
+
+
+def accept_or_report(unsupported: _Unsupported | None) -> bool:
+    """True if a call is supported (None); else raise or warn, by backend.
+
+    ``"mojo"`` raises with the reason. ``"auto"`` reports what it loses, if that
+    is worth a warning, and returns False: torch runs the call.
+    """
     if unsupported is None:
         return True
-    if backend == "mojo":
+    if get_backend() == "mojo":
         raise RuntimeError(f"backend 'mojo' requested but {unsupported.reason}")
     if unsupported.kind is not None:
         report_fallback(unsupported.kind)

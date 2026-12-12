@@ -29,7 +29,9 @@ from teamtomo_spline import (
     axis_weights,
     contract,
     fold_taps,
+    fold_taps_adjoint,
     interval_polynomial,
+    interval_polynomial_adjoint,
     knot_interval,
     scatter,
 )
@@ -130,6 +132,28 @@ def evaluate_by_interval(
     return PythonObject(0)
 
 
+def scatter_by_interval(
+    points: PythonObject, coords: PythonObject, values: PythonObject, kind: PythonObject
+) raises -> PythonObject:
+    var p = _ptr(points)
+    var u = _ptr(coords)
+    var g = _ptr(values)
+    var n = Int(py=points.shape[0])
+    for s in range(Int(py=coords.shape[0])):
+        var i = 0
+        var t: Float32 = 0.0
+        knot_interval(u[unsafe_offset=s], n, i, t)
+        var c = g[unsafe_offset=s] * W4(1.0, t, t * t, t * t * t)
+        var v: W4
+        if Int(py=kind) == BSPLINE:
+            v = fold_taps_adjoint(interval_polynomial_adjoint[BSPLINE](c), i, n)
+        else:
+            v = fold_taps_adjoint(interval_polynomial_adjoint[CATMULL_ROM](c), i, n)
+        comptime for k in range(4):
+            p[unsafe_offset=min(max(i - 1 + k, 0), n - 1)] += v[k]
+    return PythonObject(0)
+
+
 @export
 def PyInit_spline_test() abi("C") -> PythonObject:
     try:
@@ -137,6 +161,7 @@ def PyInit_spline_test() abi("C") -> PythonObject:
         m.def_function[evaluate]("evaluate")
         m.def_function[scatter_into]("scatter_into")
         m.def_function[evaluate_by_interval]("evaluate_by_interval")
+        m.def_function[scatter_by_interval]("scatter_by_interval")
         return m.finalize()
     except e:
         abort(String("failed to create spline_test: ", e))
@@ -255,6 +280,19 @@ def test_interval_polynomial_matches_contract(module, kind, n):
     contracted = torch.empty_like(u)
     module.evaluate(points, u[:, None].contiguous(), contracted, KINDS[kind])
     torch.testing.assert_close(by_interval, contracted, atol=1e-5, rtol=0)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("n", [2, 3, 7])
+def test_interval_polynomial_adjoint_matches_scatter(module, kind, n):
+    generator = torch.Generator().manual_seed(4)
+    u = torch.cat([torch.linspace(0, 1, 101), torch.tensor([-0.5, 1.5])])
+    cotangent = torch.randn(len(u), generator=generator)
+    by_interval = torch.zeros(n)
+    module.scatter_by_interval(by_interval, u, cotangent, KINDS[kind])
+    scattered = torch.zeros(n)
+    module.scatter_into(scattered, u[:, None].contiguous(), cotangent, KINDS[kind])
+    torch.testing.assert_close(by_interval, scattered, atol=2e-5, rtol=0)
 
 
 def test_reference_matches_torch_cubic_spline_grids():
