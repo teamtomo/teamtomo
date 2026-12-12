@@ -93,12 +93,12 @@ def test_shifts_apply_phase_ramp(backend):
     rot = torch.eye(3).reshape(1, 3, 3)
 
     no_shift = backend.extract_central_slices_rfft_3d(rfft, rotation_matrices=rot)
-    shift = torch.tensor([[[2.0, -3.0]]])  # (1, 1, 2) xy
+    shift = torch.tensor([[[2.0, -3.0]]])  # (1, 1, 2) yx
     with_shift = backend.extract_central_slices_rfft_3d(
         rfft, rotation_matrices=rot, shifts_2d=shift
     )
 
-    # Build the expected phase ramp: phase = -2pi/box * (ky*sx + kx*sy)
+    # Build the expected phase ramp: phase = -2pi/box * (ky*sy + kx*sx)
     ky = torch.fft.fftfreq(d)[:, None] * d  # rfft-ordered cycles (DC at origin)
     kx = torch.fft.rfftfreq(d)[None, :] * d
     phase = -2.0 * np.pi / d * (ky * shift[0, 0, 0] + kx * shift[0, 0, 1])

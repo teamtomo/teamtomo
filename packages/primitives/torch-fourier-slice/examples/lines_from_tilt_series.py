@@ -36,8 +36,7 @@ Conventions worth knowing (see the ``torch_fourier_slice`` docstring):
   extractions, interpolate the transform off its grid; with ``"linear"`` the
   projector's own interpolation error alone is ~5% at twofold padding, which
   would swamp the comparison. Cubic brings the whole chain under 1%;
-- all vectors and matrices below are zyx (``zyx_matrices=True``,
-  ``zyx_directions=True``, ``yx_directions=True``).
+- all vectors and matrices are zyx (yx in 2D), ordered like the array axes.
 
 Prerequisites: ``uv sync`` at the repository root (it needs
 ``torch-subpixel-crop``; matplotlib, for the figure, is optional).
@@ -176,8 +175,6 @@ def lines_from_volume(
         directions_3d.reshape(-1, 3),
         shifts_3d=shifts_3d,
         output_length=output_length,
-        zyx_directions=True,
-        zyx_shifts=True,
         interpolation=INTERPOLATION,
     )
     return lines.reshape(n_tilts, n_dirs, -1)
@@ -191,7 +188,6 @@ def lines_from_images(
         padded_rfft(images, ndim=2),
         directions_2d,
         output_length=output_length,
-        yx_directions=True,
         interpolation=INTERPOLATION,
     )  # (n_dirs, n_tilts, w)
     return lines.transpose(0, 1)
@@ -220,7 +216,7 @@ def main() -> None:
     other = particle(torch.tensor([-5.0, 13.0, -9.0]), seed=2)
     volume = (target + other).to(device)
     images = project_3d_to_2d(  # (n_tilts, h, w)
-        volume, tilts, zyx_matrices=True, interpolation=INTERPOLATION
+        volume, tilts, interpolation=INTERPOLATION
     )
     print(
         f"volume {tuple(volume.shape)}, {len(tilts)} tilts "

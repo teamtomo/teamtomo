@@ -188,14 +188,16 @@ class TestRotation:
     def test_apply_rotation_with_center_zyx(self):
         """Test rotation around a center point with zyx coordinates."""
         angles = torch.tensor([0.0, 0.0, 90.0])
-        R = roma.euler_to_rotmat("ZYZ", angles, degrees=True)
-        coords = torch.tensor([[1.0, 1.0, 0.0]])
-        center_point = (1.0, 1.0, 0.0)  # Rotate around itself (z, y, x)
+        R = torch.flip(roma.euler_to_rotmat("ZYZ", angles, degrees=True), (-2, -1))
+        center_point = (1.0, 2.0, 3.0)  # (z, y, x)
+        # the centre itself, and a point at +y from it
+        coords = torch.tensor([[1.0, 2.0, 3.0], [1.0, 3.0, 3.0]])
         rotated = apply_rotation_to_coords(
             coords, R, center_point=center_point, zyx=True
         )
-        # Should return to original position
-        assert torch.allclose(rotated, coords, atol=1e-5)
+        # the centre stays and +y -> -x about it
+        expected = torch.tensor([[1.0, 2.0, 3.0], [1.0, 2.0, 2.0]])
+        assert torch.allclose(rotated, expected, atol=1e-5)
 
     def test_apply_rotation_with_center_xyz(self):
         """Test rotation around a center point with xyz coordinates."""

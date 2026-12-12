@@ -60,8 +60,8 @@ def test_projection_align_recovers_known_rotation():
     step = 20.0
     reference = _asymmetric_volume(d)
 
-    q = Rotation.from_rotvec(np.deg2rad(70.0) * np.array([1.0, 2.0, -3.0]) / 14**0.5)
-    q_zyx = q.as_matrix()
+    q = Rotation.from_rotvec(np.deg2rad(70.0) * np.array([3.0, -2.0, -1.0]) / 14**0.5)
+    q_zyx = q.as_matrix()[::-1, ::-1].copy()  # scipy's matrices are xyz
     t_zyx = np.array([1.0, 2.0, -3.0])
     centre = np.full(3, (d - 1) / 2.0)
     # mobile[o] = reference[Q^T (o - c) + c + t]: reference rotated by Q, and

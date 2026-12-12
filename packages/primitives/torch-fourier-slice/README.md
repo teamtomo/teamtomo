@@ -132,10 +132,21 @@ extract_central_slices_rfft_3d(volume_rfft, R.mT)  # the same projection, in Fou
 ```
 
 Matrices left-multiply column vectors containing zyx coordinates, ordered like
-the array axes, and shifts are zyx (3D) and yx (2D). If you
-build `R` from ZYZ Euler angles, e.g. with
-`scipy.spatial.transform.Rotation.from_euler("ZYZ", (phi, theta, psi))`, then
-`R.T` corresponds to `("ZYZ", (-psi, -theta, -phi))`.
+the array axes, and shifts are zyx (3D) and yx (2D).
+
+scipy (like most rotation libraries) builds matrices for xyz vectors. Reverse both
+axes to get the same rotation of zyx vectors, e.g. from ZYZ Euler angles:
+
+```python
+import torch
+from scipy.spatial.transform import Rotation
+
+R_xyz = Rotation.from_euler("ZYZ", (phi, theta, psi), degrees=True).as_matrix()
+R = torch.flip(torch.tensor(R_xyz), dims=(-2, -1))  # zyx
+```
+
+`R.T` then corresponds to `("ZYZ", (-psi, -theta, -phi))`. Uniformly random
+rotations, as in the examples below, need no flip: they are as random in either order.
 
 Central lines are posed by a direction instead. `project_2d_to_1d()` projects
 the image onto the direction: the line runs along it, and the image is summed
