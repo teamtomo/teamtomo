@@ -256,6 +256,10 @@ def estimate_defocus_2d_at_1x1(
     early_stopper: Callable[[float], bool] | None = None,
     use_amplitude: bool = False,
     image_shape: tuple[int, int] | None = None,
+    initial_astigmatism: float = 0.0,
+    initial_astigmatism_angle: float = 0.0,
+    astigmatism_lr: float = 0.05,
+    astigmatism_angle_lr: float = 50.0,
 ) -> Defocus2DResults:
     """
     Run 2D defocus estimation at 1x1 spatial resolution (center only).
@@ -316,6 +320,16 @@ def estimate_defocus_2d_at_1x1(
         widths, since both give the same rfft width. If None, square patches
         ``(ph, ph)`` are assumed; a ValueError is raised if that does not
         match the rfft width.
+    initial_astigmatism : float, optional
+        Start for torch-ctf's astigmatism (half of ``defocus_u - defocus_v``) in
+        micrometers, for example from :func:`search_astigmatism_2d`. 0 means the
+        grid fit's default start (0.05 um). Default 0.
+    initial_astigmatism_angle : float, optional
+        Start for the astigmatism angle in degrees. Default 0.
+    astigmatism_lr : float, optional
+        Adam step on the astigmatism in micrometers. Default 0.05.
+    astigmatism_angle_lr : float, optional
+        Adam step on the astigmatism direction components. Default 50.
 
     Returns
     -------
@@ -351,8 +365,10 @@ def estimate_defocus_2d_at_1x1(
         frequency_fit_range_angstroms=frequency_fit_range_angstroms,
         initial_defocus=initial_defocus,
         pixel_spacing_angstroms=pixel_spacing_angstroms,
-        initial_astigmatism=0.0,
-        initial_astigmatism_angle=0.0,
+        initial_astigmatism=initial_astigmatism,
+        initial_astigmatism_angle=initial_astigmatism_angle,
+        astigmatism_lr=astigmatism_lr,
+        astigmatism_angle_lr=astigmatism_angle_lr,
         optimize_astigmatism=optimize_astigmatism,
         initial_envelope_B=initial_envelope_B,
         n_iterations=n_iterations,
