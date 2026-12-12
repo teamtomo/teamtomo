@@ -26,6 +26,7 @@ from ._loader import cpu_kernels, device_session, gpu_kernels
 from ._validation import (
     KernelParams,
     complex_buffer,
+    gpu_opt,
     interp_code,
     output_sidelength,
     placeholder_buffer,
@@ -173,6 +174,7 @@ def run_insert_slices_3d(
         has_shifts_3d=int(has_shifts_3d),
         num_threads=torch.get_num_threads(),
         **magnification._asdict(),
+        gpu_opt=gpu_opt(),
     )
     bufs = (slices_r, w_in, rot, shifts_2d_t, shifts_3d_t, vol_r, wvol)
     if use_gpu:

@@ -10,14 +10,23 @@ the Python caller passes raw device addresses (see `fourier_slice_gpu.mojo`
 / `_backend/_device.py`), so there is no host<->device staging here.
 """
 
-from max.gpu import block_dim, block_idx, global_idx, thread_idx
+from max.gpu import (
+    block_dim,
+    block_idx,
+    global_idx,
+    thread_idx,
+)
 from std.math import ceildiv
 from std.memory import OpaquePointer
+
+from layout import TileTensor, row_major
 
 from max.gpu.host import DeviceContext
 
 from _common import (
     BLOCK,
+    CUBIC,
+    _rfft_half,
     SCATTER_BLOCK,
     SCATTER_COARSEN_LINEAR,
     _grad_add,
@@ -31,6 +40,7 @@ from _common import (
     InsertLine3DPoseGradBuffers,
     DeviceLineParams,
     DeviceSliceParams,
+    DeviceDivisors,
     Float32Ptr,
     ExtractSlice3DPoseGradBuffers,
     ExtractLine2DPoseGradBuffers,
@@ -47,8 +57,16 @@ from _common import (
     InsertLine2DWeightGradBuffers,
     InsertLine3DWeightGradBuffers,
 )
-from _line_3d import _extract_line_3d_pixel, _insert_line_3d_pixel
-from _line_2d import _extract_line_2d_pixel, _insert_line_2d_pixel
+from _line_3d import (
+    _extract_line_3d_pixel,
+    _insert_line_3d_pixel,
+    _insert_line_3d_sample,
+)
+from _line_2d import (
+    _extract_line_2d_pixel,
+    _insert_line_2d_pixel,
+    _insert_line_2d_sample,
+)
 from _line_2d_grad import (
     _insert_line_2d_pose_grad_pixel,
     _extract_line_2d_pose_grad_pixel,
@@ -59,7 +77,12 @@ from _line_3d_grad import (
     _extract_line_3d_pose_grad_pixel,
     _insert_line_3d_weight_grad_pixel,
 )
-from _slice_3d import _extract_slice_3d_pixel, _insert_slice_3d_pixel
+from _scatter_gpu import _splat_2d_separable, _splat_3d_separable
+from _slice_3d import (
+    _extract_slice_3d_pixel,
+    _insert_slice_3d_pixel,
+    _insert_slice_3d_sample,
+)
 from _slice_3d_grad import (
     MAG_GRAD_WIDTH,
     POSE_GRAD_LANES,
@@ -67,6 +90,20 @@ from _slice_3d_grad import (
     _extract_slice_3d_pose_grad_pixel,
     _insert_slice_3d_weight_grad_pixel,
 )
+
+
+# Cumulative optimisation levels of the insertion kernels, selected at run time
+# (`KernelParams.gpu_opt`, from the private `TORCH_FOURIER_SLICE_GPU_OPT`) so
+# that benchmarks compare them in one process. Level 0 is the original code.
+comptime OPT_FAST_DIV = 1  # split the flat index with `DeviceDivisors`
+comptime OPT_TILED = 2  # slices: a block takes a 2D tile of one slice
+comptime OPT_SEPARABLE = 3  # linear: separable stored addresses (`_scatter_gpu.mojo`)
+comptime GPU_OPT_LEVELS = 4  # levels 0 .. GPU_OPT_LEVELS - 1
+
+# Slice tile width (pixels along x) from `OPT_TILED`; its height fills the block.
+# Narrow tiles keep the atomics of a warp in a compact patch of the volume.
+comptime SLICE_TILE_W = 8
+comptime SLICE_TILE_BLOCK = 256
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +136,7 @@ def _extract_slice_3d_gpu_kernel[
 
 
 def _insert_slice_3d_gpu_kernel[
-    interp: Int, coarsen: Int
+    interp: Int, coarsen: Int, opt: Int
 ](
     inp: Float32Ptr,
     weights: Float32Ptr,
@@ -109,13 +146,38 @@ def _insert_slice_3d_gpu_kernel[
     vol: Float32Ptr,
     wvol: Float32Ptr,
     dp: DeviceSliceParams,
+    divs: DeviceDivisors,
 ):
-    # Atomic-scatter kernel: each thread handles `coarsen` consecutive-in-warp
-    # pixels (block_base + k*block_dim + tid) rather than one, so the
-    # (cheap, shared) `SliceParams`/`proj_sidelength_half` setup below
-    # is amortised across several scatters instead of redone per pixel, and
-    # the unrolled `comptime for` exposes ILP across independent atomic adds.
+    # Atomic-scatter kernel. Below `OPT_TILED` each thread handles `coarsen`
+    # consecutive-in-warp pixels (block_base + k*block_dim + tid) of the flat
+    # pixel index, so the `SliceParams` setup is amortised and the unrolled
+    # `comptime for` exposes ILP across independent atomic adds. From
+    # `OPT_TILED` a block takes one `SLICE_TILE_W` x `SLICE_TILE_H` tile of
+    # one slice instead (`divs` = tiles per row, tiles per slice, bp).
     var p = dp.to_params(interp)
+    comptime if opt >= OPT_TILED:
+        comptime TH = SLICE_TILE_BLOCK // SLICE_TILE_W
+        var vp, tile = divs.divmod1(UInt32(block_idx.x))
+        var ty, tx = divs.divmod0(tile)
+        var bv, bp = divs.divmod2(vp)
+        var x = Int(tx) * SLICE_TILE_W + thread_idx.x % SLICE_TILE_W
+        var y = Int(ty) * TH + thread_idx.x // SLICE_TILE_W
+        if x < p.proj_sidelength_half() and y < p.proj_sidelength:
+            _insert_slice_3d_pixel_at[interp, opt](
+                inp,
+                weights,
+                rot,
+                shifts_2d,
+                shifts_3d,
+                vol,
+                wvol,
+                Int(bv),
+                Int(bp),
+                y,
+                x,
+                p,
+            )
+        return
     var total = Int(dp.total)
     var psh = p.proj_sidelength_half()
     var block_base = block_idx.x * block_dim.x * coarsen
@@ -124,11 +186,26 @@ def _insert_slice_3d_gpu_kernel[
     comptime for k in range(coarsen):
         var idx = block_base + k * block_dim.x + tid
         if idx < total:
-            var x = idx % psh
-            var t = idx // psh
-            var y = t % p.proj_sidelength
-            var vp = t // p.proj_sidelength
-            _insert_slice_3d_pixel[interp](
+            var i_bv: Int
+            var i_bp: Int
+            var y: Int
+            var x: Int
+            comptime if opt >= OPT_FAST_DIV:
+                var t, xx = divs.divmod0(UInt32(idx))
+                var vp, yy = divs.divmod1(t)
+                var bv, bp = divs.divmod2(vp)
+                i_bv = Int(bv)
+                i_bp = Int(bp)
+                y = Int(yy)
+                x = Int(xx)
+            else:
+                x = idx % psh
+                var t = idx // psh
+                y = t % p.proj_sidelength
+                var vp = t // p.proj_sidelength
+                i_bv = vp // p.bp
+                i_bp = vp % p.bp
+            _insert_slice_3d_pixel_at[interp, opt](
                 inp,
                 weights,
                 rot,
@@ -136,12 +213,61 @@ def _insert_slice_3d_gpu_kernel[
                 shifts_3d,
                 vol,
                 wvol,
-                vp // p.bp,
-                vp % p.bp,
+                i_bv,
+                i_bp,
                 y,
                 x,
                 p,
             )
+
+
+@always_inline
+def _insert_slice_3d_pixel_at[
+    interp: Int, opt: Int
+](
+    inp: Float32Ptr,
+    weights: Float32Ptr,
+    rot: Float32Ptr,
+    shifts_2d: Float32Ptr,
+    shifts_3d: Float32Ptr,
+    vol: Float32Ptr,
+    wvol: Float32Ptr,
+    i_bv: Int,
+    i_bp: Int,
+    y: Int,
+    x: Int,
+    p: SliceParams,
+):
+    """`_insert_slice_3d_pixel`, with separable addresses from `OPT_SEPARABLE`.
+    """
+    comptime if opt >= OPT_SEPARABLE and interp != CUBIC:
+        var s = _insert_slice_3d_sample(
+            inp, weights, rot, shifts_2d, shifts_3d, i_bv, i_bp, y, x, p
+        )
+        if s.valid:
+            var cells = p.sidelength * p.sidelength * _rfft_half(p.sidelength)
+            _splat_3d_separable[interp](
+                vol.unsafe_offset(i_bv * cells * 2),
+                wvol.unsafe_offset(i_bv * cells),
+                p.sidelength,
+                p.scatter_flags(),
+                s,
+            )
+    else:
+        _insert_slice_3d_pixel[interp](
+            inp,
+            weights,
+            rot,
+            shifts_2d,
+            shifts_3d,
+            vol,
+            wvol,
+            i_bv,
+            i_bp,
+            y,
+            x,
+            p,
+        )
 
 
 def _extract_line_3d_gpu_kernel[
@@ -166,7 +292,7 @@ def _extract_line_3d_gpu_kernel[
 
 
 def _insert_line_3d_gpu_kernel[
-    interp: Int, coarsen: Int
+    interp: Int, coarsen: Int, opt: Int
 ](
     inp: Float32Ptr,
     weights: Float32Ptr,
@@ -175,6 +301,7 @@ def _insert_line_3d_gpu_kernel[
     vol: Float32Ptr,
     wvol: Float32Ptr,
     dp: DeviceLineParams,
+    divs: DeviceDivisors,
 ):
     var p = dp.to_params(interp)
     var total = Int(dp.total)
@@ -185,20 +312,67 @@ def _insert_line_3d_gpu_kernel[
     comptime for k in range(coarsen):
         var idx = block_base + k * block_dim.x + tid
         if idx < total:
-            var x = idx % lsh
-            var vp = idx // lsh
-            _insert_line_3d_pixel[interp](
+            var i_bv: Int
+            var i_bp: Int
+            var x: Int
+            comptime if opt >= OPT_FAST_DIV:
+                var vp, xx = divs.divmod0(UInt32(idx))
+                var bv, bp = divs.divmod1(vp)
+                i_bv = Int(bv)
+                i_bp = Int(bp)
+                x = Int(xx)
+            else:
+                x = idx % lsh
+                var vp = idx // lsh
+                i_bv = vp // p.bp
+                i_bp = vp % p.bp
+            _insert_line_3d_pixel_at[interp, opt](
                 inp,
                 weights,
                 direction,
                 shifts_3d,
                 vol,
                 wvol,
-                vp // p.bp,
-                vp % p.bp,
+                i_bv,
+                i_bp,
                 x,
                 p,
             )
+
+
+@always_inline
+def _insert_line_3d_pixel_at[
+    interp: Int, opt: Int
+](
+    inp: Float32Ptr,
+    weights: Float32Ptr,
+    direction: Float32Ptr,
+    shifts_3d: Float32Ptr,
+    vol: Float32Ptr,
+    wvol: Float32Ptr,
+    i_bv: Int,
+    i_bp: Int,
+    x: Int,
+    p: LineParams,
+):
+    """`_insert_line_3d_pixel`, with separable addresses from `OPT_SEPARABLE`."""
+    comptime if opt >= OPT_SEPARABLE and interp != CUBIC:
+        var s = _insert_line_3d_sample(
+            inp, weights, direction, shifts_3d, i_bv, i_bp, x, p
+        )
+        if s.valid:
+            var cells = p.sidelength * p.sidelength * _rfft_half(p.sidelength)
+            _splat_3d_separable[interp](
+                vol.unsafe_offset(i_bv * cells * 2),
+                wvol.unsafe_offset(i_bv * cells),
+                p.sidelength,
+                p.scatter_flags(),
+                s,
+            )
+    else:
+        _insert_line_3d_pixel[interp](
+            inp, weights, direction, shifts_3d, vol, wvol, i_bv, i_bp, x, p
+        )
 
 
 def _extract_line_2d_gpu_kernel[
@@ -223,7 +397,7 @@ def _extract_line_2d_gpu_kernel[
 
 
 def _insert_line_2d_gpu_kernel[
-    interp: Int, coarsen: Int
+    interp: Int, coarsen: Int, opt: Int
 ](
     inp: Float32Ptr,
     weights: Float32Ptr,
@@ -232,6 +406,7 @@ def _insert_line_2d_gpu_kernel[
     vol: Float32Ptr,
     wvol: Float32Ptr,
     dp: DeviceLineParams,
+    divs: DeviceDivisors,
 ):
     var p = dp.to_params(interp)
     var total = Int(dp.total)
@@ -242,20 +417,67 @@ def _insert_line_2d_gpu_kernel[
     comptime for k in range(coarsen):
         var idx = block_base + k * block_dim.x + tid
         if idx < total:
-            var x = idx % lsh
-            var vp = idx // lsh
-            _insert_line_2d_pixel[interp](
+            var i_bv: Int
+            var i_bp: Int
+            var x: Int
+            comptime if opt >= OPT_FAST_DIV:
+                var vp, xx = divs.divmod0(UInt32(idx))
+                var bv, bp = divs.divmod1(vp)
+                i_bv = Int(bv)
+                i_bp = Int(bp)
+                x = Int(xx)
+            else:
+                x = idx % lsh
+                var vp = idx // lsh
+                i_bv = vp // p.bp
+                i_bp = vp % p.bp
+            _insert_line_2d_pixel_at[interp, opt](
                 inp,
                 weights,
                 direction,
                 shifts_2d,
                 vol,
                 wvol,
-                vp // p.bp,
-                vp % p.bp,
+                i_bv,
+                i_bp,
                 x,
                 p,
             )
+
+
+@always_inline
+def _insert_line_2d_pixel_at[
+    interp: Int, opt: Int
+](
+    inp: Float32Ptr,
+    weights: Float32Ptr,
+    direction: Float32Ptr,
+    shifts_2d: Float32Ptr,
+    vol: Float32Ptr,
+    wvol: Float32Ptr,
+    i_bv: Int,
+    i_bp: Int,
+    x: Int,
+    p: LineParams,
+):
+    """`_insert_line_2d_pixel`, with separable addresses from `OPT_SEPARABLE`."""
+    comptime if opt >= OPT_SEPARABLE and interp != CUBIC:
+        var s = _insert_line_2d_sample(
+            inp, weights, direction, shifts_2d, i_bv, i_bp, x, p
+        )
+        if s.valid:
+            var cells = p.sidelength * _rfft_half(p.sidelength)
+            _splat_2d_separable[interp](
+                vol.unsafe_offset(i_bv * cells * 2),
+                wvol.unsafe_offset(i_bv * cells),
+                p.sidelength,
+                p.scatter_flags(),
+                s,
+            )
+    else:
+        _insert_line_2d_pixel[interp](
+            inp, weights, direction, shifts_2d, vol, wvol, i_bv, i_bp, x, p
+        )
 
 
 def _extract_line_2d_pose_grad_kernel[
@@ -660,8 +882,8 @@ def _launch_extract_slice_3d[
 
 
 @always_inline
-def _launch_insert_slice_3d[
-    interp: Int
+def _launch_insert_slice_3d_opt[
+    interp: Int, opt: Int
 ](
     ctx: DeviceContext,
     buffers: InsertSlice3DBuffers,
@@ -673,12 +895,25 @@ def _launch_insert_slice_3d[
     if total <= 0:
         return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
+    var divs = DeviceDivisors.from_divisors(
+        p.proj_sidelength_half(), p.proj_sidelength, p.bp
+    )
+    var grid = ceildiv(total, SCATTER_BLOCK * coarsen)
+    var block = SCATTER_BLOCK
+    comptime if opt >= OPT_TILED:
+        comptime TH = SLICE_TILE_BLOCK // SLICE_TILE_W
+        var tiles_x = ceildiv(p.proj_sidelength_half(), SLICE_TILE_W)
+        var tiles = tiles_x * ceildiv(p.proj_sidelength, TH)
+        var images = total // (p.proj_sidelength * p.proj_sidelength_half())
+        divs = DeviceDivisors.from_divisors(tiles_x, tiles, p.bp)
+        grid = images * tiles
+        block = SLICE_TILE_BLOCK
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
             OpaquePointer[MutAnyOrigin](unsafe_from_address=stream_addr)
         )
         var compiled = ctx.compile_function[
-            _insert_slice_3d_gpu_kernel[interp, coarsen]
+            _insert_slice_3d_gpu_kernel[interp, coarsen, opt]
         ]()
         stream.enqueue_function(
             compiled,
@@ -690,11 +925,12 @@ def _launch_insert_slice_3d[
             buffers.vol,
             buffers.wvol,
             dp,
-            grid_dim=ceildiv(total, SCATTER_BLOCK * coarsen),
-            block_dim=SCATTER_BLOCK,
+            divs,
+            grid_dim=grid,
+            block_dim=block,
         )
         return
-    ctx.enqueue_function[_insert_slice_3d_gpu_kernel[interp, coarsen]](
+    ctx.enqueue_function[_insert_slice_3d_gpu_kernel[interp, coarsen, opt]](
         buffers.inp,
         buffers.weights,
         buffers.rot,
@@ -703,9 +939,31 @@ def _launch_insert_slice_3d[
         buffers.vol,
         buffers.wvol,
         dp,
-        grid_dim=ceildiv(total, SCATTER_BLOCK * coarsen),
-        block_dim=SCATTER_BLOCK,
+        divs,
+        grid_dim=grid,
+        block_dim=block,
     )
+
+
+@always_inline
+def _launch_insert_slice_3d[
+    interp: Int
+](
+    ctx: DeviceContext,
+    buffers: InsertSlice3DBuffers,
+    total: Int,
+    p: SliceParams,
+    stream_addr: Int,
+    opt: Int,
+) raises:
+    """Launch at optimisation level `opt` (see `GPU_OPT_LEVELS`); the
+    fast-divisor levels need every pixel index below 2**31."""
+    var level = opt if total < (1 << 31) else 0  # fast divisors: 31-bit indices
+    comptime for o in range(GPU_OPT_LEVELS):
+        if level == o:
+            _launch_insert_slice_3d_opt[interp, o](ctx, buffers, total, p, stream_addr)
+            return
+
 
 
 @always_inline
@@ -751,8 +1009,8 @@ def _launch_extract_line_3d[
 
 
 @always_inline
-def _launch_insert_line_3d[
-    interp: Int
+def _launch_insert_line_3d_opt[
+    interp: Int, opt: Int
 ](
     ctx: DeviceContext,
     buffers: InsertLine3DBuffers,
@@ -764,12 +1022,13 @@ def _launch_insert_line_3d[
     if total <= 0:
         return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
+    var divs = DeviceDivisors.from_divisors(p.proj_sidelength_half(), p.bp, 1)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
             OpaquePointer[MutAnyOrigin](unsafe_from_address=stream_addr)
         )
         var compiled = ctx.compile_function[
-            _insert_line_3d_gpu_kernel[interp, coarsen]
+            _insert_line_3d_gpu_kernel[interp, coarsen, opt]
         ]()
         stream.enqueue_function(
             compiled,
@@ -780,11 +1039,12 @@ def _launch_insert_line_3d[
             buffers.vol,
             buffers.wvol,
             dp,
+            divs,
             grid_dim=ceildiv(total, SCATTER_BLOCK * coarsen),
             block_dim=SCATTER_BLOCK,
         )
         return
-    ctx.enqueue_function[_insert_line_3d_gpu_kernel[interp, coarsen]](
+    ctx.enqueue_function[_insert_line_3d_gpu_kernel[interp, coarsen, opt]](
         buffers.inp,
         buffers.weights,
         buffers.direction,
@@ -792,9 +1052,31 @@ def _launch_insert_line_3d[
         buffers.vol,
         buffers.wvol,
         dp,
+        divs,
         grid_dim=ceildiv(total, SCATTER_BLOCK * coarsen),
         block_dim=SCATTER_BLOCK,
     )
+
+
+@always_inline
+def _launch_insert_line_3d[
+    interp: Int
+](
+    ctx: DeviceContext,
+    buffers: InsertLine3DBuffers,
+    total: Int,
+    p: LineParams,
+    stream_addr: Int,
+    opt: Int,
+) raises:
+    """Launch at optimisation level `opt` (see `GPU_OPT_LEVELS`); the
+    fast-divisor levels need every pixel index below 2**31."""
+    var level = opt if total < (1 << 31) else 0  # fast divisors: 31-bit indices
+    comptime for o in range(GPU_OPT_LEVELS):
+        if level == o:
+            _launch_insert_line_3d_opt[interp, o](ctx, buffers, total, p, stream_addr)
+            return
+
 
 
 @always_inline
@@ -840,8 +1122,8 @@ def _launch_extract_line_2d[
 
 
 @always_inline
-def _launch_insert_line_2d[
-    interp: Int
+def _launch_insert_line_2d_opt[
+    interp: Int, opt: Int
 ](
     ctx: DeviceContext,
     buffers: InsertLine2DBuffers,
@@ -856,12 +1138,13 @@ def _launch_insert_line_2d[
     if total <= 0:
         return  # nothing to compute: an empty grid is not launchable
     var dp = p.to_device(total)
+    var divs = DeviceDivisors.from_divisors(p.proj_sidelength_half(), p.bp, 1)
     if stream_addr != 0:
         var stream = ctx.create_external_stream(
             OpaquePointer[MutAnyOrigin](unsafe_from_address=stream_addr)
         )
         var compiled = ctx.compile_function[
-            _insert_line_2d_gpu_kernel[interp, coarsen]
+            _insert_line_2d_gpu_kernel[interp, coarsen, opt]
         ]()
         stream.enqueue_function(
             compiled,
@@ -872,11 +1155,12 @@ def _launch_insert_line_2d[
             buffers.vol,
             buffers.wvol,
             dp,
+            divs,
             grid_dim=ceildiv(total, SCATTER_BLOCK * coarsen),
             block_dim=SCATTER_BLOCK,
         )
         return
-    ctx.enqueue_function[_insert_line_2d_gpu_kernel[interp, coarsen]](
+    ctx.enqueue_function[_insert_line_2d_gpu_kernel[interp, coarsen, opt]](
         buffers.inp,
         buffers.weights,
         buffers.direction,
@@ -884,9 +1168,31 @@ def _launch_insert_line_2d[
         buffers.vol,
         buffers.wvol,
         dp,
+        divs,
         grid_dim=ceildiv(total, SCATTER_BLOCK * coarsen),
         block_dim=SCATTER_BLOCK,
     )
+
+
+@always_inline
+def _launch_insert_line_2d[
+    interp: Int
+](
+    ctx: DeviceContext,
+    buffers: InsertLine2DBuffers,
+    total: Int,
+    p: LineParams,
+    stream_addr: Int,
+    opt: Int,
+) raises:
+    """Launch at optimisation level `opt` (see `GPU_OPT_LEVELS`); the
+    fast-divisor levels need every pixel index below 2**31."""
+    var level = opt if total < (1 << 31) else 0  # fast divisors: 31-bit indices
+    comptime for o in range(GPU_OPT_LEVELS):
+        if level == o:
+            _launch_insert_line_2d_opt[interp, o](ctx, buffers, total, p, stream_addr)
+            return
+
 
 
 @always_inline

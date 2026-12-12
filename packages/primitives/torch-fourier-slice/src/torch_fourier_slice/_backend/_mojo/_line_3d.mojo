@@ -24,6 +24,7 @@ from _common import (
     Float32Ptr,
     LineParams,
     _cmul,
+    _in_nyquist_cube,
     _line_3d_k,
     _line_3d_shift_phase,
     _load_c2_line,
@@ -32,7 +33,7 @@ from _common import (
     _input_line_scale,
 )
 from _gather import _interp_3d
-from _scatter import _splat_3d
+from _scatter import ScatterSample, _splat_3d
 
 
 @always_inline
@@ -82,25 +83,24 @@ def _extract_line_3d_pixel[
 
 
 @always_inline
-def _insert_line_3d_pixel[
-    interp: Int
-](
+def _insert_line_3d_sample(
     inp: Float32Ptr,
     weights: Float32Ptr,
     direction: Float32Ptr,
     shifts_3d: Float32Ptr,
-    vol: Float32Ptr,
-    wvol: Float32Ptr,
     i_bv: Int,
     i_bp: Int,
     x: Int,
     p: LineParams,
-):
-    """Splat one input rfft pixel (i_bv, i_bp, x) of the line into the volume.
+) -> ScatterSample:
+    """What input rfft pixel (i_bv, i_bp, x) of the line splats, and where.
+
+    `valid` is False for a pixel that splats nothing (see
+    `_insert_slice_3d_sample`).
     """
     var coord_x = Float32(x)
     if coord_x * coord_x > p.radius_cutoff_sq:
-        return
+        return ScatterSample.invalid()
 
     # per-volume 3D view of the input line block [bp, w, 2]
     var line_half = p.proj_sidelength_half()
@@ -120,6 +120,9 @@ def _insert_line_3d_pixel[
     var sx = coord_x * p.oversampling
     var k = _line_3d_k(direction, (db * p.bp + i_bp) * 3, sx)
 
+    # points outside the Nyquist cube are dropped, mirroring `_interp_3d`
+    if not _in_nyquist_cube(k[0], k[1], k[2], p.sidelength):
+        return ScatterSample.invalid()
     if p.has_shifts_3d != 0:
         # conjugate phase factor (adjoint of the forward line shift)
         var phase = _line_3d_shift_phase(
@@ -134,7 +137,31 @@ def _insert_line_3d_pixel[
     var wval: Float32 = 0.0
     if p.has_weights != 0:
         wval = scale * weights[unsafe_offset=(i_bv * p.bp + i_bp) * line_half + x]
+    return ScatterSample(True, k[0], k[1], k[2], vre, vim, wval)
 
+
+@always_inline
+def _insert_line_3d_pixel[
+    interp: Int
+](
+    inp: Float32Ptr,
+    weights: Float32Ptr,
+    direction: Float32Ptr,
+    shifts_3d: Float32Ptr,
+    vol: Float32Ptr,
+    wvol: Float32Ptr,
+    i_bv: Int,
+    i_bp: Int,
+    x: Int,
+    p: LineParams,
+):
+    """Splat one input rfft pixel (i_bv, i_bp, x) of the line into the volume.
+    """
+    var s = _insert_line_3d_sample(
+        inp, weights, direction, shifts_3d, i_bv, i_bp, x, p
+    )
+    if not s.valid:
+        return
     # per-volume views: complex data [d, h, w, 2] and real weights [d, h, w]
     var half = _rfft_half(p.sidelength)
     var vol_b = TileTensor(
@@ -146,5 +173,5 @@ def _insert_line_3d_pixel[
         row_major(p.sidelength, p.sidelength, half),
     )
     _splat_3d[interp](
-        vol_b, wvol_b, p.scatter_flags(), k[0], k[1], k[2], vre, vim, wval
+        vol_b, wvol_b, p.scatter_flags(), s.kz, s.ky, s.kx, s.vre, s.vim, s.wval
     )

@@ -240,6 +240,87 @@ struct ScatterFlags(Copyable, Movable):
     var friedel_double: Int
 
 
+@always_inline
+def _fast_div_magic(d: Int) -> Tuple[UInt32, UInt32]:
+    """Multiplier and shift for `_fast_div` by `d` (1 <= d < 2**31), on the host.
+
+    Round-up method (as CUTLASS's FastDivmod): with `l = ceil(log2 d)` and
+    `m = floor(2**32 (2**l - d) / d) + 1`, `a // d == (mulhi(a, m) + a) >> l`
+    for every `0 <= a < 2**31`.
+    """
+    var l = 0
+    while (1 << l) < d:
+        l += 1
+    var m = ((1 << 32) * ((1 << l) - d)) // d + 1
+    return (UInt32(m), UInt32(l))
+
+
+@always_inline
+def _fast_div(a: UInt32, m: UInt32, l: UInt32) -> UInt32:
+    """`a // d` for `a < 2**31` from `_fast_div_magic(d)`: a multiply-high, an
+    add and a shift, where GPUs (with no integer divider) emulate `//`."""
+    var t = UInt32((UInt64(a) * UInt64(m)) >> 32)
+    return (t + a) >> l
+
+
+@fieldwise_init
+struct DeviceDivisors(Copyable, DevicePassable, Movable):
+    """Up to three divisors of a kernel's flat thread index, for `_fast_div`.
+
+    Built on the host (`from_divisors`): GPUs have no integer divider, and
+    splitting a flat index into pixel coordinates with `//` and `%` costs the
+    insertion kernels about a fifth of their run time on Apple GPUs.
+    """
+
+    comptime device_type = Self
+
+    var d0: UInt32
+    var m0: UInt32
+    var l0: UInt32
+    var d1: UInt32
+    var m1: UInt32
+    var l1: UInt32
+    var d2: UInt32
+    var m2: UInt32
+    var l2: UInt32
+
+    def _to_device_type(
+        self, mut encoder: Some[DeviceTypeEncoder], target: MutOpaquePointer[_]
+    ):
+        encoder.encode(self, target)
+
+    @staticmethod
+    def get_type_name() -> String:
+        return "DeviceDivisors"
+
+    @staticmethod
+    def from_divisors(d0: Int, d1: Int, d2: Int) -> Self:
+        var a = _fast_div_magic(d0)
+        var b = _fast_div_magic(d1)
+        var c = _fast_div_magic(d2)
+        return Self(
+            UInt32(d0), a[0], a[1], UInt32(d1), b[0], b[1], UInt32(d2), c[0], c[1]
+        )
+
+    @always_inline
+    def divmod0(self, a: UInt32) -> Tuple[UInt32, UInt32]:
+        """`(a // d0, a % d0)`."""
+        var q = _fast_div(a, self.m0, self.l0)
+        return (q, a - q * self.d0)
+
+    @always_inline
+    def divmod1(self, a: UInt32) -> Tuple[UInt32, UInt32]:
+        """`(a // d1, a % d1)`."""
+        var q = _fast_div(a, self.m1, self.l1)
+        return (q, a - q * self.d1)
+
+    @always_inline
+    def divmod2(self, a: UInt32) -> Tuple[UInt32, UInt32]:
+        """`(a // d2, a % d2)`."""
+        var q = _fast_div(a, self.m2, self.l2)
+        return (q, a - q * self.d2)
+
+
 @fieldwise_init
 struct DeviceSliceParams(Copyable, DevicePassable, Movable):
     """`SliceParams`, fixed-width for the host->device kernel-launch ABI.

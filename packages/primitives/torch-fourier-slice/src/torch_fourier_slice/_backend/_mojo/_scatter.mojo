@@ -23,6 +23,28 @@ from _common import (
 )
 
 
+@fieldwise_init
+struct ScatterSample(Copyable, Movable):
+    """One input pixel's splat: where it lands (`kz, ky, kx`) and what it adds.
+
+    `valid` is False when the pixel splats nothing. The 2D scatters use
+    `(ky, kx)` and ignore `kz`.
+    """
+
+    var valid: Bool
+    var kz: Float32
+    var ky: Float32
+    var kx: Float32
+    var vre: Float32
+    var vim: Float32
+    var wval: Float32
+
+    @staticmethod
+    @always_inline
+    def invalid() -> Self:
+        return Self(False, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+
 @always_inline
 def _accumulate_3d[
     L: TensorLayout

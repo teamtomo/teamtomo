@@ -16,6 +16,7 @@ from _common import (
     _cmul,
     _ewald_sz,
     _fourier_coord,
+    _in_nyquist_cube,
     _input_pixel_scale,
     _load_c2,
     _magnified_coord,
@@ -25,7 +26,7 @@ from _common import (
     _store_c2,
 )
 from _gather import _interp_3d
-from _scatter import _splat_3d
+from _scatter import ScatterSample, _splat_3d
 
 
 @always_inline
@@ -87,34 +88,33 @@ def _extract_slice_3d_pixel[
 
 
 @always_inline
-def _insert_slice_3d_pixel[
-    interp: Int
-](
+def _insert_slice_3d_sample(
     inp: Float32Ptr,
     weights: Float32Ptr,
     rot: Float32Ptr,
     shifts_2d: Float32Ptr,
     shifts_3d: Float32Ptr,
-    vol: Float32Ptr,
-    wvol: Float32Ptr,
     i_bv: Int,
     i_bp: Int,
     y: Int,
     x: Int,
     p: SliceParams,
-):
-    """Splat one input rfft pixel (i_bv, i_bp, y, x) into the volume (adjoint).
+) -> ScatterSample:
+    """What input rfft pixel (i_bv, i_bp, y, x) splats, and where (adjoint).
+
+    `valid` is False for a pixel that splats nothing: past the cutoff, the
+    redundant half of a Hermitian pair, or outside the Nyquist cube.
     """
     var coord_y = _fourier_coord(y, p.proj_sidelength)
     var coord_x = Float32(x)
     if coord_y * coord_y + coord_x * coord_x > p.radius_cutoff_sq:
-        return
+        return ScatterSample.invalid()
     # backprojection counts each Hermitian pair of the input image once
     var scale: Float32 = 1.0
     if p.skip_redundant != 0:
         scale = _input_pixel_scale(y, x, p.proj_sidelength)
         if scale == 0.0:
-            return
+            return ScatterSample.invalid()
 
     # per-volume 4D view of the input projection block [bp, h, w, 2]
     var proj_half = p.proj_sidelength_half()
@@ -134,6 +134,9 @@ def _insert_slice_3d_pixel[
     var k = _rotated_coord(
         rot, (rb * p.bp + i_bp) * 9, sx, sy, _ewald_sz(p, sx, sy)
     )
+    # points outside the Nyquist cube are dropped, mirroring `_interp_3d`
+    if not _in_nyquist_cube(k[0], k[1], k[2], p.sidelength):
+        return ScatterSample.invalid()
     if p.has_shifts_2d != 0 or p.has_shifts_3d != 0:
         # conjugate combined phase factor (adjoint of the forward shift)
         var phase = _slice_3d_shift_phase(
@@ -166,7 +169,33 @@ def _insert_slice_3d_pixel[
                 )
             ]
         )
+    return ScatterSample(True, k[0], k[1], k[2], vre, vim, wval)
 
+
+@always_inline
+def _insert_slice_3d_pixel[
+    interp: Int
+](
+    inp: Float32Ptr,
+    weights: Float32Ptr,
+    rot: Float32Ptr,
+    shifts_2d: Float32Ptr,
+    shifts_3d: Float32Ptr,
+    vol: Float32Ptr,
+    wvol: Float32Ptr,
+    i_bv: Int,
+    i_bp: Int,
+    y: Int,
+    x: Int,
+    p: SliceParams,
+):
+    """Splat one input rfft pixel (i_bv, i_bp, y, x) into the volume (adjoint).
+    """
+    var s = _insert_slice_3d_sample(
+        inp, weights, rot, shifts_2d, shifts_3d, i_bv, i_bp, y, x, p
+    )
+    if not s.valid:
+        return
     # per-volume views: complex data [d, h, w, 2] and real weights [d, h, w]
     var half = _rfft_half(p.sidelength)
     var vol_b = TileTensor(
@@ -178,5 +207,13 @@ def _insert_slice_3d_pixel[
         row_major(p.sidelength, p.sidelength, half),
     )
     _splat_3d[interp](
-        vol_b, wvol_b, p.scatter_flags(), k[0], k[1], k[2], vre, vim, wval
+        vol_b,
+        wvol_b,
+        p.scatter_flags(),
+        s.kz,
+        s.ky,
+        s.kx,
+        s.vre,
+        s.vim,
+        s.wval,
     )
