@@ -20,7 +20,7 @@ to tifffile + imagecodecs, as eerfile 0.0.4 did.
 pip install eerfile
 ```
 
-On Linux (x86-64 and aarch64, glibc 2.34 or newer) and Apple Silicon macOS 13
+On Linux (x86-64 and aarch64, glibc 2.34 or newer) and Apple Silicon macOS 15
 or newer, this installs the Mojo compiler and runtime (`mojo` and `max`). The
 kernels are compiled the first time they are used and then cached. On other
 platforms, the reference decoder (tifffile + imagecodecs) runs.
@@ -93,10 +93,11 @@ images = eerfile.render_frame_groups("movie.eer", [[0, 1, 2], [3, 4], [7]])
 
 - `"mojo"`: the native decoder. It raises an error if the Mojo kernels cannot
   build or load.
-- `"reference"`: tifffile + imagecodecs, which is eerfile 0.0.4's
-  implementation.
+- `"reference"`: tifffile + imagecodecs, as in eerfile 0.0.4.
 - `"auto"` (default): Mojo when available. Otherwise it uses the reference and
-  emits a `MojoFallbackWarning` explaining why. Files whose frames are split
+  emits a `MojoFallbackWarning`, once per process, with the cause and a fix.
+  `TEAMTOMO_MOJO_QUIET=1` silences it and `TEAMTOMO_MOJO_STRICT=1` raises
+  `MojoFallbackError` instead of falling back. Files whose frames are split
   into several TIFF strips also use the reference. No Falcon file seen so far
   does this.
 
@@ -293,7 +294,9 @@ The movie is downloaded on first use, to `$TEAMTOMO_TEST_DATA/eerfile` or
 `~/.cache/eerfile-test-data/empiar-10973`, and checked against a pinned
 SHA-256.
 
-The tests of eerfile 0.0.4 run unchanged.
+The tests of eerfile 0.0.4 also run, against the reference backend. Two of them
+changed: `read_frames` now asks tifffile for `series=0`, so that an integrated
+image stored before the frames is not read as frame 0.
 
 ## Acknowledgements
 

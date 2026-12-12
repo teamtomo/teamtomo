@@ -55,8 +55,9 @@ dependencies = [
     # Intel macOS) the reference decoder runs. GPU support lives in `max`.
     "max>=26.7.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "mojo==1.2.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
-    # builds, loads and launches the Mojo kernels; installed alongside mojo
-    "teamtomo-mojo-utils; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    # builds, loads and launches the Mojo kernels, and says why when they cannot
+    # be used; installed everywhere, so that a missing Mojo is reported too
+    "teamtomo-mojo-utils",
 ]
 
 [project.urls]
@@ -65,11 +66,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 # https://peps.python.org/pep-0735/
 [dependency-groups]
-test = [
-    "pytest",
-    "pytest-cov",
-    "teamtomo-mojo-utils", # for its test helpers (teamtomo_mojo_utils.testing)
-]
+test = ["pytest", "pytest-cov"]
 dev = [
     { include-group = "test" },
     "ipython",

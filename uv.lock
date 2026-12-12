@@ -891,7 +891,7 @@ dependencies = [
     { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "numpy" },
     { name = "pydantic" },
-    { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
+    { name = "teamtomo-mojo-utils" },
     { name = "tifffile" },
     { name = "torch" },
 ]
@@ -906,12 +906,10 @@ dev = [
     { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
-    { name = "teamtomo-mojo-utils" },
 ]
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
-    { name = "teamtomo-mojo-utils" },
 ]
 
 [package.metadata]
@@ -921,7 +919,7 @@ requires-dist = [
     { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = "==1.2.0" },
     { name = "numpy" },
     { name = "pydantic" },
-    { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", editable = "packages/utils/teamtomo-mojo-utils" },
+    { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "tifffile", specifier = ">=2025.10.16" },
     { name = "torch" },
 ]
@@ -936,12 +934,10 @@ dev = [
     { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
-    { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
 ]
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
-    { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
 ]
 
 [[package]]

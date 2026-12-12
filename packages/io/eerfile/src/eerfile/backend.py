@@ -12,10 +12,12 @@ Two decoders exist:
 
 The default, ``"auto"``, uses the Mojo decoder whenever it can serve the call
 and falls back to the reference decoder otherwise: where it is not installed,
-where it failed to build or load (a warning says why, once), in a process
-forked after it was loaded, and for files it does not read (frames stored in
-more than one strip). The initial value can be set with the ``EERFILE_BACKEND``
-environment variable.
+where it failed to build or load, in a process forked after it was loaded, and
+for files it does not read (frames stored in more than one strip). When the
+kernels can't be used, a ``MojoFallbackWarning`` says why and how to fix it,
+once per process (``TEAMTOMO_MOJO_QUIET=1`` silences it,
+``TEAMTOMO_MOJO_STRICT=1`` makes it an error). The initial value
+can be set with the ``EERFILE_BACKEND`` environment variable.
 
 >>> import eerfile
 >>> eerfile.set_backend("reference")  # process-wide

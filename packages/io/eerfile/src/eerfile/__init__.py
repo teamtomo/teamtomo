@@ -21,6 +21,7 @@ except PackageNotFoundError:
 __author__ = "Alister Burt"
 __email__ = "alisterburt@gmail.com"
 
+from ._mojo_backend import MojoFallbackError, MojoFallbackWarning
 from ._render import render_frame_groups, render_groups
 from .backend import get_backend, mojo_available, set_backend, use_backend
 from .data_models import EERHeader
@@ -37,6 +38,8 @@ def read_header(file: str | os.PathLike) -> EERHeader:
 
 __all__ = [
     "EERHeader",
+    "MojoFallbackError",
+    "MojoFallbackWarning",
     "get_backend",
     "mojo_available",
     "read",

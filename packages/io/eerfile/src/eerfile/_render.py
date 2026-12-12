@@ -56,7 +56,7 @@ def _use_mojo(name: str, layout: EERLayout, device: torch.device) -> bool:
     """Whether this call runs the Mojo decoder (raises if required but unusable)."""
     if name == "reference":
         return False
-    from ._mojo_backend import kernels_available, load_error
+    from ._mojo_backend import kernels_available, load_error, report_fallback
 
     if not layout.single_strip:
         if name == "mojo":
@@ -70,7 +70,10 @@ def _use_mojo(name: str, layout: EERLayout, device: torch.device) -> bool:
         if error is not None:
             raise error
         return True
-    return kernels_available("cpu")
+    if kernels_available("cpu"):
+        return True
+    report_fallback("cpu")
+    return False
 
 
 def render_groups_from_layout(
@@ -215,14 +218,17 @@ def _decode_on_device(name: str, device: torch.device, decode_on: DecodeOn) -> b
         raise ValueError(f"decode_on must be 'auto', 'cpu' or 'device': {decode_on}")
     if decode_on == "cpu":
         return False
-    from ._mojo_backend import kernels_available, load_error
+    from ._mojo_backend import kernels_available, load_error, report_fallback
 
     if name == "mojo" or decode_on == "device":
         error = load_error("gpu")
         if error is not None:
             raise error
         return True
-    return kernels_available("gpu")
+    if kernels_available("gpu"):
+        return True
+    report_fallback("gpu")
+    return False
 
 
 def _render_on_device(

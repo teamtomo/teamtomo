@@ -157,7 +157,12 @@ class KernelLoader:
         return session
 
     def report_fallback(
-        self, kind: Kind, error: ImportError, stacklevel: int | None = None
+        self,
+        kind: Kind,
+        error: ImportError,
+        stacklevel: int | None = None,
+        *,
+        instead: str = fallback.TORCH_BACKEND,
     ) -> None:
         """Report that the package runs on torch because the ``kind`` kernels failed.
 
@@ -166,7 +171,8 @@ class KernelLoader:
         :func:`teamtomo_mojo_utils.fallback.report_fallback` (which also covers
         ``TEAMTOMO_MOJO_QUIET`` and ``TEAMTOMO_MOJO_STRICT``, and where the
         warning points by default). An explicit ``stacklevel`` counts from the
-        caller, as for :func:`warnings.warn`.
+        caller, as for :func:`warnings.warn`. ``instead`` names what runs in
+        place of the kernels, if not the package's pure-torch backend.
         """
         name = self.module_names.get(kind, "")
         fallback.report_fallback(
@@ -175,4 +181,5 @@ class KernelLoader:
             error,
             cache_dirs=build.cache_dirs(name, self.source_dir) if name else (),
             stacklevel=None if stacklevel is None else stacklevel + 1,
+            instead=instead,
         )
