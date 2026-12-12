@@ -5,13 +5,145 @@ from typing import Any, Literal, Union
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
-import torch.optim as optim
-from torch_grid_utils import coordinate_grid
-from torch_grid_utils.fftfreq_grid import dft_center
 from torch_subpixel_crop import subpixel_crop_2d, subpixel_crop_3d
 
-from .gaussians import Gaussian2D, Gaussian3D
+# Reading the loss back to the host stalls a GPU, so the stopping criterion is only
+# read every few steps there. The fitted values do not depend on this number.
+_GPU_STEPS_PER_CONVERGENCE_CHECK = 25
+
+
+def _as_peak_parameter(
+    value: Any, num_peaks: int, device: torch.device
+) -> torch.Tensor:
+    """Expand a scalar or per-peak parameter to `(num_peaks,)` on `device`."""
+    value = torch.as_tensor(value)
+    if device.type == "mps" and value.dtype == torch.float64:
+        value = value.float()  # no float64 on MPS
+    return value.to(device).expand(num_peaks)
+
+
+def _gaussian_basis(params: torch.Tensor, coords: torch.Tensor) -> torch.Tensor:
+    """
+    Evaluate 1D Gaussian profiles and their derivatives along each axis.
+
+    Parameters
+    ----------
+    params : torch.Tensor
+        `(n, 1 + 2 * ndim)` array of [amplitude, *centers, *sigmas], with centers
+        and sigmas in the order of the box axes.
+    coords : torch.Tensor
+        `(boxsize, )` array of coordinates along each box axis.
+
+    Returns
+    -------
+    torch.Tensor
+        `(n, ndim, 3, boxsize)` array. The third dimension is the profile, its
+        derivative w.r.t. the center and its derivative w.r.t. sigma.
+    """
+    ndim = params.shape[-1] // 2
+    centers = params[:, 1 : 1 + ndim, None]
+    sigmas = params[:, 1 + ndim :, None]
+    scaled = (coords - centers) / sigmas
+    profiles = torch.exp(-0.5 * scaled * scaled)
+    d_center = profiles * scaled / sigmas
+    d_sigma = d_center * scaled
+    return torch.stack([profiles, d_center, d_sigma], dim=2)
+
+
+def _gaussian_boxes(amplitudes: torch.Tensor, basis: torch.Tensor) -> torch.Tensor:
+    """Evaluate Gaussians in their boxes as outer products of 1D profiles."""
+    n, ndim, _, boxsize = basis.shape
+    boxes = amplitudes
+    for axis in range(ndim):
+        profile = basis[:, axis, 0].view(n, *[1] * axis, boxsize)
+        boxes = boxes[..., None] * profile
+    return boxes
+
+
+def _fit_gaussians(
+    boxes: torch.Tensor,
+    params: torch.Tensor,
+    max_iterations: int,
+    learning_rate: float,
+    tolerance: float,
+    steps_per_check: int | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Fit one axis-aligned Gaussian per box by minimising the mean squared error.
+
+    All boxes are fitted together with Adam, until the mean squared error over all
+    boxes is below `tolerance`. The Gaussians are separable, so the gradients are
+    contractions of the residual with 1D profiles.
+
+    Parameters
+    ----------
+    boxes : torch.Tensor
+        `(n, boxsize, boxsize)` or `(n, boxsize, boxsize, boxsize)` array of data.
+    params : torch.Tensor
+        `(n, 1 + 2 * ndim)` array of initial [amplitude, *centers, *sigmas], with
+        centers (relative to `boxsize // 2`) and sigmas in the order of the box axes.
+    max_iterations : int
+        Maximum number of optimization iterations.
+    learning_rate : float
+        Learning rate for the optimizer.
+    tolerance : float
+        Mean squared error below which the optimization stops.
+    steps_per_check : int, optional
+        Number of steps between checks of the stopping criterion on the host. Does
+        not change the result. Default is 1 on the CPU and 25 on other devices.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        The fitted parameters, and the fitted Gaussians evaluated in the boxes.
+    """
+    n, boxsize = boxes.shape[:2]
+    if n == 0:
+        return params, boxes
+    ndim = boxes.ndim - 1
+    device = boxes.device
+    if steps_per_check is None:
+        steps_per_check = (
+            1 if device.type == "cpu" else _GPU_STEPS_PER_CONVERGENCE_CHECK
+        )
+    params_dtype = params.dtype
+    dtype = torch.promote_types(params.dtype, boxes.dtype)
+    boxes = boxes.to(dtype)
+    params = params.to(dtype, copy=True)
+    coords = torch.arange(boxsize, dtype=dtype, device=device) - boxsize // 2
+
+    # Positions of the gradients in the flattened (3, ) * ndim array of contractions
+    # of the residual with the basis: exactly one axis uses a derivative
+    strides = [3 ** (ndim - 1 - axis) for axis in range(ndim)]
+    gradient_idx = torch.tensor([0, *strides, *[2 * s for s in strides]], device=device)
+
+    optimizer = torch.optim.Adam([params], lr=learning_rate)
+    for step in range(max_iterations):
+        basis = _gaussian_basis(params, coords)
+        residual = _gaussian_boxes(params[:, 0], basis) - boxes
+        converged = (residual * residual).mean() < tolerance
+        if step % steps_per_check == 0 and converged.item():
+            break
+
+        # Contract the first box axis and move the result last, once per axis
+        contracted = residual
+        for axis in range(ndim):
+            contracted = contracted.reshape(n, boxsize, -1)
+            contracted = (basis[:, axis] @ contracted).mT
+        gradient = contracted.reshape(n, 3**ndim).index_select(1, gradient_idx)
+        gradient[:, 1:] *= params[:, :1]
+        params.grad = gradient * (2 / boxes.numel())
+
+        previous = params.clone()
+        optimizer.step()
+        # Ensure positive values for amplitude and sigma
+        params[:, 0].clamp_(min=0)
+        params[:, 1 + ndim :].clamp_(min=0.001)
+        # Once converged, stay there until the host next checks
+        params.copy_(torch.where(converged, previous, params))
+
+    fitted_boxes = _gaussian_boxes(params[:, 0], _gaussian_basis(params, coords))
+    return params.detach().to(params_dtype), fitted_boxes
 
 
 def _refine_peaks_2d_torch(
@@ -32,57 +164,23 @@ def _refine_peaks_2d_torch(
         Each row contains [amplitude, y, x, sigma_x, sigma_y].
     """
     # Crop regions around peaks
-    boxes = subpixel_crop_2d(image, peak_data[..., 1:3], boxsize).detach()
-    # Prepare coordinates
-    center = dft_center((boxsize, boxsize), rfft=False, fftshift=True)
-    grid = coordinate_grid((boxsize, boxsize), center=center, device=image.device)
+    coords = peak_data[:, 1:3]
+    boxes = subpixel_crop_2d(image, coords, boxsize).detach()
 
-    # Initialize model
-    model = Gaussian2D(
-        amplitude=peak_data[..., 0],
-        center_x=torch.zeros_like(peak_data[..., 0]),
-        center_y=torch.zeros_like(peak_data[..., 0]),
-        sigma_x=peak_data[..., 3],
-        sigma_y=peak_data[..., 4],
-    ).to(image.device)
-
-    # Create optimizer and criterion
-    optimizer = optim.Adam(model.parameters(), lr=learning_rate)
-    criterion = nn.MSELoss()
-
-    # Fit the Gaussians
-    for _ in range(max_iterations):
-        optimizer.zero_grad()
-
-        # Calculate predicted values
-        output = model(grid)
-        # Calculate loss
-        loss = criterion(output, boxes)
-        # Check convergence
-        if loss.item() < tolerance:
-            break
-
-        # Backpropagate and update
-        loss.backward(retain_graph=False)  # Ensure no graph retention
-        optimizer.step()
-
-        # Ensure positive values for amplitude and sigma
-        with torch.no_grad():
-            model.amplitude.data.clamp_(min=0)
-            model.sigma_x.data.clamp_(min=0.001)
-            model.sigma_y.data.clamp_(min=0.001)
-
-    # Combine the (...,1) model parameters to a (...,5) tensor
-    # and add the peak coordinates - keeping yx order
-    fitted_params = torch.stack(
-        [
-            model.amplitude,
-            model.center_y + peak_data[..., 1],  # y coordinate first
-            model.center_x + peak_data[..., 2],  # x coordinate second
-            model.sigma_x,
-            model.sigma_y,
-        ],
-        dim=-1,
+    # Fit offsets from the box centers. Sigmas are stored in xy order, so flip them
+    # to match the yx axes of the boxes
+    fitted, _ = _fit_gaussians(
+        boxes=boxes,
+        params=torch.cat(
+            [peak_data[:, :1], torch.zeros_like(coords), peak_data[:, 3:].flip(1)],
+            dim=1,
+        ).detach(),
+        max_iterations=max_iterations,
+        learning_rate=learning_rate,
+        tolerance=tolerance,
+    )
+    fitted_params = torch.cat(
+        [fitted[:, :1], fitted[:, 1:3] + coords, fitted[:, 3:].flip(1)], dim=1
     )
 
     return fitted_params
@@ -138,27 +236,14 @@ def refine_peaks_2d(
     if not isinstance(image, torch.Tensor):
         image = torch.as_tensor(image)
     if isinstance(peak_coords, pd.DataFrame):
-        amplitude = torch.as_tensor(peak_coords["height"].to_numpy())
-        peak_coords = torch.as_tensor(peak_coords[["y", "x"]].to_numpy())
-    if not isinstance(peak_coords, torch.Tensor):
-        peak_coords = torch.as_tensor(peak_coords)
+        amplitude = peak_coords["height"].to_numpy()
+        peak_coords = peak_coords[["y", "x"]].to_numpy()
+    peak_coords = torch.as_tensor(peak_coords)
 
-    num_peaks = peak_coords.shape[0]
-    if not isinstance(amplitude, torch.Tensor):
-        amplitude = torch.tensor([amplitude] * num_peaks, device=image.device)
-    if not isinstance(sigma_x, torch.Tensor):
-        sigma_x = torch.tensor([sigma_x] * num_peaks, device=image.device)
-    if not isinstance(sigma_y, torch.Tensor):
-        sigma_y = torch.tensor([sigma_y] * num_peaks, device=image.device)
-
+    # One column per parameter, on the device of the image
+    columns = [amplitude, *peak_coords.unbind(dim=1), sigma_x, sigma_y]
     initial_peak_data = torch.stack(
-        [
-            amplitude,
-            peak_coords[:, 0],  # y
-            peak_coords[:, 1],  # x
-            sigma_x,
-            sigma_y,
-        ],
+        [_as_peak_parameter(c, len(peak_coords), image.device) for c in columns],
         dim=-1,
     )
 
@@ -191,7 +276,7 @@ def _refine_peaks_3d_torch(
     max_iterations: int,
     learning_rate: float,
     tolerance: float,
-) -> torch.Tensor:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Internal function to refine the positions of peaks in a 3D tensor.
 
@@ -216,70 +301,32 @@ def _refine_peaks_3d_torch(
     torch.Tensor
         A tensor of shape (n, 7) containing the refined parameters for each peak.
         Each row contains [amplitude, z, y, x, sigma_x, sigma_y, sigma_z].
+    torch.Tensor
+        The cropped boxes.
+    torch.Tensor
+        The fitted Gaussians evaluated in the boxes.
     """
     # Crop regions around peaks
-    boxes = subpixel_crop_3d(volume, peak_data[:, 1:4], boxsize).detach()
+    coords = peak_data[:, 1:4]
+    boxes = subpixel_crop_3d(volume, coords, boxsize).detach()
 
-    # Prepare coordinates
-    center = dft_center((boxsize, boxsize, boxsize), rfft=False, fftshift=True)
-    grid = coordinate_grid(
-        (boxsize, boxsize, boxsize), center=center, device=volume.device
+    # Fit offsets from the box centers. Sigmas are stored in xyz order, so flip them
+    # to match the zyx axes of the boxes
+    fitted, fitted_boxes = _fit_gaussians(
+        boxes=boxes,
+        params=torch.cat(
+            [peak_data[:, :1], torch.zeros_like(coords), peak_data[:, 4:].flip(1)],
+            dim=1,
+        ).detach(),
+        max_iterations=max_iterations,
+        learning_rate=learning_rate,
+        tolerance=tolerance,
+    )
+    fitted_params = torch.cat(
+        [fitted[:, :1], fitted[:, 1:4] + coords, fitted[:, 4:].flip(1)], dim=1
     )
 
-    # Initialize model
-    model = Gaussian3D(
-        amplitude=peak_data[:, 0],
-        center_x=torch.zeros_like(peak_data[:, 0]),
-        center_y=torch.zeros_like(peak_data[:, 0]),
-        center_z=torch.zeros_like(peak_data[:, 0]),
-        sigma_x=peak_data[:, 4],
-        sigma_y=peak_data[:, 5],
-        sigma_z=peak_data[:, 6],
-    ).to(volume.device)
-
-    # Create optimizer and criterion
-    optimizer = optim.Adam(model.parameters(), lr=learning_rate)
-    criterion = nn.MSELoss()
-
-    # Fit the Gaussians
-    for _ in range(max_iterations):
-        optimizer.zero_grad()
-
-        # Calculate predicted values
-        output = model(grid)
-        # Calculate loss
-        loss = criterion(output, boxes)
-        # Check convergence
-        if loss.item() < tolerance:
-            break
-
-        # Backpropagate and update
-        loss.backward(retain_graph=False)  # Ensure no graph retention
-        optimizer.step()
-
-        # Ensure positive values for amplitude and sigma
-        with torch.no_grad():
-            model.amplitude.data.clamp_(min=0)
-            model.sigma_x.data.clamp_(min=0.001)
-            model.sigma_y.data.clamp_(min=0.001)
-            model.sigma_z.data.clamp_(min=0.001)
-
-    # Combine the (...,1) model parameters to a (...,7) tensor
-    # and add the peak coordinates in zyx order
-    fitted_params = torch.stack(
-        [
-            model.amplitude,
-            model.center_z + peak_data[:, 1],  # z coordinate first
-            model.center_y + peak_data[:, 2],  # y coordinate second
-            model.center_x + peak_data[:, 3],  # x coordinate third
-            model.sigma_x,
-            model.sigma_y,
-            model.sigma_z,
-        ],
-        dim=-1,
-    )
-
-    return fitted_params, boxes, output
+    return fitted_params, boxes, fitted_boxes
 
 
 def refine_peaks_3d(
@@ -335,35 +382,14 @@ def refine_peaks_3d(
     if not isinstance(volume, torch.Tensor):
         volume = torch.as_tensor(volume)
     if isinstance(peak_coords, pd.DataFrame):
-        amplitude = torch.as_tensor(
-            peak_coords["height"].to_numpy(), device=volume.device
-        )
-        peak_coords = torch.as_tensor(
-            peak_coords[["z", "y", "x"]].to_numpy(), device=volume.device
-        )
-    if not isinstance(peak_coords, torch.Tensor):
-        peak_coords = torch.as_tensor(peak_coords)
+        amplitude = peak_coords["height"].to_numpy()
+        peak_coords = peak_coords[["z", "y", "x"]].to_numpy()
+    peak_coords = torch.as_tensor(peak_coords)
 
-    num_peaks = peak_coords.shape[0]
-    if not isinstance(amplitude, torch.Tensor):
-        amplitude = torch.tensor([amplitude] * num_peaks, device=volume.device)
-    if not isinstance(sigma_x, torch.Tensor):
-        sigma_x = torch.tensor([sigma_x] * num_peaks, device=volume.device)
-    if not isinstance(sigma_y, torch.Tensor):
-        sigma_y = torch.tensor([sigma_y] * num_peaks, device=volume.device)
-    if not isinstance(sigma_z, torch.Tensor):
-        sigma_z = torch.tensor([sigma_z] * num_peaks, device=volume.device)
-
+    # One column per parameter, on the device of the volume
+    columns = [amplitude, *peak_coords.unbind(dim=1), sigma_x, sigma_y, sigma_z]
     initial_peak_data = torch.stack(
-        [
-            amplitude,
-            peak_coords[:, 0],  # z
-            peak_coords[:, 1],  # y
-            peak_coords[:, 2],  # x
-            sigma_x,
-            sigma_y,
-            sigma_z,
-        ],
+        [_as_peak_parameter(c, len(peak_coords), volume.device) for c in columns],
         dim=-1,
     )
 
