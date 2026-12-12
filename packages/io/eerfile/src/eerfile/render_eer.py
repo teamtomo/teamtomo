@@ -7,9 +7,24 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from math import floor
 
 import numpy as np
+import torch
 
+from eerfile import backend as _backend
 from eerfile.data_models import EERHeader
 from eerfile.read_eer import read_frames
+
+
+def frames_per_output_frame(
+    header: EERHeader, dose_per_output_frame: float, total_fluence: float | None
+) -> tuple[int, int]:
+    """(EER frames per output frame, number of output frames), as :func:`render`."""
+    if total_fluence is None:
+        dose_per_eer_frame = header.dose_per_frame_electrons_per_square_angstrom
+    else:
+        dose_per_eer_frame = total_fluence / header.n_frames
+    eer_frames_per_output_frame = round(dose_per_output_frame / dose_per_eer_frame)
+    n_output_frames = floor(header.n_frames / eer_frames_per_output_frame)
+    return eer_frames_per_output_frame, n_output_frames
 
 
 def render(
@@ -18,6 +33,9 @@ def render(
     total_fluence: float | None = None,
     chunk_size: int | None = None,
     max_workers: int | None = None,
+    *,
+    super_resolution: int = 1,
+    backend: str | None = None,
 ) -> np.ndarray:
     """
     Render EER files into a numpy array.
@@ -36,7 +54,13 @@ def render(
         all frames at once (original behavior). Specify to reduce memory usage.
     max_workers: Optional[int]
         Maximum number of worker threads.
-        If None, uses default ThreadPoolExecutor behavior.
+        If None, uses default ThreadPoolExecutor behavior (the reference
+        backend) or ``torch.get_num_threads()`` (the Mojo backend).
+    super_resolution: int
+        1 (default) renders on the sensor pixels; 2 or 4 also use the sub-pixel
+        position of each event, for a 2x or 4x larger image along each axis.
+    backend: str
+        ``"auto"``, ``"mojo"`` or ``"reference"`` (see :mod:`eerfile.backend`).
 
     Returns
     -------
@@ -44,23 +68,74 @@ def render(
         `(b, h, w)` rendered image.
 
     """
+    if _backend.resolve(backend) == "reference":
+        return _render_reference(
+            file,
+            dose_per_output_frame,
+            total_fluence,
+            chunk_size,
+            max_workers,
+            super_resolution,
+        )
+    from ._render import (
+        read_layout,
+        render_groups_from_layout,
+        super_resolution_factors,
+    )
+
+    layout = read_layout(file)
+    header = EERHeader.from_metadata(layout.metadata())
+    k, n_output_frames = frames_per_output_frame(
+        header, dose_per_output_frame, total_fluence
+    )
+    hs, vs = super_resolution_factors(layout, super_resolution)
+    h, w = layout.height * vs, layout.width * hs
+    image = np.empty(shape=(n_output_frames, h, w), dtype=np.uint16)
+    if chunk_size is None:
+        chunk_size = max(n_output_frames, 1)
+    n_eer = min(header.n_frames, layout.n_frames)
+    for chunk_start in range(0, n_output_frames, chunk_size):
+        chunk_end = min(chunk_start + chunk_size, n_output_frames)
+        bounds = np.minimum(np.arange(chunk_start, chunk_end + 1) * k, n_eer)
+        frames = np.arange(bounds[0], bounds[-1], dtype=np.int64)
+        render_groups_from_layout(
+            layout,
+            frames,
+            (bounds - bounds[0]).astype(np.int64),
+            factor=super_resolution,
+            dtype=torch.uint16,
+            backend=backend,
+            threads=max_workers,
+            out=torch.from_numpy(image[chunk_start:chunk_end]),
+        )
+    return image
+
+
+def _render_reference(
+    file: os.PathLike,
+    dose_per_output_frame: float,
+    total_fluence: float | None = None,
+    chunk_size: int | None = None,
+    max_workers: int | None = None,
+    super_resolution: int = 1,
+) -> np.ndarray:
+    """Eerfile 0.0.4's ``render``: tifffile decodes frames, numpy sums them."""
     # grab header data
     eer_header = EERHeader.from_file(file)
 
     # calculate number of output frames from target dose per output frame
-    if total_fluence is None:
-        dose_per_eer_frame = eer_header.dose_per_frame_electrons_per_square_angstrom
-    else:
-        dose_per_eer_frame = total_fluence / eer_header.n_frames
-
-    eer_frames_per_output_frame = round(dose_per_output_frame / dose_per_eer_frame)
-    n_output_frames = floor(eer_header.n_frames / eer_frames_per_output_frame)
-
-    # allocate output array
-    h, w = (
-        eer_header.image_height_pixels,
-        eer_header.image_width_pixels,
+    eer_frames_per_output_frame, n_output_frames = frames_per_output_frame(
+        eer_header, dose_per_output_frame, total_fluence
     )
+
+    # allocate output array; at super-resolution each axis is capped at the
+    # sub-pixel resolution of the file, as tifffile renders it
+    h, w = eer_header.image_height_pixels, eer_header.image_width_pixels
+    if super_resolution != 1:
+        from ._render import read_layout, super_resolution_factors
+
+        hs, vs = super_resolution_factors(read_layout(file), super_resolution)
+        h, w = h * vs, w * hs
     image = np.empty(shape=(n_output_frames, h, w), dtype=np.uint16)
 
     # process frames - either all at once (default) or in chunks if specified
@@ -79,8 +154,19 @@ def render(
                 eer_header.n_frames,
             )
 
-            # Load only the slice of frames we need for this chunk
-            eer_chunk = read_frames(file, first_eer_frame, last_eer_frame)
+            # Load only the slice of frames we need for this chunk, with the
+            # reference decoder whatever the process-wide backend (the 1x call
+            # keeps 0.0.4's signature)
+            with _backend.use_backend("reference"):
+                if super_resolution == 1:
+                    eer_chunk = read_frames(file, first_eer_frame, last_eer_frame)
+                else:
+                    eer_chunk = read_frames(
+                        file,
+                        first_eer_frame,
+                        last_eer_frame,
+                        super_resolution=super_resolution,
+                    )
 
             # process frames in this chunk with threading
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
