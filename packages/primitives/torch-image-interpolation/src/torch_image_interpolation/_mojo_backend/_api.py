@@ -344,7 +344,7 @@ def sample_image(
     The kernel writes its ``(n, c)`` block straight into a tensor of that final
     shape, and the image and coordinates are read as they lie -- any strides,
     complex as interleaved float pairs -- so nothing is copied on the way in
-    and no views are created on the way out.
+    (but see ``_ops._gather_source``) and no views are created on the way out.
     """
     coords, batch_shape = _flatten_coordinates(coordinates, ndim)
     out_shape = (

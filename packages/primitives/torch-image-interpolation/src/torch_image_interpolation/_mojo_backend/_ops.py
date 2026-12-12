@@ -12,7 +12,8 @@ The inputs a kernel only reads -- the image it samples, the coordinates, the
 values it inserts, the gradient of the samples -- are handed over as
 descriptions of the tensors as they lie
 (:class:`~teamtomo_mojo_utils.strided.StridedArg`), so a transposed, sliced,
-stepped, expanded or channels-last input reaches the kernel without a copy. A
+stepped, expanded or channels-last input reaches the kernel without a copy (one
+layout is still copied where that is faster: see :func:`_gather_source`). A
 complex64 tensor is described as its interleaved (re, im) float32 pairs, the
 trailing ``inner = 2`` axis the kernels index, without a ``view_as_real`` view
 (each view is a torch dispatcher call, and the host path of a small launch is
@@ -140,6 +141,37 @@ def _image_arg(image: torch.Tensor, ndim: int) -> StridedArg:
 _PADDING = {1: ((1, 1), (0, 0)), 2: ((1,), (0,))}
 
 
+# A sparse image (see `_gather_source`) is packed first when there is at least one
+# point per this many voxels.
+_VOXELS_PER_POINT = 4
+
+
+def _gather_source(image: torch.Tensor, ndim: int, n: int) -> torch.Tensor:
+    """``image``, packed first if gathering ``n`` points from it in place is slower.
+
+    In a sparse view (``x[..., ::2]``, one channel of a channels-last image) no
+    two voxels are adjacent in memory, so a gather fetches cache lines it only
+    partly uses. With enough points that costs more than a copy: 4 channels of
+    2048 x 1024, stepped along x, at 1M points took 946 us in place on CUDA
+    against 472 us + 188 us for the copy. Both costs grow with the channels, so
+    points per voxel decide; they break even around 1 in 5 there and between 1
+    in 7 and 1 in 2 on CPUs. Never on MPS, where a copy costs a command-buffer
+    round trip and in place was faster or on a par.
+
+    A channels-last, transposed or expanded image is not sparse (some axis steps
+    one voxel), whatever the stride of its innermost axis: it stays in place.
+    """
+    strides = image.stride()
+    if strides[-1] == 1 and image.shape[-1] > 1:  # the common case, checked first
+        return image
+    if image.is_mps or n * _VOXELS_PER_POINT < image.shape[-ndim:].numel():
+        return image
+    for stride, extent in zip(strides, image.shape, strict=True):
+        if stride == 1 and extent > 1:
+            return image
+    return image.contiguous()
+
+
 def _samples_arg(samples: torch.Tensor, c: int) -> StridedArg:
     """``n * c`` samples (any shape) as the kernels' ``(n, c, inner)`` ``Samples``.
 
@@ -227,6 +259,7 @@ def sample_forward(
     contiguous ``(n, c)`` block, so pass the caller's final ``(..., c)`` /
     ``(...)`` shape and no reshape is needed afterwards.
     """
+    image = _gather_source(image, ndim, coords.shape[0])
     params = _params(image, coords, ndim, interp)
     out = torch.empty(out_shape, dtype=image.dtype, device=image.device)
     args = (_image_arg(image, ndim), strided_arg(coords), _address(out))
@@ -263,7 +296,9 @@ def sample_backward(
     # the image's layout: `empty_like` keeps the strides of a dense layout (any
     # permutation, any storage offset). An expanded or stepped image is not
     # dense -- its gradient can't share its strides -- and is copied here.
-    if need_grad_image and not is_dense(tuple(image.shape), image.stride()):
+    if not need_grad_image:
+        image = _gather_source(image, ndim, coords.shape[0])
+    elif not is_dense(tuple(image.shape), image.stride()):
         image = image.contiguous()
     params = _params(
         image,

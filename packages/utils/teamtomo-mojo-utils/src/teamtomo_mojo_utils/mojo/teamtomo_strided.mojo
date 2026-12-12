@@ -127,7 +127,13 @@ struct StridedTensor[dtype: DType, rank: Int](
 
     @always_inline
     def is_contiguous(self) -> Bool:
-        """Whether the strides are the dense row-major ones (C order)."""
+        """Whether the strides are the dense row-major ones (C order).
+
+        As in torch, an axis of extent 1 may have any stride and an empty tensor
+        is contiguous.
+        """
+        if self.numel() == 0:
+            return True
         var expected = 1
         comptime for j in range(Self.rank):
             comptime a = Self.rank - 1 - j

@@ -5,7 +5,8 @@ gradient of the samples are handed to the kernels as strided descriptions
 (``teamtomo_mojo_utils.strided``). Each layout a caller commonly passes --
 permuted (channels-last), stepped slices with a storage offset, expanded
 (stride 0) -- must give the values and gradients of the torch backend, and must
-not be copied on the way in.
+not be copied on the way in. The exception is a stepped image sampled at many
+points, which is packed first where that is faster (``_ops._gather_source``).
 
 The kernels index the coordinates and the samples with ONE batch axis: a
 ``(..., ndim)`` batch is flattened with ``reshape``, a view whenever its axes
@@ -37,6 +38,7 @@ pytestmark = requires_mojo
 DEVICES = ["cpu", MOJO.param("cuda"), MOJO.param("mps")]
 SHAPES = {1: (37,), 2: (19, 23), 3: (11, 13, 17)}
 N = (40, 30)
+FEW = 100  # points, too few to pack a SHAPES[3] image for
 LAYOUTS = ["permuted", "stepped", "offset", "expanded"]
 
 
@@ -216,6 +218,8 @@ def test_sample_reads_strided_inputs_in_place(monkeypatch, device, layout):
     """The kernel is handed the caller's memory: same address, same strides."""
     image, _ = _laid_out(random_image(3, torch.complex64, 2, shape=SHAPES[3]), layout)
     flat = spilling_coords(3, N, 1, 0.15, shape=SHAPES[3]).reshape(-1, 3)
+    if layout == "stepped":  # at many points a stepped image is packed first
+        flat = flat[:FEW]
     coords, _ = _laid_out(flat, layout)
     image, coords = _on(image, device), _on(coords, device)
     launches = _spy_launches(monkeypatch)
@@ -225,6 +229,62 @@ def test_sample_reads_strided_inputs_in_place(monkeypatch, device, layout):
     assert name == "sample_forward"
     assert _same_memory(bufs[0], image)
     assert _same_memory(bufs[1], coords)
+
+
+def _sparse_images():
+    """2D images in which no two voxels are adjacent in memory."""
+    x = random_image(2, torch.float32, 4, shape=(20, 24))
+    return {
+        "stepped": x[..., ::2],
+        "one of channels-last": x.movedim(0, -1).contiguous()[..., 1],
+        "one of channels-last, kept": x.movedim(0, -1)
+        .contiguous()[..., 1:2]
+        .movedim(-1, 0),
+        "real part": torch.complex(x, -x).real,
+    }
+
+
+def _adjacent_images():
+    """2D images not contiguous, but with one axis stepping one voxel."""
+    x = random_image(2, torch.float32, 4, shape=(20, 24))
+    return {
+        "channels-last": x.movedim(0, -1).contiguous().movedim(-1, 0),
+        "transposed": x.mT,
+        "stepped rows": x[:, ::2],
+        "cropped": x[:, 2:-2, 3:-3],
+        "expanded": x[:1].expand(4, -1, -1),
+    }
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("many", [False, True])
+@pytest.mark.parametrize(
+    ("name", "sparse"),
+    [(name, True) for name in _sparse_images()]
+    + [(name, False) for name in _adjacent_images()],
+)
+def test_only_sparse_images_at_many_points_are_packed(
+    monkeypatch, device, many, name, sparse
+):
+    """Forward and coordinate-gradient launches; the results agree with torch."""
+    image = (_sparse_images() if sparse else _adjacent_images())[name]
+    coords = spilling_coords(2, (500 if many else 10,), 1, 0.0, shape=image.shape[-2:])
+    results = {}
+    launches = _spy_launches(monkeypatch)
+    for backend, dev in (("torch", "cpu"), ("mojo", device)):
+        img = _on(image, dev)
+        crd = coords.detach().to(dev).requires_grad_(True)
+        with use_backend(backend):
+            out = SAMPLE[2](img, crd, interpolation="bicubic")
+        out.sum().backward()
+        results[backend] = (out.detach().cpu(), crd.grad.cpu())
+    close(results["torch"][0], results["mojo"][0], **_tolerance(device))
+    close(results["torch"][1], results["mojo"][1], rtol=1e-3, atol=1e-3)
+    assert [launch[0] for launch in launches] == ["sample_forward", "sample_backward"]
+    packed = sparse and many and device != "mps"
+    for _, bufs in launches:
+        assert _same_memory(bufs[0], img) != packed
+        assert bufs[0].is_contiguous() or not packed
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -270,6 +330,8 @@ def test_sample_runs_no_copy(device, layout):
     """No copying operator (``contiguous``, ``clone``, ``to``) runs in a sample."""
     image, _ = _laid_out(random_image(3, torch.complex64, 2, shape=SHAPES[3]), layout)
     flat = spilling_coords(3, N, 1, 0.15, shape=SHAPES[3]).reshape(-1, 3)
+    if layout == "stepped":  # at many points a stepped image is packed first
+        flat = flat[:FEW]
     coords, _ = _laid_out(flat, layout)
     image, coords = _on(image, device), _on(coords, device)
     with use_backend("mojo"):

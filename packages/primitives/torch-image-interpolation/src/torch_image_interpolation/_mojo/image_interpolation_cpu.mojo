@@ -30,13 +30,15 @@ from _common import (
     CUBIC,
     LINEAR,
     NEAREST,
+    STRIDED,
+    UNIT_X,
     Coords,
     F32Ptr,
     Image,
     InterpParams,
     Samples,
+    _image_layout,
     _ptr,
-    _unit_x,
     _read_params,
 )
 from _interp import (
@@ -248,38 +250,38 @@ def _run_partitioned[
 
 
 def _sample_forward_cpu[
-    ndim: Int, interp: Int, unit_x: Bool
+    ndim: Int, interp: Int, layout: Int
 ](img: Image, coords: Coords, dst: F32Ptr, p: InterpParams):
     @__parameter
     def body(s: Int):
-        _sample_one[ndim, interp, unit_x=unit_x](img, coords, dst, s, p)
+        _sample_one[ndim, interp, layout=layout](img, coords, dst, s, p)
 
     _run_chunked[body](p.n, _n_workers(p))
 
 
-def _sample_forward_ndim[unit_x: Bool](img: Image, coords: Coords, samples: F32Ptr, p: InterpParams):
+def _sample_forward_ndim[layout: Int](img: Image, coords: Coords, samples: F32Ptr, p: InterpParams):
     """Run the `(ndim, interp)` specialisation of the launch."""
     if p.ndim == 3:
         if p.interp == NEAREST:
-            _sample_forward_cpu[3, NEAREST, unit_x](img, coords, samples, p)
+            _sample_forward_cpu[3, NEAREST, layout](img, coords, samples, p)
         elif p.interp == LINEAR:
-            _sample_forward_cpu[3, LINEAR, unit_x](img, coords, samples, p)
+            _sample_forward_cpu[3, LINEAR, layout](img, coords, samples, p)
         else:
-            _sample_forward_cpu[3, CUBIC, unit_x](img, coords, samples, p)
+            _sample_forward_cpu[3, CUBIC, layout](img, coords, samples, p)
     elif p.ndim == 2:
         if p.interp == NEAREST:
-            _sample_forward_cpu[2, NEAREST, unit_x](img, coords, samples, p)
+            _sample_forward_cpu[2, NEAREST, layout](img, coords, samples, p)
         elif p.interp == LINEAR:
-            _sample_forward_cpu[2, LINEAR, unit_x](img, coords, samples, p)
+            _sample_forward_cpu[2, LINEAR, layout](img, coords, samples, p)
         else:
-            _sample_forward_cpu[2, CUBIC, unit_x](img, coords, samples, p)
+            _sample_forward_cpu[2, CUBIC, layout](img, coords, samples, p)
     else:
         if p.interp == NEAREST:
-            _sample_forward_cpu[1, NEAREST, unit_x](img, coords, samples, p)
+            _sample_forward_cpu[1, NEAREST, layout](img, coords, samples, p)
         elif p.interp == LINEAR:
-            _sample_forward_cpu[1, LINEAR, unit_x](img, coords, samples, p)
+            _sample_forward_cpu[1, LINEAR, layout](img, coords, samples, p)
         else:
-            _sample_forward_cpu[1, CUBIC, unit_x](img, coords, samples, p)
+            _sample_forward_cpu[1, CUBIC, layout](img, coords, samples, p)
 
 
 def sample_forward(bufs: PythonObject, params_obj: PythonObject) raises -> PythonObject:
@@ -288,10 +290,10 @@ def sample_forward(bufs: PythonObject, params_obj: PythonObject) raises -> Pytho
     var img = Image.from_python(bufs[0])
     var coords = Coords.from_python(bufs[1])
     var samples = _ptr(bufs[2])
-    if _unit_x(img, p):
-        _sample_forward_ndim[True](img, coords, samples, p)
+    if _image_layout(img, p) == UNIT_X:
+        _sample_forward_ndim[UNIT_X](img, coords, samples, p)
     else:
-        _sample_forward_ndim[False](img, coords, samples, p)
+        _sample_forward_ndim[STRIDED](img, coords, samples, p)
     return PythonObject(0)
 
 
@@ -301,7 +303,7 @@ def sample_forward(bufs: PythonObject, params_obj: PythonObject) raises -> Pytho
 
 
 def _sample_backward_cpu[
-    ndim: Int, interp: Int, unit_x: Bool
+    ndim: Int, interp: Int, layout: Int
 ](
     img: Image,
     coords: Coords,
@@ -312,7 +314,7 @@ def _sample_backward_cpu[
 ):
     @__parameter
     def body(s: Int):
-        _sample_backward_one[ndim, interp, atomic=False, unit_x=unit_x](
+        _sample_backward_one[ndim, interp, atomic=False, layout=layout](
             img, coords, gout, gimg, gcoords, s, p
         )
 
@@ -331,7 +333,7 @@ def _sample_backward_cpu[
     _run_partitioned[body](part, workers)
 
 
-def _sample_backward_ndim[unit_x: Bool](
+def _sample_backward_ndim[layout: Int](
     img: Image,
     coords: Coords,
     gout: Samples,
@@ -342,25 +344,25 @@ def _sample_backward_ndim[unit_x: Bool](
     """Run the `(ndim, interp)` specialisation of the launch."""
     if p.ndim == 3:
         if p.interp == NEAREST:
-            _sample_backward_cpu[3, NEAREST, unit_x](img, coords, gout, gimg, gcoords, p)
+            _sample_backward_cpu[3, NEAREST, layout](img, coords, gout, gimg, gcoords, p)
         elif p.interp == LINEAR:
-            _sample_backward_cpu[3, LINEAR, unit_x](img, coords, gout, gimg, gcoords, p)
+            _sample_backward_cpu[3, LINEAR, layout](img, coords, gout, gimg, gcoords, p)
         else:
-            _sample_backward_cpu[3, CUBIC, unit_x](img, coords, gout, gimg, gcoords, p)
+            _sample_backward_cpu[3, CUBIC, layout](img, coords, gout, gimg, gcoords, p)
     elif p.ndim == 2:
         if p.interp == NEAREST:
-            _sample_backward_cpu[2, NEAREST, unit_x](img, coords, gout, gimg, gcoords, p)
+            _sample_backward_cpu[2, NEAREST, layout](img, coords, gout, gimg, gcoords, p)
         elif p.interp == LINEAR:
-            _sample_backward_cpu[2, LINEAR, unit_x](img, coords, gout, gimg, gcoords, p)
+            _sample_backward_cpu[2, LINEAR, layout](img, coords, gout, gimg, gcoords, p)
         else:
-            _sample_backward_cpu[2, CUBIC, unit_x](img, coords, gout, gimg, gcoords, p)
+            _sample_backward_cpu[2, CUBIC, layout](img, coords, gout, gimg, gcoords, p)
     else:
         if p.interp == NEAREST:
-            _sample_backward_cpu[1, NEAREST, unit_x](img, coords, gout, gimg, gcoords, p)
+            _sample_backward_cpu[1, NEAREST, layout](img, coords, gout, gimg, gcoords, p)
         elif p.interp == LINEAR:
-            _sample_backward_cpu[1, LINEAR, unit_x](img, coords, gout, gimg, gcoords, p)
+            _sample_backward_cpu[1, LINEAR, layout](img, coords, gout, gimg, gcoords, p)
         else:
-            _sample_backward_cpu[1, CUBIC, unit_x](img, coords, gout, gimg, gcoords, p)
+            _sample_backward_cpu[1, CUBIC, layout](img, coords, gout, gimg, gcoords, p)
 
 
 def sample_backward(
@@ -379,10 +381,10 @@ def sample_backward(
     var gout = Samples.from_python(bufs[2])
     var gimg = Image.from_python(bufs[3])
     var gcoords = _ptr(bufs[4])
-    if _unit_x(img, p):
-        _sample_backward_ndim[True](img, coords, gout, gimg, gcoords, p)
+    if _image_layout(img, p) == UNIT_X:
+        _sample_backward_ndim[UNIT_X](img, coords, gout, gimg, gcoords, p)
     else:
-        _sample_backward_ndim[False](img, coords, gout, gimg, gcoords, p)
+        _sample_backward_ndim[STRIDED](img, coords, gout, gimg, gcoords, p)
     return PythonObject(0)
 
 

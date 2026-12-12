@@ -47,6 +47,23 @@ comptime NEAREST = 0
 comptime LINEAR = 1
 comptime CUBIC = 2
 
+# Layouts of a launch's inputs, compile-time parameters as well: what a kernel
+# may assume of their strides. The entry points check them once per launch.
+#
+# STRIDED: nothing.
+# UNIT_X:  the image's innermost spatial axis is dense (stride 1 voxel), so the
+#          compiler sees that an axis' taps are adjacent and merges their loads
+#          (~20% of a 3D CPU sample).
+# DENSE:   every input is contiguous. No stride is read from a descriptor: the
+#          offsets come from the extents and compile-time constants, as they do
+#          in a kernel that takes bare pointers. With runtime strides the tap
+#          loops are the same, but the code around them isn't, and on CUDA the
+#          3D linear and 2D cubic gathers of contiguous inputs ran 8% and 13%
+#          slower.
+comptime STRIDED = 0
+comptime UNIT_X = 1
+comptime DENSE = 2
+
 # Cubic convolution coefficient. torch's `grid_sample(mode="bicubic")` and
 # `interpolate(mode="bicubic")` both use A = -0.75 (not Catmull-Rom's -0.5), and
 # the torch path of this package is the reference these kernels must match.
@@ -191,14 +208,22 @@ def _read_params(params_obj: PythonObject) raises -> InterpParams:
 
 
 @always_inline
-def _unit_x(img: Image, p: InterpParams) -> Bool:
-    """Whether `img`'s innermost spatial axis is dense (one voxel per step).
+def _image_layout(img: Image, p: InterpParams) -> Int:
+    """`UNIT_X` if `img`'s innermost spatial axis steps one voxel, else `STRIDED`.
 
-    True for every contiguous image, and for most views that are not (a slice
-    along the outer axes, a stepped or expanded outer axis). The kernels then
-    take the `unit_x` specialisation of `Stencil`.
+    `UNIT_X` holds for every contiguous image, and for most views that are not
+    (a slice along the outer axes, a stepped or expanded outer axis).
     """
-    return img.dim(p.ndim) == 1 or img.stride(p.ndim) == p.inner
+    if img.dim(p.ndim) == 1 or img.stride(p.ndim) == p.inner:
+        return UNIT_X
+    return STRIDED
+
+
+@always_inline
+def _bare[rank: Int](ptr: F32Ptr) -> StridedTensor[DType.float32, rank]:
+    """`ptr` as the argument of a `DENSE` core, which reads no shape or stride."""
+    comptime Tensor = StridedTensor[DType.float32, rank]
+    return Tensor(ptr, Tensor.Index(0), Tensor.Index(0))
 
 
 @always_inline
