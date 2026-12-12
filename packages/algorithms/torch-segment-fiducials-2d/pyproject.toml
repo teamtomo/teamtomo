@@ -27,14 +27,14 @@ sources = ["src"]
 [project]
 name = "torch-segment-fiducials-2d"
 dynamic = ["version"]
-description = "A small pre-trained residual U-Net for gold fiducial segmentation in cryo-EM images"
+description = "Deprecated: gold fiducial segmentation now lives in torch-segment-micrograph"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "BSD-3-Clause" }
 authors = [{ name = "Alister Burt", email = "alisterburt@gmail.com" }]
 # https://pypi.org/classifiers/
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 7 - Inactive",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -44,28 +44,15 @@ classifiers = [
     "Typing :: Typed",
 ]
 # add your package dependencies here
-dependencies = [
-    "torch",
-    "torchvision",
-    "numpy",
-    "scipy",
-    "einops",
-    "lightning",
-    "zenodo-get",
-    "pooch",
-    "imageio",
-    "mrcfile",
-    "tiler",
-    "typer",
-    "torch-fourier-rescale>=0.1.1",
-    "notebook>=7.4.3",
-]
+dependencies = ["torch", "numpy", "torch-segment-micrograph"]
 
 # https://peps.python.org/pep-0621/#dependencies-optional-dependencies
 # "extras" (e.g. for `pip install .[test]`)
 [dependency-groups]
 # add dependencies used for testing here
-test = ["pytest", "pytest-cov"]
+test = ["pytest", "pytest-cov", "einops"]
+# dependencies of the training scripts in training/, not needed for inference
+train = ["einops", "lightning", "torchvision", "imageio", "typer", "zenodo-get"]
 # add anything else you like to have in your dev environment here
 dev = [
     { include-group = "test" },
@@ -77,17 +64,6 @@ dev = [
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
-
-# Entry points
-# https://peps.python.org/pep-0621/#entry-points
-# same as console_scripts entry point
-[project.scripts]
-torch-segment-fiducials-2d = "torch_segment_fiducials_2d:cli"
-
-# [project.entry-points."some.group"]
-# tomatoes = "torch_segment_fiducials_2d:main_tomatoes"
-
-
 
 # https://docs.pytest.org/
 [tool.pytest.ini_options]
@@ -121,4 +97,5 @@ ignore = [
     ".pre-commit-config.yaml",
     ".ruff_cache/**/*",
     "tests/**/*",
+    "training/**/*",
 ]

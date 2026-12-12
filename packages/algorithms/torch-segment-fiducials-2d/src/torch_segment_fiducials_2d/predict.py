@@ -1,127 +1,90 @@
+"""Deprecated wrappers around `torch-segment-micrograph`."""
+
+from __future__ import annotations
+
 import warnings
-from pathlib import Path
-from typing import Optional, Tuple
+from typing import TYPE_CHECKING
 
-import einops
 import torch
-from lightning import Trainer
-from torch_fourier_rescale import fourier_rescale_2d
+import torch_segment_micrograph
 
-from torch_segment_fiducials_2d.model import get_latest_checkpoint, ResidualUNet18
-from torch_segment_fiducials_2d.utils import rescale_2d_bicubic, probabilities_to_mask
-from torch_segment_fiducials_2d.constants import TRAINING_PIXEL_SIZE
+if TYPE_CHECKING:
+    import os
 
 
 def predict_fiducial_mask(
     image: torch.Tensor,
     pixel_spacing: float,
     probability_threshold: float,
-    model_checkpoint_file: Optional[Path] = None,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+    model_checkpoint_file: str | os.PathLike[str] | None = None,
+) -> torch.Tensor:
     """Predict fiducial masks for a batch of arbitrarily sized images.
+
+    Deprecated: use `torch_segment_micrograph.predict_mask()`.
 
     Parameters
     ----------
-    image: torch.Tensor
-        `(..., h, w)` array containing image dataset.
-    pixel_spacing: float
+    image : torch.Tensor
+        `(..., h, w)` image(s).
+    pixel_spacing : float
         Isotropic pixel spacing in Angstroms per pixel.
+    probability_threshold : float
+        Pixels with a fiducial probability above this value are masked.
+    model_checkpoint_file : str | os.PathLike[str] | None
+        Model checkpoint file to load. Defaults to the pretrained model.
 
     Returns
     -------
-    mask: torch.Tensor
-        `(..., h, w)` masks of each detected fiducial.
+    mask : torch.Tensor
+        `(..., h, w)` boolean mask, on the CPU.
     """
-    # grab original image dimensions
-    h, w = image.shape[-2:]
-
-    # predict probabilities and transform into mask
-    probabilities = predict_fiducial_probabilities(
-        image=image,
-        pixel_spacing=pixel_spacing,
-        model_checkpoint_file=model_checkpoint_file,
-    )
-    mask = probabilities_to_mask(
-        probabilities=probabilities,
+    _warn_deprecated("predict_fiducial_mask", "predict_mask")
+    return torch_segment_micrograph.predict_mask(
+        torch.as_tensor(image),
+        pixel_spacing,
+        "fiducial",
         threshold=probability_threshold,
-        # connected_pixel_count_threshold=(PIXELS_PER_FIDUCIAL // 4),
-        connected_pixel_count_threshold=0,
-    )
-    return mask
+        model_checkpoint_file=model_checkpoint_file,
+    ).cpu()
 
 
 def predict_fiducial_probabilities(
     image: torch.Tensor,
     pixel_spacing: float,
-    model_checkpoint_file: Optional[Path] = None,
+    model_checkpoint_file: str | os.PathLike[str] | None = None,
 ) -> torch.Tensor:
     """Predict fiducial probabilities for a set of images.
 
+    Deprecated: use `torch_segment_micrograph.predict_probabilities()`.
+
     Parameters
     ----------
-    image: torch.Tensor
-        `(..., h, w)` array containing image(s).
-    pixel_spacing: float
+    image : torch.Tensor
+        `(..., h, w)` image(s).
+    pixel_spacing : float
         Isotropic pixel spacing in Angstroms per pixel.
-    model_checkpoint_file: Optional[Path]
-        Model checkpoint file to load.
+    model_checkpoint_file : str | os.PathLike[str] | None
+        Model checkpoint file to load. Defaults to the pretrained model.
 
     Returns
     -------
-    probabilities: torch.Tensor
-        `(..., h, w)` array containing the probability of each pixel belonging
-        to a fiducial.
+    probabilities : torch.Tensor
+        `(..., h, w)` probability of each pixel belonging to a fiducial, on the CPU.
     """
-    # cast to tensor
-    image = torch.as_tensor(image, dtype=torch.float32)
+    _warn_deprecated("predict_fiducial_probabilities", "predict_probabilities")
+    return torch_segment_micrograph.predict_probabilities(
+        torch.as_tensor(image),
+        pixel_spacing,
+        "fiducial",
+        model_checkpoint_file=model_checkpoint_file,
+    ).cpu()
 
-    # prepare model
-    if model_checkpoint_file is None:
-        model_checkpoint_file = get_latest_checkpoint()
-    model = ResidualUNet18.load_from_checkpoint(
-        model_checkpoint_file, map_location="cpu"
+
+def _warn_deprecated(old: str, new: str) -> None:
+    warnings.warn(
+        f"torch-segment-fiducials-2d is deprecated: replace {old}(...) with "
+        f"torch_segment_micrograph.{new}(image, pixel_spacing, 'fiducial') from "
+        "torch-segment-micrograph.",
+        DeprecationWarning,
+        stacklevel=3,
     )
-    model.eval()
-
-    # (..., h, w) -> (b, h, w)
-    image, ps = einops.pack([image], pattern="* h w")
-
-    # run inference, one image at a time
-    probabilities = [
-        _predict_fiducial_probabilities_single_image(
-            image=_image,
-            pixel_spacing=pixel_spacing,
-            model=model,
-        )
-        for _image in image
-    ]
-    probabilities = torch.stack(probabilities, dim=0)  # (b, h, w)
-
-    # (b, h, w) -> (..., h, w)
-    [probabilities] = einops.unpack(probabilities, packed_shapes=ps, pattern="* h w")
-    return probabilities
-
-
-def _predict_fiducial_probabilities_single_image(
-    image: torch.Tensor,  # (h, w)
-    pixel_spacing: float,
-    model: ResidualUNet18,
-) -> torch.Tensor:
-    # grab original image dims
-    h, w = image.shape[-2:]
-
-    # downscale image
-    image, _ = fourier_rescale_2d(
-        image, source_spacing=pixel_spacing, target_spacing=TRAINING_PIXEL_SIZE
-    )
-    image = einops.rearrange(image, "h w -> 1 h w")
-
-    # predict using tiled pred
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", category=UserWarning, module="lightning")
-        [probabilities] = Trainer(accelerator="auto").predict(model, image)
-
-    # upscale output
-    probabilities = rescale_2d_bicubic(probabilities, size=(h, w))
-    probabilities = torch.clamp(probabilities, min=0, max=1)
-    return probabilities

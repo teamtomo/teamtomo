@@ -10,7 +10,7 @@ import torchvision.transforms as T
 from torch.utils.data import Dataset
 from torchvision.transforms import functional as TF
 
-from torch_segment_fiducials_2d.dataset.augmentation import (
+from augmentation import (
     random_flip,
     random_square_crop_at_scale,
 )
