@@ -42,6 +42,7 @@ members = [
     "torch-refine-tilt-axis-angle",
     "torch-scattering",
     "torch-segment-fiducials-2d",
+    "torch-segment-tomogram",
     "torch-so3",
     "torch-structure-manipulation",
     "torch-subpixel-crop",
@@ -4408,6 +4409,7 @@ dependencies = [
     { name = "torch-refine-tilt-axis-angle" },
     { name = "torch-scattering" },
     { name = "torch-segment-fiducials-2d" },
+    { name = "torch-segment-tomogram" },
     { name = "torch-so3" },
     { name = "torch-structure-manipulation" },
     { name = "torch-subpixel-crop" },
@@ -4478,6 +4480,7 @@ requires-dist = [
     { name = "torch-refine-tilt-axis-angle", editable = "packages/algorithms/torch-refine-tilt-axis-angle" },
     { name = "torch-scattering", editable = "packages/primitives/torch-scattering" },
     { name = "torch-segment-fiducials-2d", editable = "packages/algorithms/torch-segment-fiducials-2d" },
+    { name = "torch-segment-tomogram", editable = "packages/algorithms/torch-segment-tomogram" },
     { name = "torch-so3", editable = "packages/primitives/torch-so3" },
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
     { name = "torch-subpixel-crop", editable = "packages/primitives/torch-subpixel-crop" },
@@ -5998,6 +6001,56 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "rich" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[[package]]
+name = "torch-segment-tomogram"
+source = { editable = "packages/algorithms/torch-segment-tomogram" }
+dependencies = [
+    { name = "h5py" },
+    { name = "numpy" },
+    { name = "pooch" },
+    { name = "torch" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "h5py" },
+    { name = "numpy" },
+    { name = "pooch" },
+    { name = "torch" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
