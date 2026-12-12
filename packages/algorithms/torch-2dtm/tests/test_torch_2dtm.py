@@ -124,6 +124,38 @@ def test_match_template_dft_2d_odd_sizes(image_shape, template_size):
     )
 
 
+def test_match_template_dft_2d_rotation_matrices_are_zyx():
+    """The rotation matrices are zyx, the passive rotation of the template.
+
+    ``A = Ry(90)`` (zyx) turns z towards x, so the view of the template rotated by
+    ``A`` is ``image[y, x] = sum over x of template[z=x, y, :]``. Read as xyz,
+    the same matrix would turn x towards z instead and the blob, which is off
+    centre by a different amount along each axis, would land elsewhere.
+    """
+    n = 32
+    volume = _off_centre_blob_volume(n)
+    template_dft = torch.fft.rfftn(
+        torch.fft.ifftshift(volume.float(), dim=(-3, -2, -1))
+    )
+    projection = volume.sum(dim=2).T  # (y, z) -> image (y, x)
+
+    offset = (37, 58)
+    image_shape = (128, 128)
+    image = torch.zeros(image_shape, dtype=torch.float64)
+    image[offset[0] : offset[0] + n, offset[1] : offset[1] + n] -= projection
+
+    ry90 = torch.tensor([[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    cross_correlation = torch_2dtm.match_template_dft_2d(
+        image_dft=torch.fft.rfftn(image.float()),
+        template_dft=template_dft,
+        rotation_matrices=ry90.T.unsqueeze(0),  # passive: the transpose
+        filters=torch.ones(n, n // 2 + 1, dtype=torch.complex64),
+        image_shape=image_shape,
+    )
+    peak = torch.unravel_index(cross_correlation[0].argmax(), image_shape)
+    assert tuple(int(i) for i in peak) == offset
+
+
 @pytest.mark.parametrize("image_shape", [(128, 130), (128, 127), (127, 128)])
 def test_match_template_dft_2d_incompatible_image_shape(image_shape):
     image_dft = torch.zeros(128, 65, dtype=torch.complex64)

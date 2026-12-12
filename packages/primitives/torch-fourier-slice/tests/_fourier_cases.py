@@ -61,13 +61,6 @@ EXTRACTION_CASES = {
         "shifts_2d": random_shifts(N_POSES, 2),
         "shifts_3d": random_shifts(N_POSES, 3),
     },
-    "zyx": {
-        "shifts_2d": random_shifts(N_POSES, 2),
-        "shifts_3d": random_shifts(N_POSES, 3),
-        "zyx_matrices": True,
-        "zyx_shifts": True,
-        "yx_shifts": True,
-    },
     "output_shape": {"output_shape": (24, 24)},
     "oversampled": {"output_shape": (10, 10)},
     "fftfreq_max": {"fftfreq_max": 0.3},
@@ -163,20 +156,18 @@ def matrix_gradient_inputs(target, sidelength):
     return {"volume": volume, **inputs}
 
 
-# per line dimension: the array lines are cut from, and the names of the shift and
-# axis-order arguments
+# per line dimension: the array lines are cut from, and the name of the shift
+# argument
 LINE_KINDS = {
     "3d": {
         "array": lambda *batch: random_volume_rfft(*batch),
         "ndim": 3,
         "shifts": "shifts_3d",
-        "order": {"zyx_directions": True, "zyx_shifts": True},
     },
     "2d": {
         "array": lambda *batch: random_image_rfft(*batch),
         "ndim": 2,
         "shifts": "shifts_2d",
-        "order": {"yx_directions": True, "yx_shifts": True},
     },
 }
 
@@ -215,10 +206,6 @@ def line_case_kwargs(kind, case):
     return {
         "plain": {},
         "shifts": {shifts: random_shifts(N_POSES, ndim)},
-        "axis_order": {
-            shifts: random_shifts(N_POSES, ndim),
-            **LINE_KINDS[kind]["order"],
-        },
         "output_length": {"output_length": 24},
         "oversampled": {"output_length": 10},
         "fftfreq_max": {"fftfreq_max": 0.3},

@@ -1,3 +1,6 @@
+import math
+
+import pytest
 import torch
 
 from torch_affine_utils.transforms_2d import R, T, S
@@ -6,18 +9,24 @@ TRANSFORMS = [R, T, S]
 
 
 def test_rotation():
-    """Rotating x-axis by 90 degrees should become y-axis."""
-    # Standard coordinate system (xyw)
+    """Rotating x-axis by 90 degrees should become y-axis (yx vectors)."""
     rotation = R(90)
-    v = torch.tensor([1, 0, 1]).view((3, 1)).float()
-    expected = torch.tensor([0, 1, 1]).view((3, 1)).float()
+    v = torch.tensor([0, 1, 1]).view((3, 1)).float()  # +x
+    expected = torch.tensor([1, 0, 1]).view((3, 1)).float()  # +y
     assert torch.allclose(rotation @ v, expected, atol=1e-6)
 
-    # Test with yx coordinate system
-    rotation = R(90, yx=True)
-    v = torch.tensor([0, 1, 1]).view((3, 1)).float()
-    expected = torch.tensor([1, 0, 1]).view((3, 1)).float()
+    # and +y to -x
+    v = torch.tensor([1, 0, 1]).view((3, 1)).float()
+    expected = torch.tensor([0, -1, 1]).view((3, 1)).float()
     assert torch.allclose(rotation @ v, expected, atol=1e-6)
+
+
+def test_rotation_is_yx_only():
+    c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
+    expected = torch.tensor([[c, s], [-s, c]])  # yx
+    assert torch.allclose(R(30)[:2, :2], expected, atol=1e-6)
+    with pytest.raises(TypeError):
+        R(30, yx=True)
 
 
 def test_translation():

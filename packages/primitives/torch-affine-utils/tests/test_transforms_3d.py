@@ -1,3 +1,6 @@
+import math
+
+import pytest
 import torch
 
 from torch_affine_utils.transforms_3d import Rx, Ry, Rz, T, S
@@ -5,43 +8,53 @@ from torch_affine_utils.transforms_3d import Rx, Ry, Rz, T, S
 TRANSFORMS = [Rx, Ry, Rz, T, S]
 
 
-def test_rotation_around_x():
-    """Rotation of y around x should become z."""
-    R = Rx(90)
-    v = torch.tensor([0, 1, 0, 1]).view((4, 1)).float()
-    expected = torch.tensor([0, 0, 1, 1]).view((4, 1)).float()
-    assert torch.allclose(R @ v, expected, atol=1e-6)
+def _zyx(v):
+    """A homogeneous zyxw column vector."""
+    return torch.tensor([*v, 1.0]).view((4, 1))
 
-    R = Rx(90, zyx=True)
-    v = torch.tensor([0, 1, 0, 1]).view((4, 1)).float()
-    expected = torch.tensor([1, 0, 0, 1]).view((4, 1)).float()
-    assert torch.allclose(R @ v, expected, atol=1e-6)
+
+def test_rotation_around_x():
+    """Rotation of y around x should become z (zyx vectors)."""
+    assert torch.allclose(Rx(90) @ _zyx([0, 1, 0]), _zyx([1, 0, 0]), atol=1e-6)
+    assert torch.allclose(Rx(90) @ _zyx([1, 0, 0]), _zyx([0, -1, 0]), atol=1e-6)
+    assert torch.allclose(Rx(90) @ _zyx([0, 0, 1]), _zyx([0, 0, 1]), atol=1e-6)
 
 
 def test_rotation_around_y():
-    """Rotation of z around y should be x"""
-    R = Ry(90)
-    v = torch.tensor([0, 0, 1, 1]).view((4, 1)).float()
-    expected = torch.tensor([1, 0, 0, 1]).view((4, 1)).float()
-    assert torch.allclose(R @ v, expected, atol=1e-6)
-
-    R = Ry(90, zyx=True)
-    v = torch.tensor([1, 0, 0, 1]).view((4, 1)).float()
-    expected = torch.tensor([0, 0, 1, 1]).view((4, 1)).float()
-    assert torch.allclose(R @ v, expected, atol=1e-6)
+    """Rotation of z around y should be x (zyx vectors)."""
+    assert torch.allclose(Ry(90) @ _zyx([1, 0, 0]), _zyx([0, 0, 1]), atol=1e-6)
+    assert torch.allclose(Ry(90) @ _zyx([0, 0, 1]), _zyx([-1, 0, 0]), atol=1e-6)
+    assert torch.allclose(Ry(90) @ _zyx([0, 1, 0]), _zyx([0, 1, 0]), atol=1e-6)
 
 
 def test_rotation_around_z():
-    """Rotation of x around z should give y."""
-    R = Rz(90)
-    v = torch.tensor([1, 0, 0, 1]).view((4, 1)).float()
-    expected = torch.tensor([0, 1, 0, 1]).view((4, 1)).float()
-    assert torch.allclose(R @ v, expected, atol=1e-6)
+    """Rotation of x around z should give y (zyx vectors)."""
+    assert torch.allclose(Rz(90) @ _zyx([0, 0, 1]), _zyx([0, 1, 0]), atol=1e-6)
+    assert torch.allclose(Rz(90) @ _zyx([0, 1, 0]), _zyx([0, 0, -1]), atol=1e-6)
+    assert torch.allclose(Rz(90) @ _zyx([1, 0, 0]), _zyx([1, 0, 0]), atol=1e-6)
 
-    R = Rz(90, zyx=True)
-    v = torch.tensor([0, 0, 1, 1]).view((4, 1)).float()
-    expected = torch.tensor([0, 1, 0, 1]).view((4, 1)).float()
-    assert torch.allclose(R @ v, expected, atol=1e-6)
+
+@pytest.mark.parametrize(
+    ("rotation", "xyz_rows"),
+    [
+        (Rx, lambda c, s: [[1, 0, 0], [0, c, -s], [0, s, c]]),
+        (Ry, lambda c, s: [[c, 0, s], [0, 1, 0], [-s, 0, c]]),
+        (Rz, lambda c, s: [[c, -s, 0], [s, c, 0], [0, 0, 1]]),
+    ],
+)
+def test_rotations_are_the_xyz_matrices_reversed(rotation, xyz_rows):
+    """At 30 degrees no entry is shared by the xyz and zyx forms by symmetry."""
+    c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
+    xyz = torch.tensor(xyz_rows(c, s))
+    expected = torch.flip(xyz, dims=(-2, -1))
+    assert torch.allclose(rotation(30)[:3, :3], expected, atol=1e-6)
+    assert not torch.allclose(rotation(30)[:3, :3], xyz, atol=1e-6)
+
+
+@pytest.mark.parametrize("rotation", [Rx, Ry, Rz])
+def test_rotations_take_no_order_option(rotation):
+    with pytest.raises(TypeError):
+        rotation(30, zyx=True)
 
 
 def test_translation():

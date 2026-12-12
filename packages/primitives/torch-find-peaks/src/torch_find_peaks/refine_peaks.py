@@ -29,7 +29,7 @@ def _refine_peaks_2d_torch(
     -------
     torch.Tensor
         A tensor of shape (n, 5) containing the fitted parameters for each peak.
-        Each row contains [amplitude, y, x, sigma_x, sigma_y].
+        Each row contains [amplitude, y, x, sigma_y, sigma_x].
     """
     # Crop regions around peaks
     boxes = subpixel_crop_2d(image, peak_data[..., 1:3], boxsize).detach()
@@ -42,8 +42,8 @@ def _refine_peaks_2d_torch(
         amplitude=peak_data[..., 0],
         center_x=torch.zeros_like(peak_data[..., 0]),
         center_y=torch.zeros_like(peak_data[..., 0]),
-        sigma_x=peak_data[..., 3],
-        sigma_y=peak_data[..., 4],
+        sigma_y=peak_data[..., 3],
+        sigma_x=peak_data[..., 4],
     ).to(image.device)
 
     # Create optimizer and criterion
@@ -79,8 +79,8 @@ def _refine_peaks_2d_torch(
             model.amplitude,
             model.center_y + peak_data[..., 1],  # y coordinate first
             model.center_x + peak_data[..., 2],  # x coordinate second
-            model.sigma_x,
             model.sigma_y,
+            model.sigma_x,
         ],
         dim=-1,
     )
@@ -133,7 +133,7 @@ def refine_peaks_2d(
     -------
     torch.Tensor
         A tensor of shape (n, 5) containing the fitted parameters for each peak.
-        Each row contains [amplitude, y, x, sigma_x, sigma_y].
+        Each row contains [amplitude, y, x, sigma_y, sigma_x].
     """
     if not isinstance(image, torch.Tensor):
         image = torch.as_tensor(image)
@@ -156,8 +156,8 @@ def refine_peaks_2d(
             amplitude,
             peak_coords[:, 0],  # y
             peak_coords[:, 1],  # x
-            sigma_x,
             sigma_y,
+            sigma_x,
         ],
         dim=-1,
     )
@@ -178,7 +178,7 @@ def refine_peaks_2d(
     elif return_as == "dataframe":
         return pd.DataFrame(
             refined_peak_data.detach().cpu().numpy(),
-            columns=["amplitude", "y", "x", "sigma_x", "sigma_y"],
+            columns=["amplitude", "y", "x", "sigma_y", "sigma_x"],
         )
     else:
         raise ValueError(f"Invalid return_as value: {return_as}")
@@ -201,7 +201,7 @@ def _refine_peaks_3d_torch(
         A 3D tensor containing the volume data.
     peak_data : torch.Tensor
         A tensor of shape (n, 7) containing the initial peak parameters.
-        Each row contains [amplitude, z, y, x, sigma_x, sigma_y, sigma_z].
+        Each row contains [amplitude, z, y, x, sigma_z, sigma_y, sigma_x].
     boxsize : int
         Size of the region to crop around each peak.
     max_iterations : int
@@ -215,7 +215,7 @@ def _refine_peaks_3d_torch(
     -------
     torch.Tensor
         A tensor of shape (n, 7) containing the refined parameters for each peak.
-        Each row contains [amplitude, z, y, x, sigma_x, sigma_y, sigma_z].
+        Each row contains [amplitude, z, y, x, sigma_z, sigma_y, sigma_x].
     """
     # Crop regions around peaks
     boxes = subpixel_crop_3d(volume, peak_data[:, 1:4], boxsize).detach()
@@ -232,9 +232,9 @@ def _refine_peaks_3d_torch(
         center_x=torch.zeros_like(peak_data[:, 0]),
         center_y=torch.zeros_like(peak_data[:, 0]),
         center_z=torch.zeros_like(peak_data[:, 0]),
-        sigma_x=peak_data[:, 4],
+        sigma_z=peak_data[:, 4],
         sigma_y=peak_data[:, 5],
-        sigma_z=peak_data[:, 6],
+        sigma_x=peak_data[:, 6],
     ).to(volume.device)
 
     # Create optimizer and criterion
@@ -272,9 +272,9 @@ def _refine_peaks_3d_torch(
             model.center_z + peak_data[:, 1],  # z coordinate first
             model.center_y + peak_data[:, 2],  # y coordinate second
             model.center_x + peak_data[:, 3],  # x coordinate third
-            model.sigma_x,
-            model.sigma_y,
             model.sigma_z,
+            model.sigma_y,
+            model.sigma_x,
         ],
         dim=-1,
     )
@@ -330,7 +330,7 @@ def refine_peaks_3d(
     -------
     torch.Tensor
         A tensor of shape (n, 7) containing the fitted parameters for each peak.
-        Each row contains [amplitude, z, y, x, sigma_x, sigma_y, sigma_z].
+        Each row contains [amplitude, z, y, x, sigma_z, sigma_y, sigma_x].
     """
     if not isinstance(volume, torch.Tensor):
         volume = torch.as_tensor(volume)
@@ -360,9 +360,9 @@ def refine_peaks_3d(
             peak_coords[:, 0],  # z
             peak_coords[:, 1],  # y
             peak_coords[:, 2],  # x
-            sigma_x,
-            sigma_y,
             sigma_z,
+            sigma_y,
+            sigma_x,
         ],
         dim=-1,
     )
@@ -383,14 +383,14 @@ def refine_peaks_3d(
     elif return_as == "dataframe":
         return pd.DataFrame(
             refined_peak_data.detach().cpu().numpy(),
-            columns=["amplitude", "z", "y", "x", "sigma_x", "sigma_y", "sigma_z"],
+            columns=["amplitude", "z", "y", "x", "sigma_z", "sigma_y", "sigma_x"],
         )
     elif return_as == "diagnostic":
         # Return the boxes and output for diagnostic purposes
         return {
             "refined_peaks": pd.DataFrame(
                 refined_peak_data.detach().cpu().numpy(),
-                columns=["amplitude", "z", "y", "x", "sigma_x", "sigma_y", "sigma_z"],
+                columns=["amplitude", "z", "y", "x", "sigma_z", "sigma_y", "sigma_x"],
             ),
             "boxes": boxes,
             "output": output,

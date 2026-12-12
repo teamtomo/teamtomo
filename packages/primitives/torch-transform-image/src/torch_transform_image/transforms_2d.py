@@ -15,18 +15,35 @@ def affine_transform_image_2d(
     matrices: torch.Tensor,
     interpolation: Literal["nearest", "bilinear", "bicubic"],
     output_shape: Optional[tuple] = None,
-    yx_matrices: bool = False,
 ) -> torch.Tensor:
+    """Resample a 2D image at affine-transformed pixel coordinates.
+
+    ``output[p] = image[M @ p]`` (a pull transform): the content moves by
+    ``M^-1``.
+
+    Parameters
+    ----------
+    image : torch.Tensor
+        ``(h, w)`` image.
+    matrices : torch.Tensor
+        ``(..., 3, 3)`` affine matrices acting on homogeneous ``yxw`` column
+        vectors, ordered like the array axes, e.g. from
+        ``torch_affine_utils.transforms_2d``.
+    interpolation : Literal["nearest", "bilinear", "bicubic"]
+        Interpolation method.
+    output_shape : tuple | None
+        ``(h, w)`` of the output; defaults to the image's shape.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(..., h, w)`` transformed images.
+    """
     # grab image dimensions
     if output_shape:
         h, w = output_shape
     else:
         h, w = image.shape[-2:]
-
-    if not yx_matrices:
-        matrices = matrices.clone()  # dont modify the input tensor
-        matrices[..., :2, :2] = torch.flip(matrices[..., :2, :2], dims=(-2, -1))
-        matrices[..., :2, 2] = torch.flip(matrices[..., :2, 2], dims=(-1,))
 
     # generate grid of pixel coordinates
     grid = coordinate_grid(image_shape=(h, w), device=image.device)
@@ -98,7 +115,6 @@ def rotate_then_shift_image_2d(
         image=image,
         matrices=matrix,
         interpolation=interpolation,
-        yx_matrices=True,
     )
 
 
@@ -156,7 +172,6 @@ def shift_then_rotate_image_2d(
         image=image,
         matrices=matrix,
         interpolation=interpolation,
-        yx_matrices=True,
     )
 
 
@@ -172,7 +187,7 @@ def _build_rotate_shift_matrix_2d(
         raise ValueError(e)
 
     device = center_tensor.device
-    rotation_matrix = R([rotate], yx=True, device=device)
+    rotation_matrix = R([rotate], device=device)
     translation_matrix = T(shift_yx, device=device)
 
     if rotate_first:

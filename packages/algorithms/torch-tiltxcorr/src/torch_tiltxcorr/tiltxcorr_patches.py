@@ -271,9 +271,9 @@ def _stretch_matrix(
 ) -> torch.Tensor:
     """2x2 yx matrix scaling by `factor` perpendicular to the tilt axis."""
     m = (
-        R(tilt_axis_angle, yx=True, device=device)
+        R(tilt_axis_angle, device=device)
         @ S((1.0, factor), device=device)
-        @ R(-tilt_axis_angle, yx=True, device=device)
+        @ R(-tilt_axis_angle, device=device)
     )
     return m[:2, :2]
 

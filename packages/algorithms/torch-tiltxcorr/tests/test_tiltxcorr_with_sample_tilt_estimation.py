@@ -57,7 +57,7 @@ def _generate_tilted_plane_tilt_series(
     volume_center_zyx = torch.tensor([d2, d2, d2]).float()
 
     # Setup plane geometry - sample tilt in microscope
-    M_tilt_sample_in_scope = Ry(sample_tilt_y, zyx=True) @ Rx(sample_tilt_x, zyx=True)
+    M_tilt_sample_in_scope = Ry(sample_tilt_y) @ Rx(sample_tilt_x)
 
     # Generate points on a tilted xy plane in the microscope
     # Create regular grid across xy
@@ -96,14 +96,13 @@ def _generate_tilted_plane_tilt_series(
         tilt_angles_deg = torch.linspace(-60, 60, steps=41)
 
     # Setup scope2detector transformation
-    M_scope2detector = Rz(tilt_axis_angle, zyx=True) @ Ry(tilt_angles_deg, zyx=True)
+    M_scope2detector = Rz(tilt_axis_angle) @ Ry(tilt_angles_deg)
 
     # Generate tilt series
     M_scope2detector_rot = M_scope2detector[:, :3, :3]
     tilt_series = project_3d_to_2d(
         volume=volume_in_scope,
         rotation_matrices=M_scope2detector_rot,
-        zyx_matrices=True,
     )
 
     return tilt_series, tilt_angles_deg, tilt_axis_angle

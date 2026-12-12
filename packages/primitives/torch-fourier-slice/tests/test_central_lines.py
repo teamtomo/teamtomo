@@ -45,13 +45,12 @@ def test_line_equals_slice_dc_row(backend, interp):
     cut = 0.25
     sl = backend.extract_central_slices_rfft_3d(
         rfft,
-        zyx_matrices=True,
         rotation_matrices=rot,
         fftfreq_max=cut,
         interpolation=interp,
     )  # (6, d, d//2+1)
     ln = backend.extract_central_lines_rfft_3d(
-        rfft, directions=u, fftfreq_max=cut, interpolation=interp, zyx_directions=True
+        rfft, directions=u, fftfreq_max=cut, interpolation=interp
     )  # (6, d//2+1)
     assert ln.shape == (6, d // 2 + 1)
     assert torch.equal(ln, sl[:, 0, :])
@@ -69,19 +68,15 @@ def test_line_shifts_3d_equals_slice_dc_row(backend):
     cut = 0.25
     sl = backend.extract_central_slices_rfft_3d(
         rfft,
-        zyx_matrices=True,
         rotation_matrices=rot,
         shifts_3d=s3,
         fftfreq_max=cut,
-        zyx_shifts=True,
     )
     ln = backend.extract_central_lines_rfft_3d(
         rfft,
         directions=u,
         shifts_3d=s3,
         fftfreq_max=cut,
-        zyx_directions=True,
-        zyx_shifts=True,
     )
     # separately compiled phase code: equal to float32 rounding, not bit-for-bit
     assert torch.allclose(ln, sl[:, 0, :], rtol=1e-6, atol=1e-5)
@@ -102,12 +97,10 @@ def test_line_roundtrip_reconstruction(backend):
     rfft = _rfft(vol)
 
     u = random_directions_3d(4000, 7)
-    lines = backend.extract_central_lines_rfft_3d(
-        rfft, directions=u, zyx_directions=True
-    )
+    lines = backend.extract_central_lines_rfft_3d(rfft, directions=u)
     weights = torch.ones_like(lines.real)
     data_vol, wvol = backend.insert_central_lines_rfft_3d(
-        lines, (d,) * 3, directions=u, weights=weights, zyx_directions=True
+        lines, (d,) * 3, directions=u, weights=weights
     )
     recon = data_vol / wvol.clamp(min=1.0)
 
@@ -144,26 +137,10 @@ def test_line_output_length(backend):
     rot = random_rotations(4, 1)
     u = rot[:, :, 2].contiguous()
     L = 20
-    ln = backend.extract_central_lines_rfft_3d(
-        rfft, directions=u, output_length=L, zyx_directions=True
-    )
+    ln = backend.extract_central_lines_rfft_3d(rfft, directions=u, output_length=L)
     assert ln.shape == (4, L // 2 + 1)
     sl = backend.extract_central_slices_rfft_3d(
-        rfft, zyx_matrices=True, rotation_matrices=rot, output_shape=(L, L)
-    )
-    assert torch.equal(ln, sl[:, 0, :])
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_xyz_direction_matches_xyz_rotation_matrix(backend):
-    """The line along an xyz matrix's x-axis column is that slice's DC row."""
-    torch.manual_seed(0)
-    d = 32
-    rfft = _rfft(torch.randn(d, d, d, dtype=torch.float32))
-    rot_xyz = random_rotations(6, 2)
-    sl = backend.extract_central_slices_rfft_3d(rfft, rotation_matrices=rot_xyz)
-    ln = backend.extract_central_lines_rfft_3d(
-        rfft, directions=rot_xyz[:, :, 0].contiguous()
+        rfft, rotation_matrices=rot, output_shape=(L, L)
     )
     assert torch.equal(ln, sl[:, 0, :])
 
@@ -189,15 +166,15 @@ def test_2d_crop_line_matches_3d_volume_line(backend, interp):
     R = torch.tensor(
         Rotation.random(1, random_state=3).as_matrix(), dtype=torch.float32
     )
-    crop = backend.extract_central_slices_rfft_3d(
-        vr, zyx_matrices=True, rotation_matrices=R
-    )[0]  # 2D rfft crop
+    crop = backend.extract_central_slices_rfft_3d(vr, rotation_matrices=R)[
+        0
+    ]  # 2D rfft crop
     cut = 0.25
     for uy, ux in [(1.0, 0.0), (0.0, 1.0), (0.6, 0.8), (-0.7, 0.7)]:
         u2 = torch.tensor([uy, ux])
         u2 = u2 / u2.norm()
         l2 = backend.extract_central_lines_rfft_2d(
-            crop, u2, fftfreq_max=cut, interpolation=interp, yx_directions=True
+            crop, u2, fftfreq_max=cut, interpolation=interp
         ).reshape(-1)
         u3 = R[0] @ torch.tensor([0.0, u2[0], u2[1]])
         l3 = backend.extract_central_lines_rfft_3d(
@@ -205,7 +182,6 @@ def test_2d_crop_line_matches_3d_volume_line(backend, interp):
             directions=u3,
             fftfreq_max=cut,
             interpolation=interp,
-            zyx_directions=True,
         ).reshape(-1)
         m = torch.arange(len(l2)) <= cut * d
         rel = (l2[m] - l3[m]).abs().sum() / (l3[m].abs().sum() + 1e-9)
@@ -226,9 +202,7 @@ def test_2d_line_disk_projection_slice(backend):
     for uy, ux in [(1.0, 0.0), (0.0, 1.0), (0.707, 0.707)]:
         u = torch.tensor([uy, ux])
         u = u / u.norm()
-        line = backend.extract_central_lines_rfft_2d(dr, u, yx_directions=True).reshape(
-            -1
-        )
+        line = backend.extract_central_lines_rfft_2d(dr, u).reshape(-1)
         prof = torch.fft.fftshift(torch.fft.irfft(line, n=N))
         c = torch.corrcoef(torch.stack([prof, chord]))[0, 1]
         assert c > 0.99
@@ -246,11 +220,9 @@ def test_2d_line_roundtrip_reconstruction(backend):
     pr = _img_rfft(ph)
     th = torch.linspace(0, np.pi, 180)[:-1]
     U = torch.stack([torch.sin(th), torch.cos(th)], -1)
-    lines = backend.extract_central_lines_rfft_2d(pr, U, yx_directions=True)
+    lines = backend.extract_central_lines_rfft_2d(pr, U)
     # unit weights by default: the weight image is the sampling density
-    img, wimg = backend.insert_central_lines_rfft_2d(
-        lines, (N, N), U, yx_directions=True
-    )
+    img, wimg = backend.insert_central_lines_rfft_2d(lines, (N, N), U)
     recon = torch.fft.ifftshift(
         torch.fft.irfftn(img / wimg.clamp(min=1.0), s=(N, N), dim=(-2, -1)),
         dim=(-2, -1),
@@ -268,12 +240,8 @@ def test_2d_line_shift_phase_ramp(backend):
     img = torch.randn(H, H // 2 + 1, dtype=torch.complex64)
     u = random_directions(4, 2, 1)
     t = torch.randn(4, 2)
-    l0 = backend.extract_central_lines_rfft_2d(
-        img, u, fftfreq_max=cut, yx_directions=True
-    )
-    ls = backend.extract_central_lines_rfft_2d(
-        img, u, shifts_2d=t, fftfreq_max=cut, yx_directions=True, yx_shifts=True
-    )
+    l0 = backend.extract_central_lines_rfft_2d(img, u, fftfreq_max=cut)
+    ls = backend.extract_central_lines_rfft_2d(img, u, shifts_2d=t, fftfreq_max=cut)
     s = torch.arange(H // 2 + 1).float()
     udott = (u * t).sum(-1)
     phase = -2 * np.pi / H * s[None, :] * udott[:, None]

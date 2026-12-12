@@ -40,22 +40,20 @@ def apply_stretch_perpendicular_to_tilt_axis(
     # construct transforms
     T0 = T(-1 * center, device=device)  # origin from array [0, 0] to center of image
     R0 = R(
-        -1 * tilt_axis_angle, yx=True, device=device
+        -1 * tilt_axis_angle, device=device
     )  # rotate coords so tilt axis is aligned along image Y
     S0 = S(
         (1, 1 / scale_factor), device=device
     )  # scale coords in X (perpendicular to tilt axis)
     R1 = R(
-        tilt_axis_angle, yx=True, device=device
+        tilt_axis_angle, device=device
     )  # rotate coords to align current Y with tilt axis in image
     T1 = T(center, device=device)  # origin back to [0, 0]
 
     M = T1 @ R1 @ S0 @ R0 @ T0
 
     # apply transform
-    image = affine_transform_image_2d(
-        image, matrices=M, interpolation="bicubic", yx_matrices=True
-    )
+    image = affine_transform_image_2d(image, matrices=M, interpolation="bicubic")
     return image
 
 
@@ -171,8 +169,8 @@ def transform_shifts_from_stretched_images(
     shift_yxw = homogenise_coordinates(shift)  # (3,)
 
     # Compose transforms
-    R0 = R(-1 * tilt_axis_angle, yx=True, device=device)  # (3, 3)
-    R1 = R(tilt_axis_angle, yx=True, device=device)  # (3, 3)
+    R0 = R(-1 * tilt_axis_angle, device=device)  # (3, 3)
+    R1 = R(tilt_axis_angle, device=device)  # (3, 3)
     # S expects (y_scale, x_scale), and we scale x by 1/scale_factor
     S0 = S((1.0, 1.0 / scale_factor), device=device)  # (3, 3)
 

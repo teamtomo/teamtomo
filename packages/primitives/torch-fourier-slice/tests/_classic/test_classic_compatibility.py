@@ -229,10 +229,10 @@ def test_identity_exact_in_band(backend):
 
     rot = torch.eye(3).reshape(1, 3, 3)
     ref = classic_extract_central_slices_rfft_3d(
-        volume_rfft=shifted, rotation_matrices=rot
+        volume_rfft=shifted, rotation_matrices=rot, zyx_matrices=True
     )
     out = backend.extract_central_slices_rfft_3d(
-        rfft, zyx_matrices=True, rotation_matrices=rot, fftfreq_max=1.0
+        rfft, rotation_matrices=rot, fftfreq_max=1.0
     )
     out_shifted = torch.fft.fftshift(out, dim=-2)
 
@@ -254,7 +254,7 @@ def test_extraction_matches_classic_within_nyquist(backend):
         Rotation.random(8, random_state=2).as_matrix(), dtype=torch.float32
     )
     ref = classic_extract_central_slices_rfft_3d(
-        volume_rfft=shifted, rotation_matrices=rot
+        volume_rfft=shifted, rotation_matrices=rot, zyx_matrices=True
     )
     out = backend.extract_central_slices_rfft_3d(
         rfft, rotation_matrices=rot
@@ -301,6 +301,7 @@ def test_insertion_matches_classic_within_nyquist(backend):
         volume_shape=(d, d, d),
         rotation_matrices=rot,
         fftfreq_max=fftfreq_max,
+        zyx_matrices=True,
     )
     ref = torch.fft.ifftshift(ref, dim=(-3, -2))  # classic -> DC at origin
     ref_w = torch.fft.ifftshift(ref_w, dim=(-3, -2))
@@ -339,10 +340,10 @@ def test_ewald_curvature_matches_classic(backend, flip_sign):
         "ewald_px_size": 0.02,
     }
     ref = classic_extract_central_slices_rfft_3d(
-        volume_rfft=shifted, rotation_matrices=rot, **ewald
+        volume_rfft=shifted, rotation_matrices=rot, zyx_matrices=True, **ewald
     )
     flat = classic_extract_central_slices_rfft_3d(
-        volume_rfft=shifted, rotation_matrices=rot
+        volume_rfft=shifted, rotation_matrices=rot, zyx_matrices=True
     )
     out = backend.extract_central_slices_rfft_3d(rfft, rotation_matrices=rot, **ewald)
     out_shifted = torch.fft.fftshift(out, dim=-2)
@@ -372,7 +373,8 @@ def test_line_projection_matches_classic(backend, d, background):
     )
 
     classic = classic_project_2d_to_1d(image, rotations)
-    lines = backend.project_2d_to_1d(image, rotations[..., 0, :])
+    # the classic function takes xy matrices; directions are yx
+    lines = backend.project_2d_to_1d(image, rotations[..., 0, :].flip(-1))
     assert torch.allclose(lines, classic, atol=1e-5 * classic.abs().max())
 
 
@@ -398,13 +400,13 @@ def test_project_2d_to_1d_matches_classic(sidelength, background):
 
     image = torch.exp(-((yy - 4.0) ** 2 + (xx + 3.0) ** 2) / 18.0) + background
     assert_close(
-        reference.project_2d_to_1d(image, rotations[..., 0, :]),
+        reference.project_2d_to_1d(image, rotations[..., 0, :].flip(-1)),
         classic_project_2d_to_1d(image, rotations),
         rtol=1e-5,
     )
 
     centred = torch.exp(-(yy**2 + xx**2) / 32.0)
-    lines = reference.project_2d_to_1d(centred, rotations[..., 0, :])
+    lines = reference.project_2d_to_1d(centred, rotations[..., 0, :].flip(-1))
     assert_close(lines, centred.sum(dim=0).expand_as(lines), rtol=1e-2)
 
 
@@ -425,7 +427,7 @@ def test_projection_matches_classic_without_a_cutoff(backend, sidelength, backgr
         return backend.project_3d_to_2d(volume, rotations, fftfreq_max=None)
 
     def classic(volume):
-        return classic_project_3d_to_2d(volume, rotations)
+        return classic_project_3d_to_2d(volume, rotations, zyx_matrices=True)
 
     assert_close(projection(**inputs), classic(**inputs), rtol=1e-5)
     actual = gradients_of(projection, inputs, {})["volume"]
@@ -436,7 +438,9 @@ def test_projection_matches_classic_without_a_cutoff(backend, sidelength, backgr
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_project_3d_to_2d_matches_classic(backend, volume, rotations):
     projections = backend.project_3d_to_2d(_tensor(volume), _tensor(rotations))
-    classic = _classic.project_3d_to_2d(_tensor(volume), _tensor(rotations))
+    classic = _classic.project_3d_to_2d(
+        _tensor(volume), _tensor(rotations), zyx_matrices=True
+    )
     for a, b in zip(projections, classic, strict=True):
         assert _cc(a, b) > 0.9999
 
@@ -495,9 +499,7 @@ def test_backends_match_classic_slices(backend, sidelength):
     dft = _random_rfft((sidelength,) * 3)
     rotations = _rotations(ndim=3)
 
-    backend_slices = extract(
-        dft.contiguous(), rotations, fftfreq_max=1.0, zyx_matrices=True
-    )
+    backend_slices = extract(dft.contiguous(), rotations, fftfreq_max=1.0)
     canonical = extract_central_slices_rfft_3d(
         torch.fft.fftshift(dft, dim=(-3, -2)), rotations, zyx_matrices=True
     )
@@ -522,7 +524,6 @@ def test_backends_match_classic_backprojection(backend, sidelength):
         (sidelength,) * 3,
         rotations,
         fftfreq_max=1.0,
-        zyx_matrices=True,
     )
     canonical, canonical_weights = insert_central_slices_rfft_3d(
         image_rfft=torch.fft.fftshift(images_rfft, dim=-2),

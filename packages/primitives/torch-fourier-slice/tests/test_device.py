@@ -52,21 +52,13 @@ def test_gpu_kernels_read_the_tensor_in_place(gpu):
     gpu_rfft = rfft.to(dev)
     rot = torch.eye(3).reshape(1, 3, 3)
 
-    cpu = tfs.extract_central_slices_rfft_3d(
-        rfft, zyx_matrices=True, rotation_matrices=rot
-    )
-    first = tfs.extract_central_slices_rfft_3d(
-        gpu_rfft, zyx_matrices=True, rotation_matrices=rot
-    )
-    second = tfs.extract_central_slices_rfft_3d(
-        gpu_rfft, zyx_matrices=True, rotation_matrices=rot
-    )
+    cpu = tfs.extract_central_slices_rfft_3d(rfft, rotation_matrices=rot)
+    first = tfs.extract_central_slices_rfft_3d(gpu_rfft, rotation_matrices=rot)
+    second = tfs.extract_central_slices_rfft_3d(gpu_rfft, rotation_matrices=rot)
     assert torch.allclose(first.cpu(), cpu, atol=1e-4)
     assert torch.allclose(second.cpu(), cpu, atol=1e-4)
 
     # in-place mutation is read live on the next call
     gpu_rfft.mul_(2.0)
-    after = tfs.extract_central_slices_rfft_3d(
-        gpu_rfft, zyx_matrices=True, rotation_matrices=rot
-    )
+    after = tfs.extract_central_slices_rfft_3d(gpu_rfft, rotation_matrices=rot)
     assert torch.allclose(after.cpu(), 2 * cpu, atol=1e-3)

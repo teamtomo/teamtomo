@@ -65,9 +65,6 @@ def _project(
     shifts_2d: torch.Tensor | None,
     pad_factor: float,
     fftfreq_max: float | None,
-    zyx_matrices: bool,
-    zyx_shifts: bool,
-    yx_shifts: bool,
     interpolation: str,
     transform_matrix: torch.Tensor | None,
     apply_ewald_curvature: bool,
@@ -103,9 +100,6 @@ def _project(
         shifts_3d=shifts_3d,
         shifts_2d=shifts_2d,
         fftfreq_max=fftfreq_max,
-        zyx_matrices=zyx_matrices,
-        zyx_shifts=zyx_shifts,
-        yx_shifts=yx_shifts,
         interpolation=interpolation,
         transform_matrix=transform_matrix,
         apply_ewald_curvature=apply_ewald_curvature,
@@ -135,9 +129,6 @@ def project_3d_to_2d(
     shifts_2d: torch.Tensor | None = None,
     pad_factor: float = 2.0,
     fftfreq_max: float | None = 0.5,
-    zyx_matrices: bool = False,
-    zyx_shifts: bool = False,
-    yx_shifts: bool = False,
     interpolation: str = "linear",
     transform_matrix: torch.Tensor | None = None,
     apply_ewald_curvature: bool = False,
@@ -153,17 +144,17 @@ def project_3d_to_2d(
         Real cubic volume ``(d, d, d)``, centred on voxel ``d // 2``, of any
         side. Its device selects the CPU/GPU backend.
     rotation_matrices : torch.Tensor
-        Real ``(3, 3)`` or ``(bp, 3, 3)`` rotation matrices (see ``zyx_matrices``).
+        Real ``(3, 3)`` or ``(bp, 3, 3)`` zyx rotation matrices.
         Each image is a projection along z of the volume rotated by its matrix
         (an active rotation), the same convention as
         :func:`torch_fourier_slice.project_3d_to_2d`. These are the transpose of
         the matrices :func:`.extract_central_slices_rfft_3d` takes for the same
         image.
     shifts_3d : torch.Tensor | None
-        Optional ``(bp, 3)`` shifts in the volume frame, applied before
+        Optional ``(bp, 3)`` zyx shifts in the volume frame, applied before
         the rotation.
     shifts_2d : torch.Tensor | None
-        Optional ``(bp, 2)`` shifts in the image plane, applied after.
+        Optional ``(bp, 2)`` yx shifts in the image plane, applied after.
     pad_factor : float
         Real-space padding applied before the transform; ``2.0`` (default)
         doubles the box. Must be ``>= 1.0``.
@@ -171,13 +162,6 @@ def project_3d_to_2d(
         Maximum frequency (cycles/pixel, Nyquist = 0.5) to include; output
         pixels beyond it are left at zero. Defaults to ``0.5``; ``None`` keeps
         every frequency, the image corners included.
-    zyx_matrices : bool
-        If True, ``rotation_matrices`` act on zyx vectors. If False (default)
-        they act on xyz vectors and are converted by flipping the last two axes.
-    zyx_shifts : bool
-        If True, ``shifts_3d`` are in zyx order. If False (default) they are xyz.
-    yx_shifts : bool
-        If True, ``shifts_2d`` are in yx order. If False (default) they are xy.
     interpolation : str
         ``"linear"`` (trilinear, default) or ``"cubic"`` (tricubic Catmull-Rom).
         The gridding correction follows this choice.
@@ -219,9 +203,6 @@ def project_3d_to_2d(
         shifts_2d,
         pad_factor,
         fftfreq_max,
-        zyx_matrices,
-        zyx_shifts,
-        yx_shifts,
         interpolation,
         transform_matrix,
         apply_ewald_curvature,
@@ -240,9 +221,6 @@ def project_3d_to_2d_multichannel(
     shifts_2d: torch.Tensor | None = None,
     pad_factor: float = 2.0,
     fftfreq_max: float | None = 0.5,
-    zyx_matrices: bool = False,
-    zyx_shifts: bool = False,
-    yx_shifts: bool = False,
     interpolation: str = "linear",
     transform_matrix: torch.Tensor | None = None,
     apply_ewald_curvature: bool = False,
@@ -272,9 +250,6 @@ def project_3d_to_2d_multichannel(
         shifts_2d,
         pad_factor,
         fftfreq_max,
-        zyx_matrices,
-        zyx_shifts,
-        yx_shifts,
         interpolation,
         transform_matrix,
         apply_ewald_curvature,
@@ -291,8 +266,6 @@ def _project_2d(
     shifts_2d: torch.Tensor | None,
     pad_factor: float,
     fftfreq_max: float | None,
-    yx_directions: bool,
-    yx_shifts: bool,
     interpolation: str,
     extract_fn,
 ) -> torch.Tensor:
@@ -319,8 +292,6 @@ def _project_2d(
         directions,
         shifts_2d=shifts_2d,
         fftfreq_max=fftfreq_max,
-        yx_directions=yx_directions,
-        yx_shifts=yx_shifts,
         interpolation=interpolation,
     )
     if lines.shape[0] == 0:  # no directions: torch's FFTs reject an empty batch
@@ -340,8 +311,6 @@ def project_2d_to_1d(
     shifts_2d: torch.Tensor | None = None,
     pad_factor: float = 2.0,
     fftfreq_max: float | None = 0.5,
-    yx_directions: bool = False,
-    yx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> torch.Tensor:
     """Project a real square image onto lines.
@@ -358,23 +327,20 @@ def project_2d_to_1d(
         Real square image ``(d, d)``, centred on pixel ``d // 2``, of any side.
         Its device selects the CPU/GPU backend.
     directions : torch.Tensor
-        Real ``(2,)`` or ``(bp, 2)`` unit vectors ``u``, xy unless
-        ``yx_directions``. A direction poses a line in real and Fourier space
+        Real ``(2,)`` or ``(bp, 2)`` yx unit vectors ``u``. A
+        direction poses a line in real and Fourier space
         alike, so these are the directions :func:`.extract_central_lines_rfft_2d`
         takes for the same lines. For the 2D rotation matrix ``R`` (xy) that
-        ``project_2d_to_1d`` took before 0.7.0, ``u`` is the first row of ``R``.
+        ``project_2d_to_1d`` took before 0.7.0, ``u`` is the first row of ``R``,
+        reversed to yx.
     shifts_2d : torch.Tensor | None
-        Optional ``(bp, 2)`` shifts of the image, applied before projecting.
+        Optional ``(bp, 2)`` yx shifts of the image, applied before projecting.
     pad_factor : float
         Real-space padding applied before the transform; ``2.0`` (default)
         doubles the box. Must be ``>= 1.0``.
     fftfreq_max : float | None
         Maximum frequency (cycles/pixel, Nyquist = 0.5) to include. Defaults to
         ``0.5``. A line has no corners, so ``None`` gives the same lines.
-    yx_directions : bool
-        If True, ``directions`` are in yx order. If False (default) they are xy.
-    yx_shifts : bool
-        If True, ``shifts_2d`` are in yx order. If False (default) they are xy.
     interpolation : str
         ``"linear"`` (bilinear, default) or ``"cubic"`` (bicubic Catmull-Rom). The
         gridding correction follows this choice.
@@ -399,8 +365,6 @@ def project_2d_to_1d(
         shifts_2d,
         pad_factor,
         fftfreq_max,
-        yx_directions,
-        yx_shifts,
         interpolation,
         extract_central_lines_rfft_2d,
     )
@@ -413,8 +377,6 @@ def project_2d_to_1d_multichannel(
     shifts_2d: torch.Tensor | None = None,
     pad_factor: float = 2.0,
     fftfreq_max: float | None = 0.5,
-    yx_directions: bool = False,
-    yx_shifts: bool = False,
     interpolation: str = "linear",
 ) -> torch.Tensor:
     """Project a batch of real square images onto lines.
@@ -438,8 +400,6 @@ def project_2d_to_1d_multichannel(
         shifts_2d,
         pad_factor,
         fftfreq_max,
-        yx_directions,
-        yx_shifts,
         interpolation,
         extract_central_lines_rfft_2d_multichannel,
     )
