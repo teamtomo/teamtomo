@@ -642,7 +642,7 @@ class TestPixelGridHoisting:
                     pixel_spacing=pixel_spacing,
                     pixel_grid=coordinate_grid(image_shape=(h, w), device=frame.device),
                 )
-                for frame, frame_t in zip(sample_image, normalized_t)
+                for frame, frame_t in zip(sample_image, normalized_t, strict=False)
             ],
             dim=0,
         )
@@ -674,7 +674,7 @@ class TestPixelGridHoisting:
                     pixel_grid=coordinate_grid(image_shape=(h, w), device=frame.device),
                     pixel_spacing=1.0,
                 )
-                for frame, frame_t in zip(sample_image, normalized_t)
+                for frame, frame_t in zip(sample_image, normalized_t, strict=False)
             ],
             dim=0,
         )

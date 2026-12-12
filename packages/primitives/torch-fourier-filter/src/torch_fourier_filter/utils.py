@@ -1,7 +1,5 @@
 """Utility functions related to calculating and constructing Fourier filters."""
 
-from typing import Optional
-
 import torch
 
 
@@ -39,8 +37,8 @@ def _interp1d(
     x: torch.Tensor,
     xp: torch.Tensor,
     fp: torch.Tensor,
-    left: Optional[float | complex] = None,
-    right: Optional[float | complex] = None,
+    left: float | complex | None = None,
+    right: float | complex | None = None,
 ) -> torch.Tensor:
     """Helper func for unbatched 1D linear interpolation in torch matching np.interp.
 
@@ -99,9 +97,9 @@ def torch_interp(
     x: torch.Tensor,
     xp: torch.Tensor,
     fp: torch.Tensor,
-    left: Optional[float | complex] = None,
-    right: Optional[float | complex] = None,
-    period: Optional[float] = None,
+    left: float | complex | None = None,
+    right: float | complex | None = None,
+    period: float | None = None,
 ) -> torch.Tensor:
     """Reimplementation of np.interp in PyTorch for 1d linear interpolation.
 
@@ -155,7 +153,9 @@ def torch_interp(
     # Naive for loop over batch dimensions
     n_batch = torch.prod(torch.tensor(xp.shape[:-1])).item()
     out = torch.zeros((n_batch, x.shape[0]), dtype=fp.dtype, device=fp.device)
-    for i, (_xp, _fp) in enumerate(zip(xp.view(n_batch, -1), fp.view(n_batch, -1))):
+    for i, (_xp, _fp) in enumerate(
+        zip(xp.view(n_batch, -1), fp.view(n_batch, -1), strict=False)
+    ):
         out[i] = _interp1d(x, _xp, _fp, left=left, right=right)
 
     # Squeeze batch dimension if input was not batched
@@ -169,8 +169,8 @@ def curve_1dim_to_ndim(
     values_1d: torch.Tensor,  # shape (batch, N) or (N,)
     frequency_1d: torch.Tensor,  # shape (N,)
     frequency_grid: torch.Tensor,
-    fill_lower: Optional[float | complex] = None,
-    fill_upper: Optional[float | complex] = None,
+    fill_lower: float | complex | None = None,
+    fill_upper: float | complex | None = None,
 ) -> torch.Tensor:
     """Use interpolation to map 1D values from a curve to a nD grid.
 

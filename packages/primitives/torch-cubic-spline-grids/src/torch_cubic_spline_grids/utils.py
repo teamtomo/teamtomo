@@ -1,5 +1,5 @@
-from collections.abc import Sequence
-from typing import Callable, Iterable, Literal, Tuple
+from collections.abc import Callable, Iterable, Sequence
+from typing import Literal
 
 import einops
 import torch
@@ -114,7 +114,7 @@ def _find_control_point_idx_uniform_1d(
 
 def interpolants_to_interpolation_data_1d(
     interpolants: torch.Tensor, n_samples: int
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Find the necessary data for piecewise cubic interpolation on a padded grid.
 
     Two pieces of data are required for piecewise cubic interpolation

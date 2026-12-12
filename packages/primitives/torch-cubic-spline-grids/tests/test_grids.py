@@ -85,7 +85,7 @@ def test_calling_multichannel_1d_grid(grid_cls, monotonicity):
     per_channel = [
         grid_cls(resolution=(5,), monotonicity=monotonicity) for _ in range(2)
     ]
-    for single, channel_data in zip(per_channel, data):
+    for single, channel_data in zip(per_channel, data, strict=False):
         single.data = channel_data
 
     u = torch.linspace(0, 1, steps=10)

@@ -1,7 +1,5 @@
 """Differentiable Gaussian models for fitting peaks."""
 
-from typing import Union
-
 import einops
 import torch
 import torch.nn as nn
@@ -142,11 +140,11 @@ class Gaussian2D(nn.Module):
 
     def __init__(
         self,
-        amplitude: Union[torch.Tensor | float] = 1.0,
-        center_y: Union[torch.Tensor | float] = 0.0,
-        center_x: Union[torch.Tensor | float] = 0.0,
-        sigma_y: Union[torch.Tensor | float] = 1.0,
-        sigma_x: Union[torch.Tensor | float] = 1.0,
+        amplitude: torch.Tensor | float = 1.0,
+        center_y: torch.Tensor | float = 0.0,
+        center_x: torch.Tensor | float = 0.0,
+        sigma_y: torch.Tensor | float = 1.0,
+        sigma_x: torch.Tensor | float = 1.0,
     ):
         super().__init__()
         # Ensure that the parameters are tensors
@@ -241,13 +239,13 @@ class Gaussian3D(nn.Module):
 
     def __init__(
         self,
-        amplitude: Union[torch.Tensor | float] = 1.0,
-        center_z: Union[torch.Tensor | float] = 0.0,
-        center_y: Union[torch.Tensor | float] = 0.0,
-        center_x: Union[torch.Tensor | float] = 0.0,
-        sigma_z: Union[torch.Tensor | float] = 1.0,
-        sigma_y: Union[torch.Tensor | float] = 1.0,
-        sigma_x: Union[torch.Tensor | float] = 1.0,
+        amplitude: torch.Tensor | float = 1.0,
+        center_z: torch.Tensor | float = 0.0,
+        center_y: torch.Tensor | float = 0.0,
+        center_x: torch.Tensor | float = 0.0,
+        sigma_z: torch.Tensor | float = 1.0,
+        sigma_y: torch.Tensor | float = 1.0,
+        sigma_x: torch.Tensor | float = 1.0,
     ):
         super().__init__()
         # Ensure that the parameters are tensors

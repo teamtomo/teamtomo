@@ -120,7 +120,7 @@ def _launch(name: str, bufs: tuple[torch.Tensor, ...], params: KernelParams) -> 
         getattr(gpu_kernels(), name + "_gpu")(session, bufs, params, addrs)
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _dummy(device: torch.device) -> torch.Tensor:
     """Placeholder buffer for outputs a launch does not produce.
 

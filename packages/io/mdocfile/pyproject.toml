@@ -82,7 +82,6 @@ sources = ["src"]
 # https://github.com/charliermarsh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py312"
 src = ["src"]
 
 [tool.ruff.lint]

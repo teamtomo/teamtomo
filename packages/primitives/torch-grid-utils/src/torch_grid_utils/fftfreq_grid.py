@@ -1,6 +1,6 @@
 """Functions to construct grids of DFT sample frequencies."""
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import einops
 import torch

@@ -100,7 +100,6 @@ dev = [
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py312"
 src = ["src"]
 
 # https://docs.astral.sh/ruff/rules

@@ -1,3 +1,5 @@
+import itertools
+
 import pytest
 import torch
 from torch_grid_utils import fftfreq_grid
@@ -361,7 +363,7 @@ def test_cumulative_dose_filter_3d_per_frame_filters_combine():
             volume_shape=shape, pixel_size=1.0, start_exposure=lo, end_exposure=hi
         )
         * (hi - lo)
-        for lo, hi in zip(edges[:-1], edges[1:])
+        for lo, hi in itertools.pairwise(edges)
     ]
     whole = cumulative_dose_filter_3d(
         volume_shape=shape, pixel_size=1.0, start_exposure=0.0, end_exposure=10.0

@@ -56,7 +56,6 @@ repository = "https://github.com/teamtomo/teamtomo"
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py312"
 fix = true
 # unsafe-fixes = true
 

@@ -247,7 +247,7 @@ def correct_motion_two_grids(
                 pixel_spacing=pixel_spacing,
                 pixel_grid=pixel_grid,
             )
-            for frame, frame_t in zip(image, normalized_t)
+            for frame, frame_t in zip(image, normalized_t, strict=False)
         ]
 
     corrected_frames = torch.stack(corrected_frames, dim=0)
@@ -372,7 +372,7 @@ def correct_motion_slow(
                 pixel_grid=pixel_grid,
                 pixel_spacing=pixel_spacing,
             )
-            for frame, frame_t in zip(image, normalized_t)
+            for frame, frame_t in zip(image, normalized_t, strict=False)
         ]
     corrected_frames = torch.stack(corrected_frames, dim=0)
     return corrected_frames if grad else corrected_frames.detach()  # (t, h, w)
