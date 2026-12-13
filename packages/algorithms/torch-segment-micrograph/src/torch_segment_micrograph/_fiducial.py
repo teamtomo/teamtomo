@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 NETWORK_PIXEL_SPACING = 8.0  # Å/px
 TILE_SHAPE = (512, 512)
+TILE_OVERLAP = 0.35
 
 # https://github.com/fatiando/pooch
 _WEIGHTS = pooch.create(
@@ -118,18 +119,38 @@ def _predict_single_image(
 
 @torch.inference_mode()
 def _predict_tiled(image: torch.Tensor, model: ResidualUNet18) -> torch.Tensor:
-    """Predict fiducial probabilities in overlapping tiles of an `(h, w)` image."""
+    """Predict fiducial probabilities in overlapping tiles of an `(h, w)` image.
+
+    Tiler returns zero tiles, and so an all-zero output, for images with a side no
+    longer than the tile overlap (179 px). Such sides are reflection-padded to a
+    full tile and the output is cropped back; larger images are left as they are.
+    Padding with a constant instead makes the network fire on the flat padding.
+    """
+    data = image.cpu().numpy()
+    h, w = data.shape
+    pad_h, pad_w = (
+        tile - n if n <= int(TILE_OVERLAP * tile) else 0
+        for n, tile in zip((h, w), TILE_SHAPE, strict=True)
+    )
+    top, left = pad_h // 2, pad_w // 2
+    # numpy's reflect mode, unlike torch's, allows pads longer than the image
+    data = np.pad(data, ((top, pad_h - top), (left, pad_w - left)), mode="reflect")
+
     tiler = Tiler(
-        data_shape=image.shape, tile_shape=TILE_SHAPE, overlap=0.35, mode="reflect"
+        data_shape=data.shape,
+        tile_shape=TILE_SHAPE,
+        overlap=TILE_OVERLAP,
+        mode="reflect",
     )
     merger = Merger(tiler)
     device = next(model.parameters()).device
-    for idx, tiles in tiler.iterate(image.cpu().numpy(), batch_size=1):
+    for idx, tiles in tiler.iterate(data, batch_size=1):
         tiles = torch.as_tensor(tiles, dtype=torch.float32, device=device)
         logits = model(_normalise_2d(tiles)[:, None])  # (b, 2, h, w)
         probabilities = F.softmax(logits, dim=1)[:, 1]
         merger.add_batch(batch_id=idx, batch_size=1, data=probabilities.cpu().numpy())
-    return torch.tensor(np.asarray(merger.merge(unpad=True)))
+    probabilities = np.asarray(merger.merge(unpad=True))
+    return torch.tensor(probabilities[top : top + h, left : left + w])
 
 
 def _normalise_2d(image: torch.Tensor) -> torch.Tensor:

@@ -81,3 +81,33 @@ def test_segments_synthetic_fiducials():
     mask = predict_mask(image, 4.0, "fiducial", device="cpu")
     assert mask[beads].all()  # every disc is fully covered
     assert mask.sum() < 4 * beads.sum()  # masks are somewhat larger than the discs
+
+
+@pytest.mark.parametrize("shape", [(64, 64), (120, 179), (179, 600)])
+def test_tiled_prediction_of_images_smaller_than_a_tile(shape):
+    """Tiler gives no tiles for sides <= its overlap (179 px); these are padded."""
+    out = _predict_tiled(torch.rand(shape), ResidualUNet18().eval())
+    assert out.shape == shape
+    assert out.max() > 0
+
+
+@pytest.mark.slow
+def test_small_image_matches_crop_of_large_image():
+    """A small image gives the same mask as the matching crop of a large one."""
+    generator = torch.Generator().manual_seed(1)
+    h, w = 1000, 1200
+    y, x = torch.meshgrid(torch.arange(h), torch.arange(w), indexing="ij")
+    beads = torch.zeros(h, w, dtype=torch.bool)
+    for cy, cx in torch.randint(20, 980, (60, 2), generator=generator).tolist():
+        beads |= (y - cy) ** 2 + (x - cx) ** 2 < 7**2
+    image = torch.randn(h, w, generator=generator) - 6 * beads
+    # 8 Å/px is the network's pixel spacing, so the crops are not rescaled
+    large = predict_mask(image, 8.0, "fiducial", device="cpu")
+    n_compared = 0
+    for size in (64, 120, 179):
+        for cy, cx in [(100, 100), (400, 500), (600, 300)]:
+            crop = (slice(cy, cy + size), slice(cx, cx + size))
+            small = predict_mask(image[crop], 8.0, "fiducial", device="cpu")
+            assert (small ^ large[crop]).float().mean() < 0.01
+            n_compared += int(large[crop].any())
+    assert n_compared >= 5  # most crops contain fiducials
