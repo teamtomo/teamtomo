@@ -33,6 +33,7 @@ from max.gpu.primitives.warp import sum as warp_sum
 from std.math import floor
 from std.memory import AddressSpace, stack_allocation
 
+from teamtomo_cubic import keys_taps_derivative
 from teamtomo_spline import (
     F32Ptr,
     I4,
@@ -42,7 +43,7 @@ from teamtomo_spline import (
     interval_polynomial_adjoint,
 )
 
-from _common import BLOCK, LINEAR, _add
+from _common import BLOCK, CUBIC_A, LINEAR, _add
 from _deform import (
     DeformParams,
     GPU_TABLE,
@@ -65,10 +66,7 @@ def _cubic_taps_derivative[
     w: Int
 ](t: SIMD[DType.float32, w]) -> Array[SIMD[DType.float32, w], 4]:
     """`d _cubic_taps(t) / dt`."""
-    var out = Array[SIMD[DType.float32, w], 4](fill=SIMD[DType.float32, w](0))
-    comptime for k in range(4):
-        out[k] = (3.0 * KEYS_3[k] * t + 2.0 * KEYS_2[k]) * t + KEYS_1[k]
-    return out^
+    return keys_taps_derivative[CUBIC_A, w](t)
 
 
 # ---------------------------------------------------------------------------

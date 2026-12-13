@@ -40,6 +40,8 @@ a GPU.
 from std.atomic import Atomic, Ordering
 from std.math import floor
 
+from teamtomo_cubic import keys_coefficients
+
 # Raw pointer into a contiguous float32 buffer (a torch tensor, on CPU or GPU).
 comptime F32Ptr = Pointer[Scalar[DType.float32], UntrackedOrigin[mut=True]]
 comptime W4 = SIMD[DType.float32, 4]
@@ -68,12 +70,8 @@ def basis_coefficients[kind: Int]() -> Array[W4, 4]:
         m[3] = W4(-1.0 / 6.0, 0.5, -0.5, 1.0 / 6.0)
         return m^
     else:
-        var m = Array[W4, 4](fill=W4(0))
-        m[0] = W4(0.0, 1.0, 0.0, 0.0)
-        m[1] = W4(-0.5, 0.0, 0.5, 0.0)
-        m[2] = W4(1.0, -2.5, 2.0, -0.5)
-        m[3] = W4(-0.5, 1.5, -1.5, 0.5)
-        return m^
+        # the Catmull-Rom basis is the Keys cubic convolution with a = -0.5
+        return keys_coefficients[-0.5]()
 
 
 @always_inline
