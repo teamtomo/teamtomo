@@ -1,20 +1,19 @@
 from os import PathLike
 from pathlib import Path
-from typing import Tuple
 
 import einops
 import imageio
 import numpy as np
 import torch
 import torchvision.transforms as T
-from torch.utils.data import Dataset
-from torchvision.transforms import functional as TF
-
-from torch_segment_fiducials_2d.dataset.augmentation import (
+from augmentation import (
     random_flip,
     random_square_crop_at_scale,
 )
-from torch_segment_fiducials_2d.constants import TRAINING_IMAGE_DIMENSIONS
+from torch.utils.data import Dataset
+from torchvision.transforms import functional as TF
+
+from torch_segment_micrograph._fiducial import TILE_SHAPE as TRAINING_IMAGE_DIMENSIONS
 
 
 class FiducialSegmentationDataset(Dataset):
@@ -104,7 +103,7 @@ class FiducialSegmentationDataset(Dataset):
 
     def augment(
         self, image: torch.Tensor, mask: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         target_scale = np.prod(TRAINING_IMAGE_DIMENSIONS) / np.prod(image.shape)
         image, mask = random_square_crop_at_scale(
             image, mask, scale_range=[0.75 * target_scale, 1.33 * target_scale]
@@ -124,7 +123,7 @@ class FiducialSegmentationDataset(Dataset):
 
     def crop_for_validation(
         self, image: torch.Tensor, mask: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         if self._validation_crop_parameters is None:
             self._validation_crop_parameters = T.RandomCrop.get_params(
                 image, output_size=TRAINING_IMAGE_DIMENSIONS
