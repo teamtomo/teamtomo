@@ -1,4 +1,4 @@
-"""Tests for the covering radius of SO(3) grids."""
+"""Tests for the worst-case angular error of SO(3) grids."""
 
 import math
 
@@ -7,11 +7,11 @@ import torch
 from scipy.spatial.transform import Rotation
 
 from torch_so3 import (
-    covering_radius,
     get_uniform_euler_angles,
-    grid_for_covering_radius,
+    uniform_grid_with_max_error,
+    worst_case_angular_error,
 )
-from torch_so3.covering import (
+from torch_so3.angular_error import (
     _euler_zyz_to_matrices_zyx,
     _load_table,
     _uniform_grid_angles,
@@ -61,82 +61,86 @@ def test_euler_conversion_matches_scipy_in_zyx():
     ],
     ids=["identity", "Cn", "D2", "T", "O"],
 )
-def test_covering_radius_known_values(grid, expected):
-    radius = covering_radius(grid, n_probes=20_000)
-    assert radius == pytest.approx(expected, rel=1e-3)
-    assert radius <= expected + 1e-6  # measured from below
+def test_worst_case_angular_error_known_values(grid, expected):
+    error = worst_case_angular_error(grid, n_probes=20_000)
+    assert error == pytest.approx(expected, rel=1e-3)
+    assert error <= expected + 1e-6  # measured from below
 
 
-def test_covering_radius_holds_for_fresh_probes():
+def test_worst_case_angular_error_holds_for_fresh_probes():
     grid = _euler_zyz_to_matrices_zyx(
         get_uniform_euler_angles(theta_step=30, psi_step=30)
     )
-    radius = covering_radius(grid)
+    error = worst_case_angular_error(grid)
     farthest = _distance_to_nearest(_random_rotations(20_000, seed=1), grid).max()
-    assert 0.95 * radius < farthest <= radius + 1e-6
+    assert 0.95 * error < farthest <= error + 1e-6
     # Another seed agrees, and so does the grid in xyz or rotated as a whole
-    assert covering_radius(grid, seed=1) == pytest.approx(radius, rel=1e-3)
-    assert covering_radius(grid.flip(-1, -2)) == pytest.approx(radius, rel=1e-3)
+    assert worst_case_angular_error(grid, seed=1) == pytest.approx(error, rel=1e-3)
+    assert worst_case_angular_error(grid.flip(-1, -2)) == pytest.approx(error, rel=1e-3)
     rotated = _random_rotations(1, seed=2) @ grid
-    assert covering_radius(rotated) == pytest.approx(radius, rel=1e-3)
+    assert worst_case_angular_error(rotated) == pytest.approx(error, rel=1e-3)
 
 
-def test_covering_radius_input_handling():
+def test_worst_case_angular_error_input_handling():
     grid = _rotations_about_z(6)
-    radius = covering_radius(grid, n_probes=1000)
+    error = worst_case_angular_error(grid, n_probes=1000)
     batched = grid.reshape(2, 3, 3, 3).float().requires_grad_()
-    assert covering_radius(batched, n_probes=1000) == pytest.approx(radius, rel=1e-3)
+    assert worst_case_angular_error(batched, n_probes=1000) == pytest.approx(
+        error, rel=1e-3
+    )
     with pytest.raises(ValueError, match="shape"):
-        covering_radius(torch.zeros(5, 4))
+        worst_case_angular_error(torch.zeros(5, 4))
     with pytest.raises(ValueError, match="at least one"):
-        covering_radius(torch.zeros(0, 3, 3))
+        worst_case_angular_error(torch.zeros(0, 3, 3))
     with pytest.raises(ValueError, match="n_probes"):
-        covering_radius(grid, n_probes=0)
+        worst_case_angular_error(grid, n_probes=0)
 
 
-@pytest.mark.parametrize("rho", [60.0, 20.0, 10.0, 5.0])
-def test_grid_for_covering_radius_meets_target(rho):
-    grid = grid_for_covering_radius(rho)
+@pytest.mark.parametrize("max_error", [60.0, 20.0, 10.0, 5.0])
+def test_uniform_grid_with_max_error_meets_target(max_error):
+    grid = uniform_grid_with_max_error(max_error)
     assert grid.shape[1:] == (3, 3)
     assert torch.allclose(
         grid @ grid.mT, torch.eye(3, dtype=grid.dtype).expand_as(grid)
     )
-    assert 0.9 * rho < covering_radius(grid) <= rho
+    assert 0.9 * max_error < worst_case_angular_error(grid) <= max_error
 
 
-def test_grid_for_covering_radius_is_smallest():
+def test_uniform_grid_with_max_error_is_smallest():
     """No smaller grid with whole numbers of steps meets the target."""
-    rho = 25.0
-    size = len(grid_for_covering_radius(rho))
+    max_error = 25.0
+    size = len(uniform_grid_with_max_error(max_error))
+    # A single probe farther than max_error from a grid proves the grid fails
+    probes = _random_rotations(20_000, seed=3)
     n_checked = 0
     for n_theta in range(1, 12):
         for n_psi in range(1, 40):
             angles = _uniform_grid_angles(n_theta, n_psi)
             if len(angles) < size:
                 grid = _euler_zyz_to_matrices_zyx(angles)
-                assert covering_radius(grid, n_probes=5000) > rho
+                assert _distance_to_nearest(probes, grid).max() > max_error
                 n_checked += 1
     assert n_checked > 50
 
 
-def test_grid_for_covering_radius_limits():
-    assert len(grid_for_covering_radius(180.0)) == 2
-    for rho in (0.1, 0.0, -1.0, math.nan):
-        with pytest.raises(ValueError, match="rho must be at least"):
-            grid_for_covering_radius(rho)
+def test_uniform_grid_with_max_error_limits():
+    assert len(uniform_grid_with_max_error(180.0)) == 2
+    for max_error in (0.1, 0.0, -1.0, math.nan):
+        with pytest.raises(ValueError, match="max_error_degrees must be at least"):
+            uniform_grid_with_max_error(max_error)
 
 
 def test_table_is_sorted_and_matches_grids():
     table = _load_table()
-    radii = [radius for _, _, radius in table]
+    errors = [error for _, _, error in table]
     sizes = [
         len(_uniform_grid_angles(n_theta, 1)) * n_psi for n_theta, n_psi, _ in table
     ]
-    assert radii == sorted(set(radii), reverse=True)
+    assert errors == sorted(set(errors), reverse=True)
     assert sizes == sorted(sizes)
-    for n_theta, n_psi, radius in table[:200:20]:
+    for n_theta, n_psi, error in table[:200:20]:
         angles = _uniform_grid_angles(n_theta, n_psi)
         assert angles[:, 1].max() <= 180 + 1e-6
         assert angles[:, 2].unique().numel() == n_psi
-        measured = covering_radius(_euler_zyz_to_matrices_zyx(angles))
-        assert measured == pytest.approx(radius, rel=1e-3)
+        measured = worst_case_angular_error(_euler_zyz_to_matrices_zyx(angles))
+        assert measured == pytest.approx(error, rel=1e-3)

@@ -70,10 +70,11 @@ symmetric_geodesic_distance(R, R @ ops[3], ops)  # ~0 radians
 
 ### Worst-case angular error of a grid
 
-The covering radius of a set of rotations is the largest angular distance from any rotation to its nearest member, i.e. the worst-case error of a search over the set.
-It is close to the angular step of a uniform grid, not half of it:
+An exhaustive search over a set of rotations can only be as close to the true rotation as the nearest member of the set.
+`worst_case_angular_error` measures the largest such distance over all rotations, in degrees, for any `(..., 3, 3)` rotation matrices (this is the set's covering radius).
+For a uniform grid it is close to the angular step, not half of it:
 
-| `theta_step` = `psi_step` | rotations | covering radius |
+| `theta_step` = `psi_step` | rotations | worst-case error |
 | ---: | ---: | ---: |
 | 30° | 552 | 23.92° |
 | 15° | 4,416 | 12.45° |
@@ -82,14 +83,14 @@ It is close to the angular step of a uniform grid, not half of it:
 | 5° | 118,944 | 4.27° |
 | 3° | 550,320 | 2.58° |
 
-`covering_radius` measures it in degrees for any `(N, 3, 3)` rotation matrices, and `grid_for_covering_radius` returns the smallest uniform grid which meets a target, as rotation matrices acting on zyx column vectors.
+`uniform_grid_with_max_error` returns the smallest uniform grid whose worst-case error is at most a target, down to about 2°, as rotation matrices acting on zyx column vectors.
 
 ```python
-from torch_so3 import covering_radius, grid_for_covering_radius
+from torch_so3 import uniform_grid_with_max_error, worst_case_angular_error
 
-grid = grid_for_covering_radius(10.0)  # every rotation is within 10 degrees
-grid.shape  # (N, 3, 3)
-covering_radius(grid)
+grid = uniform_grid_with_max_error(10.0)  # every rotation is within 10 degrees
+grid.shape  # (9176, 3, 3)
+worst_case_angular_error(grid)  # 9.99
 ```
 
 ### Viewing-direction density on the H3 grid

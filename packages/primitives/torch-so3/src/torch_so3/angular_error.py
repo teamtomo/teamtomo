@@ -1,4 +1,4 @@
-"""Covering radius of sets of rotations: the worst-case angular error of a grid."""
+"""Worst-case angular error of an exhaustive search over a set of rotations."""
 
 import json
 import math
@@ -12,21 +12,23 @@ from scipy.spatial.transform import Rotation
 
 from torch_so3.uniform_so3_sampling import get_uniform_euler_angles
 
-_TABLE_PATH = Path(__file__).with_name("covering_radii.json")
+_TABLE_PATH = Path(__file__).with_name("uniform_grid_errors.json")
 
 
-def covering_radius(
+def worst_case_angular_error(
     rotation_matrices: torch.Tensor, n_probes: int = 200_000, seed: int = 0
 ) -> float:
-    """Measure the covering radius of a set of rotations.
+    """Measure the worst-case error of an exhaustive search over a set of rotations.
 
-    The covering radius is the largest angular distance from any rotation in SO(3) to
-    its nearest rotation in the set, i.e. the worst-case error of an exhaustive search
-    over the set. It is larger than half the angular step of a grid.
+    A search which scores every rotation in the set and keeps the best one is at best
+    as close to the true rotation as the nearest member of the set. This returns the
+    largest such distance over all rotations in SO(3), as an angle. For a uniform grid
+    it is close to the angular step, not half of it. (This is the covering radius of
+    the set.)
 
     It is measured by finding the distance from uniformly random probe rotations to
-    the set, then moving the worst probes uphill. The result is therefore a lower bound
-    on the true covering radius, typically within 0.1% of it.
+    the set, then moving the worst probes uphill. The result can therefore only be an
+    underestimate, typically by less than 0.1%.
 
     Parameters
     ----------
@@ -41,7 +43,7 @@ def covering_radius(
     Returns
     -------
     float
-        The covering radius in degrees.
+        The worst-case angular error in degrees.
     """
     if rotation_matrices.ndim < 2 or rotation_matrices.shape[-2:] != (3, 3):
         raise ValueError(
@@ -82,21 +84,23 @@ def covering_radius(
     return math.degrees(distances.max())
 
 
-def grid_for_covering_radius(rho: float) -> torch.Tensor:
-    """Get the smallest uniform SO(3) grid with a covering radius of at most `rho`.
+def uniform_grid_with_max_error(max_error_degrees: float) -> torch.Tensor:
+    """Get the smallest uniform SO(3) grid whose worst-case error is acceptable.
 
-    Every rotation in SO(3) is within `rho` degrees of a rotation in the grid.
+    Every rotation in SO(3) is within `max_error_degrees` of a rotation in the grid,
+    so an exhaustive search over the grid is never further than that from the truth.
 
     Candidates are the full `get_uniform_euler_angles` grids with the "uniform" base
     grid whose `theta_step` divides 180 degrees and whose `psi_step` divides 360 degrees
-    a whole number of times. Their covering radii were measured in advance, see
-    `covering_radius`. HEALPix base grids are not considered: the best are at most
-    about 6% smaller, and they are not available on Windows.
+    a whole number of times. Their errors were measured in advance with
+    `worst_case_angular_error`. HEALPix base grids are not considered: the best are at
+    most about 6% smaller, and they are not available on Windows.
 
     Parameters
     ----------
-    rho : float
-        Largest acceptable covering radius in degrees.
+    max_error_degrees : float
+        Largest acceptable worst-case error in degrees. The finest tabulated grid has
+        an error of about 1.94 degrees.
 
     Returns
     -------
@@ -104,12 +108,12 @@ def grid_for_covering_radius(rho: float) -> torch.Tensor:
         `(N, 3, 3)` rotation matrices which act on zyx column vectors, equal to
         `Rz(phi) @ Ry(theta) @ Rz(psi)`, with dtype float64.
     """
-    for n_theta, n_psi, radius in _load_table():
-        if radius <= rho:
+    for n_theta, n_psi, error in _load_table():
+        if error <= max_error_degrees:
             return _euler_zyz_to_matrices_zyx(_uniform_grid_angles(n_theta, n_psi))
     raise ValueError(
-        f"rho must be at least {_load_table()[-1][2]} degrees, the covering radius of "
-        f"the finest tabulated grid, got {rho}."
+        f"max_error_degrees must be at least {_load_table()[-1][2]}, the error of the "
+        f"finest tabulated grid, got {max_error_degrees}."
     )
 
 
@@ -119,10 +123,10 @@ def _normalise(q: np.ndarray) -> np.ndarray:
 
 @lru_cache(maxsize=1)
 def _load_table() -> list[tuple[int, int, float]]:
-    """Load `(n_theta, n_psi, covering radius)` of grids in order of increasing size.
+    """Load `(n_theta, n_psi, worst-case error)` of grids in order of increasing size.
 
-    Each grid has a smaller covering radius than every smaller grid, so the first one
-    which meets a target is the smallest. Written by `scripts/make_covering_table.py`.
+    Each grid has a smaller error than every smaller grid, so the first one which meets
+    a target is the smallest. Written by `scripts/make_uniform_grid_errors.py`.
     """
     return [
         (int(t), int(p), float(r)) for t, p, r in json.loads(_TABLE_PATH.read_text())
