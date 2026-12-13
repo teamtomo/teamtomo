@@ -87,7 +87,7 @@ stack.
 | `super_resolution` | `1` | `1`, `2`, `4` (each axis capped at the file's sub-pixel resolution, as in tifffile) |
 | `start`, `stop` | all | range of EER frames |
 | `drop_incomplete` | `True` | drop a last, short group |
-| `batch_size` | `1` | groups decoded per launch; `None` for all at once (see [Batch size](#batch-size)) |
+| `batch_size` | `8` | groups decoded per launch; `None` for all at once (see [Batch size](#batch-size)) |
 | `dtype` | `float32` | `float32`, `float16`, `int32`, `int16`, `uint16`, `uint8` or any other torch dtype; integer outputs wrap on overflow, as numpy does; `float16` rounds above 2048 counts |
 | `device` | `"cpu"` | output device; on a GPU the frames are decoded there |
 | `backend` | `None` | `"auto"`, `"mojo"` or `"reference"` (see below), fixed when you call `render_groups` |
@@ -180,18 +180,23 @@ The machine was busy: across repeated runs, CPU times moved by up to 30%
 |---|---|---:|---:|---:|---:|---:|
 | cpu | 1x | 1 | 138 | 2665 | 139 | |
 | cpu | 1x | 4 | 176 | 2094 | 620 | |
+| cpu | 1x | 8 \* | 125 | 2961 | 1171 | |
 | cpu | 1x | 16 | 124 | 2978 | 2205 | |
 | cpu | 1x | all (41) | 118 | 3120 | 2898 | |
 | mps | 1x | 1 | 114 | 3248 | 49 | 67 |
 | mps | 1x | 4 | 96 | 3861 | 79 | 268 |
+| mps | 1x | 8 \* | 85 | 4328 | 167 | 537 |
 | mps | 1x | 16 | 87 | 4218 | 150 | 1074 |
 | mps | 1x | all (41) | 80 | 4619 | 157 | 2751 |
 | cpu | 4x | 1 | 327 | 220 | 2152 | |
-| cpu | 4x | all (8) | 295 | 244 | 8625 | |
+| cpu | 4x | 8 = all (8) | 295 | 244 | 8625 | |
 | mps | 4x | 1 | 71 | 1019 | 22 | 1074 |
-| mps | 4x | all (8) | 66 | 1084 | 31 | 8590 |
+| mps | 4x | 8 = all (8) | 66 | 1084 | 31 | 8590 |
 
-(4x: the first 72 frames, 8 groups of 1 GB.)
+(4x: the first 72 frames, 8 groups of 1 GB, so `batch_size=8` is all of
+them.) \* `batch_size=8`, the default, at 1x: times and host memory from an
+earlier run of the same script (the machine was later too busy to time it
+again); its GPU memory is from a later run.
 
 - Memory grows with `batch_size`. On the CPU the peak is about two launches'
   outputs, because the loop still holds the last group of one launch while the
@@ -202,8 +207,9 @@ The machine was busy: across repeated runs, CPU times moved by up to 30%
   and macOS does that more slowly for some sizes (`batch_size` 3 to 8 at 1x).
 - On an Apple GPU at 1x, larger batches are up to 1.4x faster (fewer launches
   and uploads). At 4x the work per group hides that, and they gain under 10%.
-- The default, 1, keeps memory to about two groups: 4x groups are 1 GB each.
-  For speed on a GPU at 1x, pass `batch_size=16` or `None`.
+- The default, 8, holds 0.5 GB per launch at 1x (about 1 GB at the peak) and
+  gets most of the GPU's gain from batching. At 4x a launch of 8 is 8.6 GB:
+  pass `batch_size=1` there to keep memory to about two groups.
 
 Peak GPU memory is torch's allocated memory as each group is yielded, which
 misses the second launch's output while it overlaps with the first; the

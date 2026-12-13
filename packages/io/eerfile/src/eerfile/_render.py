@@ -390,7 +390,7 @@ def _render_reference(
 
 
 # groups each launch renders by default (see `render_groups`, README)
-DEFAULT_BATCH_SIZE = 1
+DEFAULT_BATCH_SIZE = 8
 
 
 class GroupIterator(Iterator[torch.Tensor]):
@@ -486,7 +486,7 @@ def render_groups(
         Drop a last group with fewer than ``frames_per_group`` frames (default),
         or keep it.
     batch_size: int or None
-        Groups each launch renders (default 1); ``None`` renders all at once.
+        Groups each launch renders (default 8); ``None`` renders all at once.
         Larger batches are faster on a GPU at 1x (up to 1.4x on an M4 Pro),
         barely on the CPU, and hold ``batch_size`` groups (two launches' worth
         while the next launch runs, if you keep the last group).
