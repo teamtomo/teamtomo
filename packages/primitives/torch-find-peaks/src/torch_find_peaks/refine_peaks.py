@@ -98,8 +98,6 @@ def _fit_gaussians(
         The fitted parameters, and the fitted Gaussians evaluated in the boxes.
     """
     n, boxsize = boxes.shape[:2]
-    if n == 0:
-        return params, boxes
     ndim = boxes.ndim - 1
     device = boxes.device
     if steps_per_check is None:
@@ -163,6 +161,10 @@ def _refine_peaks_2d_torch(
         A tensor of shape (n, 5) containing the fitted parameters for each peak.
         Each row contains [amplitude, y, x, sigma_y, sigma_x].
     """
+    if len(peak_data) == 0:
+        # nothing to fit, and cropping zero boxes fails on MPS
+        return peak_data
+
     # Crop regions around peaks
     coords = peak_data[:, 1:3]
     boxes = subpixel_crop_2d(image, coords, boxsize).detach()
@@ -305,6 +307,11 @@ def _refine_peaks_3d_torch(
     torch.Tensor
         The fitted Gaussians evaluated in the boxes.
     """
+    if len(peak_data) == 0:
+        # nothing to fit, and cropping zero boxes fails on MPS
+        boxes = volume.new_zeros((0, *[boxsize] * 3))
+        return peak_data, boxes, boxes
+
     # Crop regions around peaks
     coords = peak_data[:, 1:4]
     boxes = subpixel_crop_3d(volume, coords, boxsize).detach()

@@ -235,9 +235,22 @@ def test_refine_peaks_accepts_dataframe_on_device(ndim, device):
     )
 
 
+@pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("ndim", [2, 3])
-def test_refine_peaks_without_peaks(ndim):
-    """No peaks in, no peaks out."""
+def test_refine_peaks_without_peaks(ndim, device):
+    """No peaks in, no peaks out, on the device of the data."""
     refine = refine_peaks_2d if ndim == 2 else refine_peaks_3d
-    fitted = refine(torch.zeros((30,) * ndim), torch.zeros((0, ndim)), boxsize=10)
-    assert fitted.shape == (0, 1 + 2 * ndim)
+    data = torch.zeros((30,) * ndim, device=device)
+    columns = [*"zyx"[-ndim:], "height"]
+    empty_dataframe = pd.DataFrame({c: pd.Series(dtype="float32") for c in columns})
+    for peaks in (torch.zeros((0, ndim)), empty_dataframe):
+        fitted = refine(data, peaks, boxsize=10)
+        assert fitted.shape == (0, 1 + 2 * ndim)
+        assert fitted.dtype == torch.float32
+        assert fitted.device.type == device
+    if ndim == 3:
+        diagnostic = refine(
+            data, torch.zeros((0, 3)), boxsize=10, return_as="diagnostic"
+        )
+        assert diagnostic["refined_peaks"].shape == (0, 7)
+        assert diagnostic["boxes"].shape == (0, 10, 10, 10)
