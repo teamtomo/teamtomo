@@ -11,7 +11,12 @@ One function: rotation matrices in, a matplotlib figure out. Each pose's viewing
 direction (with its symmetry mates, optionally) is binned on an
 [H3](https://h3geo.org) equal-area hexagonal grid of the sphere and drawn as
 density relative to a uniform distribution on polar axes over the upper
-hemisphere. The package reads no files and has no command line tool.
+hemisphere.
+
+This package only draws. The binning and density are computed by
+[`torch_so3.h3`](../../primitives/torch-so3/README.md#viewing-direction-density-on-the-h3-grid),
+and the symmetry operators come from `torch_so3.point_group_operators`; use
+those directly for the numbers without a plot.
 
 ## Usage
 
@@ -24,9 +29,7 @@ fig, ax = plot_orientation_distribution(R, resolution=2, symmetry="D7")
 fig.savefig("orientation_distribution.png", dpi=150)
 ```
 
-Options: `colormap` (any name from the
-[cmap catalog](https://cmap-docs.readthedocs.io/en/stable/catalog/), or a
-matplotlib colormap), `vmax` (top of the colour scale; the data maximum by
+Options: `colormap` (a matplotlib colormap or its name), `vmax` (top of the colour scale; the data maximum by
 default), `colorbar`, `figsize`, `fold_antipodal` and `ax`. Pass `ax` to draw
 into an existing figure, e.g. side by side:
 
@@ -71,9 +74,9 @@ the same place. The function never saves and never selects a matplotlib backend.
   hemisphere is shown at its opposite. Binning is on the whole sphere and each
   point shows the mean density at `d` and `-d`, so uniform stays 1.
 - **Symmetry**: pose `R` of a symmetric volume is equivalent to `R @ S` for each
-  point-group operator `S`. `Cn` and `Dn` have the n-fold axis along z and `Dn`
-  a 2-fold along x, as in RELION. `T`, `O` and `I` use scipy's orientation
-  (`Rotation.create_group`), which need not match RELION's settings.
+  point-group operator `S`. `symmetry` takes the symbols of
+  `torch_so3.point_group_operators` (`Cn`, `Dn`, `T`, `O`, `I1`-`I4`; bare `I`
+  is rejected as ambiguous), whose docstring gives each group's frame.
 
 ### Matrices from RELION or cryoSPARC
 

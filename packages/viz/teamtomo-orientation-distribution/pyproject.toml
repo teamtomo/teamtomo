@@ -45,11 +45,10 @@ classifiers = [
 keywords = ["cryo-EM", "orientation distribution", "visualization"]
 # Add your package dependencies here
 dependencies = [
-    "cmap",
-    "h3>=4",
     "matplotlib",
     "numpy",
-    "scipy",
+    "torch",
+    "torch-so3>0.6.0",  # torch_so3.h3
 ]
 
 [project.urls]

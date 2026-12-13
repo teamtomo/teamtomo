@@ -9,6 +9,7 @@ matplotlib.use("Agg")
 
 import numpy as np
 import pytest
+import torch
 from matplotlib import pyplot as plt
 from scipy.spatial.transform import Rotation
 
@@ -41,7 +42,7 @@ def test_readme_example(poses, tmp_path):
 
 def test_density_mesh_and_axes(poses):
     fig, ax = plot_orientation_distribution(
-        poses, resolution=1, colormap="cmocean:thermal", vmax=2.0, colorbar=True
+        poses, resolution=1, colormap="cividis", vmax=2.0, colorbar=True
     )
     [mesh] = ax.collections
     assert mesh.get_clim() == (0.0, 2.0)
@@ -56,6 +57,37 @@ def test_vmax_defaults_to_data_max(poses):
     _, ax = plot_orientation_distribution(poses, resolution=1)
     [mesh] = ax.collections
     assert mesh.get_clim() == (0.0, float(np.max(mesh.get_array())))
+
+
+def test_accepts_tensors_and_matches_numpy(poses):
+    _, ax_np = plot_orientation_distribution(poses, resolution=1, symmetry="C3")
+    tensor = torch.from_numpy(np.ascontiguousarray(poses)).float()
+    _, ax_t = plot_orientation_distribution(tensor, resolution=1, symmetry="C3")
+    np.testing.assert_allclose(
+        ax_np.collections[0].get_array(), ax_t.collections[0].get_array()
+    )
+
+
+def test_bare_icosahedral_symbol_is_rejected(poses):
+    """torch_so3 makes the icosahedral setting explicit: I1-I4, not I."""
+    with pytest.raises(ValueError, match="ambiguous"):
+        plot_orientation_distribution(poses, symmetry="I")
+    plot_orientation_distribution(poses, resolution=0, symmetry="I2")
+
+
+def test_display_only_imports():
+    """Processing lives in torch_so3: the package imports no h3, scipy or cmap."""
+    src = Path(tod.__file__).parent
+    for module in src.glob("*.py"):
+        for node in ast.walk(ast.parse(module.read_text())):
+            if isinstance(node, ast.Import | ast.ImportFrom):
+                names = (
+                    [a.name for a in node.names]
+                    if isinstance(node, ast.Import)
+                    else [node.module or ""]
+                )
+                for name in names:
+                    assert name.split(".")[0] not in {"h3", "scipy", "cmap"}, name
 
 
 def test_draws_into_existing_polar_axes(poses):

@@ -68,3 +68,23 @@ ops = point_group_operators("D7")  # (14, 3, 3)
 R = point_group_operators("O")[5]  # any rotation matrix acting on zyx vectors
 symmetric_geodesic_distance(R, R @ ops[3], ops)  # ~0 radians
 ```
+
+### Viewing-direction density on the H3 grid
+
+`torch_so3.h3` bins the viewing directions of poses on the [H3](https://h3geo.org) equal-area hexagonal grid of the sphere (resolutions 0-5, ~20° down to ~0.17° cells) and gives each cell's density relative to uniform: its share of the directions divided by its share of the sphere's area, so a uniform set of directions is 1 everywhere.
+A pose is a zyx rotation matrix `R` as in `torch-fourier-slice` (the image is the volume rotated by `R`, projected along z), so its viewing direction is `R.T @ (1, 0, 0) == R[0, :]`.
+
+```python
+from torch_so3 import point_group_operators
+from torch_so3.h3 import hemisphere_density, viewing_direction_density
+
+ops = point_group_operators("D7")
+cells, density = viewing_direction_density(R, resolution=2, symmetry_operators=ops)
+
+# the same density on a polar grid over the upper hemisphere, with the lower
+# hemisphere folded onto it, ready for PolarAxes.pcolormesh
+azimuth_edges, polar_edges, grid = hemisphere_density(cells, density, resolution=2)
+```
+
+The building blocks are also public: `viewing_directions`, `directions_to_cells`, `cells_to_directions`, `count_directions`, `density_relative_to_uniform`, `lookup_cell_values` and `hemisphere_grid`.
+`teamtomo-orientation-distribution` plots this density.

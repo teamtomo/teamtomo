@@ -44,7 +44,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 # add your package dependencies here
-dependencies = ["torch", "numpy", "healpy; platform_system != 'Windows'"]
+dependencies = ["torch", "numpy", "h3>=4", "healpy; platform_system != 'Windows'"]
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"

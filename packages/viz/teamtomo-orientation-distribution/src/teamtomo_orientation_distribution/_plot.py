@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from teamtomo_orientation_distribution._hemisphere import orientation_density
+import numpy as np
+import torch
+from torch_so3 import point_group_operators
+from torch_so3.h3 import hemisphere_density, viewing_direction_density
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
-    from matplotlib.colors import Colormap as MplColormap
+    from matplotlib.colors import Colormap
     from matplotlib.figure import Figure
     from matplotlib.projections.polar import PolarAxes
     from numpy.typing import ArrayLike
@@ -36,10 +39,10 @@ def _polar_axes(ax: Axes | None, figsize: tuple[float, float]) -> PolarAxes:
 
 
 def plot_orientation_distribution(
-    rotation_matrices: ArrayLike,
+    rotation_matrices: torch.Tensor | ArrayLike,
     resolution: int = 2,
     symmetry: str | None = None,
-    colormap: str | MplColormap = "viridis",
+    colormap: str | Colormap = "viridis",
     vmax: float | None = None,
     ax: Axes | None = None,
     figsize: tuple[float, float] = (3.0, 3.0),
@@ -48,11 +51,14 @@ def plot_orientation_distribution(
 ) -> tuple[Figure, PolarAxes]:
     """Plot the density of viewing directions of a set of poses.
 
-    Each pose's viewing direction (with its symmetry mates if ``symmetry`` is
-    given) is binned on the H3 equal-area hexagonal grid of the sphere and drawn
-    on polar axes over the upper hemisphere: the radius is the direction's angle
-    from the volume's z axis (0° at the centre: top views; 90° at the rim: side
-    views) and the angle its azimuth, counter-clockwise from x towards y.
+    The density is computed by ``torch_so3.h3`` (``viewing_direction_density``
+    then ``hemisphere_density``, with ``torch_so3.point_group_operators`` for
+    ``symmetry``); this function only draws it. Each pose's viewing direction
+    (with its symmetry mates if ``symmetry`` is given) is binned on the H3
+    equal-area hexagonal grid of the sphere and drawn on polar axes over the
+    upper hemisphere: the radius is the direction's angle from the volume's z
+    axis (0° at the centre: top views; 90° at the rim: side views) and the
+    angle its azimuth, counter-clockwise from x towards y.
 
     Conventions:
 
@@ -69,27 +75,25 @@ def plot_orientation_distribution(
       image of one along ``d``. Binning is on the whole sphere and each point
       shows the mean density at ``d`` and ``-d``, so uniform stays 1.
     - Pose ``R`` of a symmetric volume is equivalent to ``R @ S`` for each
-      point-group operator ``S``. ``Cn`` and ``Dn`` have their n-fold axis along
-      z and ``Dn`` a 2-fold along x, as in RELION; ``T``, ``O`` and ``I`` use
-      scipy's ``Rotation.create_group`` orientation.
+      point-group operator ``S``; the operators and their frames are those of
+      ``torch_so3.point_group_operators``.
 
     The function never selects a matplotlib backend and never saves; call
     ``fig.savefig`` on the result.
 
     Parameters
     ----------
-    rotation_matrices : ArrayLike
+    rotation_matrices : torch.Tensor | ArrayLike
         ``(..., 3, 3)`` zyx rotation matrices; all leading axes are pooled.
     resolution : int
         H3 grid resolution, 0 (122 cells, ~20° apart) to 5 (2,016,842 cells,
         ~0.17°): 1 is ~7.5°, 2 ~3°, 3 ~1°, 4 ~0.4°.
     symmetry : str | None
-        Point group to expand the poses by: ``Cn``, ``Dn`` (n >= 1), ``T``, ``O``
-        or ``I``.
+        Point group to expand the poses by, any symbol that
+        ``torch_so3.point_group_operators`` accepts: ``Cn``, ``Dn``, ``T``,
+        ``O`` or ``I1``-``I4``.
     colormap : str | matplotlib.colors.Colormap
-        Any name in the ``cmap`` catalog
-        (https://cmap-docs.readthedocs.io/en/stable/catalog/), which includes the
-        matplotlib names, or a matplotlib colormap.
+        A matplotlib colormap or the name of one.
     vmax : float | None
         Density at the top of the colour scale; the maximum if None. The bottom
         is 0.
@@ -109,27 +113,28 @@ def plot_orientation_distribution(
     fig, ax : tuple[Figure, PolarAxes]
         The figure and the polar axes drawn into.
     """
-    from cmap import Colormap
-
-    if isinstance(colormap, str):
-        mpl_colormap = Colormap(colormap).to_mpl()
-    else:
-        mpl_colormap = colormap
-
-    azimuth_edges, polar_edges, density = orientation_density(
-        rotation_matrices,
-        resolution=resolution,
-        symmetry=symmetry,
-        fold_antipodal=fold_antipodal,
+    if not isinstance(rotation_matrices, torch.Tensor):
+        # copy: numpy views such as R[..., ::-1, ::-1] have negative strides
+        rotation_matrices = torch.from_numpy(np.array(rotation_matrices, dtype=float))
+    operators = None
+    if symmetry is not None:
+        operators = point_group_operators(
+            symmetry, dtype=rotation_matrices.dtype, device=rotation_matrices.device
+        )
+    cells, cell_density = viewing_direction_density(
+        rotation_matrices, resolution=resolution, symmetry_operators=operators
+    )
+    azimuth_edges, polar_edges, density = hemisphere_density(
+        cells, cell_density, resolution=resolution, fold_antipodal=fold_antipodal
     )
 
     polar_ax = _polar_axes(ax, figsize)
     fig = polar_ax.get_figure(root=True)
     mesh = polar_ax.pcolormesh(
-        azimuth_edges,
-        polar_edges,
-        density,
-        cmap=mpl_colormap,
+        azimuth_edges.numpy(),
+        polar_edges.numpy(),
+        density.cpu().numpy(),
+        cmap=colormap,
         vmin=0.0,
         vmax=vmax,
         shading="flat",
