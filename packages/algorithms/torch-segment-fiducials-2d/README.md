@@ -16,7 +16,3 @@ This package is a thin wrapper that keeps existing code working and emits a `Dep
 | `predict_fiducial_mask(image, pixel_spacing, probability_threshold)` | `predict_mask(image, pixel_spacing, "fiducial", threshold=probability_threshold)` |
 
 The new functions return results on the device of `image`; these wrappers return them on the CPU.
-
-## Training
-
-Training is not part of the installed package. The training code (Lightning module, dataset, data download) lives in [`training/`](training) and needs the `train` dependency group. See [training/README.md](training/README.md).

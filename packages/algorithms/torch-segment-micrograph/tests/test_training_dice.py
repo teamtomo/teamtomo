@@ -7,7 +7,7 @@ from einops import rearrange
 
 # training/ holds scripts, not an installed package; dice.py only needs torch
 sys.path.insert(0, str(Path(__file__).parents[1] / "training"))
-from dice import dice_coefficient  # noqa: E402
+from dice import dice_coefficient
 
 
 def test_dice_coefficient():

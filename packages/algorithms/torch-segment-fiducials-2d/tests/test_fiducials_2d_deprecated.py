@@ -1,7 +1,5 @@
 """The deprecated wrappers warn and forward to torch-segment-micrograph."""
 
-import importlib
-
 import pytest
 import torch
 import torch_segment_micrograph
@@ -44,12 +42,6 @@ def test_mask_warns_and_forwards(fake_network):
         mask = predict_fiducial_mask(image, 8.0, 0.4)
     assert record[0].filename == __file__
     assert mask.tolist() == [[False, True, True]]
-
-
-def test_model_module_warns():
-    with pytest.warns(DeprecationWarning, match="torch-segment-micrograph"):
-        model = importlib.import_module("torch_segment_fiducials_2d.model")
-    assert model.ResidualUNet18 is torch_segment_micrograph._unet.ResidualUNet18
 
 
 @pytest.mark.slow

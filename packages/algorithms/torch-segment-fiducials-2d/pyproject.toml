@@ -44,15 +44,13 @@ classifiers = [
     "Typing :: Typed",
 ]
 # add your package dependencies here
-dependencies = ["torch", "numpy", "torch-segment-micrograph"]
+dependencies = ["torch", "torch-segment-micrograph"]
 
 # https://peps.python.org/pep-0621/#dependencies-optional-dependencies
 # "extras" (e.g. for `pip install .[test]`)
 [dependency-groups]
 # add dependencies used for testing here
-test = ["pytest", "pytest-cov", "einops"]
-# dependencies of the training scripts in training/, not needed for inference
-train = ["einops", "lightning", "torchvision", "imageio", "typer", "zenodo-get"]
+test = ["pytest", "pytest-cov"]
 # add anything else you like to have in your dev environment here
 dev = [
     { include-group = "test" },
@@ -97,5 +95,4 @@ ignore = [
     ".pre-commit-config.yaml",
     ".ruff_cache/**/*",
     "tests/**/*",
-    "training/**/*",
 ]

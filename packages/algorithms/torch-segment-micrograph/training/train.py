@@ -2,8 +2,8 @@
 
 Run from the repository root with the package's `train` dependency group:
 
-    uv run --package torch-segment-fiducials-2d --group train \
-        packages/algorithms/torch-segment-fiducials-2d/training/train.py --help
+    uv run --package torch-segment-micrograph --group train \
+        packages/algorithms/torch-segment-micrograph/training/train.py --help
 """
 
 from pathlib import Path

@@ -2,7 +2,7 @@
 
 `FiducialSegmentationModule` subclasses `ResidualUNet18`, so its state dict has
 the same keys as the plain network. Checkpoints written during training can be
-passed straight to `predict_fiducial_probabilities(model_checkpoint_file=...)`,
+passed straight to `predict_probabilities(..., "fiducial", model_checkpoint_file=...)`,
 and the released checkpoint can be loaded here for fine-tuning.
 """
 
@@ -16,7 +16,7 @@ from dice import dice_loss, dice_score
 from torch import optim
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
-from torch_segment_fiducials_2d.model import ResidualUNet18
+from torch_segment_micrograph._unet import ResidualUNet18
 
 
 class FiducialSegmentationModule(ResidualUNet18, L.LightningModule):

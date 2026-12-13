@@ -59,6 +59,8 @@ repository = "https://github.com/teamtomo/teamtomo"
 # https://peps.python.org/pep-0735/
 [dependency-groups]
 test = ["pytest", "pytest-cov"]
+# dependencies of the training scripts in training/, not needed for inference
+train = ["einops", "numpy", "lightning", "torchvision", "imageio", "typer", "zenodo-get"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -105,6 +107,8 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*.py" = ["D", "S"]
+# scripts, not the installed package; typer declares options in argument defaults
+"training/*.py" = ["D", "B008"]
 
 # https://docs.astral.sh/ruff/formatter/
 [tool.ruff.format]
@@ -148,4 +152,9 @@ source = ["torch_segment_micrograph"]
 # add files that you want check-manifest to explicitly ignore here
 # (files that are in the repo but shouldn't go in the package)
 [tool.check-manifest]
-ignore = [".pre-commit-config.yaml", ".ruff_cache/**/*", "tests/**/*"]
+ignore = [
+    ".pre-commit-config.yaml",
+    ".ruff_cache/**/*",
+    "tests/**/*",
+    "training/**/*",
+]

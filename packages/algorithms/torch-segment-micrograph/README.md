@@ -30,3 +30,7 @@ mask = predict_mask(image, 1.35, "fiducial")  # threshold defaults to the featur
 - `pixel_spacing` is in Å/px. Images are rescaled to the network's pixel spacing internally, and outputs come back at the input size.
 - Outputs are on the same device as the input. `device=` picks where the network runs; by default it uses CUDA, then MPS, then CPU.
 - `FeatureInfo` gives each network's citation.
+
+## Training
+
+The code that trained the fiducial network lives in [`training/`](training). It is not part of the installed package; see [training/README.md](training/README.md).

@@ -3,9 +3,8 @@ from os import PathLike
 from pathlib import Path
 
 import lightning as L
-from torch.utils.data import DataLoader, random_split
-
 from dataset import FiducialSegmentationDataset
+from torch.utils.data import DataLoader, random_split
 
 
 class FiducialDataModule(L.LightningDataModule):

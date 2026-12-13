@@ -5586,14 +5586,12 @@ test = [
 name = "torch-segment-fiducials-2d"
 source = { editable = "packages/algorithms/torch-segment-fiducials-2d" }
 dependencies = [
-    { name = "numpy" },
     { name = "torch" },
     { name = "torch-segment-micrograph" },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "einops" },
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
@@ -5601,29 +5599,18 @@ dev = [
     { name = "rich" },
 ]
 test = [
-    { name = "einops" },
     { name = "pytest" },
     { name = "pytest-cov" },
-]
-train = [
-    { name = "einops" },
-    { name = "imageio" },
-    { name = "lightning" },
-    { name = "torchvision" },
-    { name = "typer" },
-    { name = "zenodo-get" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "numpy" },
     { name = "torch" },
     { name = "torch-segment-micrograph", editable = "packages/algorithms/torch-segment-micrograph" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "einops" },
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
@@ -5631,17 +5618,8 @@ dev = [
     { name = "rich" },
 ]
 test = [
-    { name = "einops" },
     { name = "pytest" },
     { name = "pytest-cov" },
-]
-train = [
-    { name = "einops" },
-    { name = "imageio" },
-    { name = "lightning" },
-    { name = "torchvision" },
-    { name = "typer" },
-    { name = "zenodo-get" },
 ]
 
 [[package]]
@@ -5671,6 +5649,15 @@ test = [
     { name = "pytest" },
     { name = "pytest-cov" },
 ]
+train = [
+    { name = "einops" },
+    { name = "imageio" },
+    { name = "lightning" },
+    { name = "numpy" },
+    { name = "torchvision" },
+    { name = "typer" },
+    { name = "zenodo-get" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -5696,6 +5683,15 @@ dev = [
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+]
+train = [
+    { name = "einops" },
+    { name = "imageio" },
+    { name = "lightning" },
+    { name = "numpy" },
+    { name = "torchvision" },
+    { name = "typer" },
+    { name = "zenodo-get" },
 ]
 
 [[package]]
