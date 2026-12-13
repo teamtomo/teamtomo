@@ -36,12 +36,14 @@ def read(
     """
     if _backend.resolve(backend) == "reference":
         return _read_reference(filename, super_resolution)
-    from ._render import render_groups
+    from ._render import group_offsets, read_layout, render_groups_from_layout
 
-    frames = render_groups(
-        filename,
-        1,
-        super_resolution=super_resolution,
+    layout = read_layout(filename)
+    frames = render_groups_from_layout(
+        layout,
+        np.arange(layout.n_frames, dtype=np.int64),
+        group_offsets(layout.n_frames, 1, drop_incomplete=True),
+        factor=super_resolution,
         dtype=torch.uint8,
         backend=backend,
     ).numpy()
@@ -102,13 +104,14 @@ def read_frames(
             else:
                 eer_frames = tiff.asarray(key=slice(start_frame, end_frame), series=0)
         return eer_frames
-    from ._render import read_layout, render_frame_groups
+    from ._render import read_layout, render_groups_from_layout
 
-    n = read_layout(filename).n_frames
-    indices = range(n)[slice(start_frame, end_frame)]
-    frames = render_frame_groups(
-        filename,
-        [[i] for i in indices],
+    layout = read_layout(filename)
+    indices = np.arange(layout.n_frames, dtype=np.int64)[start_frame:end_frame]
+    frames = render_groups_from_layout(
+        layout,
+        indices,
+        np.arange(len(indices) + 1, dtype=np.int64),
         factor=super_resolution,
         dtype=torch.uint8,
         backend=backend,

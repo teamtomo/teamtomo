@@ -13,8 +13,21 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
+import eerfile
 from eerfile.testing import random_events, write_eer
+
+
+def render_groups(*args, **kwargs) -> torch.Tensor:
+    """``eerfile.render_groups``, its groups stacked into one tensor."""
+    return torch.stack(list(eerfile.render_groups(*args, **kwargs)))
+
+
+def render_frame_groups(*args, **kwargs) -> torch.Tensor:
+    """``eerfile.render_frame_groups``, its groups stacked into one tensor."""
+    return torch.stack(list(eerfile.render_frame_groups(*args, **kwargs)))
+
 
 # EMPIAR-10973 (apoferritin, Falcon 4, 371 frames, compression 65001), one movie
 REAL_MOVIE = "FoilHole_2851198_Data_2816361_2816363_20210904_123726_EER.eer"

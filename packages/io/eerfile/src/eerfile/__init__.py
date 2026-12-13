@@ -3,8 +3,8 @@
 - :func:`read` / :func:`read_frames` -- EER frames as numpy arrays.
 - :func:`render` -- frames summed to a target dose per output frame (numpy).
 - :func:`render_groups` -- the fast path: decode, render (optionally at 2x / 4x
-  super-resolution) and sum groups of frames straight into a torch tensor, on
-  CPU or GPU.
+  super-resolution) and sum groups of frames into torch tensors, on CPU or
+  GPU, yielded one group at a time.
 - :func:`read_header` -- the acquisition metadata (:class:`EERHeader`).
 
 The decoder is native Mojo code where it is installed (Linux, Apple Silicon
@@ -22,7 +22,7 @@ __author__ = "Alister Burt"
 __email__ = "alisterburt@gmail.com"
 
 from ._mojo_backend import MojoFallbackError, MojoFallbackWarning
-from ._render import render_frame_groups, render_groups
+from ._render import GroupIterator, render_frame_groups, render_groups
 from .backend import get_backend, mojo_available, set_backend, use_backend
 from .data_models import EERHeader
 from .read_eer import read, read_frames
@@ -38,6 +38,7 @@ def read_header(file: str | os.PathLike) -> EERHeader:
 
 __all__ = [
     "EERHeader",
+    "GroupIterator",
     "MojoFallbackError",
     "MojoFallbackWarning",
     "get_backend",

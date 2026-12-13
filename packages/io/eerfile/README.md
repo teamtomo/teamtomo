@@ -54,20 +54,30 @@ header = eerfile.read_header("movie.eer")  # also EERHeader.from_file
 
 The fast path to torch is `render_groups`. It sums consecutive EER frames into
 groups, on the CPU or straight onto a GPU, at sensor resolution or 2x / 4x
-super-resolution:
+super-resolution, and yields the groups one at a time, as `(h, w)` tensors:
 
 ```python
 import torch
 import eerfile
 
 # 20 EER frames per output image, float32, on the GPU, 2x super-resolution
-images = eerfile.render_groups(
+for image in eerfile.render_groups(
     "movie.eer", 20, super_resolution=2, device="cuda", dtype=torch.float32
-)
+):
+    ...
+
+# all groups as one (n, h, w) tensor
+images = torch.stack(list(eerfile.render_groups("movie.eer", 20)))
 
 # any groups of frames (e.g. grouped by dose, or skipping some frames)
-images = eerfile.render_frame_groups("movie.eer", [[0, 1, 2], [3, 4], [7]])
+groups = eerfile.render_frame_groups("movie.eer", [[0, 1, 2], [3, 4], [7]])
 ```
+
+Each kernel launch decodes `batch_size` groups at once into a new tensor, and
+the iterator yields views of it. A group you keep stays valid after later
+launches (no buffer is reused), and a launch's memory is freed once you hold
+none of its groups. The iterator has a `len()` and the `shape` of the whole
+stack.
 
 `render_groups` arguments:
 
@@ -77,13 +87,13 @@ images = eerfile.render_frame_groups("movie.eer", [[0, 1, 2], [3, 4], [7]])
 | `super_resolution` | `1` | `1`, `2`, `4` (each axis capped at the file's sub-pixel resolution, as in tifffile) |
 | `start`, `stop` | all | range of EER frames |
 | `drop_incomplete` | `True` | drop a last, short group |
+| `batch_size` | `1` | groups decoded per launch; `None` for all at once (see [Batch size](#batch-size)) |
 | `dtype` | `float32` | `float32`, `float16`, `int32`, `int16`, `uint16`, `uint8` or any other torch dtype; integer outputs wrap on overflow, as numpy does; `float16` rounds above 2048 counts |
 | `device` | `"cpu"` | output device; on a GPU the frames are decoded there |
-| `backend` | `None` | `"auto"`, `"mojo"` or `"reference"` (see below) |
+| `backend` | `None` | `"auto"`, `"mojo"` or `"reference"` (see below), fixed when you call `render_groups` |
 | `io` | `"auto"` | `"mmap"`, `"read"` or `"pread"` (see [Design](#design)) |
 | `decode_on` | `"auto"` | for a GPU `device`: `"device"` or `"cpu"` (decode on the CPU and copy) |
 | `threads` | torch's | most CPU threads |
-| `out` | | a tensor to write into |
 
 `read`, `read_frames` and `render` also take `super_resolution=` and
 `backend=` as keyword arguments. Their defaults give the outputs of eerfile
@@ -112,7 +122,8 @@ The two backends give identical outputs, bit for bit (see [Tests](#tests)).
 One public movie, [EMPIAR-10973](https://www.ebi.ac.uk/empiar/EMPIAR-10973/):
 Falcon 4, 4096 x 4096, 371 frames, compression 65001, 145 MB, about 250,000
 events per frame. Each time covers the whole call, from the file on disk to a
-torch tensor of grouped images (float32, on the device): parsing the TIFF,
+torch tensor of grouped images (float32, on the device, all groups in one
+launch: `batch_size=None`): parsing the TIFF,
 reading, decoding, rendering, summing, and any copy to the GPU. The machine is
 an Apple M4 Pro (10 performance cores, torch's default of 10 threads) running
 macOS 15.
@@ -156,6 +167,48 @@ Summary:
 - On the GPU, decoding there beats decoding on the CPU and copying at every
   factor (1.3 to 2.4x), so it is the default.
 - Cold reads add 50 to 80 ms (an SSD at about 2 GB/s).
+
+### Batch size
+
+The same movie streamed in groups of 9 frames (41 groups, float32, 67 MB a
+group at 1x), each group dropped once the loop has it. Best of 10 warm runs
+(5 at 4x). Peak memory is above what the process held before the first run.
+The machine was busy: across repeated runs, CPU times moved by up to 30%
+(`batch_size=1` at 1x took 106 to 138 ms).
+
+| device | factor | `batch_size` | ms | EER frames/s | peak host MB | peak GPU MB |
+|---|---|---:|---:|---:|---:|---:|
+| cpu | 1x | 1 | 138 | 2665 | 139 | |
+| cpu | 1x | 4 | 176 | 2094 | 620 | |
+| cpu | 1x | 16 | 124 | 2978 | 2205 | |
+| cpu | 1x | all (41) | 118 | 3120 | 2898 | |
+| mps | 1x | 1 | 114 | 3248 | 49 | 67 |
+| mps | 1x | 4 | 96 | 3861 | 79 | 268 |
+| mps | 1x | 16 | 87 | 4218 | 150 | 1074 |
+| mps | 1x | all (41) | 80 | 4619 | 157 | 2751 |
+| cpu | 4x | 1 | 327 | 220 | 2152 | |
+| cpu | 4x | all (8) | 295 | 244 | 8625 | |
+| mps | 4x | 1 | 71 | 1019 | 22 | 1074 |
+| mps | 4x | all (8) | 66 | 1084 | 31 | 8590 |
+
+(4x: the first 72 frames, 8 groups of 1 GB.)
+
+- Memory grows with `batch_size`. On the CPU the peak is about two launches'
+  outputs, because the loop still holds the last group of one launch while the
+  next one allocates.
+- On the CPU, batch size changes throughput by at most about 20%, and not in
+  order. Most of the time goes to faulting in the fresh pages of each new
+  output tensor (allocating and touching 41 planes alone takes 70 to 140 ms),
+  and macOS does that more slowly for some sizes (`batch_size` 3 to 8 at 1x).
+- On an Apple GPU at 1x, larger batches are up to 1.4x faster (fewer launches
+  and uploads). At 4x the work per group hides that, and they gain under 10%.
+- The default, 1, keeps memory to about two groups: 4x groups are 1 GB each.
+  For speed on a GPU at 1x, pass `batch_size=16` or `None`.
+
+Peak GPU memory is torch's allocated memory as each group is yielded, which
+misses the second launch's output while it overlaps with the first; the
+compressed frames uploaded per launch (a few MB per group) are not counted.
+Reproduce with `benchmarks/bench_batch_size.py`.
 
 Reproduce the numbers with `benchmarks/bench_eerfile.py` (`--help` lists the
 options). The machine was not idle during these runs, so treat differences of

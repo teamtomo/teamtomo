@@ -1,14 +1,18 @@
 """Decode, render and group-sum EER frames into a torch tensor.
 
-:func:`render_groups` is the engine behind every public reading function. It
-reads the frame layout from the TIFF structure (``_tiff``), gets the
-compressed frames into memory (``_io``) and hands them to the Mojo decoder,
-or to the reference decoder (tifffile + imagecodecs) when that can't run.
+:class:`_Plan` is the engine behind every public reading function. It reads
+the frame layout from the TIFF structure (``_tiff``), gets the compressed
+frames into memory (``_io``) and hands them to the Mojo decoder, or to the
+reference decoder (tifffile + imagecodecs) when that can't run.
+:func:`render_groups` streams its groups, ``batch_size`` per launch;
+``read``, ``read_frames`` and ``render`` render all of theirs in one launch
+(:func:`render_groups_from_layout`).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -76,71 +80,133 @@ def _use_mojo(name: str, layout: EERLayout, device: torch.device) -> bool:
     return False
 
 
+class _Plan:
+    """A validated render of ``frames`` grouped by ``offsets``.
+
+    It settles which decoder runs, where, and into what shape; :meth:`render`
+    runs it for some of the groups.
+
+    Everything that can fail on the arguments, or warn about a fallback, does
+    so here, when the plan is made (at the user's call, not at the first
+    ``next()`` of a stream).
+    """
+
+    def __init__(
+        self,
+        layout: EERLayout,
+        frames: np.ndarray,
+        offsets: np.ndarray,
+        *,
+        factor: int = 1,
+        dtype: torch.dtype = torch.float32,
+        device: torch.device | str = "cpu",
+        backend: str | None = None,
+        io: IOMode = "auto",
+        decode_on: DecodeOn = "auto",
+        threads: int | None = None,
+    ) -> None:
+        self.layout = layout
+        self.factor = factor
+        self.factors = super_resolution_factors(layout, factor)
+        self.frames = np.ascontiguousarray(frames, dtype=np.int64)
+        self.offsets = np.ascontiguousarray(offsets, dtype=np.int64)
+        if len(self.frames) and (
+            self.frames.min() < 0 or self.frames.max() >= layout.n_frames
+        ):
+            raise IndexError(f"frame index out of range [0, {layout.n_frames})")
+        self.dtype = dtype
+        self.device = torch.device(device)
+        self.io = io
+        self.threads = threads
+        hs, vs = self.factors
+        self.plane = (layout.height * vs, layout.width * hs)
+        name = _backend.resolve(backend)
+        self.mojo = _use_mojo(name, layout, self.device)
+        self.on_gpu = (
+            self.mojo
+            and self.device.type != "cpu"
+            and _decode_on_device(name, self.device, decode_on)
+        )
+
+    @property
+    def n_groups(self) -> int:
+        return len(self.offsets) - 1
+
+    def render(self, g0: int, g1: int, out: torch.Tensor | None = None) -> torch.Tensor:
+        """Groups ``g0`` to ``g1``, in ``out`` or in a new tensor on the device."""
+        layout, dtype, device = self.layout, self.dtype, self.device
+        shape = (g1 - g0, *self.plane)
+        if out is not None and (
+            tuple(out.shape) != shape or out.dtype != dtype or not out.is_contiguous()
+        ):
+            raise ValueError(
+                f"out must be a contiguous {dtype} tensor of shape {shape}"
+            )
+        f0, f1 = int(self.offsets[g0]), int(self.offsets[g1])
+        frames = self.frames[f0:f1]
+        offsets = self.offsets[g0 : g1 + 1] - f0
+        if not self.mojo:
+            result = _render_reference(
+                layout, frames, offsets, self.factor, dtype, self.threads
+            )
+            if out is not None:
+                return out.copy_(result)
+            return result.to(device)
+
+        from ._mojo_backend import _ops
+
+        io = self.io
+        # the GPU path uploads one contiguous copy: read it so, not via a mmap
+        data = load_frames(
+            layout, frames, "read" if self.on_gpu and io == "auto" else io
+        )
+        if self.on_gpu:
+            p = _ops.params(
+                n_frames=len(frames),
+                n_groups=g1 - g0,
+                height=layout.height,
+                width=layout.width,
+                bits=(layout.skipbits, layout.horzbits, layout.vertbits),
+                factors=self.factors,
+                dtype=dtype if dtype in _ops.GPU_DTYPES else torch.int32,
+                band_pixels_out=_ops.gpu_band_pixels(self.factors),
+                zero_output=False,
+                threads=self.threads,
+            )
+            return _render_on_device(
+                data, frames, offsets, shape, dtype, device, p, out
+            )
+
+        target: torch.Tensor
+        if out is None or out.device.type != "cpu":
+            target = torch.empty(shape, dtype=dtype)
+        else:
+            target = out
+        _render_on_cpu(
+            data, frames, offsets, layout, self.factors, self.threads, target
+        )
+        if out is not None:
+            if target is not out:
+                out.copy_(target)
+            return out
+        return target.to(device)
+
+
 def render_groups_from_layout(
     layout: EERLayout,
     frames: np.ndarray,
     offsets: np.ndarray,
     *,
-    factor: int = 1,
-    dtype: torch.dtype = torch.float32,
-    device: torch.device | str = "cpu",
-    backend: str | None = None,
-    io: IOMode = "auto",
-    decode_on: DecodeOn = "auto",
-    threads: int | None = None,
     out: torch.Tensor | None = None,
+    **kwargs: Any,
 ) -> torch.Tensor:
-    """Group ``g`` = sum of ``frames[offsets[g]:offsets[g + 1]]`` (frame indices)."""
-    device = torch.device(device)
-    hs, vs = super_resolution_factors(layout, factor)
-    n_groups = len(offsets) - 1
-    shape = (n_groups, layout.height * vs, layout.width * hs)
-    if out is not None and (
-        tuple(out.shape) != shape or out.dtype != dtype or not out.is_contiguous()
-    ):
-        raise ValueError(f"out must be a contiguous {dtype} tensor of shape {shape}")
-    frames = np.ascontiguousarray(frames, dtype=np.int64)
-    if len(frames) and (frames.min() < 0 or frames.max() >= layout.n_frames):
-        raise IndexError(f"frame index out of range [0, {layout.n_frames})")
-    name = _backend.resolve(backend)
-    if not _use_mojo(name, layout, device):
-        result = _render_reference(layout, frames, offsets, factor, dtype, threads)
-        if out is not None:
-            return out.copy_(result)
-        return result.to(device)
+    """All groups in one launch, into ``out`` or a new tensor.
 
-    from ._mojo_backend import _ops
-
-    bits = (layout.skipbits, layout.horzbits, layout.vertbits)
-    on_gpu = device.type != "cpu" and _decode_on_device(name, device, decode_on)
-    # the GPU path uploads one contiguous copy: read it so, not via a mmap
-    data = load_frames(layout, frames, "read" if on_gpu and io == "auto" else io)
-    if on_gpu:
-        p = _ops.params(
-            n_frames=len(frames),
-            n_groups=n_groups,
-            height=layout.height,
-            width=layout.width,
-            bits=bits,
-            factors=(hs, vs),
-            dtype=dtype if dtype in _ops.GPU_DTYPES else torch.int32,
-            band_pixels_out=_ops.gpu_band_pixels((hs, vs)),
-            zero_output=False,
-            threads=threads,
-        )
-        return _render_on_device(data, frames, offsets, shape, dtype, device, p, out)
-
-    target: torch.Tensor
-    if out is None or out.device.type != "cpu":
-        target = torch.empty(shape, dtype=dtype)
-    else:
-        target = out
-    _render_on_cpu(data, frames, offsets, layout, (hs, vs), threads, target)
-    if out is not None:
-        if target is not out:
-            out.copy_(target)
-        return out
-    return target.to(device)
+    Group ``g`` = sum of ``frames[offsets[g]:offsets[g + 1]]`` (frame
+    indices); ``kwargs`` as :class:`_Plan`.
+    """
+    plan = _Plan(layout, frames, offsets, **kwargs)
+    return plan.render(0, plan.n_groups, out)
 
 
 # bytes of int32 counts rendered at once for an output dtype the CPU kernel
@@ -323,6 +389,56 @@ def _render_reference(
     return out
 
 
+# groups each launch renders by default (see `render_groups`, README)
+DEFAULT_BATCH_SIZE = 1
+
+
+class GroupIterator(Iterator[torch.Tensor]):
+    """Rendered groups, one ``(h, w)`` tensor per ``next()``.
+
+    Each launch renders ``batch_size`` groups into a new tensor and the
+    iterator yields views of it, so a group stays valid however long it is
+    kept, and the launch's memory is freed once none of its groups is.
+    ``len()`` is the number of groups, ``shape`` that of the whole stack.
+    """
+
+    def __init__(self, plan: _Plan, batch_size: int | None) -> None:
+        if batch_size is None:
+            batch_size = max(plan.n_groups, 1)
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be >= 1 or None, got {batch_size}")
+        self._plan = plan
+        self._batch_size = batch_size
+        self._next_group = 0  # first group of the next launch
+        self._batch: torch.Tensor | None = None
+        self._i = 0  # next group of `_batch` to yield
+
+    def __len__(self) -> int:
+        return self._plan.n_groups
+
+    @property
+    def shape(self) -> tuple[int, int, int]:
+        return (self._plan.n_groups, *self._plan.plane)
+
+    def __iter__(self) -> GroupIterator:
+        return self
+
+    def __next__(self) -> torch.Tensor:
+        if self._batch is None:
+            g0 = self._next_group
+            if g0 >= self._plan.n_groups:
+                raise StopIteration
+            g1 = min(self._plan.n_groups, g0 + self._batch_size)
+            self._batch = self._plan.render(g0, g1)  # a new tensor every launch
+            self._next_group = g1
+            self._i = 0
+        group = self._batch[self._i]
+        self._i += 1
+        if self._i == len(self._batch):
+            self._batch = None  # held by its views only, from now on
+        return group
+
+
 def render_groups(
     file: str | os.PathLike,
     frames_per_group: int,
@@ -331,20 +447,28 @@ def render_groups(
     start: int = 0,
     stop: int | None = None,
     drop_incomplete: bool = True,
+    batch_size: int | None = DEFAULT_BATCH_SIZE,
     dtype: torch.dtype = torch.float32,
     device: torch.device | str = "cpu",
     backend: str | None = None,
     io: IOMode = "auto",
     decode_on: DecodeOn = "auto",
     threads: int | None = None,
-    out: torch.Tensor | None = None,
-) -> torch.Tensor:
-    """Render an EER movie into sums of consecutive frames, as a torch tensor.
+) -> GroupIterator:
+    """Render an EER movie into sums of consecutive frames, one group at a time.
 
     Frames ``start`` to ``stop`` are split into consecutive groups of
     ``frames_per_group`` frames; each group is rendered at ``super_resolution``
     and summed. This is the fast path: decoding, rendering and summing are one
     fused pass, and no per-frame image is ever made.
+
+    The groups are rendered ``batch_size`` at a time, as you iterate: each
+    launch decodes that many groups at once into a new tensor, and the
+    iterator yields views of it one by one: a group stays valid after later
+    launches, and a launch's memory is freed once none of its groups is held.
+    A larger ``batch_size`` takes more memory and can give more throughput
+    (``None``: all groups in one launch). ``torch.stack(list(...))`` gives the
+    whole stack as one tensor.
 
     Parameters
     ----------
@@ -361,6 +485,11 @@ def render_groups(
     drop_incomplete: bool
         Drop a last group with fewer than ``frames_per_group`` frames (default),
         or keep it.
+    batch_size: int or None
+        Groups each launch renders (default 1); ``None`` renders all at once.
+        Larger batches are faster on a GPU at 1x (up to 1.4x on an M4 Pro),
+        barely on the CPU, and hold ``batch_size`` groups (two launches' worth
+        while the next launch runs, if you keep the last group).
     dtype: torch.dtype
         Output dtype: ``torch.float32`` (default), ``float16``, ``int32``,
         ``int16``, ``uint16``, ``uint8`` or any other torch dtype; the counts
@@ -371,7 +500,8 @@ def render_groups(
         Device of the output. On a GPU the frames are decoded there by default.
     backend: str
         ``"auto"``, ``"mojo"`` or ``"reference"``; overrides
-        :func:`eerfile.set_backend` for this call.
+        :func:`eerfile.set_backend` for this call (it is resolved when you call
+        this function, not as you iterate).
     io: str
         How the compressed frames are read: ``"auto"``, ``"mmap"``, ``"read"``
         or ``"pread"`` (see ``eerfile._io``).
@@ -381,13 +511,12 @@ def render_groups(
         the output to the GPU.
     threads: int
         Most CPU threads to use (default: ``torch.get_num_threads()``).
-    out: torch.Tensor
-        Optional output tensor to write into (contiguous, right shape/dtype).
 
     Returns
     -------
-    images: torch.Tensor
-        ``(n_groups, height * s, width * s)`` with ``s = super_resolution``.
+    groups: GroupIterator
+        ``len(groups)`` tensors of shape ``(height * s, width * s)``, with
+        ``s = super_resolution``; ``groups.shape`` is that of the whole stack.
     """
     layout = read_layout(file)
     stop = layout.n_frames if stop is None else min(stop, layout.n_frames)
@@ -395,7 +524,7 @@ def render_groups(
     frames = np.arange(start, max(start, stop), dtype=np.int64)
     offsets = group_offsets(len(frames), frames_per_group, drop_incomplete)
     frames = frames[: offsets[-1]]
-    return render_groups_from_layout(
+    plan = _Plan(
         layout,
         frames,
         offsets,
@@ -406,17 +535,14 @@ def render_groups(
         io=io,
         decode_on=decode_on,
         threads=threads,
-        out=out,
     )
+    return GroupIterator(plan, batch_size)
 
 
-def render_frame_groups(
-    file: str | os.PathLike,
+def frame_group_offsets(
     groups: Sequence[Sequence[int]],
-    **kwargs: object,
-) -> torch.Tensor:
-    """Like :func:`render_groups`, with explicit frame indices per group."""
-    layout = read_layout(file)
+) -> tuple[np.ndarray, np.ndarray]:
+    """(frames, CSR offsets) of explicit groups of frame indices."""
     sizes = [len(g) for g in groups]
     offsets = np.concatenate([[0], np.cumsum(sizes)]).astype(np.int64)
     frames = (
@@ -424,4 +550,34 @@ def render_frame_groups(
         if groups
         else np.zeros(0, np.int64)
     )
-    return render_groups_from_layout(layout, frames, offsets, **kwargs)  # type: ignore[arg-type]
+    return frames, offsets
+
+
+def render_frame_groups(
+    file: str | os.PathLike,
+    groups: Sequence[Sequence[int]],
+    *,
+    super_resolution: int = 1,
+    batch_size: int | None = DEFAULT_BATCH_SIZE,
+    dtype: torch.dtype = torch.float32,
+    device: torch.device | str = "cpu",
+    backend: str | None = None,
+    io: IOMode = "auto",
+    decode_on: DecodeOn = "auto",
+    threads: int | None = None,
+) -> GroupIterator:
+    """Like :func:`render_groups`, with explicit frame indices per group."""
+    frames, offsets = frame_group_offsets(groups)
+    plan = _Plan(
+        read_layout(file),
+        frames,
+        offsets,
+        factor=super_resolution,
+        dtype=dtype,
+        device=device,
+        backend=backend,
+        io=io,
+        decode_on=decode_on,
+        threads=threads,
+    )
+    return GroupIterator(plan, batch_size)

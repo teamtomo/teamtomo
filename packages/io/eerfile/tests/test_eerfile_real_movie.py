@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import tifffile
 import torch
-from eerfile_test_data import REAL_MOVIE_FLUENCE
+from eerfile_test_data import REAL_MOVIE_FLUENCE, render_groups
 from teamtomo_mojo_utils.testing import MojoDevices
 
 import eerfile
@@ -61,16 +61,18 @@ def test_render(real_movie):
     np.testing.assert_array_equal(got, expected)
 
 
+@pytest.mark.parametrize("batch_size", [1, None])
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize(
     ("factor", "k", "stop"), [(1, 37, None), (2, 9, 36), (4, 4, 12)]
 )
-def test_groups(real_movie, device, factor, k, stop):
+def test_groups(real_movie, device, factor, k, stop, batch_size):
+    """Streamed one group per launch, or all in one: the reference's sums."""
     n = 371 if stop is None else stop
     groups = [range(i, i + k) for i in range(0, n - k + 1, k)]
     expected = reference_groups(real_movie, groups, factor)
     for decode_on in ("device", "cpu") if device != "cpu" else ("auto",):
-        got = eerfile.render_groups(
+        got = render_groups(
             real_movie,
             k,
             stop=stop,
@@ -78,5 +80,6 @@ def test_groups(real_movie, device, factor, k, stop):
             dtype=torch.int32,
             device=device,
             decode_on=decode_on,
+            batch_size=batch_size,
         )
         np.testing.assert_array_equal(got.cpu().numpy(), expected)

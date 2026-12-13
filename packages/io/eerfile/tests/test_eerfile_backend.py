@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import torch
+from eerfile_test_data import render_groups
 
 import eerfile
 from eerfile._mojo_backend import MojoNotInstalledError, _kernels
@@ -28,8 +29,8 @@ def test_set_and_use_backend():
 
 def test_reference_backend_matches(movie):
     with eerfile.use_backend("reference"):
-        expected = eerfile.render_groups(movie, 2, super_resolution=2)
-    got = eerfile.render_groups(movie, 2, super_resolution=2)
+        expected = render_groups(movie, 2, super_resolution=2)
+    got = render_groups(movie, 2, super_resolution=2)
     torch.testing.assert_close(got, expected)
 
 
@@ -55,10 +56,10 @@ def test_fallback_without_mojo(movie, monkeypatch):
     assert warned[0].filename == __file__
     assert "eerfile is using its reference decoder" in str(warned[0].message)
     with pytest.raises(MojoNotInstalledError):
-        eerfile.render_groups(movie, 2, backend="mojo")
+        render_groups(movie, 2, backend="mojo")
     monkeypatch.setenv("TEAMTOMO_MOJO_STRICT", "1")
     with pytest.raises(eerfile.MojoFallbackError, match="reference decoder"):
-        eerfile.render_groups(movie, 2)
+        render_groups(movie, 2)
 
 
 def test_fallback_without_gpu_kernels(movie, monkeypatch):
@@ -69,9 +70,9 @@ def test_fallback_without_gpu_kernels(movie, monkeypatch):
         pytest.skip("no Mojo CPU kernels")
     device = "cuda" if torch.cuda.is_available() else "mps"
     _break_kernels(monkeypatch, "gpu")
-    expected = eerfile.render_groups(movie, 2)
+    expected = render_groups(movie, 2)
     with pytest.warns(eerfile.MojoFallbackWarning, match="its CPU decoder"):
-        got = eerfile.render_groups(movie, 2, device=device)
+        got = render_groups(movie, 2, device=device)
     assert got.device.type == device
     assert torch.equal(got.cpu(), expected)
 

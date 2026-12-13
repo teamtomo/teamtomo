@@ -1,7 +1,8 @@
 """Benchmark: an EER movie on disk -> a torch tensor of grouped, rendered images.
 
 Times the whole call (TIFF walk, reading, decoding, rendering, summing, and the
-copy to the GPU where there is one) for
+copy to the GPU where there is one), all groups in one launch
+(``batch_size=None``; ``bench_batch_size.py`` compares batch sizes), for
 
 * ``0.0.4``       -- eerfile 0.0.4's ``render`` (sensor resolution only), which
                      is the ``reference`` backend's ``render``, verbatim;
@@ -146,8 +147,15 @@ def main() -> None:
                 run("eerfile 0.0.4 render (uint16)", "cpu", 1, k, v004, 2)
 
             def tiff(p, k=k, factor=factor):
-                return eerfile.render_groups(
-                    p, k, super_resolution=factor, dtype=DTYPE, backend="reference"
+                return list(
+                    eerfile.render_groups(
+                        p,
+                        k,
+                        super_resolution=factor,
+                        batch_size=None,
+                        dtype=DTYPE,
+                        backend="reference",
+                    )
                 )
 
             run("tifffile+imagecodecs", "cpu", factor, k, tiff, 1)
@@ -162,8 +170,15 @@ def main() -> None:
         for io in ("mmap", "read", "pread"):
 
             def mojo_cpu(p, k=k, factor=factor, io=io):
-                return eerfile.render_groups(
-                    p, k, super_resolution=factor, dtype=DTYPE, io=io
+                return list(
+                    eerfile.render_groups(
+                        p,
+                        k,
+                        super_resolution=factor,
+                        batch_size=None,
+                        dtype=DTYPE,
+                        io=io,
+                    )
                 )
 
             run(f"mojo cpu (io={io})", "cpu", factor, k, mojo_cpu)
@@ -171,13 +186,16 @@ def main() -> None:
             for decode_on in ("cpu", "device"):
 
                 def mojo_gpu(p, k=k, factor=factor, device=device, d=decode_on):
-                    return eerfile.render_groups(
-                        p,
-                        k,
-                        super_resolution=factor,
-                        dtype=DTYPE,
-                        device=device,
-                        decode_on=d,
+                    return list(
+                        eerfile.render_groups(
+                            p,
+                            k,
+                            super_resolution=factor,
+                            batch_size=None,
+                            dtype=DTYPE,
+                            device=device,
+                            decode_on=d,
+                        )
                     )
 
                 run(

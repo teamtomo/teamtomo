@@ -11,7 +11,12 @@ import numpy as np
 import pytest
 import tifffile
 import torch
-from eerfile_test_data import VARIANTS, make_movie
+from eerfile_test_data import (
+    VARIANTS,
+    make_movie,
+    render_frame_groups,
+    render_groups,
+)
 from teamtomo_mojo_utils.testing import MojoDevices
 
 import eerfile
@@ -61,7 +66,7 @@ def test_groups_match_reference(movie, device, factor, k):
     if factor > max_factor(movie):
         pytest.skip("beyond the sub-pixel resolution of the file")
     expected = reference_groups(movie, k, factor)
-    got = eerfile.render_groups(
+    got = render_groups(
         movie,
         k,
         super_resolution=factor,
@@ -83,7 +88,7 @@ def test_output_dtypes(movie, device, dtype):
     if device != "cpu" and dtype == torch.uint16:
         pytest.skip("torch has no uint16 on GPUs")
     expected = reference_groups(movie, 2, 2)
-    got = eerfile.render_groups(
+    got = render_groups(
         movie, 2, super_resolution=2, dtype=dtype, device=device, backend="mojo"
     )
     assert got.dtype == dtype
@@ -99,7 +104,7 @@ def test_band_boundaries(movie, device, band, monkeypatch):
     for factor in (1, 4):
         if factor > max_factor(movie):
             continue
-        got = eerfile.render_groups(
+        got = render_groups(
             movie,
             2,
             super_resolution=factor,
@@ -115,8 +120,8 @@ def test_band_boundaries(movie, device, band, monkeypatch):
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_grouping_is_the_sum_of_frames(movie, device):
-    frames = eerfile.render_groups(movie, 1, super_resolution=2, device=device)
-    groups = eerfile.render_groups(movie, 4, super_resolution=2, device=device)
+    frames = render_groups(movie, 1, super_resolution=2, device=device)
+    groups = render_groups(movie, 4, super_resolution=2, device=device)
     torch.testing.assert_close(
         groups, frames[:8].reshape(2, 4, *frames.shape[1:]).sum(1)
     )
@@ -124,7 +129,7 @@ def test_grouping_is_the_sum_of_frames(movie, device):
 
 def test_frame_range_and_incomplete_groups(movie):
     expected = reference_frames(movie)[1:8]
-    got = eerfile.render_groups(
+    got = render_groups(
         movie, 3, start=1, stop=8, drop_incomplete=False, dtype=torch.int32
     )
     assert got.shape[0] == 3
@@ -132,14 +137,14 @@ def test_frame_range_and_incomplete_groups(movie):
         got[:2].numpy(), expected[:6].reshape(2, 3, 24, 96).sum(1)
     )
     np.testing.assert_array_equal(got[2].numpy(), expected[6])
-    assert eerfile.render_groups(movie, 3, start=1, stop=8).shape[0] == 2
+    assert render_groups(movie, 3, start=1, stop=8).shape[0] == 2
 
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_explicit_groups(movie, device):
     groups = [[7, 0, 3], [], [5]]
-    got = eerfile.render_frame_groups(
-        movie, groups, factor=2, dtype=torch.int32, device=device
+    got = render_frame_groups(
+        movie, groups, super_resolution=2, dtype=torch.int32, device=device
     )
     frames = reference_frames(movie, 2)
     for g, idx in enumerate(groups):
@@ -147,13 +152,88 @@ def test_explicit_groups(movie, device):
         np.testing.assert_array_equal(got[g].cpu().numpy(), expected)
 
 
-def test_out_argument(movie):
-    out = torch.full((2, 48, 192), 7.0)
-    result = eerfile.render_groups(movie, 4, super_resolution=2, out=out)
-    assert result is out
-    np.testing.assert_array_equal(out.numpy(), reference_groups(movie, 4, 2))
-    with pytest.raises(ValueError, match="out must be"):
-        eerfile.render_groups(movie, 4, out=torch.empty(2, 24, 96, dtype=torch.int32))
+# -- streaming: groups rendered batch_size at a time ---------------------------
+
+
+def full_stack(path, k, **kwargs) -> torch.Tensor:
+    """Every group of ``k`` frames in one launch (as ``render`` gets them)."""
+    from eerfile._tiff import read_layout
+
+    layout = read_layout(path)
+    offsets = _render.group_offsets(layout.n_frames, k, drop_incomplete=False)
+    frames = np.arange(offsets[-1], dtype=np.int64)
+    return _render.render_groups_from_layout(layout, frames, offsets, **kwargs)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("batch_size", [1, 2, 3, None])
+@pytest.mark.parametrize("dtype", [torch.int32, torch.float16, torch.uint8])
+def test_stream_matches_full_stack(movie, device, batch_size, dtype):
+    """Whatever the batch size, the groups are the full stack's, bit for bit."""
+    expected = full_stack(movie, 3, factor=2, dtype=dtype, device=device)
+    groups = eerfile.render_groups(
+        movie,
+        3,
+        super_resolution=2,
+        drop_incomplete=False,
+        batch_size=batch_size,
+        dtype=dtype,
+        device=device,
+    )
+    assert len(groups) == 3 and groups.shape == tuple(expected.shape)
+    got = list(groups)
+    assert len(got) == 3
+    for g, group in enumerate(got):
+        assert group.shape == expected.shape[1:] and group.dtype == dtype
+        assert group.device.type == device
+        assert torch.equal(group, expected[g])
+    np.testing.assert_array_equal(
+        torch.stack(got).cpu().to(torch.int64).numpy(),
+        _reference_groups_incomplete(movie, 3, 2),
+    )
+
+
+def _reference_groups_incomplete(path, k, factor):
+    a = reference_frames(path, factor)
+    return np.stack([a[i : i + k].sum(axis=0) for i in range(0, len(a), k)])
+
+
+@pytest.mark.parametrize("batch_size", [1, 3])
+def test_yielded_groups_stay_valid(movie, batch_size):
+    """Each launch renders into a new tensor: a group kept past later launches
+    still holds its own values (no buffer is reused)."""
+    expected = full_stack(movie, 1, dtype=torch.int32)
+    groups = eerfile.render_groups(movie, 1, batch_size=batch_size, dtype=torch.int32)
+    kept = list(groups)
+    for g, group in enumerate(kept):
+        assert torch.equal(group, expected[g])
+    storage = [group.untyped_storage().data_ptr() for group in kept]
+    for g in range(len(kept)):
+        for h in range(len(kept)):
+            same_launch = g // batch_size == h // batch_size
+            assert (storage[g] == storage[h]) == same_launch
+
+
+def test_stream_resolves_backend_and_arguments_at_the_call(movie, monkeypatch):
+    expected = full_stack(movie, 2, dtype=torch.int32)
+    with eerfile.use_backend("reference"):
+        groups = eerfile.render_groups(movie, 2, dtype=torch.int32)
+
+    def no_mojo(*args, **kwargs):
+        raise AssertionError("the Mojo decoder ran")
+
+    monkeypatch.setattr(_render, "_render_on_cpu", no_mojo)
+    assert torch.equal(torch.stack(list(groups)), expected)
+    with pytest.raises(ValueError, match="batch_size"):
+        eerfile.render_groups(movie, 2, batch_size=0)
+    with pytest.raises(ValueError, match="super_resolution"):
+        eerfile.render_groups(movie, 2, super_resolution=3)  # before any next()
+
+
+def test_empty_stream(movie):
+    groups = eerfile.render_groups(movie, 100)
+    assert len(groups) == 0 and groups.shape == (0, 24, 96)
+    assert list(groups) == []
 
 
 @pytest.mark.parametrize("factor", [1, 2, 4])
@@ -216,9 +296,9 @@ def test_unterminated_streams_and_trailing_bytes(tmp_path, device, tail):
             expected = reference_frames(path, factor)
         except Exception:  # runs past the end: corrupt for both (ImcdError)
             with pytest.raises(_ops.DecodeError):
-                eerfile.render_groups(path, 1, device=device, backend="mojo")
+                render_groups(path, 1, device=device, backend="mojo")
             continue
-        got = eerfile.render_groups(
+        got = render_groups(
             path, 1, super_resolution=factor, dtype=torch.int32, device=device
         )
         np.testing.assert_array_equal(got.cpu().numpy(), expected)
@@ -238,17 +318,17 @@ def test_classic_tiff(tmp_path):
     """tifffile only reads EER from BigTIFF files; the native reader also
     reads classic TIFF (checked against the events)."""
     path, frames = make_movie(tmp_path / "m.eer", "65000", bigtiff=False)
-    got = eerfile.render_groups(path, 1, super_resolution=4, dtype=torch.uint8)
+    got = render_groups(path, 1, super_resolution=4, dtype=torch.uint8)
     np.testing.assert_array_equal(got.numpy(), render_events(frames, 24, 96, 4))
 
 
 def test_multiple_strips_use_the_reference(tmp_path):
     path = _movie_with(tmp_path, rows_per_strip=8)
     expected = reference_groups(path, 2, 4)
-    got = eerfile.render_groups(path, 2, super_resolution=4, dtype=torch.int32)
+    got = render_groups(path, 2, super_resolution=4, dtype=torch.int32)
     np.testing.assert_array_equal(got.numpy(), expected)
     with pytest.raises(ValueError, match="one strip"):
-        eerfile.render_groups(path, 2, backend="mojo")
+        render_groups(path, 2, backend="mojo")
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -265,18 +345,18 @@ def test_corrupt_frame_raises(tmp_path, device):
     with pytest.raises(Exception, match="OUTPUT_TOO_SMALL"):
         tifffile.imread(path)
     with pytest.raises(_ops.DecodeError, match="corrupt"):
-        eerfile.render_groups(path, 1, device=device, backend="mojo")
+        render_groups(path, 1, device=device, backend="mojo")
 
 
 def test_invalid_arguments(movie):
     with pytest.raises(ValueError, match="super_resolution"):
-        eerfile.render_groups(movie, 1, super_resolution=3)
+        render_groups(movie, 1, super_resolution=3)
     with pytest.raises(ValueError, match="frames_per_group"):
-        eerfile.render_groups(movie, 0)
+        render_groups(movie, 0)
     with pytest.raises(IndexError):
-        eerfile.render_frame_groups(movie, [[100]])
+        render_frame_groups(movie, [[100]])
     with pytest.raises(ValueError, match="decode_on"):
-        eerfile.render_groups(movie, 1, device="meta", decode_on="gpu")
+        render_groups(movie, 1, device="meta", decode_on="gpu")
 
 
 # -- the reference backend, other output dtypes ----------------------------------
@@ -302,18 +382,29 @@ def test_render_reference_backend_runs_no_mojo(movie, monkeypatch):
         np.testing.assert_array_equal(got, expected[f])
 
 
+@pytest.mark.parametrize("batch_size", [1, None])
 @pytest.mark.parametrize("chunk_bytes", [1, None])
 @pytest.mark.parametrize(
     "dtype", [torch.float16, torch.bool, torch.float64, torch.int64, torch.int8]
 )
-def test_other_output_dtypes_match_reference(movie, dtype, chunk_bytes, monkeypatch):
+def test_other_output_dtypes_match_reference(
+    movie, dtype, chunk_bytes, batch_size, monkeypatch
+):
     """Dtypes the CPU kernel doesn't write are counted in int32 and converted
-    (``chunk_bytes=1``: one group at a time)."""
+    (``chunk_bytes=1``: one group at a time); streamed, they are the reference's
+    full stack, bit for bit."""
     if chunk_bytes is not None:
         monkeypatch.setattr(_render, "_CONVERT_CHUNK_BYTES", chunk_bytes)
-    kwargs = {"super_resolution": 2, "dtype": dtype, "drop_incomplete": False}
-    expected = eerfile.render_groups(movie, 3, backend="reference", **kwargs)
-    got = eerfile.render_groups(movie, 3, backend="mojo", **kwargs)
+    expected = full_stack(movie, 3, factor=2, dtype=dtype, backend="reference")
+    got = render_groups(
+        movie,
+        3,
+        super_resolution=2,
+        dtype=dtype,
+        drop_incomplete=False,
+        batch_size=batch_size,
+        backend="mojo",
+    )
     assert got.dtype == expected.dtype == dtype
     if dtype == torch.bool:  # the bytes too: 0 / 1, not event counts
         got, expected = got.view(torch.uint8), expected.view(torch.uint8)
@@ -328,11 +419,17 @@ def test_float16_rounds_past_2048_as_the_reference(tmp_path, device):
     path = tmp_path / "hot.eer"
     write_eer(path, [events] * 3001, 4, 8, 65001)
     for k in (2049, 3000, 3001):
-        expected = eerfile.render_groups(
-            path, k, dtype=torch.float16, backend="reference"
-        )
-        got = eerfile.render_groups(path, k, dtype=torch.float16, device=device)
-        assert torch.equal(got.cpu(), expected)
+        expected = full_stack(path, k, dtype=torch.float16, backend="reference")
+        for batch_size in (1, None):
+            got = render_groups(
+                path,
+                k,
+                dtype=torch.float16,
+                device=device,
+                drop_incomplete=False,
+                batch_size=batch_size,
+            )
+            assert torch.equal(got.cpu(), expected)
     assert float(got.flatten()[5]) == 3000.0  # 3001 -> nearest float16
 
 
