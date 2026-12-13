@@ -82,12 +82,30 @@ def test_wip_packages_available():
     assert hasattr(wip, "torch_tilt_series")
 
 
-def test_io_imports():
-    """Ensure teamtomo.io and its packages can be imported."""
-    from teamtomo.io import eerfile
+IO_PACKAGES = [
+    "alnfile",
+    "dynamotable",
+    "eerfile",
+    "emfile",
+    "etomofiles",
+    "imodmodel",
+    "mdocfile",
+    "mmdf",
+    "starfile",
+]
 
-    assert eerfile is not None
-    assert hasattr(eerfile, "render_groups")
+
+def test_io_imports():
+    """Ensure teamtomo.io and each of its packages can be imported."""
+    import importlib
+
+    from teamtomo import io
+
+    for pkg in IO_PACKAGES:
+        module = getattr(io, pkg)
+        assert module is importlib.import_module(pkg), f"Missing package: {pkg}"
+    assert hasattr(io.eerfile, "render_groups")
+    assert sorted(io.__all__) == IO_PACKAGES
 
 
 def test_viz_packages_available():
