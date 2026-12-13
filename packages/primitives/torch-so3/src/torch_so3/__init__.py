@@ -18,6 +18,7 @@ from .base_s2_grid import (
 )
 from .hierarchical_s2_grid import GridLevel, HierarchicalS2Grid
 from .local_so3_sampling import get_local_high_resolution_angles, get_roll_angles
+from .point_groups import point_group_operators, symmetric_geodesic_distance
 from .uniform_so3_sampling import get_sectored_euler_angles, get_uniform_euler_angles
 
 __all__ = [
@@ -32,5 +33,7 @@ __all__ = [
     "get_uniform_euler_angles",
     "healpix_base_grid",
     "healpix_sectored_base_grid",
+    "point_group_operators",
+    "symmetric_geodesic_distance",
     "uniform_base_grid",
 ]
