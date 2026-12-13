@@ -72,6 +72,10 @@ _pdbx_struct_oper_list.vector[3]
 """
 
 
+# The same file with the assembly tables removed.
+_NO_ASSEMBLY_CIF = _C3_CIF[: _C3_CIF.index("loop_\n_pdbx_struct_assembly.id")]
+
+
 @pytest.fixture
 def c3_file(tmp_path):
     path = tmp_path / "c3.cif"
@@ -79,15 +83,47 @@ def c3_file(tmp_path):
     return path
 
 
-def test_deposited_model_is_read_by_default(c3_file):
-    df = mmdf.read(c3_file)
+@pytest.fixture
+def ferritin_file(test_data_directory):
+    """PDB 1dat: one deposited ferritin chain, assembly 1 is the 24-mer."""
+    return test_data_directory / "1dat.cif.gz"
+
+
+def test_ferritin_reads_as_24mer_by_default(ferritin_file):
+    deposited = mmdf.read(ferritin_file, assembly=False)
+    assembled = mmdf.read(ferritin_file)
+
+    assert set(deposited["chain"]) == {"A"}
+    assert len(deposited) == 1506
+    assert assembled["chain"].nunique() == 24
+    assert {"A1", "A24"} <= set(assembled["chain"])
+    # 24 copies, less the Cd ions on symmetry axes that merge
+    assert len(assembled) == 36112
+    assert assembled["occupancy"].sum() == pytest.approx(
+        24 * deposited["occupancy"].sum(), rel=1e-6
+    )
+    xyz = assembled[["x", "y", "z"]].to_numpy()
+    np.testing.assert_allclose(xyz.mean(axis=0), 0.0, atol=0.01)
+
+
+def test_file_without_assembly_is_read_as_deposited(tmp_path):
+    path = tmp_path / "no_assembly.cif"
+    path.write_text(_NO_ASSEMBLY_CIF)
+    df = mmdf.read(path)
+    assert df.equals(mmdf.read(path, assembly=False))
     assert len(df) == 4
     assert set(df["chain"]) == {"A"}
 
 
-def test_assembly_expands_chains(c3_file):
-    df = mmdf.read(c3_file, assembly="1")
-    assert list(df.columns) == list(mmdf.read(c3_file).columns)
+def test_assembly_false_reads_deposited_coordinates(c3_file):
+    df = mmdf.read(c3_file, assembly=False)
+    assert len(df) == 4
+    assert set(df["chain"]) == {"A"}
+
+
+def test_assembly_copies_are_numbered_and_rotated(c3_file):
+    df = mmdf.read(c3_file)
+    assert list(df.columns) == list(mmdf.read(c3_file, assembly=False).columns)
 
     protein = df[df["residue"] == "ALA"]
     assert protein["chain"].value_counts().to_dict() == {"A1": 3, "A2": 3, "A3": 3}
@@ -101,12 +137,14 @@ def test_assembly_expands_chains(c3_file):
 
 
 def test_atoms_on_symmetry_axis_merge_and_keep_total_occupancy(c3_file):
-    df = mmdf.read(c3_file, assembly="1")
-    water = df[df["residue"] == "HOH"]
+    water = mmdf.read(c3_file).query("residue == 'HOH'")
     assert len(water) == 1
     assert water["occupancy"].item() == pytest.approx(0.99)
 
 
-def test_unknown_assembly_raises(c3_file):
-    with pytest.raises(ValueError, match="unknown assembly '2'"):
-        mmdf.read(c3_file, assembly="2")
+def test_identity_assembly_keeps_chain_names(c3_file, tmp_path):
+    # only the identity operator: nothing is copied, so nothing is renamed
+    path = tmp_path / "identity.cif"
+    path.write_text(_C3_CIF.replace("1 1,2,3 A,B", "1 1 A,B"))
+    df = mmdf.read(path)
+    assert df.equals(mmdf.read(path, assembly=False))

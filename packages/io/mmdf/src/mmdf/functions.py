@@ -9,9 +9,7 @@ from ._gemmi_utils import df_to_structure, structure_to_df
 from ._pdb_utils import fetch_pdb
 
 
-def read(
-    file_or_pdb_id: os.PathLike | str, *, assembly: str | None = None
-) -> pd.DataFrame:
+def read(file_or_pdb_id: os.PathLike | str, *, assembly: bool = True) -> pd.DataFrame:
     """Read a macromolecular structure into a pandas DataFrame.
 
     Parameters
@@ -19,12 +17,15 @@ def read(
     file_or_pdb_id : os.PathLike
         Path to structure file, or PDB ID in format "pdb:<pdb_id>"
         (e.g., "pdb:1abc" to download from PDB)
-    assembly : str | None
-        Name of the biological assembly to build (usually "1"). By default the
-        deposited coordinates are returned, which for crystal structures are the
-        asymmetric unit and can be a fraction of the particle. Copied chains are
-        numbered ("A" becomes "A1", "A2", ...). Copies of an atom that coincide on
-        a symmetry axis are merged into one, with their occupancies summed (up to 1).
+    assembly : bool
+        If True (default), build the file's first biological assembly, so a
+        crystal structure gives the whole particle rather than its asymmetric unit:
+        PDB 1dat (ferritin) deposits one chain of a 24-mer. Files that define no
+        assembly are returned as deposited. Chain names are kept unless a chain is
+        copied more than once, in which case every chain is numbered ("A" becomes
+        "A1", "A2", ...). Copies of an atom that coincide on a symmetry axis are
+        merged into one, with their occupancies summed (up to 1). If False, return
+        the deposited coordinates.
 
     Returns
     -------
@@ -42,8 +43,8 @@ def read(
     Download from PDB (extended 12-char ID):
     >>> df = mmdf.read("pdb:pdb_00001abc")
 
-    Build the ferritin 24-mer from its single deposited chain:
-    >>> df = mmdf.read("pdb:1dat", assembly="1")
+    Read the deposited coordinates (one ferritin chain) instead of the 24-mer:
+    >>> df = mmdf.read("pdb:1dat", assembly=False)
     """
     filename_str = str(file_or_pdb_id)
 
@@ -55,12 +56,21 @@ def read(
         filepath = filename_str
 
     structure = gemmi.read_structure(filepath)
-    if assembly is not None:
-        names = [a.name for a in structure.assemblies]
-        if assembly not in names:
-            raise ValueError(f"unknown assembly {assembly!r}; available: {names}")
-        structure.transform_to_assembly(assembly, gemmi.HowToNameCopiedChain.AddNumber)
+    if assembly and len(structure.assemblies) > 0:
+        structure = _first_assembly(structure)
     return structure_to_df(structure)
+
+
+def _first_assembly(structure: gemmi.Structure) -> gemmi.Structure:
+    """Return the first biological assembly of ``structure`` (which is consumed)."""
+    name = structure.assemblies[0].name
+    # Dup keeps chain names; number them only if that leaves duplicate names
+    kept_names = structure.clone()
+    kept_names.transform_to_assembly(name, gemmi.HowToNameCopiedChain.Dup)
+    if all(len({chain.name for chain in model}) == len(model) for model in kept_names):
+        return kept_names
+    structure.transform_to_assembly(name, gemmi.HowToNameCopiedChain.AddNumber)
+    return structure
 
 
 def write(
