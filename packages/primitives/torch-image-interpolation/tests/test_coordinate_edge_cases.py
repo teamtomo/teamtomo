@@ -4,9 +4,6 @@ Where the backends differ on purpose, the difference is pinned, so that a
 change is noticed.
 """
 
-import math
-import sys
-
 import pytest
 import torch
 from _interpolation_cases import (
@@ -64,25 +61,10 @@ def test_sample_nonfinite_coordinates(device, ndim, bad):
         assert torch.count_nonzero(out[mask]) == 0
         with use_backend("torch"):
             ref = SAMPLE[ndim](image, coords, interpolation=mode)
-        if mode in ("cubic", "bicubic"):
-            # Known difference: grid_sample's bicubic propagates the NaN (and
-            # turns inf into NaN), and the torch path's `samples *= 0` mask
-            # cannot clear it. Mojo masks these samples to 0 like any other
-            # outside coordinate; the valid samples agree.
-            assert ref[mask].isnan().all()
-            assert_same(ref[~mask], out[~mask])
-        elif (
-            sys.platform == "darwin"
-            and device == "cpu"
-            and math.isnan(bad)
-            and mode in ("linear", "bilinear")
-        ):
-            # The same for a NaN coordinate in macOS's CPU grid_sample, linear
-            # and bilinear; elsewhere it returns 0.
-            assert ref[mask].isnan().all()
-            assert_same(ref[~mask], out[~mask])
-        else:
-            assert_same(ref, out)
+        # grid_sample can return NaN here (bicubic, and linear / bilinear on
+        # macOS's CPU), but the torch path selects 0 for outside samples
+        # rather than multiplying by 0, so it agrees with Mojo
+        assert_same(ref, out)
 
 
 @pytest.mark.parametrize("device", TORCH_DEVICES)
