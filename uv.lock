@@ -41,7 +41,6 @@ members = [
     "torch-reconstruct-tomogram",
     "torch-refine-tilt-axis-angle",
     "torch-scattering",
-    "torch-segment-fiducials-2d",
     "torch-segment-micrograph",
     "torch-so3",
     "torch-structure-manipulation",
@@ -4061,7 +4060,6 @@ dependencies = [
     { name = "torch-reconstruct-tomogram" },
     { name = "torch-refine-tilt-axis-angle" },
     { name = "torch-scattering" },
-    { name = "torch-segment-fiducials-2d" },
     { name = "torch-segment-micrograph" },
     { name = "torch-so3" },
     { name = "torch-structure-manipulation" },
@@ -4132,7 +4130,6 @@ requires-dist = [
     { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
     { name = "torch-refine-tilt-axis-angle", editable = "packages/algorithms/torch-refine-tilt-axis-angle" },
     { name = "torch-scattering", editable = "packages/primitives/torch-scattering" },
-    { name = "torch-segment-fiducials-2d", editable = "packages/algorithms/torch-segment-fiducials-2d" },
     { name = "torch-segment-micrograph", editable = "packages/algorithms/torch-segment-micrograph" },
     { name = "torch-so3", editable = "packages/primitives/torch-so3" },
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
@@ -5580,46 +5577,6 @@ test = [
     { name = "pytest-cov" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
-]
-
-[[package]]
-name = "torch-segment-fiducials-2d"
-source = { editable = "packages/algorithms/torch-segment-fiducials-2d" }
-dependencies = [
-    { name = "torch" },
-    { name = "torch-segment-micrograph" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "ipython" },
-    { name = "pdbpp" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "rich" },
-]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "torch" },
-    { name = "torch-segment-micrograph", editable = "packages/algorithms/torch-segment-micrograph" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "ipython" },
-    { name = "pdbpp" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "rich" },
-]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [[package]]

@@ -30,7 +30,6 @@ dependencies = [
     "torch-motion-correction",
     "torch-cryoeraser",
     "torch-refine-tilt-axis-angle",
-    "torch-segment-fiducials-2d",
     "torch-segment-micrograph",
     "torch-tiltxcorr",
     "torch-local-resolution",
@@ -80,7 +79,6 @@ torch-2dtm = { workspace = true }
 torch-motion-correction = { workspace = true }
 torch-cryoeraser = { workspace = true }
 torch-refine-tilt-axis-angle = { workspace = true }
-torch-segment-fiducials-2d = { workspace = true }
 torch-segment-micrograph = { workspace = true }
 torch-tiltxcorr = { workspace = true }
 torch-local-resolution = { workspace = true }

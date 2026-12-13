@@ -85,10 +85,17 @@ def test_segments_synthetic_fiducials():
 
 @pytest.mark.parametrize("shape", [(64, 64), (120, 179), (179, 600)])
 def test_tiled_prediction_of_images_smaller_than_a_tile(shape):
-    """Tiler gives no tiles for sides <= its overlap (179 px); these are padded."""
-    out = _predict_tiled(torch.rand(shape), ResidualUNet18().eval())
+    """Tiler gives no tiles for sides <= its overlap (179 px); these are padded.
+
+    Without padding the output is all zeros. A network with all-zero logits
+    predicts exactly 0.5 everywhere, which keeps the check deterministic.
+    """
+    network = torch.nn.Conv2d(1, 2, kernel_size=1)
+    torch.nn.init.zeros_(network.weight)
+    torch.nn.init.zeros_(network.bias)
+    out = _predict_tiled(torch.rand(shape), network)
     assert out.shape == shape
-    assert out.max() > 0
+    assert torch.all(out == 0.5)
 
 
 @pytest.mark.slow
