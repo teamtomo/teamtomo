@@ -13,15 +13,16 @@ fallback-version = "0.0.4"
 search_parent_directories = true
 # Parse tags of the form: <package-name>@v<semver>
 tag_regex = "^eerfile@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
-# Constrain git-describe so it only considers this package's own tags, not other workspace tags.
+# Constrain git-describe so it only considers this package's tags, not other workspace tags.
 # See https://github.com/ofek/hatch-vcs/issues/71
 git_describe_command = "git describe --dirty --tags --long --match 'eerfile@v[0-9]*.[0-9]*.[0-9]*'"
 
-# read more about configuring hatch at:
 # https://hatch.pypa.io/latest/config/build/
 [tool.hatch.build.targets.wheel]
 only-include = ["src"]
 sources = ["src"]
+# Mojo sources ship and compile on first use; never ship a local build cache.
+exclude = ["**/__mojocache__"]
 
 # https://peps.python.org/pep-0621/
 [project]
@@ -43,43 +44,38 @@ classifiers = [
     "Operating System :: OS Independent",
     "Typing :: Typed",
 ]
-# add your package dependencies here
 dependencies = [
+    # metadata parsing, and the reference decoder (tifffile + imagecodecs)
     "tifffile>=2025.10.16",
     "imagecodecs",
     "numpy",
     "pydantic",
-    "einops",
-]
-
-# https://peps.python.org/pep-0735/
-# dependency groups (e.g. for `uv sync --group test`)
-[dependency-groups]
-# add dependencies used for testing here
-test = ["pytest", "pytest-cov"]
-# add anything else you like to have in your dev environment here
-dev = [
-    { include-group = "test" },
-    "ipython",
-    "mypy",
-    "pdbpp",  # https://github.com/pdbpp/pdbpp
-    "pre-commit",
-    "rich",  # https://github.com/Textualize/rich
-    "ruff",
+    "torch",
+    # native Mojo decoder (CPU and GPU) wherever wheels exist; elsewhere (Windows,
+    # Intel macOS) the reference decoder runs. GPU support lives in `max`.
+    "max>=26.7.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    "mojo==1.2.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    # builds, loads and launches the Mojo kernels, and says why when they cannot
+    # be used; installed everywhere, so that a missing Mojo is reported too
+    "teamtomo-mojo-utils",
 ]
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
 
-# Entry points
-# https://peps.python.org/pep-0621/#entry-points
-# same as console_scripts entry point
-# [project.scripts]
-# eerfile-cli = "eerfile:main_cli"
-
-# [project.entry-points."some.group"]
-# tomatoes = "eerfile:main_tomatoes"
+# https://peps.python.org/pep-0735/
+[dependency-groups]
+test = ["pytest", "pytest-cov"]
+dev = [
+    { include-group = "test" },
+    "ipython",
+    "mypy",
+    "pdbpp",                    # https://github.com/pdbpp/pdbpp
+    "pre-commit",
+    "rich",                     # https://github.com/Textualize/rich
+    "ruff",
+]
 
 # https://docs.astral.sh/ruff
 [tool.ruff]
@@ -111,11 +107,12 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*.py" = ["D", "S"]
+"benchmarks/*.py" = ["D", "S"]
 
 # https://docs.astral.sh/ruff/formatter/
 [tool.ruff.format]
 docstring-code-format = true
-skip-magic-trailing-comma = false  # default is false
+skip-magic-trailing-comma = false
 
 # https://mypy.readthedocs.io/en/stable/config_file.html
 [tool.mypy]
@@ -126,16 +123,13 @@ disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
 
-# # module specific overrides
-# [[tool.mypy.overrides]]
-# module = ["numpy.*",]
-# ignore_errors = true
-
 # https://docs.pytest.org/
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
 filterwarnings = ["error"]
+addopts = "-m 'not slow'"
+markers = ["slow: needs the public EMPIAR test movie (downloaded on first use)"]
 
 # https://coverage.readthedocs.io/
 [tool.coverage.report]
@@ -153,12 +147,5 @@ exclude_lines = [
 [tool.coverage.run]
 source = ["eerfile"]
 
-# https://github.com/mgedmin/check-manifest#configuration
-# add files that you want check-manifest to explicitly ignore here
-# (files that are in the repo but shouldn't go in the package)
 [tool.check-manifest]
-ignore = [
-    ".pre-commit-config.yaml",
-    ".ruff_cache/**/*",
-    "tests/**/*",
-]
+ignore = [".pre-commit-config.yaml", ".ruff_cache/**/*", "tests/**/*", "benchmarks/**/*"]

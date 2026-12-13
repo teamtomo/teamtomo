@@ -1,53 +1,387 @@
 # eerfile
 
-[![License](https://img.shields.io/pypi/l/eerfile.svg?color=green)](https://github.com/alisterburt/eerfile/raw/main/LICENSE)
+[![License](https://img.shields.io/pypi/l/eerfile.svg?color=green)](https://github.com/teamtomo/teamtomo/raw/main/packages/io/eerfile/LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/eerfile.svg?color=green)](https://pypi.org/project/eerfile)
 [![Python Version](https://img.shields.io/pypi/pyversions/eerfile.svg?color=green)](https://python.org)
-[![CI](https://github.com/alisterburt/eerfile/actions/workflows/ci.yml/badge.svg)](https://github.com/alisterburt/eerfile/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/alisterburt/eerfile/branch/main/graph/badge.svg)](https://codecov.io/gh/alisterburt/eerfile)
 
-Read electron event representation (EER) files as NumPy arrays in Python.
+Read electron event representation (EER) movies, from Thermo Fisher Falcon 4,
+4i and C cameras, into NumPy arrays or torch tensors.
+
+EER movies are decoded natively, by [Mojo](https://www.modular.com/mojo)
+kernels on the CPU and on CUDA and Apple GPUs. Decoding, rendering and summing
+frames into groups happen in one pass. A whole 371-frame Falcon 4 movie becomes
+grouped images in about 50 ms, more than 10x faster than tifffile + imagecodecs
+(see [Performance](#performance)). Without the Mojo kernels, eerfile falls back
+to tifffile + imagecodecs, as eerfile 0.0.4 did.
 
 ## Installation
-
-*eerfile* is available on PyPI and can be installed with `pip`
 
 ```shell
 pip install eerfile
 ```
 
+On Linux (x86-64 and aarch64, glibc 2.34 or newer) and Apple Silicon macOS 15
+or newer, this installs the Mojo compiler and runtime (`mojo` and `max`). The
+kernels are compiled the first time they are used and then cached. On other
+platforms, the reference decoder (tifffile + imagecodecs) runs.
+
+On macOS, Apple's Metal Toolchain compiles the GPU kernels. Xcode 26 and newer
+download it separately:
+
+```shell
+xcodebuild -downloadComponent MetalToolchain
+```
+
+Without it, the CPU kernels still run. Outputs on `mps` are then decoded on
+the CPU and copied to the GPU.
+
 ## Usage
 
-```python
-import eerfile
-
-# render multi-frame micrograph from file and target dose per frame
-# dose per frame is in electrons per square angstrom
-image = eerfile.render("FoilHole_19622436.eer", dose_per_output_frame=1.0, total_fluence=50.0)
-
-# or you can read the entire stack of EER frames
-eer_frames = eerfile.read("FoilHole_19622436.eer")
-```
-
-### Memory-Efficient Rendering
-
-For large movies that may cause memory issues, you can specify a chunk size of the output frames to process frames in smaller batches:
+The functions of eerfile 0.0.4 work as before:
 
 ```python
 import eerfile
 
-# Memory-efficient rendering with chunking
-# Processes frames in chunks to avoid memory overflow
-image = eerfile.render(
-    "large_movie.eer", 
-    dose_per_output_frame=1.0,
-    total_fluence=50.0,
-    chunk_size=10      # Process 10 output frames at a time
-)
+# a movie rendered into output frames of 1 e-/A^2 each, as uint16 (n, h, w)
+image = eerfile.render("movie.eer", dose_per_output_frame=1.0, total_fluence=50.0)
 
+# every EER frame, as a bool array (n, h, w); or a range of frames
+frames = eerfile.read("movie.eer")
+frames = eerfile.read_frames("movie.eer", start_frame=10, end_frame=20)
+
+header = eerfile.read_header("movie.eer")  # also EERHeader.from_file
 ```
+
+The fast path to torch is `render_groups`. It sums consecutive EER frames into
+groups, on the CPU or straight onto a GPU, at sensor resolution or 2x / 4x
+super-resolution, and yields the groups one at a time, as `(h, w)` tensors:
+
+```python
+import torch
+import eerfile
+
+# 20 EER frames per output image, float32, on the GPU, 2x super-resolution
+for image in eerfile.render_groups(
+    "movie.eer", 20, super_resolution=2, device="cuda", dtype=torch.float32
+):
+    ...
+
+# all groups as one (n, h, w) tensor, rendered in place (no copy)
+images = torch.empty(eerfile.render_groups("movie.eer", 20).shape)
+for _ in eerfile.render_groups("movie.eer", 20, out=images): pass
+
+# any groups of frames (e.g. grouped by dose, or skipping some frames)
+groups = eerfile.render_frame_groups("movie.eer", [[0, 1, 2], [3, 4], [7]])
+```
+
+Each kernel launch decodes `batch_size` groups at once into a new tensor, and
+the iterator yields views of it. A group you keep stays valid after later
+launches (no buffer is reused), and a launch's memory is freed once you hold
+none of its groups. The iterator has a `len()` and the `shape` of the whole
+stack.
+
+With `out=` (a contiguous tensor of that `shape`, and of the call's `dtype`
+and `device`), each launch renders straight into its slice of `out` instead,
+and the iterator yields views of `out`. Use it for the whole movie in one
+tensor: `torch.stack(list(...))` holds every group and the stack at once,
+twice the memory, and copies them.
+
+`render_groups` arguments:
+
+| argument | default | |
+|---|---|---|
+| `frames_per_group` | | EER frames summed into each output image |
+| `super_resolution` | `1` | `1`, `2`, `4` (each axis capped at the file's sub-pixel resolution, as in tifffile) |
+| `start`, `stop` | all | range of EER frames |
+| `drop_incomplete` | `True` | drop a last, short group |
+| `batch_size` | `8` | groups decoded per launch; `None` for all at once (see [Batch size](#batch-size)) |
+| `dtype` | `float32` | `float32`, `float16`, `int32`, `int16`, `uint16`, `uint8` or any other torch dtype; integer outputs wrap on overflow, as numpy does; `float16` rounds above 2048 counts |
+| `device` | `"cpu"` | output device; on a GPU the frames are decoded there |
+| `backend` | `None` | `"auto"`, `"mojo"` or `"reference"` (see below), fixed when you call `render_groups` |
+| `io` | `"auto"` | `"mmap"`, `"read"` or `"pread"` (see [Design](#design)) |
+| `decode_on` | `"auto"` | for a GPU `device`: `"device"` or `"cpu"` (decode on the CPU and copy) |
+| `threads` | torch's | most CPU threads |
+| `out` | | a tensor to render every group into (see above) |
+
+`read`, `read_frames` and `render` also take `super_resolution=` and
+`backend=` as keyword arguments. Their defaults give the outputs of eerfile
+0.0.4.
+
+### Backends
+
+- `"mojo"`: the native decoder. It raises an error if the Mojo kernels cannot
+  build or load.
+- `"reference"`: tifffile + imagecodecs, as in eerfile 0.0.4.
+- `"auto"` (default): Mojo when available. Otherwise it uses the reference and
+  emits a `MojoFallbackWarning`, once per process, with the cause and a fix.
+  `TEAMTOMO_MOJO_QUIET=1` silences it and `TEAMTOMO_MOJO_STRICT=1` raises
+  `MojoFallbackError` instead of falling back. Files whose frames are split
+  into several TIFF strips also use the reference. No Falcon file seen so far
+  does this.
+
+Choose a backend globally with `eerfile.set_backend(...)`, for a block of code
+with `with eerfile.use_backend(...)`, for one call with `backend=`, or with the
+`EERFILE_BACKEND` environment variable.
+
+The two backends give identical outputs, bit for bit (see [Tests](#tests)).
+
+## Performance
+
+One public movie, [EMPIAR-10973](https://www.ebi.ac.uk/empiar/EMPIAR-10973/):
+Falcon 4, 4096 x 4096, 371 frames, compression 65001, 145 MB, about 250,000
+events per frame. Each time covers the whole call, from the file on disk to a
+torch tensor of grouped images (float32, on the device, all groups in one
+launch: `batch_size=None`): parsing the TIFF,
+reading, decoding, rendering, summing, and any copy to the GPU. The machine is
+an Apple M4 Pro (10 performance cores, torch's default of 10 threads) running
+macOS 15.
+
+- **Warm**: the best of 5 runs with the file in the page cache.
+- **Cold**: the first read of a fresh copy written with `F_NOCACHE`, so it is
+  read from the SSD.
+- **Throughput**: EER frames per second, and compressed input in GB/s.
+
+Whole movie, 371 frames, float32 output unless noted. Frames/s and GB/s are
+for warm runs.
+
+| method | device | factor | frames / group | warm ms | frames/s | GB/s | cold ms |
+|---|---|---|---|---:|---:|---:|---:|
+| eerfile 0.0.4 `render` (uint16) | cpu | 1x | 37 | 503 | 736 | 0.29 | 554 |
+| tifffile + imagecodecs, torch sum | cpu | 1x | 37 | 1730 | 214 | 0.08 | 1771 |
+| **Mojo** `render` (uint16) | cpu | 1x | 37 | **45** | 8215 | 3.21 | 120 |
+| **Mojo** `render_groups` (mmap) | cpu | 1x | 37 | **50** | 7464 | 2.92 | 129 |
+| Mojo, io=read | cpu | 1x | 37 | 62 | 5954 | 2.33 | 112 |
+| Mojo, io=pread | cpu | 1x | 37 | 68 | 5452 | 2.13 | 100 |
+| Mojo, decode on CPU + copy | mps | 1x | 37 | 63 | 5887 | 2.30 | 143 |
+| **Mojo**, decode on GPU | mps | 1x | 37 | **49** | 7503 | 2.93 | 100 |
+| tifffile + imagecodecs, torch sum | cpu | 2x | 37 | 7760 | 48 | 0.02 | 7825 |
+| **Mojo** (mmap) | cpu | 2x | 37 | **87** | 4244 | 1.66 | 162 |
+| Mojo, io=read | cpu | 2x | 37 | 101 | 3655 | 1.43 | 143 |
+| Mojo, decode on CPU + copy | mps | 2x | 37 | 144 | 2570 | 1.00 | 216 |
+| **Mojo**, decode on GPU | mps | 2x | 37 | **76** | 4884 | 1.91 | 120 |
+| tifffile + imagecodecs, torch sum | cpu | 4x | 92 | 57369 | 6 | 0.00 | 56688 |
+| **Mojo** (mmap) | cpu | 4x | 92 | **127** | 2887 | 1.13 | 198 |
+| Mojo, io=read | cpu | 4x | 92 | 139 | 2649 | 1.04 | 189 |
+| Mojo, decode on CPU + copy | mps | 4x | 92 | 227 | 1618 | 0.63 | 290 |
+| **Mojo**, decode on GPU | mps | 4x | 92 | **94** | 3917 | 1.53 | 140 |
+
+Summary:
+
+- At 1x on the CPU, Mojo is 10x faster than eerfile 0.0.4 and 35x faster than
+  tifffile with a torch sum.
+- At 2x and 4x it is 90x and 450x faster than tifffile. Most of tifffile's
+  time goes to materializing every frame at super-resolution (268 MB of bool
+  per 4x frame) and summing it.
+- On the GPU, decoding there beats decoding on the CPU and copying at every
+  factor (1.3 to 2.4x), so it is the default.
+- Cold reads add 50 to 80 ms (an SSD at about 2 GB/s).
+
+### Batch size
+
+The same movie streamed in groups of 9 frames (41 groups, float32, 67 MB a
+group at 1x), each group dropped once the loop has it. Best of 10 warm runs
+(5 at 4x). Peak memory is above what the process held before the first run.
+The machine was busy: across repeated runs, CPU times moved by up to 30%
+(`batch_size=1` at 1x took 106 to 138 ms).
+
+| device | factor | `batch_size` | ms | EER frames/s | peak host MB | peak GPU MB |
+|---|---|---:|---:|---:|---:|---:|
+| cpu | 1x | 1 | 138 | 2665 | 139 | |
+| cpu | 1x | 4 | 176 | 2094 | 620 | |
+| cpu | 1x | 8 \* | 125 | 2961 | 1171 | |
+| cpu | 1x | 16 | 124 | 2978 | 2205 | |
+| cpu | 1x | all (41) | 118 | 3120 | 2898 | |
+| mps | 1x | 1 | 114 | 3248 | 49 | 67 |
+| mps | 1x | 4 | 96 | 3861 | 79 | 268 |
+| mps | 1x | 8 \* | 85 | 4328 | 167 | 537 |
+| mps | 1x | 16 | 87 | 4218 | 150 | 1074 |
+| mps | 1x | all (41) | 80 | 4619 | 157 | 2751 |
+| cpu | 4x | 1 | 327 | 220 | 2152 | |
+| cpu | 4x | 8 = all (8) | 295 | 244 | 8625 | |
+| mps | 4x | 1 | 71 | 1019 | 22 | 1074 |
+| mps | 4x | 8 = all (8) | 66 | 1084 | 31 | 8590 |
+
+(4x: the first 72 frames, 8 groups of 1 GB, so `batch_size=8` is all of
+them.) \* `batch_size=8`, the default, at 1x: times and host memory from an
+earlier run of the same script (the machine was later too busy to time it
+again); its GPU memory is from a later run.
+
+- Memory grows with `batch_size`. On the CPU the peak is about two launches'
+  outputs, because the loop still holds the last group of one launch while the
+  next one allocates.
+- On the CPU, batch size changes throughput by at most about 20%, and not in
+  order. Most of the time goes to faulting in the fresh pages of each new
+  output tensor (allocating and touching 41 planes alone takes 70 to 140 ms),
+  and macOS does that more slowly for some sizes (`batch_size` 3 to 8 at 1x).
+- On an Apple GPU at 1x, larger batches are up to 1.4x faster (fewer launches
+  and uploads). At 4x the work per group hides that, and they gain under 10%.
+- The default, 8, holds 0.5 GB per launch at 1x (about 1 GB at the peak) and
+  gets most of the GPU's gain from batching. At 4x a launch of 8 is 8.6 GB:
+  pass `batch_size=1` there to keep memory to about two groups.
+
+The whole movie as one tensor (41 groups at 1x, 2.75 GB of float32):
+
+| device | `batch_size` | how | ms | peak host MB | peak GPU MB |
+|---|---:|---|---:|---:|---:|
+| cpu | 8 | `torch.stack(list(...))` | 395 | 5505 | |
+| cpu | 8 | `out=` | 120 | 2755 | |
+| cpu | all (41) | `torch.stack(list(...))` | 385 | 5506 | |
+| cpu | all (41) | `out=` | 107 | 2897 | |
+| mps | 8 | `torch.stack(list(...))` | 111 | 168 | 5503 |
+| mps | 8 | `out=` | 86 | 158 | 2751 |
+| mps | all (41) | `torch.stack(list(...))` | 98 | 157 | 5503 |
+| mps | all (41) | `out=` | 73 | 157 | 2751 |
+
+Peak GPU memory is torch's allocated memory as each group is yielded, which
+misses the second launch's output while it overlaps with the first; the
+compressed frames uploaded per launch (a few MB per group) are not counted.
+Reproduce with `benchmarks/bench_batch_size.py` (`--collect stack out` for
+the second table).
+
+Reproduce the numbers with `benchmarks/bench_eerfile.py` (`--help` lists the
+options). The machine was not idle during these runs, so treat differences of
+about 10% as noise.
+
+CUDA: the GPU kernel compiles for `sm_80` (`mojo build --target-accelerator
+nvidia:sm_80`; the PTX has the four kernel variants, with 32-bit atomics), but has not been run on an NVIDIA
+GPU here. On CUDA, `decode_on="auto"` decodes on the GPU. The compressed
+frames are 10 to 200x smaller than the output, so they are what crosses PCIe.
+
+## Design
+
+**TIFF.** EER files are BigTIFF (classic TIFF is also read), one page per frame
+and one strip per page. eerfile walks the IFD chain itself, with `struct` on a
+memory map, which takes about 1 ms for 371 frames. tifffile takes 10 to 15 ms.
+The metadata XML is parsed by tifffile's `eer_xml_metadata`.
+
+**I/O** (`io=`). Frames are stored back to back, so one span holds them all.
+
+- `"mmap"` (the default): hands the kernel the memory map itself, with no
+  copy. The decoding threads fault the pages in parallel.
+- `"read"`: a single `readinto` of the span.
+- `"pread"`: parallel `os.preadv` chunks of the span.
+
+`mmap` is fastest warm, by 10 to 20 ms. Cold, `pread` and `read` are
+fastest, by 10 to 30 ms. `mmap` is the default because a warm cache is the
+common case when a movie is processed more than once. The `madvise` hints
+`SEQUENTIAL` and `WILLNEED` made cold reads 10 to 60% slower, so none is given.
+The GPU path reads with `read`, because it copies the span once anyway (for
+the upload).
+
+**CPU decode.** It runs in two passes, neither of which needs atomics.
+
+1. *Index*: parallel over frames. Each frame's bitstream is parsed once, and
+   a checkpoint (bit position, pixel) is recorded wherever the pixel index
+   crosses a band boundary. A band is a block of whole rows, or of part of a
+   row, sized so that one output band of the chosen dtype fits in L2 (256 KiB).
+2. *Render*: parallel over (group, band) pairs. Each work item zeroes its
+   output band, then decodes that band of every frame in its group into it,
+   starting from the frame's checkpoint. Bands stay in cache, and no two
+   items write the same memory, so there are no atomics and no per-frame
+   images. The index costs about one fast scan of the input.
+
+The hot loop:
+
+- Reads one unaligned 64-bit word per several codes (8 codes of 7 bits from
+  57 valid bits).
+- Handles continuation codes (`skip == 2^n - 1`) without branches.
+- Turns sub-pixel bits into output coordinates with shifts, and divides by
+  the row width with a multiply-shift.
+
+Single-threaded speed is about 1.5 ns per code.
+
+**GPU decode** (CUDA, Metal).
+
+1. The CPU builds the same index. It takes about 30 ms and is the same work
+   as on the CPU path.
+2. The compressed span, frame table and checkpoints are uploaded: one copy of
+   the input, about 100x smaller than a float32 output at 4x.
+3. One kernel runs a thread per (frame, band), with a band of 4096 sensor
+   pixels (about 60 events). Neighbouring threads take the same band of
+   consecutive frames, so their 32-bit atomic adds hit the same few cache
+   lines. Reading frame-major instead was 3x slower.
+
+The bitstream is read as two aligned 32-bit words per peek.
+
+An earlier design indexed on the GPU too, with one thread per frame (a
+whole-frame scan on a single thread). That alone took 130 to 170 ms, slower
+than the whole CPU path, so it was dropped.
+
+int32 and float32 outputs are accumulated in place. Other dtypes go through
+an int32 buffer.
+
+**What is fused.** Reading, decoding, super-resolution rendering, grouping
+and the dtype conversion all happen in one pass over the compressed bytes.
+For CPU outputs, nothing is materialized but the output.
+
+## Format notes
+
+These notes come from the published EER description, imagecodecs'
+`imcd_eer_decode` (BSD-3) and tifffile (BSD-3). No GPL implementation was
+consulted for the code.
+
+- **Compression and code layout.** Each frame is an LSB-first bitstream of
+  codes: a run of `skipbits` bits, then `horzbits + vertbits` sub-pixel bits.
+  The compression tag gives the code lengths:
+  - 65000: 8 / 2 / 2
+  - 65001: 7 / 2 / 2
+  - 65002: read from tags 65007 / 65008 / 65009 (defaults 7 / 2 / 2)
+- **Runs and events.** A run equal to `2^skipbits - 1` advances the pixel
+  index by that much and records no event (and has no sub-pixel bits).
+  Otherwise there is an event at `pixel + run`, and the next pixel index is
+  `pixel + run + 1`.
+- **Sub-pixel bits.** They are stored XOR'd with the bit count: the
+  horizontal position is `(bits ^ horzbits) >> (horzbits - level)`.
+- **Super-resolution.** It scales each axis by `2^min(bits, level)`, as
+  tifffile does.
+- **End of a frame.** Decoding stops at the end of the stream (when a whole
+  code no longer fits), or when the pixel index reaches the frame size. A run
+  past the end of a frame is a corrupt frame: imagecodecs raises an error, and
+  so does eerfile (`DecodeError`). Bytes after the last code are read as codes
+  if a whole one fits, as imagecodecs does.
+- **Pages.** A first page with compression 1 (an integrated image) is
+  skipped. The orientation tag is ignored, as in tifffile.
+- **Gain references.** No gain reference is applied. EER gain references come
+  as separate files and must be applied to the rendered output.
+
+## Tests
+
+```shell
+uv run pytest packages/io/eerfile             # fast (synthetic movies)
+uv run pytest packages/io/eerfile -m slow     # also the real movie
+```
+
+**Fast tests.** `eerfile.testing` has a synthetic EER *encoder*, the inverse
+of the decoder, which writes TIFF files directly. The tests first check that
+imagecodecs decodes its movies to exactly the encoded events. Then the Mojo
+decoder must equal tifffile + imagecodecs bit for bit, on CPU and on every
+GPU present, for:
+
+- compressions 65000, 65001 and 65002 (code lengths 7/2/2, 6/1/3 and 9/3/3)
+- super-resolution 1, 2, 4 and 8
+- every output dtype
+- band sizes from 1 pixel to a whole frame
+- empty, sparse, dense and fully exposed frames
+- unterminated streams with arbitrary trailing bytes
+- both byte orders, integrated first pages and classic TIFF
+- `read`, `read_frames` and `render`
+
+They also check that grouping equals summing the frames, and that a corrupt
+frame raises an error.
+
+**Slow tests.** The slow tests compare the whole EMPIAR-10973 movie the same
+way: event positions at 1x, 2x and 4x, `render`, and groups on CPU and GPU.
+The movie is downloaded on first use, to `$TEAMTOMO_TEST_DATA/eerfile` or
+`~/.cache/eerfile-test-data/empiar-10973`, and checked against a pinned
+SHA-256.
+
+The tests of eerfile 0.0.4 also run, against the reference backend. Two of them
+changed: `read_frames` now asks tifffile for `series=0`, so that an integrated
+image stored before the frames is not read as frame 0.
 
 ## Acknowledgements
 
-This package is a very thin convenience layer on top of [`tifffile`](https://github.com/cgohlke/tifffile/)
-which provides the EER frame decoding logic.
+The reference backend and the metadata parsing use
+[tifffile](https://github.com/cgohlke/tifffile/) and
+[imagecodecs](https://github.com/cgohlke/imagecodecs/) by Christoph Gohlke
+(BSD-3), whose EER decoder defines the outputs the Mojo decoder reproduces.

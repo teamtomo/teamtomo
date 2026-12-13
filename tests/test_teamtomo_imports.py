@@ -80,3 +80,11 @@ def test_wip_packages_available():
     from teamtomo import wip
 
     assert hasattr(wip, "torch_tilt_series")
+
+
+def test_io_imports():
+    """Ensure teamtomo.io and its packages can be imported."""
+    from teamtomo.io import eerfile
+
+    assert eerfile is not None
+    assert hasattr(eerfile, "render_groups")

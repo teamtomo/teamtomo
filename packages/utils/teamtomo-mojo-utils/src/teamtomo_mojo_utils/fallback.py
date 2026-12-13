@@ -60,6 +60,9 @@ _DEFAULT_REQUIREMENTS = ("mojo==1.2.0", "max>=26.7.0")
 
 _RULE = "=" * 70
 
+#: what runs in place of the kernels, in the warnings, unless a package says
+TORCH_BACKEND = "its pure-torch backend"
+
 
 class MojoFallbackWarning(RuntimeWarning):
     """A package is running on its pure-torch backend instead of its Mojo kernels."""
@@ -483,8 +486,12 @@ def fallback_message(
     cache_dirs: Iterable[pathlib.Path] = (),
     here: Platform | None = None,
     gpu: str | None = None,
+    instead: str = TORCH_BACKEND,
 ) -> str:
-    """The warning for ``package`` running without its ``kind`` kernels."""
+    """The warning for ``package`` running without its ``kind`` kernels.
+
+    ``instead`` names what runs in their place.
+    """
     diagnosis = diagnose(
         package, kind, error, cache_dirs=cache_dirs, here=here, gpu=gpu
     )
@@ -495,7 +502,7 @@ def fallback_message(
             f"teamtomo: {package} is running WITHOUT its Mojo kernels",
             _RULE,
             f"What: the Mojo {kind.upper()} kernels can't be used in this process, so",
-            f"  {package} is using its pure-torch backend instead. Results are the",
+            f"  {package} is using {instead} instead. Results are the",
             "  same, but it can be 10-100x slower and use much more memory.",
             "",
             f"Why: {diagnosis.why}",
@@ -556,6 +563,7 @@ def report_fallback(
     *,
     cache_dirs: Iterable[pathlib.Path] = (),
     stacklevel: int | None = None,
+    instead: str = TORCH_BACKEND,
 ) -> None:
     """Report that ``package`` falls back to torch because of ``error``.
 
@@ -565,15 +573,18 @@ def report_fallback(
     instead, every time. ``stacklevel`` counts from the caller, as for
     :func:`warnings.warn`; by default the warning points at the first frame
     outside teamtomo-mojo-utils and the calling package: the user's call.
+    ``instead`` names what runs in place of the kernels.
     """
     if strict():
         raise MojoFallbackError(
-            fallback_message(package, kind, error, cache_dirs=cache_dirs)
+            fallback_message(
+                package, kind, error, cache_dirs=cache_dirs, instead=instead
+            )
         ) from error
     if quiet() or not _first_time(package, f"kernels:{kind}"):
         return
     warnings.warn(
-        fallback_message(package, kind, error, cache_dirs=cache_dirs),
+        fallback_message(package, kind, error, cache_dirs=cache_dirs, instead=instead),
         MojoFallbackWarning,
         stacklevel=_user_stacklevel() if stacklevel is None else stacklevel + 1,
     )

@@ -112,14 +112,18 @@ jobs:
       - name: Build and load the Mojo kernels
         run: |
           uv run --no-sync python - <<'EOF'
+          import eerfile
           import torch_image_interpolation as tii
           import torch_fourier_slice as tfs
+          from eerfile._mojo_backend import _kernels as eer_kernels
           from torch_image_interpolation._mojo_backend import _kernels
 
           if not tfs.mojo_kernels_available():
               tfs.kernels()  # re-raises the build/load error
           if not tii.mojo_available("cpu"):
               _kernels.cpu_kernels()  # re-raises the build/load error
+          if not eerfile.mojo_available("cpu"):
+              eer_kernels.cpu_kernels()  # re-raises the build/load error
           print("Mojo kernels loaded")
           EOF
 
@@ -150,9 +154,9 @@ jobs:
 
       # The run above uses the root pytest configuration. Run from its own
       # directory, a package uses its own, as the release workflow does: for the
-      # two Mojo-backed packages and their shared support package that makes
+      # Mojo-backed packages and their shared support package that makes
       # every warning an error, including the one for a fallback to the torch
-      # backend.
+      # backend (eerfile: to its reference decoder).
       - name: Run the Mojo-backed packages with their own pytest configuration
         env:
           TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
@@ -160,3 +164,4 @@ jobs:
           uv run pytest -rs packages/utils/teamtomo-mojo-utils
           uv run pytest -rs packages/primitives/torch-fourier-slice
           uv run pytest -rs packages/primitives/torch-image-interpolation
+          uv run pytest -rs packages/io/eerfile

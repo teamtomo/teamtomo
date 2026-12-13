@@ -1,3 +1,11 @@
+"""The tests of eerfile 0.0.4 (github.com/teamtomo/eerfile).
+
+They mock tifffile and the frame reader, so they exercise the reference
+backend, which keeps 0.0.4's implementation; the autouse fixture selects it.
+They run unchanged but for one thing: ``read_frames`` now reads
+``series=0``, the EER frames without an integrated image stored before them.
+"""
+
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -6,6 +14,12 @@ import pytest
 import eerfile
 from eerfile.data_models import EERHeader
 from eerfile.render_eer import _render_frame
+
+
+@pytest.fixture(autouse=True)
+def _reference_backend():
+    with eerfile.use_backend("reference"):
+        yield
 
 
 class TestRenderFrame:
@@ -103,7 +117,7 @@ class TestReadFrames:
 
         result = read_frames("test.eer", 2, 5)
 
-        mock_tiff.asarray.assert_called_once_with(key=slice(2, 5))
+        mock_tiff.asarray.assert_called_once_with(key=slice(2, 5), series=0)
         np.testing.assert_array_equal(result, mock_data[2:5])
 
     @patch("eerfile.read_eer.TiffFile")
@@ -118,7 +132,7 @@ class TestReadFrames:
 
         result = read_frames("test.eer", 3, None)
 
-        mock_tiff.asarray.assert_called_once_with(key=slice(3, None))
+        mock_tiff.asarray.assert_called_once_with(key=slice(3, None), series=0)
         np.testing.assert_array_equal(result, mock_data[3:])
 
 
