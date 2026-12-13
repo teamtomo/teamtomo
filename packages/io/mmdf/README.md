@@ -42,7 +42,26 @@ import mmdf
 df = mmdf.read("pdb:1crn")
 ```
 
+`mmdf.read` returns the file's first biological assembly when the file defines one.
+For crystal structures that is the whole particle rather than the deposited asymmetric unit,
+e.g. PDB 1dat (ferritin) gives the 24-mer rather than one chain. Chains are renamed
+(`A` → `A1`, `A2`, ...) only when a chain is copied more than once. When the asymmetric
+unit holds several copies of the particle, the first assembly can be just one of them.
+Pass `assembly=False` for the deposited coordinates.
+
+```python
+df = mmdf.read("pdb:1dat")                  # 24 chains
+df = mmdf.read("pdb:1dat", assembly=False)  # 1 chain, as deposited
+```
+
 ## Changelog
+
+### Unreleased
+- **breaking:** `mmdf.read` builds the first biological assembly by default; pass
+  `assembly=False` for the deposited coordinates
+- `mmdf.write` picks the format from the suffix: `.cif`/`.mmcif` write mmCIF (previously
+  always PDB), `.pdb`/`.ent` write PDB, anything else raises. PDB cannot hold chain
+  names like `A10` from large assemblies; write `.cif` for those
 
 ### v0.0.4 (05/12/25)
 - add pdb download functionality
