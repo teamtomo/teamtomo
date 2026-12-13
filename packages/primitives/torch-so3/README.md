@@ -67,6 +67,7 @@ from torch_so3 import point_group_operators, symmetric_geodesic_distance
 ops = point_group_operators("D7")  # (14, 3, 3)
 R = point_group_operators("O")[5]  # any rotation matrix acting on zyx vectors
 symmetric_geodesic_distance(R, R @ ops[3], ops)  # ~0 radians
+```
 
 ### Worst-case angular error of a grid
 
