@@ -64,9 +64,8 @@ sources, to the Python code that launches the kernels (`_backend/` and
 run on real hardware before it is merged. Say in the pull request which of the
 runs below you did, and on what GPU.
 
-Run each package from the repository root with its own pytest configuration,
-which turns warnings into errors, so a silent fallback to the torch backend
-fails the run:
+Run each package from the repository root. The root pytest configuration turns
+warnings into errors, so a silent fallback to the torch backend fails the run:
 
 ```bash
 uv run pytest -rs packages/primitives/torch-fourier-slice

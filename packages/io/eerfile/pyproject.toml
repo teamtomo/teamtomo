@@ -123,14 +123,6 @@ disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
 
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = ["error"]
-addopts = "-m 'not slow'"
-markers = ["slow: needs the public EMPIAR test movie (downloaded on first use)"]
-
 # https://coverage.readthedocs.io/
 [tool.coverage.report]
 show_missing = true

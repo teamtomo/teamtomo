@@ -140,17 +140,6 @@ pretty = true
 # module = ["numpy.*",]
 # ignore_errors = true
 
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = [
-    "error",
-    # calls the kernels can't serve (float64, torch.func, ...) are tested on
-    # purpose; tests/test_fallback_rules.py checks the warning itself
-    "ignore::teamtomo_mojo_utils.MojoSlowCallWarning",
-]
-
 # https://coverage.readthedocs.io/
 [tool.coverage.report]
 show_missing = true

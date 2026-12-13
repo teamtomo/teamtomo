@@ -74,7 +74,6 @@ git_describe_command = "git describe --dirty --tags --long --match 'imodmodel@v[
 # [tool.hatch.build.targets.sdist]
 # include = ["/src", "/_tests"]
 
-
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
@@ -113,15 +112,6 @@ ignore = [
 docstring-code-format = true
 skip-magic-trailing-comma = false  # default is false
 
-# https://docs.pytest.org/en/6.2.x/customize.html
-[tool.pytest.ini_options]
-minversion = "6.0"
-testpaths = ["tests"]
-filterwarnings = [
-    "error",
-    "ignore::DeprecationWarning"
-]
-
 # https://mypy.readthedocs.io/en/stable/config_file.html
 [tool.mypy]
 files = "src/**/"
@@ -130,7 +120,6 @@ disallow_any_generics = false
 disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
-
 
 # https://coverage.readthedocs.io/en/6.4/config.html
 [tool.coverage.report]

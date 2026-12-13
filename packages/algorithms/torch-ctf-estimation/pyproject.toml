@@ -118,16 +118,6 @@ disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
 
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = [
-    "error",
-    "ignore:CUDA initialization:UserWarning",
-    "ignore:Linear defocus gradient from 1D fits:UserWarning",
-    "ignore:Linear defocus gradient angle was NaN:UserWarning",
-]
-
 [tool.coverage.report]
 show_missing = true
 exclude_lines = [

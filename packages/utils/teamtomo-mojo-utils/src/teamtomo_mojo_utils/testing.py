@@ -32,7 +32,7 @@ class MojoDevices:
     ``load_error(kind)`` is the package's loader function: why its ``"cpu"`` or
     ``"gpu"`` kernels can't be used, or None. It is called rather than
     ``*_available``, as a build that fails must skip the tests, not warn (an
-    error under these packages' pytest configuration) while they are collected.
+    error under the repository's pytest configuration) while they are collected.
     """
 
     def __init__(self, load_error: Callable[[str], BaseException | None]) -> None:

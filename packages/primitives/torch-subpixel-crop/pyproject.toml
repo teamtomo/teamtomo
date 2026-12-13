@@ -128,12 +128,6 @@ pretty = true
 # module = ["numpy.*",]
 # ignore_errors = true
 
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = ["error"]
-
 # https://coverage.readthedocs.io/
 [tool.coverage.report]
 show_missing = true

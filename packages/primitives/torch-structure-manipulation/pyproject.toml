@@ -83,11 +83,6 @@ ignore_missing_imports = true
 module = ["roma", "roma.*"]
 ignore_missing_imports = true
 
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = ["error"]
-
 [tool.coverage.run]
 source = ["torch_structure_manipulation"]
 

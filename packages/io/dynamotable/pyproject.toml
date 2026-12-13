@@ -98,8 +98,5 @@ disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-
 [tool.coverage.run]
 source = ["dynamotable"]

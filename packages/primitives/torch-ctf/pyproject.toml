@@ -46,7 +46,6 @@ classifiers = [
 # add your package dependencies here
 dependencies = ["torch", "scipy", "einops", "torch-grid-utils>=v0.1.0"]
 
-
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
@@ -112,13 +111,6 @@ ignore = [
 [tool.ruff.format]
 docstring-code-format = true
 skip-magic-trailing-comma = false # default is false
-
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-addopts = ["--color=yes"]
-testpaths = ["tests"]
-filterwarnings = ["error"]
 
 # https://mypy.readthedocs.io/en/stable/config_file.html
 [tool.mypy]

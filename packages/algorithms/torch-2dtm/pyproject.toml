@@ -56,7 +56,6 @@ dependencies = [
     "setuptools",          # needed for torch compilation? lol
 ]
 
-
 # https://peps.python.org/pep-0621/#dependencies-optional-dependencies
 # "extras" (e.g. for `pip install .[test]`)
 [dependency-groups]
@@ -82,13 +81,6 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 # [project.entry-points."some.group"]
 # tomatoes = "torch_2dtm:main_tomatoes"
-
-
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = ["error"]
 
 # https://coverage.readthedocs.io/
 [tool.coverage.report]
