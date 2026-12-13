@@ -1,6 +1,7 @@
 """functions provided by the package."""
 
 import os
+from pathlib import Path
 
 import gemmi
 import pandas as pd
@@ -74,28 +75,53 @@ def _first_assembly(structure: gemmi.Structure) -> gemmi.Structure:
 
 
 def write(
-    filename: os.PathLike,
+    filename: os.PathLike | str,
     df: pd.DataFrame,
     pdb_write_options: gemmi.PdbWriteOptions = None,
 ) -> None:
     """Write a pandas DataFrame to a macromolecular structure file.
 
+    The format is chosen from the file suffix: ``.cif`` or ``.mmcif`` writes
+    mmCIF, ``.pdb`` or ``.ent`` writes PDB. PDB format cannot hold chain names
+    longer than two characters (e.g. "A10" from a large assembly); write mmCIF
+    for those.
+
     Parameters
     ----------
-    filename : os.PathLike
+    filename : os.PathLike | str
         The file to write the DataFrame to.
     df : pd.DataFrame
         The reference DataFrame containing the structure data.
     pdb_write_options : gemmi.PdbWriteOptions
-        Optional PdbWriteOptions object to control the output format. See the
-        gemmi documentation for more details. Defaults to None.
+        Optional PdbWriteOptions object to control the PDB output. See the
+        gemmi documentation for more details. Ignored for mmCIF. Defaults to None.
 
     Returns
     -------
     None
     """
-    if pdb_write_options is None:
-        pdb_write_options = gemmi.PdbWriteOptions()
+    suffix = Path(filename).suffix.lower()
+    if suffix not in _MMCIF_SUFFIXES + _PDB_SUFFIXES:
+        raise ValueError(
+            f"Cannot tell the format of {filename!s} from its suffix: use one of "
+            f"{', '.join(_MMCIF_SUFFIXES + _PDB_SUFFIXES)}"
+        )
 
     structure = df_to_structure(df)
-    structure.write_pdb(str(filename), pdb_write_options)
+    if suffix in _MMCIF_SUFFIXES:
+        structure.setup_entities()
+        structure.make_mmcif_document().write_file(str(filename))
+        return
+
+    if pdb_write_options is None:
+        pdb_write_options = gemmi.PdbWriteOptions()
+    try:
+        structure.write_pdb(str(filename), pdb_write_options)
+    except RuntimeError as e:
+        if "too long" not in str(e):
+            raise
+        raise ValueError(f"{e}; write to a .cif file instead") from e
+
+
+_MMCIF_SUFFIXES = (".cif", ".mmcif")
+_PDB_SUFFIXES = (".pdb", ".ent")

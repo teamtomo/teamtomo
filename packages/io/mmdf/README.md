@@ -59,6 +59,9 @@ df = mmdf.read("pdb:1dat", assembly=False)  # 1 chain, as deposited
 ### Unreleased
 - **breaking:** `mmdf.read` builds the first biological assembly by default; pass
   `assembly=False` for the deposited coordinates
+- `mmdf.write` picks the format from the suffix: `.cif`/`.mmcif` write mmCIF (previously
+  always PDB), `.pdb`/`.ent` write PDB, anything else raises. PDB cannot hold chain
+  names like `A10` from large assemblies; write `.cif` for those
 
 ### v0.0.4 (05/12/25)
 - add pdb download functionality
