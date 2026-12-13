@@ -14,7 +14,7 @@
   and Metal heap residency.
 - :mod:`teamtomo_mojo_utils.testing` -- skip marks for the kernel tests.
 - ``mojo/`` (:data:`MOJO_INCLUDE_DIR`) -- the Mojo sources the packages share:
-  ``DeviceSession``.
+  ``DeviceSession`` and the cubic spline-grid math (``teamtomo_spline``).
 
 This is internal support code of torch-fourier-slice and
 torch-image-interpolation, installed with them on every platform (Mojo itself

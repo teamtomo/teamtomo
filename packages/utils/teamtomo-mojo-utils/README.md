@@ -86,6 +86,14 @@ the default, always falls back.
   through. A package builds its GPU module with this directory
   (`teamtomo_mojo_utils.MOJO_INCLUDE_DIR`) on the include path and imports it
   with `from teamtomo_device_session import DeviceSession`.
+- `mojo/teamtomo_spline.mojo`: cubic spline grids with torch-cubic-spline-grids'
+  semantics (the data are the control points, no prefilter, linear
+  extrapolation past the ends), point by point. The B-spline and Catmull-Rom
+  bases, per-axis tap weights with the edge padding folded in
+  (`axis_weights`), the tensor-product contraction (`contract`), its adjoint
+  (`scatter`), and the cubic of one knot interval (`interval_polynomial`) for
+  points that share it. torch-image-interpolation's `apply_deformation_field`
+  uses it.
 
 ## Development
 

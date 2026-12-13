@@ -51,7 +51,7 @@ dependencies = [
     "tqdm",
     "pandas",
     "h5py",
-    "torch-image-interpolation",
+    "torch-image-interpolation>=0.7.0",
     "torch-fourier-shift",
     "torch-grid-utils>=0.7.0",
     "torch-cubic-spline-grids",

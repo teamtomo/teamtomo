@@ -258,3 +258,53 @@ class InsertWeightsFunction(torch.autograd.Function):
             )
             (grad_coords,) = _first_order_only((coords, grad_weights), (grad_coords,))
         return grad_weights, grad_coords, None, None
+
+
+class DeformFunction(torch.autograd.Function):
+    """``(t, h, w)`` frames resampled through ``(t, 2, nh, nw)`` shift splines.
+
+    Returns the frames, or their sum with ``total``. ``weights_y`` are the
+    spline's ``(h, nh)`` y weights, which the backward pass needs. Saves
+    the shifts and, for their gradient, the frames: nothing per pixel.
+    """
+
+    @staticmethod
+    def forward(  # type: ignore[override]
+        ctx: Any,
+        frames: torch.Tensor,
+        shifts: torch.Tensor,
+        weights_y: torch.Tensor,
+        spline: int,
+        interp: int,
+        total: bool,
+    ) -> torch.Tensor:
+        ctx.save_for_backward(
+            frames if ctx.needs_input_grad[1] else None, shifts, weights_y
+        )
+        ctx.shape = tuple(frames.shape)
+        ctx.spline = spline
+        ctx.interp = interp
+        ctx.total = total
+        return _ops.apply_deformation_field(frames, shifts, spline, interp, sum=total)
+
+    @staticmethod
+    def backward(  # type: ignore[override]
+        ctx: Any, grad: torch.Tensor
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None, None, None, None, None]:
+        frames, shifts, weights_y = ctx.saved_tensors
+        need_frames, need_shifts = ctx.needs_input_grad[:2]
+        with torch.no_grad():
+            grads = _ops.apply_deformation_field_backward(
+                frames,
+                shifts,
+                grad,
+                ctx.shape,
+                weights_y,
+                ctx.spline,
+                ctx.interp,
+                sum=ctx.total,
+                need_grad_frames=need_frames,
+                need_grad_shifts=need_shifts,
+            )
+        grad_frames, grad_shifts = _first_order_only((frames, shifts, grad), grads)
+        return grad_frames, grad_shifts, None, None, None, None

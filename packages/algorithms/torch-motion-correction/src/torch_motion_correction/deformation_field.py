@@ -40,6 +40,8 @@ def _spline_basis_1d(
     Row i holds the weight of each control point in the spline's value at normalized
     position ``positions[i]``, edge extrapolation included.
     """
+    if len(positions) == 0:  # the grids don't take an empty batch
+        return positions.new_zeros((0, n_knots))
     grid_class = (
         CubicCatmullRomGrid1d if grid_type == "catmull_rom" else CubicBSplineGrid1d
     )
