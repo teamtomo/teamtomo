@@ -69,6 +69,31 @@ R = point_group_operators("O")[5]  # any rotation matrix acting on zyx vectors
 symmetric_geodesic_distance(R, R @ ops[3], ops)  # ~0 radians
 ```
 
+### Worst-case angular error of a grid
+
+An exhaustive search over a set of rotations can only be as close to the true rotation as the nearest member of the set.
+`worst_case_angular_error` measures the largest such distance over all rotations, in degrees, for any `(..., 3, 3)` rotation matrices (this is the set's covering radius).
+For a uniform grid it is close to the angular step, not half of it:
+
+| `theta_step` = `psi_step` | rotations | worst-case error |
+| ---: | ---: | ---: |
+| 30° | 552 | 23.92° |
+| 15° | 4,416 | 12.45° |
+| 10° | 14,832 | 8.42° |
+| 7.5° | 35,136 | 6.36° |
+| 5° | 118,944 | 4.27° |
+| 3° | 550,320 | 2.58° |
+
+`uniform_grid_with_max_error` returns the smallest uniform grid whose worst-case error is at most a target, down to about 2°, as rotation matrices acting on zyx column vectors.
+
+```python
+from torch_so3 import uniform_grid_with_max_error, worst_case_angular_error
+
+grid = uniform_grid_with_max_error(10.0)  # every rotation is within 10 degrees
+grid.shape  # (9176, 3, 3)
+worst_case_angular_error(grid)  # 9.99
+```
+
 ### Viewing-direction density on the H3 grid
 
 `torch_so3.h3` bins the viewing directions of poses on the [H3](https://h3geo.org) equal-area hexagonal grid of the sphere (resolutions 0-5, ~20° down to ~0.17° cells) and gives each cell's density relative to uniform: its share of the directions divided by its share of the sphere's area, so a uniform set of directions is 1 everywhere.

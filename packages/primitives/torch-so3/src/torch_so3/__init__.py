@@ -9,6 +9,7 @@ except PackageNotFoundError:
 __author__ = "Josh Dickerson"
 __email__ = "jdickerson@berkeley.edu"
 
+from .angular_error import uniform_grid_with_max_error, worst_case_angular_error
 from .angular_ranges import SymmetryRanges, get_symmetry_ranges
 from .base_s2_grid import (
     cartesian_base_grid,
@@ -36,4 +37,6 @@ __all__ = [
     "point_group_operators",
     "symmetric_geodesic_distance",
     "uniform_base_grid",
+    "uniform_grid_with_max_error",
+    "worst_case_angular_error",
 ]

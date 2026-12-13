@@ -5769,6 +5769,7 @@ dependencies = [
     { name = "h3" },
     { name = "healpy", marker = "sys_platform != 'win32'" },
     { name = "numpy" },
+    { name = "scipy" },
     { name = "torch" },
 ]
 
@@ -5793,6 +5794,7 @@ requires-dist = [
     { name = "h3", specifier = ">=4" },
     { name = "healpy", marker = "sys_platform != 'win32'" },
     { name = "numpy" },
+    { name = "scipy" },
     { name = "torch" },
 ]
 
