@@ -62,6 +62,13 @@ def test_argmax_to_shift_wrapped():
     assert t[0] == pytest.approx(-2.0)
 
 
+def test_argmax_to_shift_batched():
+    """A batch of indices should give one shift per index."""
+    flat = torch.tensor([2 * 12 * 10 + 3 * 10 + 4, 15 * 12 * 10 + 7 * 10 + 5])
+    expected = torch.tensor([[2.0, 3.0, 4.0], [-1.0, -5.0, 5.0]])
+    assert torch.equal(_argmax_to_shift(flat, (16, 12, 10)), expected)
+
+
 def test_config_pixel_size_angstroms():
     """pixel_size_angstroms should populate translation_angstroms."""
     ref = torch.rand(20, 20, 20)
@@ -124,6 +131,36 @@ def test_exhaustive_topk_returns_k_results():
     assert len(results) == 3
     scores = [r.score for r in results]
     assert scores == sorted(scores, reverse=True)
+
+
+def test_exhaustive_topk_independent_of_batching():
+    """Batch size and device split should not change the returned poses."""
+    torch.manual_seed(0)
+    ref, mobile = torch.rand(2, 16, 16, 16)
+
+    def search(**kwargs):
+        cfg = ExhaustiveSearchConfig(angular_step_degrees=60.0, n_start=4, **kwargs)
+        return _exhaustive_topk(ref, mobile, config=cfg, mask=None, verbose=False)
+
+    expected = search(rotation_batch_size=1)
+    for results in (
+        search(rotation_batch_size=7),
+        search(rotation_batch_size=7, devices=["cpu", "cpu"]),
+    ):
+        assert len(results) == 4
+        for result, exp in zip(results, expected, strict=True):
+            assert result.score == pytest.approx(exp.score, rel=1e-5)
+            assert torch.equal(result.rotation_matrix, exp.rotation_matrix)
+            assert torch.equal(result.translation_pixels, exp.translation_pixels)
+
+
+def test_exhaustive_topk_more_starts_than_rotations():
+    """n_start above the number of rotations should return every rotation."""
+    ref = torch.rand(12, 12, 12)
+    cfg = ExhaustiveSearchConfig(angular_step_degrees=90.0, n_start=10_000)
+    results = _exhaustive_topk(ref, ref, config=cfg, mask=None, verbose=False)
+    n_rotations = get_uniform_euler_angles(psi_step=90.0, theta_step=90.0).shape[0]
+    assert len(results) == n_rotations
 
 
 def test_fit_map_in_map_multistart():
