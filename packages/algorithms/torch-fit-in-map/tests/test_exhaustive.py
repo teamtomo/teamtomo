@@ -139,3 +139,42 @@ def test_fit_map_in_map_multistart():
     )
     # The refined score is NCC in [-1, 1]; self-alignment should be positive.
     assert result.score > 0.0
+
+
+def _c4_symmetric_blobs(rotation: torch.Tensor, n: int = 24) -> torch.Tensor:
+    """Asymmetric blobs made C4-symmetric about z, then rotated: V(R^T x)."""
+    generator = torch.Generator().manual_seed(1)
+    centres = torch.randn(5, 3, generator=generator) * 4  # zyx
+    weights = torch.rand(5, generator=generator) + 0.5
+    z, y, x = centres.unbind(-1)
+    copies = [centres]
+    for _ in range(3):  # +90 deg about z: (x, y) -> (-y, x)
+        z, y, x = z, x, -y
+        copies.append(torch.stack([z, y, x], -1))
+    centres = torch.cat(copies) @ rotation.T
+    weights = weights.repeat(4)
+    axis = torch.arange(n) - (n - 1) / 2
+    grid = torch.stack(torch.meshgrid(axis, axis, axis, indexing="ij"), -1)
+    d2 = ((grid[..., None, :] - centres) ** 2).sum(-1)
+    return (weights * torch.exp(-d2 / 8)).sum(-1)
+
+
+@pytest.mark.parametrize("seed", [2, 5])
+def test_symmetry_is_symmetry_of_the_reference(seed):
+    """A C4 search finds the pose of a mobile map onto a C4-symmetric reference.
+
+    Regression test: the asymmetric unit was taken on the wrong side of the
+    rotation, which is only correct for a symmetric *mobile* map.
+    """
+    rotation = torch.linalg.qr(
+        torch.randn(3, 3, generator=torch.Generator().manual_seed(seed))
+    ).Q
+    rotation = rotation * torch.linalg.det(rotation)
+    reference = _c4_symmetric_blobs(torch.eye(3))
+    mobile = _c4_symmetric_blobs(rotation)
+
+    def score(symmetry: str) -> float:
+        config = ExhaustiveSearchConfig(angular_step_degrees=10.0, symmetry=symmetry)
+        return exhaustive_search(reference, mobile, config, verbose=False).score
+
+    assert score("C4") > 0.98 * score("C1")

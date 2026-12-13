@@ -144,7 +144,10 @@ def _exhaustive_topk(
         psi_min=sym_ranges.psi_min,
         psi_max=sym_ranges.psi_max,
     )  # Keep on CPU for splitting
-    R_4x4_all = _euler_zyz_to_4x4_zyx(euler_angles)
+    # The ranges restrict phi, which picks one rotation per coset {S R} (the
+    # mobile map's symmetry). A symmetric reference makes R and R S equivalent,
+    # so invert the grid: R^T = Rz(-psi) Ry(-theta) Rz(-phi) restricts psi.
+    R_4x4_all = _euler_zyz_to_4x4_zyx(euler_angles).transpose(-1, -2).contiguous()
     n_rotations = R_4x4_all.shape[0]
 
     centre = torch.tensor(
