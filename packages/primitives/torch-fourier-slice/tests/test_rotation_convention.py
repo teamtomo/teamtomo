@@ -36,10 +36,10 @@ def _gaussian_blobs(ndim: int, n_blobs: int, seed: int = 0) -> np.ndarray:
 def _rotate(array: np.ndarray, rotation_matrix: np.ndarray) -> np.ndarray:
     """Actively rotate an image/volume about its center (DC position in the DFT).
 
-    `rotation_matrix` acts on xy(z) column vectors; arrays are indexed (z)yx, and
-    `affine_transform` pulls samples, hence the reversal and the transpose.
+    `rotation_matrix` acts on (z)yx column vectors, ordered like the array's axes;
+    `affine_transform` pulls samples, hence the transpose.
     """
-    matrix = rotation_matrix[::-1, ::-1].T
+    matrix = rotation_matrix.T
     center = np.full(array.ndim, CENTER)
     return affine_transform(array, matrix, offset=center - matrix @ center, order=1)
 
@@ -55,6 +55,7 @@ def _tensor(array: np.ndarray) -> torch.Tensor:
 
 
 def _xyz_to_zyx(rotation_matrices: np.ndarray) -> np.ndarray:
+    """scipy builds xyz matrices; the same rotations acting on zyx vectors."""
     return np.ascontiguousarray(rotation_matrices[..., ::-1, ::-1])
 
 
@@ -65,18 +66,13 @@ def volume() -> np.ndarray:
 
 @pytest.fixture
 def rotations() -> np.ndarray:
-    return Rotation.random(8, random_state=1).as_matrix()
+    """Random zyx rotation matrices."""
+    return _xyz_to_zyx(Rotation.random(8, random_state=1).as_matrix())
 
 
-@pytest.mark.parametrize("zyx_matrices", [False, True])
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_project_3d_to_2d_rotates_volume_actively(
-    backend, volume, rotations, zyx_matrices
-):
-    matrices = _xyz_to_zyx(rotations) if zyx_matrices else rotations
-    projections = backend.project_3d_to_2d(
-        _tensor(volume), _tensor(matrices), zyx_matrices=zyx_matrices
-    )
+def test_project_3d_to_2d_rotates_volume_actively(backend, volume, rotations):
+    projections = backend.project_3d_to_2d(_tensor(volume), _tensor(rotations))
     for projection, rotation in zip(projections, rotations, strict=True):
         assert _cc(projection, _rotate(volume, rotation).sum(axis=0)) > 0.99
 
@@ -99,11 +95,16 @@ def test_project_3d_to_2d_multichannel_rotates_volume_actively(
 def test_project_2d_to_1d_rotates_image_actively(backend):
     image = _gaussian_blobs(ndim=2, n_blobs=8)
     angles = (25, 70, 130, 200)
-    rotations = np.stack(
-        [Rotation.from_euler("z", a, degrees=True).as_matrix()[:2, :2] for a in angles]
-    )
-    # the line runs along the first row of the active rotation
-    lines = backend.project_2d_to_1d(_tensor(image), _tensor(rotations[:, 0]))
+    rotations = _xyz_to_zyx(
+        np.stack(
+            [
+                Rotation.from_euler("z", a, degrees=True).as_matrix()[:2, :2]
+                for a in angles
+            ]
+        )
+    )  # yx
+    # the line runs along the x row (the last) of the active yx rotation
+    lines = backend.project_2d_to_1d(_tensor(image), _tensor(rotations[:, 1]))
     for line, rotation in zip(lines, rotations, strict=True):
         assert _cc(line, _rotate(image, rotation).sum(axis=0)) > 0.99
 
@@ -114,7 +115,7 @@ def test_backproject_2d_to_3d_takes_the_rotation_of_the_volume(
     backend, volume, multichannel
 ):
     # images of the volume actively rotated by each matrix, made in real space
-    rotations = Rotation.random(50, random_state=2).as_matrix()
+    rotations = _xyz_to_zyx(Rotation.random(50, random_state=2).as_matrix())
     images = _tensor(np.stack([_rotate(volume, r).sum(axis=0) for r in rotations]))
     if multichannel:
         reconstruction = backend.backproject_2d_to_3d_multichannel(
@@ -136,3 +137,30 @@ def test_extract_central_slices_rfft_3d_takes_the_passive_rotation(
     images = torch.fft.fftshift(images, dim=(-2, -1))
     for image, rotation in zip(images, rotations, strict=True):
         assert _cc(image, _rotate(volume, rotation.T).sum(axis=0)) > 0.98
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_matrices_and_shifts_are_zyx(backend):
+    """Matrices and shifts are ordered like the array axes; there is no option.
+
+    ``Rz(90)`` in zyx sends +x to +y. Neither the matrix nor the shifts are
+    symmetric under reversing their order, so an xyz reading would move the
+    blob somewhere else.
+    """
+    volume = torch.zeros((SIDELENGTH,) * 3)
+    volume[CENTER, CENTER, CENTER + 5] = 1  # (z, y, x): a voxel at +x
+    rz90 = torch.tensor([[1.0, 0, 0], [0, 0, 1], [0, -1, 0]])  # zyx, x -> y
+    assert torch.allclose(rz90 @ torch.tensor([0.0, 0, 1]), torch.tensor([0.0, 1, 0]))
+    image = backend.project_3d_to_2d(
+        volume,
+        rz90[None],
+        shifts_3d=torch.tensor([[0.0, 0.0, 2.0]]),  # x += 2 before rotating
+        shifts_2d=torch.tensor([[0.0, 3.0]]),  # x += 3 after
+        fftfreq_max=None,
+    )[0]
+    peak = divmod(int(image.argmax()), SIDELENGTH)
+    # x = +5 (+2) -> y = +7 by Rz(90), then x += 3
+    assert peak == (CENTER + 7, CENTER + 3)
+    for flag in ("zyx_matrices", "zyx_shifts", "yx_shifts"):
+        with pytest.raises(TypeError):
+            backend.project_3d_to_2d(volume, rz90[None], **{flag: True})

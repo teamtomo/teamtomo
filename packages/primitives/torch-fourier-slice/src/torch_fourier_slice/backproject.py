@@ -32,9 +32,6 @@ def _backproject(
     weights: torch.Tensor | None,
     pad_factor: float,
     fftfreq_max: float | None,
-    zyx_matrices: bool,
-    zyx_shifts: bool,
-    yx_shifts: bool,
     interpolation: str,
     transform_matrix: torch.Tensor | None,
     apply_ewald_curvature: bool,
@@ -78,9 +75,6 @@ def _backproject(
         shifts_2d=shifts_2d,
         weights=weights,
         fftfreq_max=fftfreq_max,
-        zyx_matrices=zyx_matrices,
-        zyx_shifts=zyx_shifts,
-        yx_shifts=yx_shifts,
         interpolation=interpolation,
         transform_matrix=transform_matrix,
         apply_ewald_curvature=apply_ewald_curvature,
@@ -111,9 +105,6 @@ def backproject_2d_to_3d(
     weights: torch.Tensor | None = None,
     pad_factor: float = 2.0,
     fftfreq_max: float | None = 0.5,
-    zyx_matrices: bool = False,
-    zyx_shifts: bool = False,
-    yx_shifts: bool = False,
     interpolation: str = "linear",
     transform_matrix: torch.Tensor | None = None,
     apply_ewald_curvature: bool = False,
@@ -132,16 +123,16 @@ def backproject_2d_to_3d(
         Real ``(bp, d, d)`` square projection images, centred on pixel
         ``d // 2``, of any side. Their device selects the CPU/GPU backend.
     rotation_matrices : torch.Tensor
-        Real ``(3, 3)`` or ``(bp, 3, 3)`` rotation matrices (see ``zyx_matrices``),
+        Real ``(3, 3)`` or ``(bp, 3, 3)`` zyx rotation matrices,
         the same convention as :func:`.project_3d_to_2d`: each image is a
         projection along z of the volume rotated by its matrix (an active
         rotation). These are the transpose of the matrices
         :func:`.insert_central_slices_rfft_3d` takes for the same image.
     shifts_3d : torch.Tensor | None
-        Optional ``(bp, 3)`` shifts in the volume frame; the conjugate
+        Optional ``(bp, 3)`` zyx shifts in the volume frame; the conjugate
         phase ramp is applied (adjoint of the forward shift).
     shifts_2d : torch.Tensor | None
-        Optional ``(bp, 2)`` image-plane shifts; likewise conjugated.
+        Optional ``(bp, 2)`` yx image-plane shifts; likewise conjugated.
     weights : torch.Tensor | None
         Optional real per-pixel weights (e.g. CTF^2) on the *padded* rfft
         slices, modulating each sample's contribution to the density.
@@ -152,13 +143,6 @@ def backproject_2d_to_3d(
         Maximum frequency (cycles/pixel, Nyquist = 0.5) to include; input
         pixels beyond it are ignored. Defaults to ``0.5``; ``None`` keeps every
         frequency, the image corners included.
-    zyx_matrices : bool
-        If True, ``rotation_matrices`` act on zyx vectors. If False (default)
-        they act on xyz vectors and are converted by flipping the last two axes.
-    zyx_shifts : bool
-        If True, ``shifts_3d`` are in zyx order. If False (default) they are xyz.
-    yx_shifts : bool
-        If True, ``shifts_2d`` are in yx order. If False (default) they are xy.
     interpolation : str
         ``"linear"`` (trilinear, default) or ``"cubic"`` (tricubic Catmull-Rom).
         The gridding correction follows this choice.
@@ -201,9 +185,6 @@ def backproject_2d_to_3d(
         weights,
         pad_factor,
         fftfreq_max,
-        zyx_matrices,
-        zyx_shifts,
-        yx_shifts,
         interpolation,
         transform_matrix,
         apply_ewald_curvature,
@@ -223,9 +204,6 @@ def backproject_2d_to_3d_multichannel(
     weights: torch.Tensor | None = None,
     pad_factor: float = 2.0,
     fftfreq_max: float | None = 0.5,
-    zyx_matrices: bool = False,
-    zyx_shifts: bool = False,
-    yx_shifts: bool = False,
     interpolation: str = "linear",
     transform_matrix: torch.Tensor | None = None,
     apply_ewald_curvature: bool = False,
@@ -256,9 +234,6 @@ def backproject_2d_to_3d_multichannel(
         weights,
         pad_factor,
         fftfreq_max,
-        zyx_matrices,
-        zyx_shifts,
-        yx_shifts,
         interpolation,
         transform_matrix,
         apply_ewald_curvature,

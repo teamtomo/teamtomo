@@ -86,14 +86,12 @@ def test_ewald_curvature_gradients(backend, interp):
     # curvature must actually change the projection (otherwise the test is vacuous)
     flat = backend.extract_central_slices_rfft_3d(
         vol,
-        zyx_matrices=True,
         rotation_matrices=rot0,
         fftfreq_max=cut,
         interpolation=interp,
     )
     curved = backend.extract_central_slices_rfft_3d(
         vol,
-        zyx_matrices=True,
         rotation_matrices=rot0,
         fftfreq_max=cut,
         interpolation=interp,
@@ -104,13 +102,11 @@ def test_ewald_curvature_gradients(backend, interp):
     def proj_loss(rot, sh):
         p = backend.extract_central_slices_rfft_3d(
             vol,
-            zyx_matrices=True,
             rotation_matrices=rot,
             shifts_2d=sh,
             fftfreq_max=cut,
             interpolation=interp,
             **ewald,
-            yx_shifts=True,
         )
         return ((p - target).abs() ** 2).sum()
 
@@ -118,7 +114,6 @@ def test_ewald_curvature_gradients(backend, interp):
         dvol, _ = backend.insert_central_slices_rfft_3d(
             proj,
             (d,) * 3,
-            zyx_matrices=True,
             rotation_matrices=rot,
             fftfreq_max=cut,
             interpolation=interp,
@@ -159,31 +154,25 @@ def test_shifts_3d_gradients(backend, interp):
     s3[..., 1:] = s2
     a = backend.extract_central_slices_rfft_3d(
         vol,
-        zyx_matrices=True,
         rotation_matrices=eye,
         shifts_2d=s2,
         interpolation=interp,
-        yx_shifts=True,
     )
     b = backend.extract_central_slices_rfft_3d(
         vol,
-        zyx_matrices=True,
         rotation_matrices=eye,
         shifts_3d=s3,
         interpolation=interp,
-        zyx_shifts=True,
     )
     assert torch.allclose(a, b, atol=1e-4)
 
     def proj_loss(rot, s3d):
         p = backend.extract_central_slices_rfft_3d(
             vol,
-            zyx_matrices=True,
             rotation_matrices=rot,
             shifts_3d=s3d,
             fftfreq_max=cut,
             interpolation=interp,
-            zyx_shifts=True,
         )
         return ((p - target).abs() ** 2).sum()
 
@@ -199,12 +188,10 @@ def test_shifts_3d_gradients(backend, interp):
         dvol, _ = backend.insert_central_slices_rfft_3d(
             proj,
             (d,) * 3,
-            zyx_matrices=True,
             rotation_matrices=rot,
             shifts_3d=s3d,
             fftfreq_max=cut,
             interpolation=interp,
-            zyx_shifts=True,
         )
         return ((dvol - data_t).abs() ** 2).sum()
 

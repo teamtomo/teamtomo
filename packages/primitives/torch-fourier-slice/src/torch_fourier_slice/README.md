@@ -60,7 +60,7 @@ from torch_fourier_slice import (
 assert mojo_kernels_available()          # False if the `mojo` package is missing
 
 volume = ...                             # real (d, d, d), any side
-rotations = ...                          # (bp, 3, 3) xyz rotations of the volume
+rotations = ...                          # (bp, 3, 3) zyx rotations of the volume
 
 images = project_3d_to_2d(volume, rotations)               # CPU  -> CPU kernel
 images = project_3d_to_2d(volume.to("cuda"), rotations)    # CUDA -> GPU kernel
@@ -164,7 +164,7 @@ Python side (`src/torch_fourier_slice/`):
 | `project.py`, `backproject.py` | **real-space API**: `project_3d_to_2d` / `backproject_2d_to_3d` and `project_2d_to_1d` (+ `_multichannel`) — edge mean, padding, FFTs, gridding correction |
 | `extraction.py`, `insertion.py` | **Fourier API**: 3D volume ↔ 2D central slices (posed by a rotation matrix), 3D volume ↔ 1D central lines (posed by a direction), 2D image ↔ 1D central lines |
 | `_gridding.py` | the de-apodization correction for each interpolation kernel (§7) |
-| `_conventions.py` | translates the canonical pose / Ewald arguments into kernel conventions |
+| `_conventions.py` | translates the Ewald arguments into kernel conventions |
 | `_backend/_slice_3d.py`, `_line_3d.py`, `_line_2d.py` | one module per operator family: the `run_*` ops (validate → build buffers + `KernelParams` → call a kernel) and the torch `autograd.Function`s built on them |
 | `_backend/_common.py` | helpers shared by the families |
 | `_backend/_validation.py` | shape checks, `prep_*`, `interp_code`, the **`KernelParams`** carrier |

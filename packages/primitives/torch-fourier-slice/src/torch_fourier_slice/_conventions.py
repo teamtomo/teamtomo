@@ -1,32 +1,8 @@
-"""Translate the public pose / Ewald arguments into kernel conventions."""
+"""Translate the public Ewald arguments into kernel conventions."""
 
 from __future__ import annotations
 
-import torch
 from torch_ctf import calculate_relativistic_electron_wavelength
-
-
-def to_zyx_matrices(
-    rotation_matrices: torch.Tensor, zyx_matrices: bool
-) -> torch.Tensor:
-    """Rotation matrices acting on zyx vectors, as the kernels expect.
-
-    xyz matrices (``zyx_matrices=False``) are converted by flipping the last two
-    axes.
-    """
-    if zyx_matrices:
-        return rotation_matrices
-    return torch.flip(rotation_matrices, dims=(-2, -1))
-
-
-def to_zyx_vectors(vectors: torch.Tensor | None, zyx: bool) -> torch.Tensor | None:
-    """Directions / shifts in zyx (or yx) component order, as the kernels expect.
-
-    xyz (or xy) vectors (``zyx=False``) are converted by flipping the last axis.
-    """
-    if vectors is None or zyx:
-        return vectors
-    return torch.flip(vectors, dims=(-1,))
 
 
 def ewald_coefficient(

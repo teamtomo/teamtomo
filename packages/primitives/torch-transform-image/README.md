@@ -65,13 +65,12 @@ result = affine_transform_image_2d(
     image=image,
     matrices=translation, 
     interpolation='bilinear',  # Options: 'nearest', 'bilinear', 'bicubic'
-    yx_matrices=True,  # The generated translations have [y, x] order
 )
 
 # Compose multiple transformations
 # First translate to origin, then rotate, then translate back
 T1 = T([-14, -14])  # Move center to origin
-R1 = R(45, yx=True)  # Rotate 45 degrees
+R1 = R(45)  # Rotate 45 degrees
 T2 = T([14, 14])  # Move back
 transform = T2 @ R1 @ T1  # Matrix composition (applied right-to-left)
 
@@ -80,7 +79,6 @@ rotated = affine_transform_image_2d(
     image=image,
     matrices=transform,
     interpolation='bicubic',
-    yx_matrices=True,
 )
 ```
 
@@ -89,7 +87,7 @@ rotated = affine_transform_image_2d(
 ```python
 import torch
 from torch_transform_image import affine_transform_image_3d
-from torch_affine_utils.transforms_3d import R, T, S  # Rotation, Translation, Scale
+from torch_affine_utils.transforms_3d import Rx, Ry, Rz, T, S  # Rotation, Translation, Scale
 
 # Create a test volume (64×64×64)
 volume = torch.zeros((64, 64, 64), dtype=torch.float32)
@@ -103,9 +101,22 @@ result = affine_transform_image_3d(
     image=volume,
     matrices=translation, 
     interpolation='trilinear',  # Options: 'nearest', 'trilinear'
-    zyx_matrices=True,  # The generated translations have [z, y, x] order
 )
 ```
+
+Matrices act on coordinates ordered like the array axes: `yx` for images and
+`zyx` for volumes, the order `torch_affine_utils` builds them in.
+
+## Changed in 0.7.0
+
+- **Matrices are yx (2D) / zyx (3D) only.** The `yx_matrices` and
+  `zyx_matrices` options of `affine_transform_image_2d()` /
+  `affine_transform_image_3d()` are removed; passing one raises a `TypeError`.
+  They used to default to xy/xyz matrices. Callers that passed
+  `yx_matrices=True` / `zyx_matrices=True` just drop the option. xyz users:
+  flip the linear part with `torch.flip(M[..., :3, :3], dims=(-2, -1))` and
+  reverse the translation column (`torch.flip(M[..., :3, 3], dims=(-1,))`),
+  or rebuild the matrices from `torch_affine_utils`, which is zyx-only too.
 
 ## How It Works
 

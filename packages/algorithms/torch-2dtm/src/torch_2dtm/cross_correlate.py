@@ -54,7 +54,9 @@ def match_template_dft_2d(
         the expected preparation.
     rotation_matrices : torch.Tensor
         `(b, 3, 3)` batched rotation matrices to rotate slices sampled from the
-        template fourier transform.
+        template fourier transform. They act on zyx column vectors and are
+        passive, as in `torch_fourier_slice.extract_central_slices_rfft_3d`:
+        the slice with `R` is of the template rotated by `R.T`.
     filters : torch.Tensor
         `(..., d, d // 2 + 1)` filters applied to the Fourier slices, rffts with DC
         at the origin.

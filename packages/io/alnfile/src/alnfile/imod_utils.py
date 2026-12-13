@@ -17,9 +17,9 @@ def df_to_xf(df: pd.DataFrame, yx: bool = False) -> np.ndarray:
     df : pd.DataFrame
         Global alignment data with columns: rot, tx, ty
     yx : bool, default False
-        Matrix row ordering:
+        Order of the coordinates the matrices act on:
         - False: [[A11, A12, DX], [A21, A22, DY]] (xy convention)
-        - True:  [[A21, A22, DY], [A11, A12, DX]] (yx convention)
+        - True:  [[A22, A21, DY], [A12, A11, DX]] (yx convention)
 
     Returns
     -------

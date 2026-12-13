@@ -447,7 +447,7 @@ def test_project_2d_to_1d_agree(implementation, interpolation, sidelength):
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
 @pytest.mark.parametrize(
     "case",
-    ["plain", "shifts", "axis_order", "output_length", "oversampled", "fftfreq_max"],
+    ["plain", "shifts", "output_length", "oversampled", "fftfreq_max"],
 )
 @pytest.mark.parametrize("kind", LINE_KINDS)
 def test_extract_lines_agree(implementation, kind, case, interpolation):
@@ -488,7 +488,6 @@ def test_extract_lines_multichannel_agree(implementation, kind):
         "plain",
         "weights",
         "shifts",
-        "axis_order",
         "oversampling_2",
         "oversampling_1.5",
         "fftfreq_max",

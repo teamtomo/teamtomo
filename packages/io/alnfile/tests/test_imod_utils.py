@@ -62,3 +62,13 @@ def test_translation_calculation(simple_df):
 
     assert abs(xf[0, 0, 2] - expected_dx) < 1e-6  # DX
     assert abs(xf[0, 1, 2] - expected_dy) < 1e-6  # DY
+
+
+def test_yx_matrices_are_the_same_transform_of_yx_points(simple_df):
+    """With ``yx=True`` the matrices map yx points as the xy ones map xy points."""
+    point_xy = np.array([3.0, -7.0])
+    xf_xy = alnfile.df_to_xf(simple_df, yx=False)
+    xf_yx = alnfile.df_to_xf(simple_df, yx=True)
+    out_xy = xf_xy[:, :, :2] @ point_xy + xf_xy[:, :, 2]
+    out_yx = xf_yx[:, :, :2] @ point_xy[::-1] + xf_yx[:, :, 2]
+    np.testing.assert_allclose(out_yx, out_xy[:, ::-1])

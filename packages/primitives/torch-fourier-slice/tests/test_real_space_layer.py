@@ -81,7 +81,7 @@ def _angles(n: int, seed: int = 7) -> torch.Tensor:
 
 
 def _directions_2d(n: int, seed: int = 7) -> torch.Tensor:
-    """Random xy unit vectors."""
+    """Random yx unit vectors."""
     angles = _angles(n, seed)
     return torch.stack([angles.cos(), angles.sin()], dim=-1)
 
@@ -325,11 +325,11 @@ def test_line_projection_matches_analytic_projection(backend, interpolation, d):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_line_projection_shift_translates_the_image(backend):
-    """``shifts_2d`` (xy) moves the image by that much before it is projected."""
+    """``shifts_2d`` (yx) moves the image by that much before it is projected."""
     d, n = 64, 6
     image = _blob_2d(d, sigma=3.0)
     directions = _directions_2d(n)
-    shifts = torch.tensor([3.0, -2.0]).expand(n, 2)
+    shifts = torch.tensor([-2.0, 3.0]).expand(n, 2)
 
     shifted = backend.project_2d_to_1d(
         image, directions, shifts_2d=shifts, interpolation="cubic"

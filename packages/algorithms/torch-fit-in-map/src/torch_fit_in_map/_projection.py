@@ -119,9 +119,7 @@ def projection_align(
     views = _euler_zyz_to_4x4_zyx(_VIEW_EULER_ANGLES)[:, :3, :3].float().to(device)
 
     # project_3d_to_2d takes active rotations; views S_j: (V, d, d)
-    ref_projs = project_3d_to_2d(
-        ref_float, views, fftfreq_max=config.fftfreq_max, zyx_matrices=True
-    )
+    ref_projs = project_3d_to_2d(ref_float, views, fftfreq_max=config.fftfreq_max)
     ref_projs = _normalize_projections(ref_projs)
 
     best_score = float("-inf")
@@ -137,7 +135,6 @@ def projection_align(
             mob_float,
             mob_rotations.flatten(end_dim=1),
             fftfreq_max=config.fftfreq_max,
-            zyx_matrices=True,
         ).unflatten(0, mob_rotations.shape[:2])
         cc_2d = _cross_correlate_2d(
             ref_projs, _normalize_projections(mob_projs)

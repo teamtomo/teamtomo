@@ -100,10 +100,11 @@ def simulate_ribosome() -> torch.Tensor:
 
 
 def random_rotations(n: int, seed: int = 0) -> torch.Tensor:
-    """``(n, 3, 3)`` uniformly random (xyz) rotation matrices."""
-    return torch.tensor(
+    """``(n, 3, 3)`` uniformly random (zyx) rotation matrices."""
+    xyz = torch.tensor(
         Rotation.random(n, random_state=seed).as_matrix(), dtype=torch.float32
     )
+    return torch.flip(xyz, dims=(-2, -1))  # scipy's matrices are xyz
 
 
 def add_noise(images: torch.Tensor, snr: float, seed: int = 0) -> torch.Tensor:

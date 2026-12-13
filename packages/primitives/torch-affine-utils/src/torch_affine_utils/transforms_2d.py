@@ -1,7 +1,9 @@
 """3x3 matrices for rotations and translations in 2D.
 
 Functions in this module generate matrices which left-multiply column vectors containing
-`xyw` or `yxw` homogenous coordinates.
+`yxw` homogenous coordinates, ordered like the axes of an `(h, w)` array.
+
+Rotations are active: `R` turns x towards y (counterclockwise with +y up).
 """
 
 import torch
@@ -10,17 +12,9 @@ import einops
 
 def R(
     angles: torch.Tensor | list | tuple | float,
-    yx: bool = False,
     device: torch.device | None = None,
 ) -> torch.Tensor:
     """3x3 matrices for a rotation of homogenous coordinates in 2D.
-
-    Matrix structure (xyw):
-    ┌          ┐
-    │ c -s  0  │
-    │ s  c  0  │
-    │ 0  0  1  │
-    └          ┘
 
     Matrix structure (yxw):
     ┌          ┐
@@ -34,9 +28,6 @@ def R(
     ----------
     angles: torch.Tensor | list | tuple | float
         `(..., )` array, list-like, or single float of angles in degrees.
-    yx: bool
-        Whether output should be compatible with `yxw` (`True`) or `xyw`
-        (`False`) homogenous coordinates.
     device: torch.device, optional
         The device on which to place the resulting tensor. If None, uses the
         device of the input tensor or defaults to CPU.
@@ -58,14 +49,10 @@ def R(
 
     # construct matrices
     matrices = einops.repeat(torch.eye(3, device=device), "i j -> n i j", n=n).clone()
-    matrices[:, 0, 0] = c
-    matrices[:, 0, 1] = -s
-    matrices[:, 1, 0] = s
+    matrices[:, 0, 0] = c  # y' = c y + s x
+    matrices[:, 0, 1] = s
+    matrices[:, 1, 0] = -s  # x' = -s y + c x
     matrices[:, 1, 1] = c
-
-    # operating on yx coordinates?
-    if yx is True:
-        matrices[:, :2, :2] = torch.flip(matrices[:, :2, :2], dims=(-2, -1))
 
     # shape (n, 3, 3) -> (..., 3, 3)
     [matrices] = einops.unpack(matrices, packed_shapes=ps, pattern="* i j")
@@ -81,13 +68,13 @@ def T(shifts: torch.Tensor | list | tuple, device: torch.device = None) -> torch
     │ 0  1  t1  │
     │ 0  0  1   │
     └           ┘
-    where t0, t1 are translation components at indices 0, 1 in the last
-    dimension of `shifts`.
+    where t0, t1 are the y and x translation components at indices 0, 1 in the
+    last dimension of `shifts`.
 
     Parameters
     ----------
     shifts: torch.Tensor | list | tuple
-        `(..., 2)` array or list-like of shifts.
+        `(..., 2)` array or list-like of yx shifts.
     device: torch.device, optional
         The device on which to place the resulting tensor. If None, uses the
         device of the input tensor or defaults to CPU.
@@ -129,8 +116,8 @@ def S(
     │ 0  s2 0  │
     │ 0  0  1  │
     └          ┘
-    where s1, s2 are the scaling factors at indices 0, 1 in the last dimension
-    of `scale_factors`.
+    where s1, s2 are the y and x scaling factors at indices 0, 1 in the last
+    dimension of `scale_factors`.
 
     Parameters
     ----------

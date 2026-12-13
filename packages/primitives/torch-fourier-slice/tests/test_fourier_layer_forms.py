@@ -2,62 +2,35 @@
 
 A multichannel operation is its single-channel one, channel by channel, with the
 channels after the poses (``(bp, bv, ...)``) in what it takes or returns
-pose-major. Poses and shifts are xyz by default, and the ``zyx_*`` / ``yx_*``
-flags take them in the reverse order.
+pose-major. Poses and shifts are ordered like the array axes (zyx / yx), with
+no option to reverse them.
 """
 
 import pytest
 import torch
 from _ops import BACKENDS, EXTRACTIONS, INSERTIONS, OPS, op_inputs, run_op
 
+import torch_fourier_slice
+
 BV = 2  # channels
 
-# the axis-order flag of each pose and shift argument
-ORDER_FLAGS = {
-    "extract_central_slices_rfft_3d": {
-        "shifts_2d": "yx_shifts",
-        "shifts_3d": "zyx_shifts",
-    },
-    "insert_central_slices_rfft_3d": {
-        "shifts_2d": "yx_shifts",
-        "shifts_3d": "zyx_shifts",
-    },
-    "extract_central_lines_rfft_3d": {
-        "directions": "zyx_directions",
-        "shifts_3d": "zyx_shifts",
-    },
-    "insert_central_lines_rfft_3d": {
-        "directions": "zyx_directions",
-        "shifts_3d": "zyx_shifts",
-    },
-    "extract_central_lines_rfft_2d": {
-        "directions": "yx_directions",
-        "shifts_2d": "yx_shifts",
-    },
-    "insert_central_lines_rfft_2d": {
-        "directions": "yx_directions",
-        "shifts_2d": "yx_shifts",
-    },
-}
+# the axis-order options removed in 0.7.0
+REMOVED_ORDER_FLAGS = (
+    "zyx_matrices",
+    "zyx_shifts",
+    "yx_shifts",
+    "zyx_directions",
+    "yx_directions",
+)
 POSES = {"rotation_matrices", "directions", "shifts_2d", "shifts_3d"}
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("flag", REMOVED_ORDER_FLAGS)
 @pytest.mark.parametrize("name", OPS)
-def test_poses_and_shifts_default_to_xyz_order(backend, name):
+def test_axis_order_options_are_gone(name, flag):
     tensors, static = op_inputs(name)
-    flags = ORDER_FLAGS[name]
-    flipped = {key: tensors[key].flip(-1) for key in flags}
-    xyz = run_op(backend, name, tensors, static)
-    reversed_order = run_op(
-        backend,
-        name,
-        {**tensors, **flipped},
-        {**static, **dict.fromkeys(flags.values(), True)},
-    )
-    for a, b in zip(xyz, reversed_order, strict=True):
-        # an insertion's atomic adds are not in the same order from run to run
-        assert torch.allclose(a, b, rtol=1e-5, atol=1e-5)
+    with pytest.raises(TypeError, match=flag):
+        run_op(torch_fourier_slice, name, tensors, {**static, flag: True})
 
 
 def _channels(name, shared_poses):
