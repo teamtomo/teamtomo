@@ -1,6 +1,6 @@
 """apply_deformation_field: the spline, the torch reference, and the Mojo kernels.
 
-The torch path (a dense shift field from ``dense_shift_field``, then
+The torch path (a dense shift field from ``_dense_shift_field``, then
 ``sample_image_2d``) is checked against torch-cubic-spline-grids, whose spline
 semantics it promises, and the Mojo kernels on every device against the torch
 path on the CPU. The gradients are checked against the torch path's autograd in
@@ -14,13 +14,14 @@ from _interpolation_cases import MOJO, deterministic_algorithms, requires_mojo
 import torch_image_interpolation as tii
 from torch_image_interpolation import (
     apply_deformation_field,
-    dense_shift_field,
     sample_image_2d,
     use_backend,
 )
+from torch_image_interpolation.deformation import _dense_shift_field
 
 SPLINES = ["catmull_rom", "bspline"]
 INTERPOLATIONS = ["bicubic", "bilinear"]
+OUTPUTS = ["frames", "sum"]
 MOJO_DEVICES = [
     pytest.param("cpu", marks=requires_mojo),
     MOJO.param("cuda"),
@@ -52,7 +53,7 @@ def _away_from_edges(shifts, spline, image_shape, margin=1e-3):
     rounding of the shift may flip it between the implementations.
     """
     h, w = image_shape
-    field = dense_shift_field(shifts.double(), image_shape, spline)
+    field = _dense_shift_field(shifts.double(), image_shape, spline)
     y = torch.arange(h, dtype=torch.float64)[:, None] + field[:, 0]
     x = torch.arange(w, dtype=torch.float64)[None, :] + field[:, 1]
     keep = torch.ones_like(y, dtype=torch.bool)
@@ -79,7 +80,7 @@ def test_dense_shift_field_matches_torch_cubic_spline_grids(spline, nh, nw):
     with torch.no_grad():
         expected = grid(yx.reshape(-1, 2)).reshape(h, w, 2).movedim(-1, 0)
     torch.testing.assert_close(
-        dense_shift_field(control, (h, w), spline), expected, atol=5e-5, rtol=0
+        _dense_shift_field(control, (h, w), spline), expected, atol=5e-5, rtol=0
     )
 
 
@@ -92,7 +93,7 @@ def test_torch_path_samples_at_pixel_plus_shift(spline):
         torch.meshgrid(torch.arange(17.0), torch.arange(19.0), indexing="ij"), dim=-1
     )
     for i in range(2):
-        coords = pixels + dense_shift_field(shifts[i], (17, 19), spline).movedim(0, -1)
+        coords = pixels + _dense_shift_field(shifts[i], (17, 19), spline).movedim(0, -1)
         expected = sample_image_2d(frames[i], coords, interpolation="bicubic")
         torch.testing.assert_close(actual[i], expected)
 
@@ -108,29 +109,21 @@ def test_mojo_matches_torch(device, spline, interpolation, case):
             frames, shifts, spline=spline, interpolation=interpolation
         )
     with use_backend("mojo"):
-        actual, total = apply_deformation_field(
-            frames.to(device),
-            shifts.to(device),
-            spline=spline,
-            interpolation=interpolation,
-            output="both",
+        actual, total = (
+            apply_deformation_field(
+                frames.to(device),
+                shifts.to(device),
+                spline=spline,
+                interpolation=interpolation,
+                output=output,
+            )
+            for output in OUTPUTS
         )
     keep = _away_from_edges(shifts, spline, frames.shape[-2:])
     assert keep.float().mean() > 0.99
     torch.testing.assert_close(actual.cpu()[keep], expected[keep], atol=2e-4, rtol=0)
     # the sum is accumulated as the frames are made, in frame order
     torch.testing.assert_close(total.cpu(), actual.cpu().sum(0), atol=1e-5, rtol=0)
-
-
-@pytest.mark.parametrize("device", MOJO_DEVICES)
-@pytest.mark.parametrize("output", ["frames", "sum"])
-def test_mojo_outputs_alone(device, output):
-    frames, shifts = _inputs(3, 30, 41, 3, 3)
-    frames, shifts = frames.to(device), shifts.to(device)
-    with use_backend("mojo"):
-        both = apply_deformation_field(frames, shifts, output="both")
-        alone = apply_deformation_field(frames, shifts, output=output)
-    torch.testing.assert_close(alone, both[0] if output == "frames" else both[1])
 
 
 @pytest.mark.parametrize("device", MOJO_DEVICES)
@@ -156,40 +149,38 @@ def test_zero_and_whole_pixel_shifts(device, interpolation):
 
 
 @pytest.mark.parametrize("device", MOJO_DEVICES)
-def test_single_frame(device):
+@pytest.mark.parametrize("output", OUTPUTS)
+def test_single_frame(device, output):
     frames, shifts = _inputs(1, 21, 26, 3, 3)
     frames, shifts = frames.to(device), shifts.to(device)
     with use_backend("mojo"):
-        batched, batched_sum = apply_deformation_field(frames, shifts, output="both")
-        single, single_sum = apply_deformation_field(
-            frames[0], shifts[0], output="both"
-        )
+        batched = apply_deformation_field(frames, shifts, output=output)
+        single = apply_deformation_field(frames[0], shifts[0], output=output)
     assert single.shape == (21, 26)
-    torch.testing.assert_close(single, batched[0])
-    torch.testing.assert_close(single_sum, batched_sum)
+    torch.testing.assert_close(single, batched[0] if output == "frames" else batched)
 
 
 @pytest.mark.parametrize("device", MOJO_DEVICES)
-def test_no_frames(device):
+@pytest.mark.parametrize("output", OUTPUTS)
+def test_no_frames(device, output):
     frames = torch.zeros((0, 8, 9), device=device)
     shifts = torch.zeros((0, 2, 2, 2), device=device)
     with use_backend("mojo"):
-        out, total = apply_deformation_field(frames, shifts, output="both")
-    assert out.shape == (0, 8, 9)
-    assert (total == 0).all() and total.shape == (8, 9)
+        result = apply_deformation_field(frames, shifts, output=output)
+    assert result.shape == ((0, 8, 9) if output == "frames" else (8, 9))
+    assert (result == 0).all()
 
 
 @pytest.mark.parametrize("backend", ["torch", "auto"])
-@pytest.mark.parametrize("output", ["frames", "sum", "both"])
+@pytest.mark.parametrize("output", OUTPUTS)
 def test_no_frames_on_every_backend(backend, output):
     frames = torch.zeros((0, 8, 9), requires_grad=True)
     shifts = torch.zeros((0, 2, 2, 2), requires_grad=True)
     with use_backend(backend):
         result = apply_deformation_field(frames, shifts, output=output)
-    for tensor in result if output == "both" else (result,):
-        assert tensor.shape in ((0, 8, 9), (8, 9))
-        assert (tensor == 0).all()
-        tensor.sum().backward(retain_graph=True)
+    assert result.shape == ((0, 8, 9) if output == "frames" else (8, 9))
+    assert (result == 0).all()
+    result.sum().backward()
     assert shifts.grad.shape == shifts.shape
 
 
@@ -207,7 +198,7 @@ def _away_from_kinks(shifts, spline, image_shape, interpolation, margin=1e-3):
     keep = _away_from_edges(shifts, spline, image_shape, margin)
     if interpolation == "bilinear":
         h, w = image_shape
-        field = dense_shift_field(shifts.double(), image_shape, spline)
+        field = _dense_shift_field(shifts.double(), image_shape, spline)
         y = torch.arange(h, dtype=torch.float64)[:, None] + field[:, 0]
         x = torch.arange(w, dtype=torch.float64)[None, :] + field[:, 1]
         for position in (y, x):
@@ -215,17 +206,12 @@ def _away_from_kinks(shifts, spline, image_shape, interpolation, margin=1e-3):
     return keep
 
 
-def _gradients(frames, shifts, cotangents, wrt, **kwargs):
-    """Gradients of ``<frames out, c> + <sum, c_sum>`` for the inputs in ``wrt``."""
+def _gradients(frames, shifts, cotangent, wrt, **kwargs):
+    """Gradients of ``<output, cotangent>`` for the inputs in ``wrt``."""
     frames = frames.detach().clone().requires_grad_("frames" in wrt)
     shifts = shifts.detach().clone().requires_grad_("shifts" in wrt)
-    out, total = apply_deformation_field(frames, shifts, output="both", **kwargs)
-    loss = 0.0
-    if cotangents[0] is not None:
-        loss = loss + (out * cotangents[0].to(out)).sum()
-    if cotangents[1] is not None:
-        loss = loss + (total * cotangents[1].to(total)).sum()
-    loss.backward()
+    result = apply_deformation_field(frames, shifts, **kwargs)
+    result.backward(cotangent.to(result))
     return frames.grad, shifts.grad
 
 
@@ -247,16 +233,16 @@ def test_mojo_gradients_match_torch(device, spline, interpolation, case):
     shape = frames.shape[-2:]
     keep = _away_from_kinks(shifts, spline, shape, interpolation)
     cotangent = torch.randn(frames.shape, generator=torch.Generator().manual_seed(1))
-    cotangents = (cotangent * keep, None)
+    cotangent = cotangent * keep
     with use_backend("torch"):
         expected = _gradients(
-            frames.double(), shifts.double(), cotangents, ("frames", "shifts"), **kwargs
+            frames.double(), shifts.double(), cotangent, ("frames", "shifts"), **kwargs
         )
     with use_backend("mojo"):
         actual = _gradients(
             frames.to(device),
             shifts.to(device),
-            cotangents,
+            cotangent,
             ("frames", "shifts"),
             **kwargs,
         )
@@ -266,21 +252,22 @@ def test_mojo_gradients_match_torch(device, spline, interpolation, case):
 
 @pytest.mark.parametrize("device", MOJO_DEVICES)
 @pytest.mark.parametrize("wrt", [("frames",), ("shifts",), ("frames", "shifts")])
-@pytest.mark.parametrize("output", ["frames", "sum", "both"])
+@pytest.mark.parametrize("output", OUTPUTS)
 def test_mojo_gradients_per_input_and_output(device, wrt, output):
     frames, shifts = _inputs(3, 61, 77, 4, 5)
     keep = _away_from_edges(shifts, "catmull_rom", (61, 77))
     generator = torch.Generator().manual_seed(1)
-    out = torch.randn(frames.shape, generator=generator) * keep
-    total = torch.randn(frames.shape[1:], generator=generator) * keep.all(0)
-    cotangents = (
-        out if output != "sum" else None,
-        total if output != "frames" else None,
-    )
+    if output == "sum":
+        keep = keep.all(0)
+    cotangent = torch.randn(keep.shape, generator=generator) * keep
     with use_backend("torch"):
-        expected = _gradients(frames.double(), shifts.double(), cotangents, wrt)
+        expected = _gradients(
+            frames.double(), shifts.double(), cotangent, wrt, output=output
+        )
     with use_backend("mojo"):
-        actual = _gradients(frames.to(device), shifts.to(device), cotangents, wrt)
+        actual = _gradients(
+            frames.to(device), shifts.to(device), cotangent, wrt, output=output
+        )
     for name, a, e in zip(("frames", "shifts"), actual, expected, strict=True):
         assert (a is not None) == (name in wrt)
         if a is not None:
@@ -289,7 +276,8 @@ def test_mojo_gradients_per_input_and_output(device, wrt, output):
 
 @pytest.mark.parametrize("device", MOJO_DEVICES)
 @pytest.mark.parametrize("spline", SPLINES)
-def test_mojo_gradcheck(device, spline):
+@pytest.mark.parametrize("output", OUTPUTS)
+def test_mojo_gradcheck(device, spline, output):
     """Against finite differences of the kernels' own forward pass.
 
     The kernels are float32, so the steps are large: the window keeps the
@@ -300,13 +288,13 @@ def test_mojo_gradcheck(device, spline):
     window[2:-2, 2:-2] = 1.0
 
     def fn(frames, shifts):
-        out, total = apply_deformation_field(
+        result = apply_deformation_field(
             frames.float().to(device),
             shifts.float().to(device),
             spline=spline,
-            output="both",
+            output=output,
         )
-        return out.cpu().double() * window, total.cpu().double() * window
+        return result.cpu().double() * window
 
     with use_backend("mojo"):
         assert torch.autograd.gradcheck(
@@ -336,10 +324,10 @@ def test_mojo_gradient_of_a_single_frame(device):
 @requires_mojo
 def test_cpu_gradients_are_deterministic():
     frames, shifts = _inputs(*LARGE_CASES[0])
-    cotangents = (torch.ones_like(frames), None)
+    cotangent = torch.ones_like(frames)
     with use_backend("mojo"):
         runs = [
-            _gradients(frames, shifts, cotangents, ("frames", "shifts"))
+            _gradients(frames, shifts, cotangent, ("frames", "shifts"))
             for _ in range(3)
         ]
     for run in runs[1:]:
@@ -415,7 +403,7 @@ def test_auto_uses_mojo_without_gradients(device, monkeypatch):
     monkeypatch.setattr(
         deformation,
         "_apply_torch",
-        lambda *args: calls.append(args) or (None, None),
+        lambda *args: calls.append(args) or args[0],
     )
     frames, shifts = _inputs(1, 8, 8, 2, 2)
     apply_deformation_field(frames.to(device), shifts.to(device))
@@ -446,6 +434,7 @@ def test_gpu_falls_back_for_a_very_fine_field(device):
         ((2, 8, 8), (2, 2, 2, 2), {"spline": "linear"}, "spline must be"),
         ((2, 8, 8), (2, 2, 2, 2), {"interpolation": "nearest"}, "interpolation"),
         ((2, 8, 8), (2, 2, 2, 2), {"output": "mean"}, "output must be"),
+        ((2, 8, 8), (2, 2, 2, 2), {"output": "both"}, "output must be"),
     ],
 )
 def test_invalid_arguments(frames_shape, shifts_shape, kwargs, match):

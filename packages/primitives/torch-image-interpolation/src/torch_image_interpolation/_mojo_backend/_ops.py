@@ -342,10 +342,9 @@ def apply_deformation_field(
     spline: int,
     interp: int,
     *,
-    write: bool,
     sum: bool,
-) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Resampled ``(t, h, w)`` frames and/or their ``(h, w)`` sum, in one pass.
+) -> torch.Tensor:
+    """Resampled ``(t, h, w)`` frames or their ``(h, w)`` sum, in one pass.
 
     ``frames`` is contiguous float32 ``(t, h, w)``, ``shifts`` contiguous
     float32 ``(t, 2, nh, nw)`` on the same device; see ``_mojo/_deform.mojo``.
@@ -353,34 +352,34 @@ def apply_deformation_field(
     t, h, w = frames.shape
     nh, nw = shifts.shape[-2:]
     dev = frames.device
-    out = torch.empty_like(frames) if write else _dummy(dev)
+    out = _dummy(dev) if sum else torch.empty_like(frames)
     acc = torch.empty((h, w), dtype=torch.float32, device=dev) if sum else _dummy(dev)
     params = DeformParams(
-        t, h, w, nh, nw, torch.get_num_threads(), spline, interp, int(write), int(sum)
+        t, h, w, nh, nw, torch.get_num_threads(), spline, interp, int(not sum), int(sum)
     )
     if t == 0 and sum:
         acc.zero_()
     _launch_deform("apply_deformation_field", (frames, shifts, out, acc), params)
-    return (out if write else None, acc if sum else None)
+    return acc if sum else out
 
 
 def apply_deformation_field_backward(
     frames: torch.Tensor | None,
     shifts: torch.Tensor,
-    grad_out: torch.Tensor | None,
-    grad_acc: torch.Tensor | None,
+    grad: torch.Tensor,
     shape: tuple[int, int, int],
     weights_y: torch.Tensor,
     spline: int,
     interp: int,
     *,
+    sum: bool,
     need_grad_frames: bool,
     need_grad_shifts: bool,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
     """Adjoint of :func:`apply_deformation_field`: ``(grad_frames, grad_shifts)``.
 
-    ``shape`` is the frames' ``(t, h, w)``. ``grad_out`` and ``grad_acc`` are the
-    gradients of the frames and of the sum (None for an output that has none).
+    ``shape`` is the frames' ``(t, h, w)``. ``grad`` is the gradient of the
+    output: of the frames, or of their sum with ``sum``.
     ``frames`` is only read for the gradient of the shifts and may be None
     without it. ``weights_y`` are the ``(h, nh)`` spline weights of the control
     point rows at each pixel row: the kernel reduces each row's gradient to the
@@ -403,16 +402,16 @@ def apply_deformation_field_backward(
         torch.get_num_threads(),
         spline,
         interp,
-        has_grad_out=int(grad_out is not None),
-        has_grad_acc=int(grad_acc is not None),
+        has_grad_out=int(not sum),
+        has_grad_acc=int(sum),
         need_grad_frames=int(need_grad_frames),
         need_grad_shifts=int(need_grad_shifts),
     )
     bufs = (
         dummy if frames is None else frames,
         shifts,
-        dummy if grad_out is None else materialized(grad_out),
-        dummy if grad_acc is None else materialized(grad_acc),
+        dummy if sum else materialized(grad),
+        materialized(grad) if sum else dummy,
         grad_frames,
         grad_rows,
     )

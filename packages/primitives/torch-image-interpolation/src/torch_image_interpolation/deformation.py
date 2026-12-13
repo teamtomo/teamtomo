@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, overload
+from typing import Literal
 
 import torch
 
@@ -14,7 +14,7 @@ from torch_image_interpolation.backend import get_backend
 from .image_interpolation_2d import sample_image_2d
 
 Spline = Literal["catmull_rom", "bspline"]
-Output = Literal["frames", "sum", "both"]
+Output = Literal["frames", "sum"]
 
 _SPLINE_CODES = {"bspline": 0, "catmull_rom": 1}
 _INTERP_CODES = {"bilinear": 1, "bicubic": 2}
@@ -41,28 +41,6 @@ _BASIS = {
 _MAX_GPU_INTERVALS = 128
 
 
-@overload
-def apply_deformation_field(
-    image: torch.Tensor,
-    shifts: torch.Tensor,
-    *,
-    spline: Spline = ...,
-    interpolation: Literal["bilinear", "bicubic"] = ...,
-    output: Literal["frames", "sum"] = ...,
-) -> torch.Tensor: ...
-
-
-@overload
-def apply_deformation_field(
-    image: torch.Tensor,
-    shifts: torch.Tensor,
-    *,
-    spline: Spline = ...,
-    interpolation: Literal["bilinear", "bicubic"] = ...,
-    output: Literal["both"],
-) -> tuple[torch.Tensor, torch.Tensor]: ...
-
-
 def apply_deformation_field(
     image: torch.Tensor,
     shifts: torch.Tensor,
@@ -70,7 +48,7 @@ def apply_deformation_field(
     spline: Spline = "catmull_rom",
     interpolation: Literal["bilinear", "bicubic"] = "bicubic",
     output: Output = "frames",
-) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+) -> torch.Tensor:
     """Resample frames at their pixel positions plus a smooth shift field.
 
     Pixel ``(y, x)`` of output frame ``i`` is ``image[i]`` sampled at
@@ -93,22 +71,20 @@ def apply_deformation_field(
         The cubic spline through the control points.
     interpolation: Literal["bilinear", "bicubic"]
         How the frames are sampled.
-    output: Literal["frames", "sum", "both"]
-        Return the resampled frames, their sum over frames, or both
-        (``(frames, sum)``). The sum is accumulated as the frames are made,
-        without storing them.
+    output: Literal["frames", "sum"]
+        Return the resampled frames, or their sum over frames. The sum is
+        accumulated as the frames are made, without storing them.
 
     Returns
     -------
-    torch.Tensor | tuple[torch.Tensor, torch.Tensor]
-        ``(t, h, w)`` frames (``(h, w)`` for one frame), and/or their ``(h, w)``
-        sum.
+    torch.Tensor
+        ``(t, h, w)`` frames (``(h, w)`` for one frame), or their ``(h, w)`` sum.
 
     Notes
     -----
     Implementation:
 
-    - torch: :func:`dense_shift_field` per frame, then :func:`sample_image_2d`
+    - torch: ``_dense_shift_field`` per frame, then :func:`sample_image_2d`
     - Mojo: ``_mojo/_deform.mojo``, one pass over the frames with the field
       evaluated in-kernel, and ``_mojo/_deform_grad.mojo`` for the gradients
 
@@ -125,8 +101,8 @@ def apply_deformation_field(
             f"interpolation must be one of {tuple(_INTERP_CODES)}, "
             f"got {interpolation!r}"
         )
-    if output not in ("frames", "sum", "both"):
-        raise ValueError(f"output must be 'frames', 'sum' or 'both', got {output!r}")
+    if output not in ("frames", "sum"):
+        raise ValueError(f"output must be 'frames' or 'sum', got {output!r}")
     single = image.ndim == 2
     frames = image[None] if single else image
     field = shifts[None] if single else shifts
@@ -144,8 +120,7 @@ def apply_deformation_field(
             f"shifts ({field.device}) and image ({frames.device}) must be on the "
             "same device"
         )
-    write = output != "sum"
-    total = output != "frames"
+    total = output == "sum"
 
     if _use_mojo(frames, field):
         contiguous = _ops.materialized(frames)
@@ -156,26 +131,17 @@ def apply_deformation_field(
                 weights_y = _spline_weights(
                     frames.shape[1], control.shape[2], spline, control
                 )
-            out, acc = DeformFunction.apply(
-                contiguous, control, weights_y, *codes, write, total
-            )
+            result = DeformFunction.apply(contiguous, control, weights_y, *codes, total)
         else:
-            out, acc = _ops.apply_deformation_field(
-                contiguous, control, *codes, write=write, sum=total
+            result = _ops.apply_deformation_field(
+                contiguous, control, *codes, sum=total
             )
     else:
-        out, acc = _apply_torch(frames, field, spline, interpolation, write, total)
-
-    if out is not None and single:
-        out = out[0]
-    if output == "frames":
-        return out
-    if output == "sum":
-        return acc
-    return out, acc
+        result = _apply_torch(frames, field, spline, interpolation, total)
+    return result[0] if single and not total else result
 
 
-def dense_shift_field(
+def _dense_shift_field(
     shifts: torch.Tensor,
     image_shape: tuple[int, int],
     spline: Spline = "catmull_rom",
@@ -252,32 +218,28 @@ def _apply_torch(
     shifts: torch.Tensor,
     spline: Spline,
     interpolation: Literal["bilinear", "bicubic"],
-    write: bool,
     total: bool,
-) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+) -> torch.Tensor:
     """The reference: a dense shift field and a sample per frame."""
     t, h, w = frames.shape
     if t == 0:  # empty frames and a sum of zeros, attached to the inputs' graph
         zero = shifts.sum()
-        return (
-            frames + zero if write else None,
-            frames.sum(0) + zero if total else None,
-        )
+        return (frames.sum(0) if total else frames) + zero
     y = torch.arange(h, dtype=torch.float32, device=frames.device)
     x = torch.arange(w, dtype=torch.float32, device=frames.device)
     pixels = torch.stack(torch.meshgrid(y, x, indexing="ij"), dim=-1)  # (h, w, 2)
     corrected = []
     acc = None
     for i in range(t):
-        field = dense_shift_field(shifts[i], (h, w), spline)  # (2, h, w)
+        field = _dense_shift_field(shifts[i], (h, w), spline)  # (2, h, w)
         frame = sample_image_2d(
             frames[i], pixels + field.movedim(0, -1), interpolation=interpolation
         )
-        if write:
-            corrected.append(frame)
         if total:
             acc = frame if acc is None else acc + frame
-    return (torch.stack(corrected) if write else None, acc)
+        else:
+            corrected.append(frame)
+    return acc if total else torch.stack(corrected)
 
 
 def _needs_grad(frames: torch.Tensor, shifts: torch.Tensor) -> bool:

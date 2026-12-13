@@ -7,11 +7,7 @@ import torch
 import torch.nn.functional as F
 from torch_fourier_shift import fourier_shift_dft_2d
 from torch_grid_utils import coordinate_grid
-from torch_image_interpolation import (
-    apply_deformation_field,
-    dense_shift_field,
-    sample_image_2d,
-)
+from torch_image_interpolation import apply_deformation_field, sample_image_2d
 
 from torch_motion_correction.deformation_field import (
     DeformationField,
@@ -118,6 +114,25 @@ def _frame_control_points(
         data.shape[1], frame_t.to(data.dtype), deformation_field.grid_type
     )  # (n_frames, nt)
     return torch.einsum("ft,cthw->fchw", weights, data)
+
+
+def _pixel_weights(
+    control_points: torch.Tensor, image_shape: tuple[int, int], grid_type: str
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The ``(h, nh)`` and ``(w, nw)`` spline weights of control points at pixels."""
+    weights = []
+    for n_pixels, n_knots in zip(image_shape, control_points.shape[-2:]):
+        pixels = torch.arange(n_pixels).to(control_points)
+        positions = pixels / max(n_pixels - 1, 1)
+        weights.append(_spline_basis_1d(n_knots, positions, grid_type))
+    return weights[0], weights[1]
+
+
+def _dense_shifts(
+    control_points: torch.Tensor, weights_y: torch.Tensor, weights_x: torch.Tensor
+) -> torch.Tensor:
+    """``(yx, h, w)`` shifts at every pixel from ``(yx, nh, nw)`` control points."""
+    return torch.einsum("hj,cjk,wk->chw", weights_y, control_points, weights_x)
 
 
 def get_pixel_shifts(
@@ -236,11 +251,11 @@ def correct_motion_two_grids(
 
         pixel_grid = coordinate_grid(image_shape=(h, w), device=image.device)
         corrected_frames = []
+        new_weights = _pixel_weights(shifts, (h, w), spline)
+        base_weights = _pixel_weights(base, (h, w), base_spline)
         for frame, new_points, base_points in zip(image, shifts, base):
-            frame_shifts = dense_shift_field(new_points, (h, w), spline)
-            frame_shifts = frame_shifts + dense_shift_field(
-                base_points, (h, w), base_spline
-            )  # (yx, h, w)
+            frame_shifts = _dense_shifts(new_points, *new_weights)
+            frame_shifts = frame_shifts + _dense_shifts(base_points, *base_weights)
             corrected_frames.append(
                 sample_image_2d(
                     image=frame,

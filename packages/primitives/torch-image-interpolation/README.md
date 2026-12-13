@@ -164,7 +164,7 @@ Paths are relative to `src/torch_image_interpolation/`.
 | `insert_into_image_1d` | `image_interpolation_1d.py`: `_insert_nearest_1d`, `_insert_linear_1d` (`index_put_`) | `_mojo_backend/_api.py`: `insert_into_image` → `_mojo/_interp.mojo`: `_insert_one` |
 | `insert_into_image_2d` | `image_interpolation_2d.py`: `_insert_nearest_2d`, `_insert_linear_2d` (`index_put_`) | `_mojo_backend/_api.py`: `insert_into_image` → `_mojo/_interp.mojo`: `_insert_one` |
 | `insert_into_image_3d` | `image_interpolation_3d.py`: `_insert_nearest_3d`, `_insert_linear_3d` (`index_put_`) | `_mojo_backend/_api.py`: `insert_into_image` → `_mojo/_interp.mojo`: `_insert_one` |
-| `apply_deformation_field` | `deformation.py`: `_apply_torch` (`dense_shift_field`, then `sample_image_2d`) | `_mojo_backend/_ops.py`: `apply_deformation_field` → `_mojo/_deform.mojo`: `deform_row_cpu`, `deform_kernel` (gradients in `_mojo/_deform_grad.mojo`) |
+| `apply_deformation_field` | `deformation.py`: `_apply_torch` (`sample_image_2d`) | `_mojo_backend/_ops.py`: `apply_deformation_field` → `_mojo/_deform.mojo`: `deform_row_cpu`, `deform_kernel` (gradients in `_mojo/_deform_grad.mojo`) |
 
 On the Mojo backend the entry points wrap the kernels in `autograd.Function`s
 (`_mojo_backend/_autograd.py`), which launch the CPU loop
@@ -289,26 +289,33 @@ shifts = torch.randn((40, 2, 5, 5))  # (t, yx, nh, nw) control points, pixels
 
 corrected = apply_deformation_field(frames, shifts)  # (40, 4096, 4096)
 total = apply_deformation_field(frames, shifts, output="sum")  # (4096, 4096)
-corrected, total = apply_deformation_field(frames, shifts, output="both")
+```
+
+It works with autograd like any torch operation, for the frames and the shifts:
+
+```python
+shifts.requires_grad_()
+total = apply_deformation_field(frames, shifts, output="sum")
+loss = -total.var()  # e.g. sharpen the sum
+loss.backward()
+shifts.grad  # (40, 2, 5, 5)
 ```
 
 The spline (`spline="catmull_rom"` or `"bspline"`) is torch-cubic-spline-grids'.
 The control points span the frame, the first on pixel `(0, 0)` and the last on
 `(h - 1, w - 1)`. They are not prefiltered: a B-spline smooths them and a
 Catmull-Rom spline passes through them. Each axis is extended past its ends
-linearly. `dense_shift_field` evaluates the field at every pixel. Frames are
-sampled with `sample_image_2d`, bicubic by default (`interpolation="bilinear"`
-is the other option).
+linearly. Frames are sampled with `sample_image_2d`, bicubic by default
+(`interpolation="bilinear"` is the other option).
 
 On the Mojo backend one kernel evaluates the field exactly at each pixel and
-samples every frame there. The kernel writes the frames and/or accumulates
-their sum, without ever storing the field. On an M4 Pro, 40 frames of
+samples every frame there. The kernel writes the frames or accumulates their
+sum, without ever storing the field. On an M4 Pro, 40 frames of
 4096 x 4096 take 59 ms on MPS (45 ms for the sum alone) and 0.46 s on the CPU,
 with bicubic sampling. The GPU kernel takes fields of up to 129 control points
 along x and leaves finer ones to the PyTorch backend, with a warning.
 
-Both backends are differentiable with respect to the frames and the shifts. The
-Mojo backend's gradients are kernels too. They keep nothing per pixel for the
+The Mojo backend's gradients are kernels too. They keep nothing per pixel for the
 backward pass, where PyTorch keeps every frame's sampling positions, and are
 differentiable once (use the PyTorch backend for higher orders).
 
