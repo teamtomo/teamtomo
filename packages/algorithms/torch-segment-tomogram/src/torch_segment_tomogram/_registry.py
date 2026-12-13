@@ -226,17 +226,6 @@ _SPECS = [
     ),
     _spec(
         "microtubule",
-        "sv2-3d",
-        "models/microtubule_sv2-3d.scnm",
-        "5ea9452348bee0a4ae8b7f6bdd4e287465914f2ea0da5fdbffadda10b2cf9d8c",
-        78479360,
-        "ezm-3d",
-        10.0,
-        "validated",
-        "20260915104239",
-    ),
-    _spec(
-        "microtubule",
         "sv3-3d",
         "models/microtubule_sv3-3d.h5",
         "2926792b7e560b7c8e88ff57a5a92c1d93ab0bc3c5320eccc13bb4d66109764a",
@@ -334,6 +323,7 @@ _SPECS = [
         "experimental",
         "20260915104246",
     ),
+    # not easymode's default for ribosome; kept for the sv2-3d golden test
     _spec(
         "ribosome",
         "sv2-3d",
@@ -355,17 +345,6 @@ _SPECS = [
         10.0,
         "validated",
         "20260919123658",
-    ),
-    _spec(
-        "tric",
-        "sv2-3d",
-        "models/tric_sv2-3d.scnm",
-        "c6d9ce961f40a2601f3d1fc9205050ae6afe97a6be6e20aff00d00dc4af233be",
-        78479360,
-        "ezm-3d",
-        10.0,
-        "validated",
-        "20260915104241",
     ),
     _spec(
         "tric",

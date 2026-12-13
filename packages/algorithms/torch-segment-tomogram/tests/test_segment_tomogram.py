@@ -30,7 +30,7 @@ def test_curated_networks():
 
 
 def test_registry_entries():
-    assert len(MODELS) == 27
+    assert len(MODELS) == 25
     pipelines = {"ezm-3d": "slab", "ezm-2d": "2.5d", "unet-groupnorm": "tiled-3d"}
     for spec in MODELS.values():
         assert re.fullmatch(r"[0-9a-f]{64}", spec.sha256)
