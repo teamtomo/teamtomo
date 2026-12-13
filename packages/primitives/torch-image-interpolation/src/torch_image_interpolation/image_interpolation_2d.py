@@ -103,7 +103,8 @@ def sample_image_2d(
     # set samples from outside of image to zero explicitly
     inside = torch.logical_and(coordinates >= 0, coordinates <= image_shape - 1)
     inside = torch.all(inside, dim=-1)  # (b,)
-    samples[~inside] *= 0
+    # (elementwise, not boolean-mask indexing: that fails on MPS for large inputs)
+    samples = torch.where(inside[:, None], samples, 0)
 
     # pack samples back into the expected shape
     # (b, c) -> (..., c)
@@ -202,18 +203,26 @@ def insert_into_image_2d(
     coordinates, _ = einops.pack([coordinates], pattern="* yx")
     coordinates = coordinates.float()
 
-    # only keep data and coordinates inside the image
+    # find the points that lie inside the image
     image_shape = torch.tensor((h, w), device=image.device, dtype=torch.float32)
     upper_bound = image_shape - 1
     idx_inside = (coordinates >= 0) & (coordinates <= upper_bound)
     idx_inside = torch.all(idx_inside, dim=-1)
-    values, coordinates = values[idx_inside], coordinates[idx_inside]
+    # points outside are kept but contribute nothing: their values and weights
+    # are zeroed and their coordinates moved to the origin so indices stay valid
+    # (elementwise, not boolean-mask indexing: that fails on MPS for large inputs)
+    values = torch.where(idx_inside[:, None], values, 0)
+    coordinates = torch.where(idx_inside[:, None], coordinates, 0)
 
     # splat data onto grid
     if interpolation == "nearest":
-        image, weights = _insert_nearest_2d(values, coordinates, image, weights)
+        image, weights = _insert_nearest_2d(
+            values, coordinates, image, weights, idx_inside
+        )
     if interpolation == "bilinear":
-        image, weights = _insert_linear_2d(values, coordinates, image, weights)
+        image, weights = _insert_linear_2d(
+            values, coordinates, image, weights, idx_inside
+        )
 
     # ensure correct output image shape
     # single channel input -> (h, w)
@@ -229,9 +238,10 @@ def _insert_nearest_2d(
     coordinates,  # (b, yx)
     image,  # (c, h, w)
     weights,  # (h, w)
+    inside,  # (b,) bool, False for points that must not contribute
 ):
-    # b is number of data points to insert per channel, c is number of channels
-    b, c = data.shape
+    # c is the number of channels
+    c = data.shape[1]
 
     # flatten data to insert values for all channels with one call to _index_put()
     data = einops.rearrange(data, "b c -> b c")
@@ -240,8 +250,8 @@ def _insert_nearest_2d(
     coordinates = torch.round(coordinates).long()
     idx_h, idx_w = einops.rearrange(coordinates, "b yx -> yx b")
 
-    # insert ones into weights image (h, w) at each position
-    w = torch.ones(size=(b, 1), device=weights.device, dtype=weights.dtype)
+    # insert ones (zeros for points outside) into weights image (h, w)
+    w = einops.rearrange(inside, "b -> b 1").to(weights.dtype)
 
     # setup indices for insertion
     idx_c = torch.arange(c, device=coordinates.device, dtype=torch.long)
@@ -260,6 +270,7 @@ def _insert_linear_2d(
     coordinates,  # (b, yx)
     image,  # (c, h, w)
     weights,  # (h, w)
+    inside,  # (b,) bool, False for points that must not contribute
 ):
     # b is number of data points to insert per channel, c is number of channels
     b, c = data.shape
@@ -289,6 +300,7 @@ def _insert_linear_2d(
     w[:, 0, 1] = (1 - ty) * tx  # C01
     w[:, 1, 0] = ty * (1 - tx)  # C10
     w[:, 1, 1] = ty * tx  # C11
+    w = w * einops.rearrange(inside, "b -> b 1 1").to(w.dtype)
 
     # make sure indices broadcast correctly
     idx_c = torch.arange(c, device=coordinates.device, dtype=torch.long)
