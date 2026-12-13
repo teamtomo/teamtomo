@@ -88,3 +88,10 @@ def test_io_imports():
 
     assert eerfile is not None
     assert hasattr(eerfile, "render_groups")
+
+
+def test_viz_packages_available():
+    """Verify the viz packages are in the teamtomo.viz namespace."""
+    from teamtomo import viz
+
+    assert viz.teamtomo_orientation_distribution is not None
