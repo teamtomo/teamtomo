@@ -225,3 +225,81 @@ def test_tiled_pipeline_on_accelerator_matches_cpu():
     cpu = _tiled.predict_tiled(Pointwise(), vol, 7.0, 10.0, **kwargs)
     gpu = _tiled.predict_tiled(Pointwise(), vol.to(_accelerator()), 7.0, 10.0, **kwargs)
     torch.testing.assert_close(gpu.cpu(), cpu, atol=1e-5, rtol=1e-5)
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no MPS")
+@pytest.mark.parametrize(
+    ("variant", "tile", "expected_tile"),
+    [("sv3-3d", None, (96, 192, 192)), ("sv3-3d", (32, 48, 48), (32, 48, 48))],
+)
+def test_mps_waits_after_each_call_and_uses_smaller_tiles(
+    monkeypatch, variant, tile, expected_tile
+):
+    syncs, calls, tiles = [], [], []
+    monkeypatch.setattr(torch.mps, "synchronize", lambda: syncs.append(1))
+    real = _tiled.infer_tiled
+
+    def record(model, volume, tile_size, *args, **kwargs):
+        tiles.append(tuple(tile_size))
+        return real(model, volume, tile_size, *args, **kwargs)
+
+    monkeypatch.setattr(_tiled, "infer_tiled", record)
+
+    class Counting(Pointwise):
+        def forward(self, x):
+            calls.append(1)
+            return super().forward(x)
+
+    run_network(
+        get_model_spec("ribosome", variant),
+        torch.randn(12, 40, 40),
+        10.0,
+        tile_size=tile,
+        tile_overlap=8,
+        device="mps",
+        model=Counting(),
+    )
+    assert len(calls) > 0 and len(syncs) == len(calls)
+    # tiles are capped at the padded volume's size, (64, 96, 96) here
+    assert tiles[0] == tuple(
+        min(e, n) for e, n in zip(expected_tile, (64, 96, 96), strict=True)
+    )
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no MPS")
+@pytest.mark.parametrize(("variant", "model"), [("sv2-3d", Pointwise3dSlab())])
+def test_mps_waits_after_each_sv2_call(monkeypatch, variant, model):
+    syncs = []
+    monkeypatch.setattr(torch.mps, "synchronize", lambda: syncs.append(1))
+    calls = []
+    model.register_forward_hook(lambda *_: calls.append(1))
+    run_network(
+        get_model_spec("ribosome", variant),
+        torch.randn(18, 40, 44),
+        10.0,
+        tile_size=64,
+        tile_overlap=16,
+        device="mps",
+        model=model,
+    )
+    assert len(calls) > 1 and len(syncs) == len(calls)
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no MPS")
+def test_mps_waits_after_each_2p5d_call(monkeypatch):
+    syncs, calls = [], []
+    monkeypatch.setattr(torch.mps, "synchronize", lambda: syncs.append(1))
+
+    class Centre(nn.Module):
+        def forward(self, x):
+            calls.append(1)
+            return torch.sigmoid(x[:, 8:9])
+
+    run_network(
+        get_model_spec("nucleus", "sv2-2.5d"),
+        torch.randn(6, 40, 44),
+        50.0,
+        device="mps",
+        model=Centre(),
+    )
+    assert len(calls) > 1 and len(syncs) == len(calls)

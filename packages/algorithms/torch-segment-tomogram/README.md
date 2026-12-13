@@ -26,9 +26,11 @@ for name, info in list_features().items():
 - `device=None` runs on CUDA, then MPS, then the CPU.
 - `tta` sets the number of test-time augmentation passes. The default of 2
   matches easymode.
-- Large tiles are fast on a GPU but need several GB of memory. On a small
-  machine, pass smaller ones, e.g. `tile_size=256, tile_overlap=32` for sv2-3d
-  networks or `tile_size=(96, 192, 192)` for sv3-3d networks.
+- Large tiles are fast on a GPU but need several GB of memory. sv3-3d
+  networks use tiles of (160, 256, 256), about 15 GB, or (96, 192, 192),
+  about 9 GB, on Apple GPUs. On a small machine, pass smaller ones, e.g.
+  `tile_size=256, tile_overlap=32` for sv2-3d networks or
+  `tile_size=(64, 128, 128)` for sv3-3d networks.
 
 ## Features
 
@@ -52,7 +54,7 @@ documentation link.
   unpickled and TensorFlow is not needed.
 - **Inference.** The sv2 networks run the way `ais segment` runs them: XY-only
   resampling, slab or 2.5D inference, up to 8-fold TTA. The sv3 networks run the
-  way `easymode segment` runs them: 3D resampling, tiles of (160, 256, 256), up
+  way `easymode segment` runs them: 3D resampling, tiles of (160, 256, 256) (or (96, 192, 192) on Apple GPUs), up
   to 16-fold TTA. Normalisation, resampling, padding and tiling follow easymode,
   so outputs match easymode's.
 - **Weights.** Downloaded on first use with [pooch](https://www.fatiando.org/pooch)

@@ -28,9 +28,10 @@ from torch_segment_tomogram._resize import reflect_pad, resize
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from torch import nn
 
 DEFAULT_TILE_SIZE = (160, 256, 256)
+# 160x256x256 peaks at ~15 GiB on MPS, close to a 24 GB Mac's Metal working set
+MPS_DEFAULT_TILE_SIZE = (96, 192, 192)
 DEFAULT_TILE_OVERLAP = 32
 # quarter turns in XY, flip Y, 180 degree turn in ZY; for TTA index 0..15
 _K_XY = [0, 2, 2, 0, 1, 3, 0, 1, 2, 3, 0, 1, 2, 3, 1, 3]
@@ -113,7 +114,7 @@ def infer_tiled(
 
 
 def predict_tiled(
-    model: nn.Module,
+    model: Callable[[torch.Tensor], torch.Tensor],
     tomogram: torch.Tensor,
     pixel_spacing: float,
     model_pixel_spacing: float,
@@ -126,7 +127,7 @@ def predict_tiled(
 
     Parameters
     ----------
-    model: nn.Module
+    model: Callable[[torch.Tensor], torch.Tensor]
         3D network mapping ``(N, 1, d, h, w)`` to probabilities, on the target
         device.
     tomogram: torch.Tensor

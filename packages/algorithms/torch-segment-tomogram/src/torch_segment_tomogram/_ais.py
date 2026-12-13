@@ -42,7 +42,6 @@ from torch_segment_tomogram._resize import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from torch import nn
 
 DEFAULT_TILE_SIZE = 512
 DEFAULT_TILE_OVERLAP = 64
@@ -188,7 +187,7 @@ def infer_2p5d(
 
 
 def predict_ais(
-    model: nn.Module,
+    model: Callable[[torch.Tensor], torch.Tensor],
     tomogram: torch.Tensor,
     pixel_spacing: float,
     model_pixel_spacing: float,
@@ -204,7 +203,7 @@ def predict_ais(
 
     Parameters
     ----------
-    model: nn.Module
+    model: Callable[[torch.Tensor], torch.Tensor]
         ``ezm-3d`` (``slab=True``) or ``ezm-2d`` network, on the target device.
     tomogram: torch.Tensor
         ``(d, h, w)`` tomogram, on the target device.

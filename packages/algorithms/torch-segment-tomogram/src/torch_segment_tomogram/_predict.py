@@ -55,7 +55,8 @@ def predict_probabilities(
         sv2 networks, 16 for sv3 networks.
     tile_size: int | Sequence[int] | None
         Tile size: an XY size for sv2-3d networks (default 512) or a
-        ``(d, h, w)`` size for sv3 networks (default ``(160, 256, 256)``).
+        ``(d, h, w)`` size for sv3 networks (default ``(160, 256, 256)``, or
+        ``(96, 192, 192)`` on MPS).
         Ignored by 2.5D networks. Smaller tiles need less memory.
     tile_overlap: int | None
         Discarded border of each tile (default 64 for sv2, 32 for sv3).

@@ -14,7 +14,7 @@ from torch_segment_tomogram._models import load_ezm, load_unet_groupnorm
 from torch_segment_tomogram._registry import MODELS, ModelSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from torch import nn
@@ -115,7 +115,8 @@ def run_network(
         Test-time augmentation passes (easymode's default is 2).
     tile_size: int | Sequence[int] | None
         Tile size: an XY size for sv2 slab models (default 512) or a
-        ``(d, h, w)`` size for sv3 models (default ``(160, 256, 256)``).
+        ``(d, h, w)`` size for sv3 models (default ``(160, 256, 256)``, or
+        ``(96, 192, 192)`` on MPS).
         Ignored by 2.5D models. Smaller tiles need less memory.
     tile_overlap: int | None
         Discarded border of each tile (default 64 for sv2, 32 for sv3).
@@ -141,13 +142,22 @@ def run_network(
     else:
         model = model.to(run_device).eval()
     volume = tomogram.to(run_device)
+    network: Callable[[torch.Tensor], torch.Tensor] = model
+    if run_device.type == "mps":
+        network = _synchronized(model)
 
     if spec.pipeline == "tiled-3d":
-        tile = _tiled.DEFAULT_TILE_SIZE if tile_size is None else tile_size
+        if tile_size is None:
+            tile_size = (
+                _tiled.MPS_DEFAULT_TILE_SIZE
+                if run_device.type == "mps"
+                else _tiled.DEFAULT_TILE_SIZE
+            )
+        tile = tile_size
         if isinstance(tile, int):
             tile = (tile, tile, tile)
         result = _tiled.predict_tiled(
-            model,
+            network,
             volume,
             pixel_spacing,
             spec.pixel_spacing,
@@ -162,7 +172,7 @@ def run_network(
         if tile_size is not None and not isinstance(tile_size, int):
             raise ValueError("sv2 models take a single XY tile size")
         result = _ais.predict_ais(
-            model,
+            network,
             volume,
             pixel_spacing,
             spec.pixel_spacing,
@@ -177,6 +187,24 @@ def run_network(
     result = result.to(tomogram.device)
     _release_cached_memory(run_device)
     return result
+
+
+def _synchronized(
+    model: Callable[[torch.Tensor], torch.Tensor],
+) -> Callable[[torch.Tensor], torch.Tensor]:
+    """Wait for the GPU after each call.
+
+    Without this, the tile loops queue MPS work faster than it runs and the
+    pending temporaries reach the Metal memory limit (seen on a 24 GB M4 Pro at
+    every tile size).
+    """
+
+    def run(x: torch.Tensor) -> torch.Tensor:
+        y = model(x)
+        torch.mps.synchronize()
+        return y
+
+    return run
 
 
 def _release_cached_memory(device: torch.device) -> None:
