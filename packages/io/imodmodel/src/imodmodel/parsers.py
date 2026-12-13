@@ -45,9 +45,20 @@ def _parse_from_specification(
     return data
 
 
+def _read_exactly(file: BinaryIO, n_bytes: int) -> bytes:
+    """Read exactly `n_bytes` from `file`, raising if the file ends first."""
+    data = file.read(n_bytes)
+    if len(data) != n_bytes:
+        raise EOFError(
+            f"Unexpected end of IMOD model file: expected {n_bytes} bytes, "
+            f"got {len(data)}. The file is truncated or corrupt."
+        )
+    return data
+
+
 def _parse_from_format_str(file: BinaryIO, format_str: str) -> tuple[Any, ...]:
     struct = Struct(format_str)
-    return struct.unpack(file.read(struct.size))
+    return struct.unpack(_read_exactly(file, struct.size))
 
 
 def _parse_from_type_flags(
@@ -129,12 +140,19 @@ def _parse_mesh(file: BinaryIO) -> Mesh:
 
 
 def _parse_control_sequence(file: BinaryIO) -> str:
-    return file.read(4).decode("utf-8")
+    sequence = _read_exactly(file, 4)
+    try:
+        return sequence.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise ValueError(
+            f"Invalid control sequence {sequence!r} at byte {file.tell() - 4}: "
+            "the IMOD model file is corrupt."
+        ) from e
 
 
 def _parse_chunk_size(file: BinaryIO) -> int:
     """Numbers are stored in big endian regardless of machine architecture."""
-    return int.from_bytes(file.read(4), byteorder="big")
+    return int.from_bytes(_read_exactly(file, 4), byteorder="big")
 
 
 def _parse_imat(file: BinaryIO) -> IMAT:
@@ -179,7 +197,7 @@ def _parse_slicer_angle(file: BinaryIO) -> SLAN:
 
 def _parse_unknown(file: BinaryIO) -> None:
     bytes_to_skip = _parse_chunk_size(file)
-    file.read(bytes_to_skip)
+    _read_exactly(file, bytes_to_skip)
 
 
 def parse_model(file: BinaryIO) -> ImodModel:
