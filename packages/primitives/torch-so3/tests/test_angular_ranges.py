@@ -96,6 +96,18 @@ def test_full_symbol_matches_group_and_order(symmetry):
     assert get_symmetry_ranges(f" {symmetry.lower()} ") == expected
 
 
+@pytest.mark.parametrize("symmetry", ["C4", "D2", "I3"])
+def test_matching_order_in_symbol_and_argument(symmetry):
+    number = int(symmetry[1:])
+    assert get_symmetry_ranges(symmetry, number) == get_symmetry_ranges(symmetry)
+
+
+@pytest.mark.parametrize(("symmetry", "order"), [("C4", 2), ("C4", 1), ("D2", 3)])
+def test_conflicting_order_raises(symmetry, order):
+    with pytest.raises(ValueError, match="does not match"):
+        get_symmetry_ranges(symmetry, order)
+
+
 @pytest.mark.parametrize("symmetry", ["", "X3", "C0", "D-1", "Cx", "I5"])
 def test_invalid_symbol(symmetry):
     with pytest.raises(ValueError, match="Symmetry group not recognized"):

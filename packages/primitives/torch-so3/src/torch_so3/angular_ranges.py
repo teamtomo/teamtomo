@@ -18,7 +18,7 @@ class SymmetryRanges(NamedTuple):
 
 def get_symmetry_ranges(
     symmetry_group: str = "C",
-    symmetry_order: int = 1,
+    symmetry_order: int | None = None,
 ) -> SymmetryRanges:
     """
     Generate Euler angle ranges based on symmetry group.
@@ -32,18 +32,28 @@ def get_symmetry_ranges(
         Point group symbol, e.g. "C4", "D2", "T", "O", "I1"-"I4", or the group
         letter alone with ``symmetry_order``. Bare "I" uses the ranges shared by
         "I1" and "I2". Default is "C".
-    symmetry_order : int, optional
-        Order of the symmetry group, used only when ``symmetry_group`` is "C" or
-        "D". Default is 1.
+    symmetry_order : int or None, optional
+        Order of a "C" or "D" group given by its letter alone; None (default)
+        means 1. When ``symmetry_group`` already includes a number ("C4", "I2"),
+        leave this out or give the same number. Ignored for "T", "O" and "I".
 
     Returns
     -------
     SymmetryRanges
         NamedTuple containing the min/max for phi, theta, and psi.
     """
-    symmetry_group = symmetry_group.strip().upper()
-    if symmetry_group not in {"C", "D"}:
-        symmetry_group, symmetry_order = _parse_symmetry(symmetry_group)
+    symbol = symmetry_group.strip().upper()
+    if symbol in {"C", "D"}:
+        symmetry_group = symbol
+        symmetry_order = 1 if symmetry_order is None else symmetry_order
+    else:
+        symmetry_group, number = _parse_symmetry(symbol)
+        if symmetry_order is not None and number != 0 and symmetry_order != number:
+            raise ValueError(
+                f"symmetry_order={symmetry_order} does not match the number in "
+                f"{symbol!r}."
+            )
+        symmetry_order = number
     phi_max = 360.0
     theta_max = 180.0
     psi_max = 360.0
