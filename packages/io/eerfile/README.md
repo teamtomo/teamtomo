@@ -66,8 +66,9 @@ for image in eerfile.render_groups(
 ):
     ...
 
-# all groups as one (n, h, w) tensor
-images = torch.stack(list(eerfile.render_groups("movie.eer", 20)))
+# all groups as one (n, h, w) tensor, rendered in place (no copy)
+images = torch.empty(eerfile.render_groups("movie.eer", 20).shape)
+for _ in eerfile.render_groups("movie.eer", 20, out=images): pass
 
 # any groups of frames (e.g. grouped by dose, or skipping some frames)
 groups = eerfile.render_frame_groups("movie.eer", [[0, 1, 2], [3, 4], [7]])
@@ -78,6 +79,12 @@ the iterator yields views of it. A group you keep stays valid after later
 launches (no buffer is reused), and a launch's memory is freed once you hold
 none of its groups. The iterator has a `len()` and the `shape` of the whole
 stack.
+
+With `out=` (a contiguous tensor of that `shape`, and of the call's `dtype`
+and `device`), each launch renders straight into its slice of `out` instead,
+and the iterator yields views of `out`. Use it for the whole movie in one
+tensor: `torch.stack(list(...))` holds every group and the stack at once,
+twice the memory, and copies them.
 
 `render_groups` arguments:
 
@@ -94,6 +101,7 @@ stack.
 | `io` | `"auto"` | `"mmap"`, `"read"` or `"pread"` (see [Design](#design)) |
 | `decode_on` | `"auto"` | for a GPU `device`: `"device"` or `"cpu"` (decode on the CPU and copy) |
 | `threads` | torch's | most CPU threads |
+| `out` | | a tensor to render every group into (see above) |
 
 `read`, `read_frames` and `render` also take `super_resolution=` and
 `backend=` as keyword arguments. Their defaults give the outputs of eerfile
@@ -211,10 +219,24 @@ again); its GPU memory is from a later run.
   gets most of the GPU's gain from batching. At 4x a launch of 8 is 8.6 GB:
   pass `batch_size=1` there to keep memory to about two groups.
 
+The whole movie as one tensor (41 groups at 1x, 2.75 GB of float32):
+
+| device | `batch_size` | how | ms | peak host MB | peak GPU MB |
+|---|---:|---|---:|---:|---:|
+| cpu | 8 | `torch.stack(list(...))` | 395 | 5505 | |
+| cpu | 8 | `out=` | 120 | 2755 | |
+| cpu | all (41) | `torch.stack(list(...))` | 385 | 5506 | |
+| cpu | all (41) | `out=` | 107 | 2897 | |
+| mps | 8 | `torch.stack(list(...))` | 111 | 168 | 5503 |
+| mps | 8 | `out=` | 86 | 158 | 2751 |
+| mps | all (41) | `torch.stack(list(...))` | 98 | 157 | 5503 |
+| mps | all (41) | `out=` | 73 | 157 | 2751 |
+
 Peak GPU memory is torch's allocated memory as each group is yielded, which
 misses the second launch's output while it overlaps with the first; the
 compressed frames uploaded per launch (a few MB per group) are not counted.
-Reproduce with `benchmarks/bench_batch_size.py`.
+Reproduce with `benchmarks/bench_batch_size.py` (`--collect stack out` for
+the second table).
 
 Reproduce the numbers with `benchmarks/bench_eerfile.py` (`--help` lists the
 options). The machine was not idle during these runs, so treat differences of

@@ -311,7 +311,7 @@ def _render_on_device(
     from ._mojo_backend import _ops
 
     acc_dtype = dtype if dtype in _ops.GPU_DTYPES else torch.int32
-    if out is not None and out.dtype == acc_dtype and out.device == device:
+    if out is not None and out.dtype == acc_dtype and _same_device(out.device, device):
         acc = out.zero_()
     else:
         acc = torch.zeros(shape, dtype=acc_dtype, device=device)
@@ -393,20 +393,64 @@ def _render_reference(
 DEFAULT_BATCH_SIZE = 8
 
 
+def _same_device(a: torch.device, b: torch.device) -> bool:
+    """Whether ``a`` and ``b`` are one device ("mps" is "mps:0", ...)."""
+    return a.type == b.type and _index(a) == _index(b)
+
+
+def _index(device: torch.device) -> int:
+    if device.index is not None:
+        return device.index
+    return torch.cuda.current_device() if device.type == "cuda" else 0
+
+
+def _check_out(
+    out: torch.Tensor,
+    shape: tuple[int, ...],
+    dtype: torch.dtype,
+    device: torch.device,
+) -> None:
+    """Raise unless ``out`` can hold every group: shape, dtype, device."""
+    if not isinstance(out, torch.Tensor):
+        raise TypeError(f"out must be a torch.Tensor, got {type(out).__name__}")
+    problems = []
+    if tuple(out.shape) != shape:
+        problems.append(f"shape {tuple(out.shape)}, not {shape}")
+    if out.dtype != dtype:
+        problems.append(f"dtype {out.dtype}, not {dtype}")
+    if not _same_device(out.device, device):
+        problems.append(f"device {out.device}, not {device}")
+    if not out.is_contiguous():
+        problems.append("not contiguous")
+    if problems:
+        raise ValueError(
+            "out must be a contiguous tensor of the groups' shape (see "
+            "`render_groups(...).shape`), dtype and device; it has "
+            + ", ".join(problems)
+        )
+
+
 class GroupIterator(Iterator[torch.Tensor]):
     """Rendered groups, one ``(h, w)`` tensor per ``next()``.
 
     Each launch renders ``batch_size`` groups into a new tensor and the
     iterator yields views of it, so a group stays valid however long it is
-    kept, and the launch's memory is freed once none of its groups is.
-    ``len()`` is the number of groups, ``shape`` that of the whole stack.
+    kept, and the launch's memory is freed once none of its groups is. With
+    ``out``, each launch renders straight into its slice of ``out`` and the
+    iterator yields views of ``out``. ``len()`` is the number of groups,
+    ``shape`` that of the whole stack.
     """
 
-    def __init__(self, plan: _Plan, batch_size: int | None) -> None:
+    def __init__(
+        self, plan: _Plan, batch_size: int | None, out: torch.Tensor | None = None
+    ) -> None:
         if batch_size is None:
             batch_size = max(plan.n_groups, 1)
         if batch_size < 1:
             raise ValueError(f"batch_size must be >= 1 or None, got {batch_size}")
+        if out is not None:
+            _check_out(out, (plan.n_groups, *plan.plane), plan.dtype, plan.device)
+        self._out = out
         self._plan = plan
         self._batch_size = batch_size
         self._next_group = 0  # first group of the next launch
@@ -429,7 +473,10 @@ class GroupIterator(Iterator[torch.Tensor]):
             if g0 >= self._plan.n_groups:
                 raise StopIteration
             g1 = min(self._plan.n_groups, g0 + self._batch_size)
-            self._batch = self._plan.render(g0, g1)  # a new tensor every launch
+            if self._out is None:
+                self._batch = self._plan.render(g0, g1)  # a new tensor each launch
+            else:
+                self._batch = self._plan.render(g0, g1, self._out[g0:g1])
             self._next_group = g1
             self._i = 0
         group = self._batch[self._i]
@@ -454,6 +501,7 @@ def render_groups(
     io: IOMode = "auto",
     decode_on: DecodeOn = "auto",
     threads: int | None = None,
+    out: torch.Tensor | None = None,
 ) -> GroupIterator:
     """Render an EER movie into sums of consecutive frames, one group at a time.
 
@@ -467,8 +515,14 @@ def render_groups(
     iterator yields views of it one by one: a group stays valid after later
     launches, and a launch's memory is freed once none of its groups is held.
     A larger ``batch_size`` takes more memory and can give more throughput
-    (``None``: all groups in one launch). ``torch.stack(list(...))`` gives the
-    whole stack as one tensor.
+    (``None``: all groups in one launch).
+
+    For the whole stack in one tensor, pass ``out``: each launch then renders
+    straight into it, with no copy and no memory beyond ``out``::
+
+        movie = torch.empty(eerfile.render_groups("movie.eer", 20).shape)
+        for _ in eerfile.render_groups("movie.eer", 20, out=movie):
+            pass
 
     Parameters
     ----------
@@ -511,6 +565,10 @@ def render_groups(
         the output to the GPU.
     threads: int
         Most CPU threads to use (default: ``torch.get_num_threads()``).
+    out: torch.Tensor
+        Optional tensor to render every group into: contiguous, of the
+        iterator's ``shape``, ``dtype`` and ``device``. The iterator then
+        yields views of it, each filled when it is yielded.
 
     Returns
     -------
@@ -536,7 +594,7 @@ def render_groups(
         decode_on=decode_on,
         threads=threads,
     )
-    return GroupIterator(plan, batch_size)
+    return GroupIterator(plan, batch_size, out)
 
 
 def frame_group_offsets(
@@ -565,6 +623,7 @@ def render_frame_groups(
     io: IOMode = "auto",
     decode_on: DecodeOn = "auto",
     threads: int | None = None,
+    out: torch.Tensor | None = None,
 ) -> GroupIterator:
     """Like :func:`render_groups`, with explicit frame indices per group."""
     frames, offsets = frame_group_offsets(groups)
@@ -580,4 +639,4 @@ def render_frame_groups(
         decode_on=decode_on,
         threads=threads,
     )
-    return GroupIterator(plan, batch_size)
+    return GroupIterator(plan, batch_size, out)

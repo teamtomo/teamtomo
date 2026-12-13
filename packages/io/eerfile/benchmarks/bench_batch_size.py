@@ -20,6 +20,9 @@ the next launch allocates, so the peak is about two launches' outputs.
 
     uv run python packages/io/eerfile/benchmarks/bench_batch_size.py [movie.eer]
 
+``--collect stack out`` compares building the whole stack with
+``torch.stack(list(...))`` against rendering into one tensor with ``out=``.
+
 Without a path it uses the test movie (EMPIAR-10973, see tests/conftest.py).
 """
 
@@ -70,25 +73,46 @@ def _gpu_memory(device: str) -> int:
 
 
 def worker(
-    movie: Path, device: str, k: int, batch: int, repeats: int, factor: int, stop
+    movie: Path,
+    device: str,
+    k: int,
+    batch: int,
+    repeats: int,
+    factor: int,
+    stop,
+    collect: str = "drop",
 ) -> dict:
-    """One (device, batch size) in this process; batch 0 = all groups."""
-    batch_size = None if batch == 0 else batch
+    """One (device, batch size) in this process; batch 0 = all groups.
 
+    ``collect``: what the loop does with the groups: "drop" each one, "stack"
+    them all into one tensor (``torch.stack(list(...))``), or render them into
+    one tensor with ``out=`` (allocated in the timed run).
+    """
+    batch_size = None if batch == 0 else batch
+    kwargs = {
+        "stop": stop,
+        "super_resolution": factor,
+        "batch_size": batch_size,
+        "dtype": DTYPE,
+        "device": device,
+    }
     gpu_peak = 0
 
     def run() -> int:
         nonlocal gpu_peak
+        if collect == "stack":
+            groups = list(eerfile.render_groups(movie, k, **kwargs))
+            movie_stack = torch.stack(groups)  # the groups and the stack, at once
+            gpu_peak = max(gpu_peak, _gpu_memory(device))
+            del groups
+            _sync(device)
+            return len(movie_stack)
+        out = None
+        if collect == "out":
+            shape = eerfile.render_groups(movie, k, **kwargs).shape
+            out = torch.empty(shape, dtype=DTYPE, device=device)
         n = 0
-        for _group in eerfile.render_groups(
-            movie,
-            k,
-            stop=stop,
-            super_resolution=factor,
-            batch_size=batch_size,
-            dtype=DTYPE,
-            device=device,
-        ):
+        for _group in eerfile.render_groups(movie, k, out=out, **kwargs):
             n += 1
             gpu_peak = max(gpu_peak, _gpu_memory(device))
         _sync(device)
@@ -127,6 +151,13 @@ def main() -> None:
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--super-resolution", type=int, default=1)
     parser.add_argument("--stop", type=int, help="last EER frame (default: all)")
+    parser.add_argument(
+        "--collect",
+        choices=["drop", "stack", "out"],
+        nargs="+",
+        default=["drop"],
+        help="drop each group, torch.stack them all, or fill one tensor (out=)",
+    )
     parser.add_argument("--worker", nargs=2, metavar=("DEVICE", "BATCH"))
     args = parser.parse_args()
     movie = args.movie
@@ -139,7 +170,14 @@ def main() -> None:
     if args.worker:
         device, batch = args.worker[0], int(args.worker[1])
         r = worker(
-            movie, device, k, batch, args.repeats, args.super_resolution, args.stop
+            movie,
+            device,
+            k,
+            batch,
+            args.repeats,
+            args.super_resolution,
+            args.stop,
+            args.collect[0],
         )
         print(json.dumps(r))
         return
@@ -162,8 +200,9 @@ def main() -> None:
         devices.append("cuda")
     rows = []
     for device in devices:
-        for batch in args.batch_sizes:
+        for batch, collect in [(b, c) for b in args.batch_sizes for c in args.collect]:
             cmd = [sys.executable, __file__, str(movie), "--worker", device, str(batch)]
+            cmd += ["--collect", collect]
             cmd += ["--frames-per-group", str(k), "--repeats", str(args.repeats)]
             cmd += ["--super-resolution", str(args.super_resolution)]
             cmd += [] if args.stop is None else ["--stop", str(args.stop)]
@@ -171,19 +210,24 @@ def main() -> None:
             r = json.loads(out.stdout.strip().splitlines()[-1])
             label = f"all ({r['n_groups']})" if batch == 0 else str(batch)
             frames_s = r["n_groups"] * k / r["seconds"]
-            rows.append((device, label, r, frames_s))
+            rows.append((device, label, collect, r, frames_s))
             print(
-                f"{device:<4} batch {label:>8}: {r['seconds'] * 1e3:7.1f} ms, "
+                f"{device:<4} batch {label:>8} {collect:<5}: "
+                f"{r['seconds'] * 1e3:7.1f} ms, "
                 f"{frames_s:6.0f} frames/s, host peak {r['host_peak'] / 1e6:6.0f} MB, "
                 f"GPU peak {r['gpu_peak'] / 1e6:6.0f} MB",
                 flush=True,
             )
-    print("\n| device | batch_size | ms | EER frames/s | host peak MB | GPU peak MB |")
-    print("|---|---:|---:|---:|---:|---:|")
-    for device, label, r, frames_s in rows:
+    print(
+        "\n| device | batch_size | groups | ms | EER frames/s | host peak MB "
+        "| GPU peak MB |"
+    )
+    print("|---|---:|---|---:|---:|---:|---:|")
+    for device, label, collect, r, frames_s in rows:
         gpu = f"{r['gpu_peak'] / 1e6:.0f}" if device != "cpu" else "-"
         print(
-            f"| {device} | {label} | {r['seconds'] * 1e3:.0f} | {frames_s:.0f} | "
+            f"| {device} | {label} | {collect} | {r['seconds'] * 1e3:.0f} | "
+            f"{frames_s:.0f} | "
             f"{r['host_peak'] / 1e6:.0f} | {gpu} |"
         )
 

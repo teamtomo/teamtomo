@@ -230,6 +230,54 @@ def test_stream_resolves_backend_and_arguments_at_the_call(movie, monkeypatch):
         eerfile.render_groups(movie, 2, super_resolution=3)  # before any next()
 
 
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("batch_size", [1, 3, None])
+@pytest.mark.parametrize("dtype", [torch.int32, torch.float32, torch.float16])
+def test_out_fills_the_whole_stack(movie, device, batch_size, dtype):
+    """With ``out``, each launch renders into its slice of ``out`` and the
+    iterator yields views of it: ``out`` ends up the stacked result."""
+    kwargs = {
+        "super_resolution": 2,
+        "drop_incomplete": False,
+        "batch_size": batch_size,
+        "dtype": dtype,
+        "device": device,
+    }
+    expected = render_groups(movie, 3, **kwargs)
+    out = torch.full(expected.shape, 7, dtype=dtype, device=device)
+    base = out.untyped_storage().data_ptr()
+    groups = eerfile.render_groups(movie, 3, out=out, **kwargs)
+    assert groups.shape == tuple(out.shape)
+    for g, group in enumerate(groups):
+        assert group.untyped_storage().data_ptr() == base  # a view of out
+        assert torch.equal(group, expected[g])  # filled when yielded
+    assert torch.equal(out, expected)
+
+
+def test_render_frame_groups_out(movie):
+    groups = [[7, 0, 3], [], [5]]
+    expected = render_frame_groups(movie, groups, dtype=torch.int32)
+    out = torch.full(expected.shape, 7, dtype=torch.int32)
+    for _ in eerfile.render_frame_groups(movie, groups, dtype=torch.int32, out=out):
+        pass
+    assert torch.equal(out, expected)
+
+
+def test_out_is_checked_at_the_call(movie):
+    shape = eerfile.render_groups(movie, 2).shape  # (4, 24, 96), float32
+    bad = {
+        "shape": torch.empty(shape[0] + 1, *shape[1:]),
+        "dtype": torch.empty(shape, dtype=torch.int32),
+        "device": torch.empty(shape, device="meta"),
+        "not contiguous": torch.empty(shape[::-1]).permute(2, 1, 0),
+    }
+    for problem, out in bad.items():
+        with pytest.raises(ValueError, match=problem):
+            eerfile.render_groups(movie, 2, out=out)
+    with pytest.raises(TypeError, match=r"torch\.Tensor"):
+        eerfile.render_groups(movie, 2, out=np.empty(shape, np.float32))
+
+
 def test_empty_stream(movie):
     groups = eerfile.render_groups(movie, 100)
     assert len(groups) == 0 and groups.shape == (0, 24, 96)
