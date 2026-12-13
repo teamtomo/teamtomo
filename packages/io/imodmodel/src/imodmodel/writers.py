@@ -1,7 +1,7 @@
 """Writers for the IMOD binary model file format."""
 
 from collections.abc import Sequence
-from struct import Struct
+from struct import Struct, calcsize
 from typing import Any, BinaryIO
 
 import numpy as np
@@ -67,18 +67,23 @@ def _write_mesh_header(file: BinaryIO, header: MeshHeader) -> None:
     _write_to_specification(file, ModFileSpecification.MESH_HEADER, dict(header))
 
 
+def _specification_size(specification: dict[str, str]) -> int:
+    """Number of bytes a chunk following `specification` occupies on disk."""
+    return calcsize(f">{''.join(specification.values())}")
+
+
 def _write_imat(file: BinaryIO, imat: IMAT) -> None:
-    _write_chunk_size(file, 48)
+    _write_chunk_size(file, _specification_size(ModFileSpecification.IMAT))
     _write_to_specification(file, ModFileSpecification.IMAT, imat.dict())
 
 
 def _write_minx(file: BinaryIO, minx: MINX) -> None:
-    _write_chunk_size(file, 72)
+    _write_chunk_size(file, _specification_size(ModFileSpecification.MINX))
     _write_to_specification(file, ModFileSpecification.MINX, minx.dict())
 
 
 def _write_slicer_angle(file: BinaryIO, slicer_angle: SLAN) -> None:
-    _write_chunk_size(file, 48)
+    _write_chunk_size(file, _specification_size(ModFileSpecification.SLAN))
     _write_to_specification(file, ModFileSpecification.SLAN, slicer_angle.dict())
 
 
@@ -87,12 +92,23 @@ def _write_general_storage(file: BinaryIO, storages: list[GeneralStorage]) -> No
     _write_chunk_size(file, size)
     for storage in storages:
         _write_to_format_str(file, ">hh", (storage.type, storage.flags))
-        _write_to_format_str(
-            file, ">i" if isinstance(storage.index, int) else ">f", (storage.index,)
-        )
-        _write_to_format_str(
-            file, ">i" if isinstance(storage.value, int) else ">f", (storage.value,)
-        )
+        _write_type_union(file, storage.flags, storage.index)
+        _write_type_union(file, storage.flags >> 2, storage.value)
+
+
+def _write_type_union(
+    file: BinaryIO,
+    flags: int,
+    value: int | float | tuple[int, int] | tuple[int, int, int, int],
+) -> None:
+    """Write a general storage type union, choosing the type from a 2-bit flag.
+
+    Mirrors `parsers._parse_from_type_flags`: 0b00 int, 0b01 float,
+    0b10 two shorts, 0b11 four bytes.
+    """
+    format_str = {0b00: ">i", 0b01: ">f", 0b10: ">2h", 0b11: ">4b"}[flags & 0b11]
+    values = value if isinstance(value, tuple) else (value,)
+    _write_to_format_str(file, format_str, values)
 
 
 def _write_chunk_size(file: BinaryIO, size: int) -> None:
@@ -118,6 +134,7 @@ def _write_contour(file: BinaryIO, contour: Contour) -> None:
     if contour.point_sizes is not None:
         _write_point_sizes(file, contour.point_sizes)
     if contour.extra:
+        _write_control_sequence(file, "COST")
         _write_general_storage(file, contour.extra)
 
 
@@ -128,6 +145,7 @@ def _write_mesh(file: BinaryIO, mesh: Mesh) -> None:
     _write_to_format_str(file, f">{'f' * len(vertices)}", vertices)
     _write_to_format_str(file, f">{'i' * len(indices)}", indices)
     if mesh.extra:
+        _write_control_sequence(file, "MEST")
         _write_general_storage(file, mesh.extra)
 
 
