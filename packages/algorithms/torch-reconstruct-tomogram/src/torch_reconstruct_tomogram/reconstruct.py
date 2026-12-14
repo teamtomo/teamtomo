@@ -29,7 +29,7 @@ def _writable(data):
 def _sinc2_crop(n: int, sidelength: int, device: torch.device) -> torch.Tensor:
     """sinc(|k|)^2 gridding correction over the central sidelength^3 crop.
 
-    Equal to cropping `sinc(fftfreq_grid((n,) * 3, fftshift=True, norm=True))**2`
+    Equal to cropping `sinc(fftfreq_norm((n,) * 3, rfft=False, fftshift=True))**2`
     to [lo:lo + sidelength] per axis, with lo = n // 2 - sidelength // 2, but
     only evaluated at crop size. |k| is radial, so this is not separable.
     """
