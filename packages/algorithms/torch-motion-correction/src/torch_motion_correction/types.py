@@ -161,11 +161,10 @@ class OptimizationConfig:
 class XCRefinementConfig:
     """Post-processing configuration for cross-correlation motion estimation.
 
+    Cross-correlation peaks are always refined to sub-pixel precision.
+
     Parameters
     ----------
-    sub_pixel_refinement : bool
-        Whether to apply parabolic sub-pixel refinement to cross-correlation
-        peaks. Default is True.
     temporal_smoothing : bool
         Whether to apply Savitzky-Golay temporal smoothing across frames for
         each patch position. Default is True.
@@ -181,7 +180,6 @@ class XCRefinementConfig:
         Default is 3.0.
     """
 
-    sub_pixel_refinement: bool = True
     temporal_smoothing: bool = True
     smoothing_window_size: int = 5
     outlier_rejection: bool = True

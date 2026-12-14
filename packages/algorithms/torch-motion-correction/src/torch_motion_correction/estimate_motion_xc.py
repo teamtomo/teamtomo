@@ -124,7 +124,7 @@ def estimate_global_motion(
         cross_corr = torch.fft.irfftn(cross_corr_fft, s=(h_ds, w_ds))
 
         # Find peak position, refined to sub-pixel precision
-        peak_y, peak_x = _find_peaks(cross_corr[None], sub_pixel_refinement=True)
+        peak_y, peak_x = _find_peaks(cross_corr[None])
 
         # Convert to shifts (handle wraparound)
         shift_y = torch.where(peak_y <= h_ds // 2, peak_y, peak_y - h_ds)
@@ -211,7 +211,6 @@ def estimate_motion_cross_correlation_patches(
     # frequency_range = fourier_filter.frequency_range
     ph, pw = patch_sampling.patch_shape
     step_h, step_w = patch_sampling.patch_step
-    sub_pixel_refinement = refinement.sub_pixel_refinement
     temporal_smoothing = refinement.temporal_smoothing
     smoothing_window_size = refinement.smoothing_window_size
     outlier_rejection = refinement.outlier_rejection
@@ -366,10 +365,8 @@ def estimate_motion_cross_correlation_patches(
         cross_corr_fft = torch.conj(ref_patches_fft) * frame_patches_fft
         cross_corr = torch.fft.irfftn(cross_corr_fft, s=(ph, pw))
 
-        # Vectorized peak finding for all patches, (gh*gw,) each
-        peak_y, peak_x = _find_peaks(
-            cross_corr.reshape(gh * gw, ph, pw), sub_pixel_refinement
-        )
+        # Vectorized sub-pixel peak finding for all patches, (gh*gw,) each
+        peak_y, peak_x = _find_peaks(cross_corr.reshape(gh * gw, ph, pw))
 
         # Convert to shifts (handle wraparound)
         shift_y = torch.where(peak_y <= ph // 2, peak_y, peak_y - ph)
@@ -434,10 +431,11 @@ def estimate_motion_cross_correlation_patches(
     return DeformationField(data=control_points), data_patch_positions
 
 
-def _find_peaks(
-    cross_corr: torch.Tensor, sub_pixel_refinement: bool
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Peak position of each cross-correlation, optionally to sub-pixel precision.
+def _find_peaks(cross_corr: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Peak position of each cross-correlation, to sub-pixel precision.
+
+    The whole-pixel maximum is refined with a parabola through it and its two
+    neighbors, separately in y and in x.
 
     The cross-correlations come straight from an inverse FFT, so they are
     periodic: zero shift is at index 0 and a shift of -1 at the last index. The
@@ -448,9 +446,6 @@ def _find_peaks(
     ----------
     cross_corr: torch.Tensor
         (n, h, w) cross-correlations.
-    sub_pixel_refinement: bool
-        Fit a parabola through the peak and its two neighbors, separately in y
-        and in x. Otherwise return the whole-pixel peak.
 
     Returns
     -------
@@ -465,8 +460,6 @@ def _find_peaks(
     x = peak_indices % w
     peak_y = y.to(cross_corr.dtype)
     peak_x = x.to(cross_corr.dtype)
-    if not sub_pixel_refinement:
-        return peak_y, peak_x
 
     batch = torch.arange(n, device=cross_corr.device)
     center = cross_corr[batch, y, x]

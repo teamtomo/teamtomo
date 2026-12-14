@@ -174,18 +174,6 @@ class TestEstimateMotionCrossCorrelationPatches:
         assert result.shape[0] == 2
         assert patch_positions is not None
 
-    def test_xc_refinement_sub_pixel(self, sample_image, pixel_spacing):
-        """Test XCRefinementConfig sub_pixel_refinement option."""
-        result, patch_positions = estimate_motion_cross_correlation_patches(
-            image=sample_image,
-            pixel_spacing=pixel_spacing,
-            patch_sampling=PatchSamplingConfig(patch_shape=(32, 32)),
-            refinement=XCRefinementConfig(sub_pixel_refinement=True),
-            device=torch.device("cpu"),
-        )
-        assert result.shape[0] == 2
-        assert patch_positions is not None
-
     def test_xc_refinement_temporal_smoothing(self, sample_image, pixel_spacing):
         """Test XCRefinementConfig temporal smoothing option."""
         result, patch_positions = estimate_motion_cross_correlation_patches(
@@ -213,19 +201,6 @@ class TestEstimateMotionCrossCorrelationPatches:
         )
         assert result.shape[0] == 2
         assert patch_positions is not None
-
-    def test_integer_peaks_with_outlier_rejection(self, sample_image, pixel_spacing):
-        """Integer peaks (no sub-pixel refinement) go through outlier rejection."""
-        result, _ = estimate_motion_cross_correlation_patches(
-            image=sample_image,
-            pixel_spacing=pixel_spacing,
-            patch_sampling=PatchSamplingConfig(patch_shape=(32, 32)),
-            refinement=XCRefinementConfig(
-                sub_pixel_refinement=False, outlier_rejection=True
-            ),
-            device=torch.device("cpu"),
-        )
-        assert torch.isfinite(result.data).all()
 
     def test_with_initial_deformation_field(self, sample_image, pixel_spacing):
         """Test with initial deformation field."""
@@ -398,9 +373,7 @@ class TestEstimateMotionCrossCorrelationPatches:
             frame_fft = frame_fft * combined_filter
 
             cross_corr = torch.fft.irfftn(torch.conj(ref_fft) * frame_fft, s=(ph, pw))
-            peak_y, peak_x = _find_peaks(
-                cross_corr.reshape(gh * gw, ph, pw), sub_pixel_refinement=True
-            )
+            peak_y, peak_x = _find_peaks(cross_corr.reshape(gh * gw, ph, pw))
             shift_y = torch.where(peak_y <= ph // 2, peak_y, peak_y - ph)
             shift_x = torch.where(peak_x <= pw // 2, peak_x, peak_x - pw)
             expected_field[0, frame_idx] = shift_y.view(gh, gw) * pixel_spacing
@@ -1001,7 +974,7 @@ class TestSubPixelPeaks:
         dy = (y - vertex[0] + h / 2) % h - h / 2
         dx = (x - vertex[1] + w / 2) % w - w / 2
         cross_corr = -(dy**2 + dx**2)
-        peak_y, peak_x = _find_peaks(cross_corr[None], sub_pixel_refinement=True)
+        peak_y, peak_x = _find_peaks(cross_corr[None])
         shift_y = torch.where(peak_y <= h // 2, peak_y, peak_y - h)
         shift_x = torch.where(peak_x <= w // 2, peak_x, peak_x - w)
         assert float(shift_y) == pytest.approx(vertex[0], abs=1e-6)
