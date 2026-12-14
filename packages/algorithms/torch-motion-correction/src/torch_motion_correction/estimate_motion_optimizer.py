@@ -185,6 +185,7 @@ def estimate_local_motion(
     optimization: OptimizationConfig | None = None,
     device: torch.device | None = None,
     trajectory_kwargs: dict | None = None,
+    progress: bool = True,
 ) -> tuple[DeformationField, OptimizationTracker]:
     """Estimate local motion using a gradient-based deformation field optimization.
 
@@ -215,6 +216,8 @@ def estimate_local_motion(
     trajectory_kwargs: dict | None
         Additional keyword arguments for the trajectory tracking. If None, uses
         defaults.
+    progress: bool
+        Whether to show a progress bar of the optimization. Default is True.
 
     Returns
     -------
@@ -318,7 +321,7 @@ def estimate_local_motion(
 
     early_stopper = optimization.build_early_stopper()
 
-    pbar = tqdm.tqdm(range(max_iterations))
+    pbar = tqdm.tqdm(range(max_iterations), disable=not progress)
     for iter_idx in pbar:
         if optimizer_type.lower() == "lbfgs":
             avg_loss = _run_lbfgs_step(motion_optimizer, loss_and_backward)
