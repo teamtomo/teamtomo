@@ -8,6 +8,7 @@ from torch_tilt_series import TiltSeries
 from torch_subtract_membranes_tilt_series.fit import (
     apply_transfer,
     fit_transfer,
+    lowpass_filter,
     radial_shells,
 )
 from torch_subtract_membranes_tilt_series.geometry import (
@@ -36,6 +37,7 @@ def model_membranes(
     learning_rate: float = 0.05,
     signed: bool = True,
     volume_pixel_spacing: float | None = None,
+    resolution: float | None = 20.0,
     verbose: bool = True,
 ) -> MembraneModel:
     """Build a 3D membrane model and refine it against the tilt images.
@@ -86,6 +88,10 @@ def model_membranes(
         of `pixel_spacing` (default: equal to it). If coarser, the geometry
         found on the tomogram grid is upsampled to the image pixel spacing
         (`upsample_geometry`).
+    resolution: float | None
+        Low-pass cutoff of the fit, in Angstroms: the residual is measured
+        only up to 1 / resolution, where the membrane signal is above the
+        noise. None fits all frequencies.
     verbose: bool
         Print progress.
 
@@ -125,6 +131,9 @@ def model_membranes(
     matrices = voxel_projection_matrices(tilt_series, geometry.shape, pixel_spacing)
     images_rfft = torch.fft.rfft2(images)
     shells = radial_shells(images.shape[-2:], n_shells, images.device)
+    lowpass = lowpass_filter(
+        images.shape[-2:], pixel_spacing, resolution, images.device
+    )
     # profiles move 5x slower: Adam's normalised steps otherwise let the weakly
     # constrained bins in the taper drift on noise
     optimiser = torch.optim.Adam(
@@ -151,7 +160,10 @@ def model_membranes(
         residual = images_rfft[tilts] - apply_transfer(
             projections_rfft, transfer, shells
         )
-        loss = residual.abs().square().mean() / images_rfft[tilts].abs().square().mean()
+        weight = lowpass.square()
+        loss = (residual.abs().square() * weight).mean() / (
+            images_rfft[tilts].abs().square() * weight
+        ).mean()
         optimiser.zero_grad()
         loss.backward()
         optimiser.step()
@@ -169,6 +181,7 @@ def subtract_membranes(
     model: MembraneModel,
     pixel_spacing: float,
     n_shells: int = 64,
+    resolution: float | None = 20.0,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Project the model, fit it to each tilt and subtract it.
 
@@ -184,6 +197,9 @@ def subtract_membranes(
         Pixel spacing of images and model, in Angstroms.
     n_shells: int
         Radial shells of the per-tilt transfer; 1 fits a single scale.
+    resolution: float | None
+        Low-pass cutoff of the subtracted membrane images, in Angstroms, as
+        in `model_membranes`. None subtracts all frequencies.
 
     Returns
     -------
@@ -198,7 +214,11 @@ def subtract_membranes(
     images_rfft = torch.fft.rfft2(images)
     shells = radial_shells(images.shape[-2:], n_shells, images.device)
     transfer = fit_transfer(images_rfft, projections_rfft, shells, n_shells)
+    lowpass = lowpass_filter(
+        images.shape[-2:], pixel_spacing, resolution, images.device
+    )
     membranes = torch.fft.irfft2(
-        apply_transfer(projections_rfft, transfer, shells), s=images.shape[-2:]
+        apply_transfer(projections_rfft, transfer, shells) * lowpass,
+        s=images.shape[-2:],
     )
     return images - membranes, membranes, transfer

@@ -14,6 +14,28 @@ def radial_shells(
     return (k / 0.5 * n_shells).long().clamp(max=n_shells - 1)
 
 
+def lowpass_filter(
+    image_shape: tuple[int, int],
+    pixel_spacing: float,
+    resolution: float | None,
+    device: torch.device,
+    falloff: float = 0.15,
+) -> torch.Tensor:
+    """`(h, w // 2 + 1)` rfft2 low-pass: 1 up to 1 / `resolution`, cosine to 0.
+
+    The cosine edge runs from 1 / resolution to (1 + falloff) / resolution.
+    `resolution=None` gives all ones.
+    """
+    h, w = image_shape
+    ky = torch.fft.fftfreq(h, d=pixel_spacing, device=device)[:, None]
+    kx = torch.fft.rfftfreq(w, d=pixel_spacing, device=device)[None, :]
+    k = torch.sqrt(ky**2 + kx**2)
+    if resolution is None:
+        return torch.ones_like(k)
+    x = ((k * resolution - 1) / falloff).clamp(0, 1)
+    return 0.5 * (1 + torch.cos(torch.pi * x))
+
+
 def fit_transfer(
     images_rfft: torch.Tensor,
     projections_rfft: torch.Tensor,

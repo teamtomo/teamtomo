@@ -10,6 +10,7 @@ except PackageNotFoundError:
 from torch_subtract_membranes_tilt_series.fit import (
     apply_transfer,
     fit_transfer,
+    lowpass_filter,
     radial_shells,
 )
 from torch_subtract_membranes_tilt_series.geometry import (
@@ -33,6 +34,7 @@ __all__ = [
     "MembraneModel",
     "apply_transfer",
     "fit_transfer",
+    "lowpass_filter",
     "membrane_geometry",
     "model_membranes",
     "orient_normals",
