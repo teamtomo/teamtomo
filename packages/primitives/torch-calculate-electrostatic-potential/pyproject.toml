@@ -130,12 +130,6 @@ disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
 
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = ["error"]
-
 # https://coverage.readthedocs.io/
 [tool.coverage.report]
 show_missing = true
@@ -151,7 +145,6 @@ exclude_lines = [
 
 [tool.coverage.run]
 source = ["torch_calculate_electrostatic_potential"]
-
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here

@@ -158,6 +158,29 @@ examples = [
     "matplotlib",
 ]
 
+# The one pytest configuration for every package: CI and the release workflow both
+# run with it (`-c pyproject.toml`), so packages must not add their own.
 [tool.pytest.ini_options]
 addopts = "-m 'not slow'"
-markers = ["slow: marks tests as slow (deselect with '-m \"not slow\"')"]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "network: tests that require network access",
+]
+# Every warning is an error. An ignore names the module the warning is attributed
+# to (a regex), so it can't hide the same warning from another package. A warning
+# that points at its caller can't be scoped that way: the package's
+# tests/conftest.py ignores it for that package's tests instead.
+filterwarnings = [
+    "error",
+    # deprecations inside torch itself, e.g. torch.compile importing the
+    # deprecated torch.jit.script_method
+    'ignore::DeprecationWarning:torch(\.|$)',
+    # torch on a machine whose CUDA driver can't initialise
+    'ignore:CUDA initialization:UserWarning:torch(\.|$)',
+    # torch-ctf-estimation tests degenerate defocus fits on purpose
+    'ignore:Linear defocus gradient:UserWarning:torch_ctf_estimation(\.|$)',
+    # mrcfile<=1.5.4 sets ndarray.dtype, deprecated in numpy>=2.5
+    'ignore:Setting the dtype on a NumPy array has been deprecated:DeprecationWarning:mrcfile(\.|$)',
+    # torch-so3 can't use healpy on Windows
+    'ignore:healpy cannot be installed on Windows systems:UserWarning:torch_so3(\.|$)',
+]

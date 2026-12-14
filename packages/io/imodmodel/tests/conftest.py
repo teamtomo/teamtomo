@@ -74,3 +74,22 @@ def point_sizes_model_file_handle(point_sizes_model_file):
     """A file handle with multiple object data."""
     with open(point_sizes_model_file, mode="rb") as file_handle:
         yield file_handle
+
+
+_TESTS = Path(__file__).parent
+
+
+def pytest_collection_modifyitems(items):
+    """imodmodel and its tests still call pydantic v1's ``.dict()``, so its
+    deprecation isn't an error here.
+
+    The warning points at the caller, so the root configuration can't scope
+    this ignore to the package by module. Prepended, so a test's own
+    filterwarnings marks still win.
+    """
+    ignore = pytest.mark.filterwarnings(
+        "ignore::pydantic.warnings.PydanticDeprecatedSince20"
+    )
+    for item in items:
+        if _TESTS in item.path.parents:
+            item.add_marker(ignore, append=False)

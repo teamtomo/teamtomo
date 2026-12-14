@@ -53,7 +53,6 @@ dependencies = [
     "pydantic>=2.0.0",
 ]
 
-
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
@@ -121,18 +120,6 @@ ignore = [
 [tool.ruff.format]
 docstring-code-format = true
 skip-magic-trailing-comma = false  # default is false
-
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-addopts = ["--color=yes"]
-testpaths = ["tests"]
-filterwarnings = [
-    "error",
-    # mrcfile<=1.5.4 mutates ndarray.dtype directly, deprecated in numpy>=2.5
-    # (https://github.com/ccpem/mrcfile - functionality unaffected as of numpy 2.5.0)
-    "ignore:Setting the dtype on a NumPy array has been deprecated:DeprecationWarning",
-]
 
 # https://mypy.readthedocs.io/en/stable/config_file.html
 [tool.mypy]

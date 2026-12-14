@@ -146,22 +146,10 @@ jobs:
           restore-keys: test-data-
 
       # Automatically detects all packages in the workspace. -rs lists each skip
-      # reason, so the log shows only the GPU tests skip (no GPU on CI).
+      # reason, so the log shows only the GPU tests skip (no GPU on CI). The root
+      # pytest configuration, which deploy.yml uses too, makes every warning an
+      # error: a silent fallback from the Mojo kernels to torch fails the run.
       - name: Run all tests
         env:
           TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
-        run: uv run pytest -rs --cov=packages/ --cov-report=xml
-
-      # The run above uses the root pytest configuration. Run from its own
-      # directory, a package uses its own, as the release workflow does: for the
-      # Mojo-backed packages and their shared support package that makes
-      # every warning an error, including the one for a fallback to the torch
-      # backend (eerfile: to its reference decoder).
-      - name: Run the Mojo-backed packages with their own pytest configuration
-        env:
-          TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
-        run: |
-          uv run pytest -rs packages/utils/teamtomo-mojo-utils
-          uv run pytest -rs packages/primitives/torch-fourier-slice
-          uv run pytest -rs packages/primitives/torch-image-interpolation
-          uv run pytest -rs packages/io/eerfile
+        run: uv run pytest -c pyproject.toml -rs --cov=packages/ --cov-report=xml

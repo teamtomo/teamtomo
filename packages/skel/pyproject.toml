@@ -118,12 +118,6 @@ disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
 
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = ["error"]
-
 # https://coverage.readthedocs.io/
 [tool.coverage.report]
 show_missing = true
