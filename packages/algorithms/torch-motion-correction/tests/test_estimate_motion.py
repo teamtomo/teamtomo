@@ -1,16 +1,24 @@
 """Tests for motion estimation functions."""
 
+import einops
 import pytest
 import torch
+from torch_fourier_shift import fourier_shift_dft_2d, fourier_shift_image_2d
+from torch_grid_utils.patch_grid import patch_grid_lazy
 
+from torch_motion_correction.correct_motion import correct_motion
 from torch_motion_correction.deformation_field import DeformationField
 from torch_motion_correction.estimate_motion_optimizer import (
+    _accumulate_loss_and_gradients,
     _compute_loss,
     _phase_shift_rfft_2d,
+    _prepare_patch_state,
+    _process_patch_batch,
     estimate_local_motion,
 )
 from torch_motion_correction.estimate_motion_xc import (
     _apply_outlier_rejection,
+    _find_peaks,
     estimate_global_motion,
     estimate_motion_cross_correlation_patches,
 )
@@ -20,6 +28,7 @@ from torch_motion_correction.types import (
     PatchSamplingConfig,
     XCRefinementConfig,
 )
+from torch_motion_correction.utils import prepare_patch_filters
 
 
 @pytest.fixture
@@ -332,13 +341,6 @@ class TestEstimateMotionCrossCorrelationPatches:
         compares its cross-correlation peak shifts against the function's
         output.
         """
-        import einops
-        from torch_grid_utils.patch_grid import patch_grid_lazy
-
-        from torch_motion_correction.estimate_motion_xc import (
-            _find_peaks,
-        )
-        from torch_motion_correction.utils import prepare_patch_filters
 
         patch_sampling = PatchSamplingConfig(patch_shape=(32, 32))
         refinement = XCRefinementConfig(
@@ -745,7 +747,6 @@ def _textured_movie(
     field: DeformationField, shape: tuple[int, int], seed: int = 0
 ) -> torch.Tensor:
     """Warp one smooth random texture by a known field, one frame per field time."""
-    from torch_motion_correction.correct_motion import correct_motion
 
     generator = torch.Generator().manual_seed(seed)
     texture = torch.randn(shape, generator=generator)
@@ -811,9 +812,6 @@ class TestLossWeighting:
 
     @pytest.fixture
     def patch_state(self, sample_image, pixel_spacing):
-        from torch_motion_correction.estimate_motion_optimizer import (
-            _prepare_patch_state,
-        )
 
         state = _prepare_patch_state(
             image=sample_image,
@@ -833,10 +831,6 @@ class TestLossWeighting:
     def test_loss_and_gradient_independent_of_batch_size(
         self, patch_state, sample_image, loss_type
     ):
-        from torch_motion_correction.estimate_motion_optimizer import (
-            _accumulate_loss_and_gradients,
-            _process_patch_batch,
-        )
 
         state = patch_state
         n_patches = state.cached_fft.shape[0]
@@ -972,7 +966,6 @@ class TestOptimizerOutputs:
 
 @pytest.mark.parametrize("shape", [(64, 64), (63, 50)])
 def test_phase_shift_matches_fourier_shift(shape):
-    from torch_fourier_shift import fourier_shift_dft_2d
 
     torch.manual_seed(0)
     images = torch.randn(3, 4, *shape)
@@ -1000,7 +993,6 @@ class TestSubPixelPeaks:
 
     @pytest.mark.parametrize("vertex", [(0.3, -0.4), (-0.45, 0.2), (12.2, -7.35)])
     def test_find_peaks_recovers_parabola_vertex(self, vertex):
-        from torch_motion_correction.estimate_motion_xc import _find_peaks
 
         h, w = 32, 24
         y = torch.arange(h, dtype=torch.float64)[:, None]
@@ -1016,7 +1008,6 @@ class TestSubPixelPeaks:
         assert float(shift_x) == pytest.approx(vertex[1], abs=1e-6)
 
     def test_global_motion_recovers_fractional_shifts(self):
-        from torch_fourier_shift import fourier_shift_image_2d
 
         texture = _smooth_texture()
         true = torch.tensor([[0.0, 0.0], [0.3, -0.4], [-0.6, 0.25], [1.7, -1.2]])
@@ -1032,7 +1023,6 @@ class TestSubPixelPeaks:
         assert error < 0.05
 
     def test_patch_motion_refines_shifts_below_a_pixel(self):
-        from torch_fourier_shift import fourier_shift_image_2d
 
         texture = _smooth_texture()
         true = torch.tensor([[0.0, 0.0], [0.3, -0.35], [-0.3, 0.35]])
