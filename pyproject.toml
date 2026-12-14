@@ -56,6 +56,7 @@ dependencies = [
     "teamtomo-orientation-distribution",
     "torch-segment-tomogram",
     "torch-estimate-tomogram-misalignment",
+    "torch-minimize-learned-misalignment",
 ]
 
 # Force uv to use workspace versions of packages (instead of PyPI versions)
@@ -109,6 +110,7 @@ starfile = { workspace = true }
 teamtomo-orientation-distribution = { workspace = true }
 torch-segment-tomogram = { workspace = true }
 torch-estimate-tomogram-misalignment = { workspace = true }
+torch-minimize-learned-misalignment = { workspace = true }
 
 [tool.uv.workspace]
 members = [

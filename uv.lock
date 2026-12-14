@@ -39,6 +39,7 @@ members = [
     "torch-grid-utils",
     "torch-image-interpolation",
     "torch-local-resolution",
+    "torch-minimize-learned-misalignment",
     "torch-motion-correction",
     "torch-reconstruct-tomogram",
     "torch-refine-tilt-axis-angle",
@@ -4132,6 +4133,7 @@ dependencies = [
     { name = "torch-grid-utils" },
     { name = "torch-image-interpolation" },
     { name = "torch-local-resolution" },
+    { name = "torch-minimize-learned-misalignment" },
     { name = "torch-motion-correction" },
     { name = "torch-reconstruct-tomogram" },
     { name = "torch-refine-tilt-axis-angle" },
@@ -4216,6 +4218,7 @@ requires-dist = [
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
     { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
     { name = "torch-local-resolution", editable = "packages/algorithms/torch-local-resolution" },
+    { name = "torch-minimize-learned-misalignment", editable = "packages/algorithms/torch-minimize-learned-misalignment" },
     { name = "torch-motion-correction", editable = "packages/algorithms/torch-motion-correction" },
     { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
     { name = "torch-refine-tilt-axis-angle", editable = "packages/algorithms/torch-refine-tilt-axis-angle" },
@@ -5585,6 +5588,64 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[[package]]
+name = "torch-minimize-learned-misalignment"
+source = { editable = "packages/algorithms/torch-minimize-learned-misalignment" }
+dependencies = [
+    { name = "einops" },
+    { name = "numpy" },
+    { name = "torch" },
+    { name = "torch-cubic-spline-grids" },
+    { name = "torch-estimate-tomogram-misalignment" },
+    { name = "torch-fourier-filter" },
+    { name = "torch-reconstruct-tomogram" },
+    { name = "torch-tilt-series" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "einops" },
+    { name = "numpy" },
+    { name = "torch" },
+    { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
+    { name = "torch-estimate-tomogram-misalignment", editable = "packages/algorithms/torch-estimate-tomogram-misalignment" },
+    { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
+    { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
+    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
     { name = "ruff" },
 ]
 test = [
