@@ -67,9 +67,16 @@ def _reconstruct_subvolume(
     # tomogram -> detector rotation: projection_matrices is sample -> detector
     # only, so compose tomo2sample's rotation in first. Every patch's
     # Fourier-insertion rotation must be expressed relative to the
-    # tomogram frame.
+    # tomogram frame. The per-tilt scales only move the patch centers (via
+    # project_points), so they are taken out of the insertion rotation.
+    scales = torch.broadcast_to(tilt_series.scales, tilt_series.tilt_angles.shape)
+    unscale = torch.diag_embed(
+        torch.stack([torch.ones_like(scales), 1 / scales, 1 / scales], dim=-1)
+    )
     rotation_matrices = (
-        tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
+        unscale
+        @ tilt_series.projection_matrices[:, :3, :3]
+        @ tilt_series.tomo2sample[:3, :3]
     )
     rotation_matrices = torch.linalg.inv(rotation_matrices)
 

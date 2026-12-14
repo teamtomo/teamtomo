@@ -383,3 +383,30 @@ def test_preprocessing_defaults_and_kwargs(tmp_path, monkeypatch):
     # no preprocessing: not called
     reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, preprocess=False)
     assert calls == [{}, {}, {"low": 0.1}, {"high": 0.3, "bandpass_padding": 4}]
+
+
+def test_scales_move_patches_but_not_the_insertion_rotation(tmp_path, monkeypatch):
+    """TiltSeries.scales scale the patch positions (via project_points), not
+    the patches: the Fourier-insertion rotation is the same as without them."""
+    import torch_reconstruct_tomogram.reconstruct as reconstruct_module
+
+    captured = []
+    real_insert = reconstruct_module.insert_central_slices_rfft_3d_multichannel
+
+    def spy(*args, **kwargs):
+        captured.append(kwargs["rotation_matrices"].clone())
+        return real_insert(*args, **kwargs)
+
+    monkeypatch.setattr(
+        reconstruct_module, "insert_central_slices_rfft_3d_multichannel", spy
+    )
+    tilt_series = make_tilt_series(tmp_path)
+    reconstruct_subvolume(tilt_series, torch.tensor([0.0, 0.0, 0.0]), sidelength=8)
+    scaled = tilt_series.copy()
+    scaled.scales = torch.tensor([1.05, 1.0, 0.97])
+    reconstruct_subvolume(scaled, torch.tensor([0.0, 0.0, 0.0]), sidelength=8)
+    assert torch.allclose(captured[0], captured[1], atol=1e-6)
+
+    point = torch.tensor([[0.0, 6.0, 4.0]])
+    ratio = project_points(scaled, point) / project_points(tilt_series, point)
+    assert torch.allclose(ratio[0, :, 0], scaled.scales, atol=1e-5)
