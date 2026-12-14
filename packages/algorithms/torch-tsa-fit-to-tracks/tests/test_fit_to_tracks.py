@@ -158,3 +158,48 @@ def test_refine_tilt_axis_angle_does_not_stall_on_noisy_wide_tracks():
     assert axis == pytest.approx(AXIS + 1.0, abs=0.05)
     assert with_axis.rms_residual < shifts_only.rms_residual
     assert with_axis.rms_residual < 15.0  # about the 10 A per-axis noise
+
+
+def make_scaled_problem(seed=5):
+    """Noise-free tracks with a per-tilt scale growing with |tilt|."""
+    g = torch.Generator().manual_seed(seed)
+    n, n_points = len(TILT_ANGLES), 40
+    points = torch.empty(n_points, 3)
+    points[:, 0] = (torch.rand(n_points, generator=g) - 0.5) * 1500
+    points[:, 1:] = (torch.rand(n_points, 2, generator=g) - 0.5) * 6000
+    truth = make_geometry(torch.randn(n, 2, generator=g) * 50)
+    scales = 1 + 0.02 * (TILT_ANGLES / 60) ** 2  # 1 at 0 degrees, 1.02 at 60
+    shifts = truth.sample_translations
+    tracks = (truth.project_points(points) - shifts) * scales[:, None] + shifts
+    return truth, points, scales, tracks
+
+
+def test_refine_scale_recovers_per_tilt_scales():
+    truth, _, scales, tracks = make_scaled_problem()
+    without = fit_tilt_series(make_geometry(), tracks, robust=False)
+    result = fit_tilt_series(make_geometry(), tracks, robust=False, refine_scale=True)
+    assert torch.allclose(result.scales, scales, atol=1e-4)
+    assert result.scales[torch.argmin(TILT_ANGLES.abs())] == 1.0
+    assert result.rms_residual < 0.1
+    assert without.rms_residual > 10 * result.rms_residual
+    # TiltAlignResult.project_points includes the scales
+    fitted = result.project_points(result.points_zyx)
+    assert torch.allclose(fitted, tracks, atol=0.5)
+
+
+def test_refine_scale_keeps_starting_tomogram_position():
+    truth, _, _, tracks = make_scaled_problem()
+    result = fit_tilt_series(truth, tracks, robust=False, refine_scale=True)
+    assert torch.allclose(
+        result.tilt_series.sample_translations, truth.sample_translations, atol=0.05
+    )
+
+
+def test_scales_are_one_without_refine_scale():
+    _, _, _, tracks, observed = make_problem()
+    result = fit_tilt_series(make_geometry(), tracks, observed)
+    assert torch.equal(result.scales, torch.ones(len(TILT_ANGLES)))
+    assert torch.allclose(
+        result.project_points(result.points_zyx),
+        result.tilt_series.project_points(result.points_zyx),
+    )
