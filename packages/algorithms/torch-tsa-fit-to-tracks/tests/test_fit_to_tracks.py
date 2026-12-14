@@ -8,7 +8,7 @@ TILT_ANGLES = torch.arange(-60.0, 61.0, 3.0)
 AXIS = 175.6
 
 
-def make_geometry(shifts=None, axis=AXIS, tilt_angles=TILT_ANGLES):
+def make_geometry(shifts=None, axis=AXIS, tilt_angles=TILT_ANGLES, scales=1.0):
     n = len(tilt_angles)
     if shifts is None:
         shifts = torch.zeros(n, 2)
@@ -17,17 +17,18 @@ def make_geometry(shifts=None, axis=AXIS, tilt_angles=TILT_ANGLES):
         tilt_axis_angle=torch.tensor(axis),
         sample_translations=shifts,
         pixel_spacing=10.0,
+        scales=scales,
     )
 
 
-def make_problem(n_points=30, noise=2.0, seed=0):
+def make_problem(n_points=30, noise=2.0, seed=0, scales=1.0):
     g = torch.Generator().manual_seed(seed)
     n = len(TILT_ANGLES)
     points = torch.empty(n_points, 3)
     points[:, 0] = (torch.rand(n_points, generator=g) - 0.5) * 1200  # z
     points[:, 1:] = (torch.rand(n_points, 2, generator=g) - 0.5) * 3000  # yx
     true_shifts = torch.randn(n, 2, generator=g) * 50
-    truth = make_geometry(true_shifts)
+    truth = make_geometry(true_shifts, scales=scales)
     clean = truth.project_points(points)
     tracks = clean + noise * torch.randn(clean.shape, generator=g)
     observed = torch.rand(n_points, n, generator=g) > 0.1
@@ -160,39 +161,31 @@ def test_refine_tilt_axis_angle_does_not_stall_on_noisy_wide_tracks():
     assert with_axis.rms_residual < 15.0  # about the 10 A per-axis noise
 
 
-def make_scaled_problem(seed=5):
-    """Noise-free tracks with a per-tilt scale growing with |tilt|."""
-    g = torch.Generator().manual_seed(seed)
-    n, n_points = len(TILT_ANGLES), 40
-    points = torch.empty(n_points, 3)
-    points[:, 0] = (torch.rand(n_points, generator=g) - 0.5) * 1500
-    points[:, 1:] = (torch.rand(n_points, 2, generator=g) - 0.5) * 6000
-    scales = 1 + 0.02 * (TILT_ANGLES / 60) ** 2  # 1 at 0 degrees, 1.02 at 60
-    truth = make_geometry(torch.randn(n, 2, generator=g) * 50)
-    truth.scales = scales
-    return truth, points, scales, truth.project_points(points)
+SCALES = 1 + 0.02 * (TILT_ANGLES / 60) ** 2  # 1 at 0 degrees, 1.02 at 60
 
 
-def test_refine_scale_recovers_per_tilt_scales():
-    _, _, scales, tracks = make_scaled_problem()
-    without = fit_tilt_series(make_geometry(), tracks, robust=False)
-    result = fit_tilt_series(make_geometry(), tracks, robust=False, refine_scale=True)
+def test_refine_scale():
+    _, _, _, tracks, observed = make_problem(noise=0.0, scales=SCALES)
+    without = fit_tilt_series(make_geometry(), tracks, observed, robust=False)
+    result = fit_tilt_series(
+        make_geometry(), tracks, observed, robust=False, refine_scale=True
+    )
     fitted = result.tilt_series.scales
-    assert torch.allclose(fitted, scales, atol=1e-4)
+    assert torch.allclose(fitted, SCALES, atol=1e-4)
     assert fitted[torch.argmin(TILT_ANGLES.abs())] == 1.0
     assert result.rms_residual < 0.1
     assert without.rms_residual > 10 * result.rms_residual
 
 
 def test_refine_scale_keeps_starting_tomogram_position():
-    truth, _, _, tracks = make_scaled_problem()
-    result = fit_tilt_series(truth, tracks, robust=False, refine_scale=True)
+    truth, _, _, tracks, observed = make_problem(noise=0.0, scales=SCALES)
+    result = fit_tilt_series(truth, tracks, observed, robust=False, refine_scale=True)
     assert torch.allclose(
         result.tilt_series.sample_translations, truth.sample_translations, atol=0.05
     )
 
 
 def test_scales_unchanged_without_refine_scale():
-    truth, _, scales, tracks = make_scaled_problem()
-    result = fit_tilt_series(truth, tracks, robust=False)
-    assert torch.allclose(result.tilt_series.scales, scales)
+    truth, _, _, tracks, observed = make_problem(noise=0.0, scales=SCALES)
+    result = fit_tilt_series(truth, tracks, observed, robust=False)
+    assert torch.allclose(result.tilt_series.scales, SCALES)
