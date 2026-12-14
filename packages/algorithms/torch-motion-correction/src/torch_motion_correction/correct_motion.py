@@ -121,7 +121,7 @@ def _pixel_weights(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """The ``(h, nh)`` and ``(w, nw)`` spline weights of control points at pixels."""
     weights = []
-    for n_pixels, n_knots in zip(image_shape, control_points.shape[-2:]):
+    for n_pixels, n_knots in zip(image_shape, control_points.shape[-2:], strict=False):
         pixels = torch.arange(n_pixels).to(control_points)
         positions = pixels / max(n_pixels - 1, 1)
         weights.append(_spline_basis_1d(n_knots, positions, grid_type))
@@ -253,7 +253,7 @@ def correct_motion_two_grids(
         corrected_frames = []
         new_weights = _pixel_weights(shifts, (h, w), spline)
         base_weights = _pixel_weights(base, (h, w), base_spline)
-        for frame, new_points, base_points in zip(image, shifts, base):
+        for frame, new_points, base_points in zip(image, shifts, base, strict=False):
             frame_shifts = _dense_shifts(new_points, *new_weights)
             frame_shifts = frame_shifts + _dense_shifts(base_points, *base_weights)
             corrected_frames.append(
@@ -324,7 +324,7 @@ def correct_motion_slow(
                 pixel_grid=pixel_grid,
                 pixel_spacing=pixel_spacing,
             )
-            for frame, frame_t in zip(image, normalized_t)
+            for frame, frame_t in zip(image, normalized_t, strict=False)
         ]
     corrected_frames = torch.stack(corrected_frames, dim=0)
     return corrected_frames if grad else corrected_frames.detach()  # (t, h, w)

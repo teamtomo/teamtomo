@@ -59,7 +59,9 @@ def test_read_mtf_from_path_matches_name():
     path = get_mtf_reference_path("k3_standard_300kv_fl2")
     assert all(
         torch.equal(a, b)
-        for a, b in zip(read_mtf(str(path)), read_mtf("k3_standard_300kv_fl2"))
+        for a, b in zip(
+            read_mtf(str(path)), read_mtf("k3_standard_300kv_fl2"), strict=False
+        )
     )
 
 

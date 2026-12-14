@@ -1,5 +1,3 @@
-from typing import Optional
-
 import einops
 import torch
 
@@ -20,7 +18,7 @@ def interpolate_grid_1d(
     grid: torch.Tensor,
     u: torch.Tensor,
     matrix: torch.Tensor,
-    monotonicity: Optional[MonotonicityType] = None,
+    monotonicity: MonotonicityType | None = None,
 ) -> torch.Tensor:
     """Uniform cubic spline interpolation on a 1D grid.
 
@@ -61,7 +59,7 @@ def interpolate_grid_2d(
     grid: torch.Tensor,
     u: torch.Tensor,
     matrix: torch.Tensor,
-    monotonicity: Optional[MonotonicityType] = None,
+    monotonicity: MonotonicityType | None = None,
 ) -> torch.Tensor:
     """Uniform cubic B-spline interpolation on a 2D grid.
 
@@ -99,7 +97,7 @@ def interpolate_grid_3d(
     grid: torch.Tensor,
     u: torch.Tensor,
     matrix: torch.Tensor,
-    monotonicity: Optional[MonotonicityType] = None,
+    monotonicity: MonotonicityType | None = None,
 ) -> torch.Tensor:
     """Uniform cubic B-spline interpolation on a 3D grid.
 
@@ -139,7 +137,7 @@ def interpolate_grid_4d(
     grid: torch.Tensor,
     u: torch.Tensor,
     matrix: torch.Tensor,
-    monotonicity: Optional[MonotonicityType] = None,
+    monotonicity: MonotonicityType | None = None,
 ) -> torch.Tensor:
     """Uniform cubic B-spline interpolation on a 4D grid.
 
@@ -214,8 +212,8 @@ def _interpolate_padded_grid_nd(
     grid = grid.contiguous()
     strides = grid.stride()[1:]
 
-    flat_idx: Optional[torch.Tensor] = None
-    weights: Optional[torch.Tensor] = None
+    flat_idx: torch.Tensor | None = None
+    weights: torch.Tensor | None = None
     for dim in range(ndim):
         idx, t = interpolants_to_interpolation_data_1d(u[:, dim], resolution[dim])
         # (b, 4) per-axis weights for control points [p0, p1, p2, p3]

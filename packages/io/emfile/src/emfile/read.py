@@ -34,7 +34,9 @@ def read(path, header_only=False, mmap=False):
         buffer = f.read(header_struct.size)
         header = {
             key: value
-            for key, value in zip(header_spec.keys(), header_struct.unpack(buffer))
+            for key, value in zip(
+                header_spec.keys(), header_struct.unpack(buffer), strict=False
+            )
         }
 
         # decode strings

@@ -1,7 +1,8 @@
 """FFT-related shape utilities (rFFT output shape, FFT-friendly padding sizes)."""
 
 import heapq
-from typing import Sequence, overload
+from collections.abc import Sequence
+from typing import overload
 
 
 # Overloads keep the length of fixed-length shapes for type checkers.

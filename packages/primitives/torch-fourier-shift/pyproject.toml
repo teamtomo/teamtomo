@@ -76,7 +76,6 @@ docs = ["mkdocs-material", "mkdocstrings[python]"]
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py38"
 src = ["src"]
 
 # https://docs.astral.sh/ruff/rules

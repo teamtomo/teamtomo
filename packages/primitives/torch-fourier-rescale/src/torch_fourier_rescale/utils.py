@@ -23,7 +23,9 @@ def calculate_target_shape_from_spacing(
     """Calculate target shape from source shape and spacing ratio."""
     return tuple(
         int(np.round(src_sh * (src_sp / tgt_sp)))
-        for src_sh, src_sp, tgt_sp in zip(source_shape, source_spacing, target_spacing)
+        for src_sh, src_sp, tgt_sp in zip(
+            source_shape, source_spacing, target_spacing, strict=False
+        )
     )
 
 
@@ -35,7 +37,9 @@ def calculate_new_spacing(
     """Calculate the actual spacing after rescaling."""
     return tuple(
         src_sp * (src_sh / tgt_sh)
-        for src_sp, src_sh, tgt_sh in zip(source_spacing, source_shape, target_shape)
+        for src_sp, src_sh, tgt_sh in zip(
+            source_spacing, source_shape, target_shape, strict=False
+        )
     )
 
 
