@@ -3,7 +3,7 @@
 import einops
 import pytest
 import torch
-from torch_fourier_shift import fourier_shift_dft_2d, fourier_shift_image_2d
+from torch_fourier_shift import fourier_shift_dft_2d
 from torch_grid_utils.patch_grid import patch_grid_lazy
 
 from torch_motion_correction.correct_motion import correct_motion
@@ -130,6 +130,18 @@ class TestEstimateGlobalMotion:
             device=torch.device("cpu"),
         )
         assert result.shape == (2, sample_image.shape[0], 1, 1)
+
+    def test_recovers_fractional_shifts(self):
+        """Peaks are refined to sub-pixel precision, also within a pixel of zero
+        shift (where the periodic correlation's peak sits at its edges)."""
+        movie, expected = _sub_pixel_movie()
+        field = estimate_global_motion(
+            movie,
+            pixel_spacing=1.0,
+            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5)),
+        )
+        estimated = field.data[:, :, 0, 0].T  # (t, 2) yx, pixels at 1 A/px
+        assert (estimated - expected).abs().max() < 0.1  # whole-pixel: > 0.3
 
 
 class TestEstimateMotionCrossCorrelationPatches:
@@ -397,6 +409,21 @@ class TestEstimateMotionCrossCorrelationPatches:
         torch.testing.assert_close(
             remove_mean(at_centers), remove_mean(expected_field), atol=1e-4, rtol=0
         )
+
+    def test_refines_shifts_below_a_pixel(self):
+        movie, expected = _sub_pixel_movie()
+        field, _ = estimate_motion_cross_correlation_patches(
+            image=movie,
+            pixel_spacing=1.0,
+            patch_sampling=PatchSamplingConfig(patch_shape=(256, 256)),
+            reference_strategy="middle_frame",
+            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5)),
+            refinement=XCRefinementConfig(
+                temporal_smoothing=False, outlier_rejection=False
+            ),
+        )
+        estimated = field.data[:, :, 0, 0].T  # one patch: (t, 2) yx, pixels
+        assert (estimated - expected).abs().max() < 0.1
 
 
 class TestOutlierRejection:
@@ -740,6 +767,17 @@ def _textured_movie(
     )
 
 
+def _sub_pixel_movie() -> tuple[torch.Tensor, torch.Tensor]:
+    """Frames shifted globally by fractions of a pixel, mostly within one pixel.
+
+    Returns the movie and the expected global field, (t, 2) yx in pixels: the
+    shifts that undo the motion, with their mean removed.
+    """
+    true = torch.tensor([[0.0, 0.0], [0.3, -0.4], [-0.6, 0.25], [1.7, -1.2]])
+    movie = _textured_movie(DeformationField(data=true.T[:, :, None, None]), (256, 256))
+    return movie, -(true - true.mean(dim=0))
+
+
 class TestCrossCorrelationPatchGeometry:
     """The patch estimator's field must pass through the shifts at patch centers."""
 
@@ -951,66 +989,18 @@ def test_phase_shift_matches_fourier_shift(shape):
     torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-4)
 
 
-def _smooth_texture(size: int = 256, seed: int = 0) -> torch.Tensor:
-    generator = torch.Generator().manual_seed(seed)
-    texture = torch.randn(size, size, generator=generator)
-    freq = torch.fft.fftfreq(size)[:, None] ** 2 + torch.fft.rfftfreq(size)[None] ** 2
-    return torch.fft.irfft2(
-        torch.fft.rfft2(texture) * torch.exp(-200 * freq), s=(size, size)
-    )
+@pytest.mark.parametrize("vertex", [(0.3, -0.4), (-0.45, 0.2), (12.2, -7.35)])
+def test_find_peaks_recovers_parabola_vertex(vertex):
 
-
-class TestSubPixelPeaks:
-    """Cross-correlation peaks are refined to sub-pixel precision, including the
-    small shifts whose peaks sit at the edges of the (periodic) correlation."""
-
-    @pytest.mark.parametrize("vertex", [(0.3, -0.4), (-0.45, 0.2), (12.2, -7.35)])
-    def test_find_peaks_recovers_parabola_vertex(self, vertex):
-
-        h, w = 32, 24
-        y = torch.arange(h, dtype=torch.float64)[:, None]
-        x = torch.arange(w, dtype=torch.float64)[None, :]
-        # periodic distance to the vertex: a peak at -0.4 sits at index 0 / w - 1
-        dy = (y - vertex[0] + h / 2) % h - h / 2
-        dx = (x - vertex[1] + w / 2) % w - w / 2
-        cross_corr = -(dy**2 + dx**2)
-        peak_y, peak_x = _find_peaks(cross_corr[None])
-        shift_y = torch.where(peak_y <= h // 2, peak_y, peak_y - h)
-        shift_x = torch.where(peak_x <= w // 2, peak_x, peak_x - w)
-        assert float(shift_y) == pytest.approx(vertex[0], abs=1e-6)
-        assert float(shift_x) == pytest.approx(vertex[1], abs=1e-6)
-
-    def test_global_motion_recovers_fractional_shifts(self):
-
-        texture = _smooth_texture()
-        true = torch.tensor([[0.0, 0.0], [0.3, -0.4], [-0.6, 0.25], [1.7, -1.2]])
-        frames = fourier_shift_image_2d(texture.expand(4, 256, 256), shifts=true)
-        field = estimate_global_motion(
-            frames,
-            pixel_spacing=1.0,
-            reference_frame=0,
-            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5)),
-        )
-        estimated = field.data[:, :, 0, 0].T  # (t, 2) yx, pixels at 1 A/px
-        error = (estimated - (true - true.mean(0))).abs().max()
-        assert error < 0.05
-
-    def test_patch_motion_refines_shifts_below_a_pixel(self):
-
-        texture = _smooth_texture()
-        true = torch.tensor([[0.0, 0.0], [0.3, -0.35], [-0.3, 0.35]])
-        frames = fourier_shift_image_2d(texture.expand(3, 256, 256), shifts=true)
-        field, _ = estimate_motion_cross_correlation_patches(
-            image=frames,
-            pixel_spacing=1.0,
-            # one patch: individual small patches of this texture are noisy
-            patch_sampling=PatchSamplingConfig(patch_shape=(256, 256)),
-            reference_frame=0,
-            reference_strategy="middle_frame",
-            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5)),
-            refinement=XCRefinementConfig(
-                temporal_smoothing=False, outlier_rejection=False
-            ),
-        )
-        expected = (true - true.mean(0)).T[:, :, None, None]  # (2, t, 1, 1)
-        assert torch.allclose(field.data, expected.expand_as(field.data), atol=0.05)
+    h, w = 32, 24
+    y = torch.arange(h, dtype=torch.float64)[:, None]
+    x = torch.arange(w, dtype=torch.float64)[None, :]
+    # periodic distance to the vertex: a peak at -0.4 sits at index 0 / w - 1
+    dy = (y - vertex[0] + h / 2) % h - h / 2
+    dx = (x - vertex[1] + w / 2) % w - w / 2
+    cross_corr = -(dy**2 + dx**2)
+    peak_y, peak_x = _find_peaks(cross_corr[None])
+    shift_y = torch.where(peak_y <= h // 2, peak_y, peak_y - h)
+    shift_x = torch.where(peak_x <= w // 2, peak_x, peak_x - w)
+    assert float(shift_y) == pytest.approx(vertex[0], abs=1e-6)
+    assert float(shift_x) == pytest.approx(vertex[1], abs=1e-6)
