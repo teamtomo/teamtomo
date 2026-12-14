@@ -535,6 +535,18 @@ class TestEstimateLocalMotion:
             )
             assert result.shape == (2, sample_image.shape[0], 2, 2)
 
+    @pytest.mark.parametrize("progress", [True, False])
+    def test_progress_bar(self, sample_image, pixel_spacing, capsys, progress):
+        estimate_local_motion(
+            image=sample_image,
+            pixel_spacing=pixel_spacing,
+            deformation_field_resolution=(sample_image.shape[0], 1, 1),
+            patch_sampling=PatchSamplingConfig(patch_shape=(32, 32)),
+            optimization=OptimizationConfig(max_iterations=2),
+            progress=progress,
+        )
+        assert ("2/2" in capsys.readouterr().err) == progress
+
     def test_lbfgs_optimizer(self, sample_image, pixel_spacing):
         """Test the LBFGS optimizer path (uses a separate closure/batching path)."""
         result, _ = estimate_local_motion(
