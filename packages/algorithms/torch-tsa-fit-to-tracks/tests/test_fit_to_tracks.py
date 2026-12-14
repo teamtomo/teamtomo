@@ -135,3 +135,26 @@ def test_unobserved_and_sparse_points():
     fitted = result.tilt_series.project_points(result.points_zyx)
     used = result.weights > 0
     assert torch.sqrt(((fitted - clean)[used] ** 2).sum(-1).mean()) < 2.0
+
+
+def test_refine_tilt_axis_angle_does_not_stall_on_noisy_wide_tracks():
+    # wide field of view and noisy tracks: in degrees, the axis gradient is
+    # ~10^4x that of the shifts and L-BFGS used to stop after moving the axis
+    # by 0.04 of a 1 degree offset, fitting worse than refining shifts alone
+    g = torch.Generator().manual_seed(0)
+    n, n_points = len(TILT_ANGLES), 200
+    points = torch.empty(n_points, 3)
+    points[:, 0] = (torch.rand(n_points, generator=g) - 0.5) * 1500
+    points[:, 1:] = (torch.rand(n_points, 2, generator=g) - 0.5) * 12000
+    truth = make_geometry(torch.randn(n, 2, generator=g) * 50, AXIS + 1.0)
+    noise = 10.0 * torch.randn(n_points, n, 2, generator=g)
+    tracks = truth.project_points(points) + noise
+
+    shifts_only = fit_tilt_series(make_geometry(), tracks, robust=False)
+    with_axis = fit_tilt_series(
+        make_geometry(), tracks, robust=False, refine_tilt_axis_angle=True
+    )
+    axis = float(with_axis.tilt_series.tilt_axis_angle)
+    assert axis == pytest.approx(AXIS + 1.0, abs=0.05)
+    assert with_axis.rms_residual < shifts_only.rms_residual
+    assert with_axis.rms_residual < 15.0  # about the 10 A per-axis noise

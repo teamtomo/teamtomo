@@ -14,6 +14,8 @@ from torch_tsa_fit_to_tracks.triangulate_points import (
 _TUKEY_C = 4.685
 # median of the norm of a 2D isotropic Gaussian, in units of its sigma
 _RAYLEIGH_MEDIAN = 1.1774
+# L-BFGS is restarted until the loss stops decreasing, at most this many times
+_MAX_RESTARTS = 50
 
 
 @dataclass
@@ -72,7 +74,11 @@ def fit_tilt_series(
 
     With only shifts refined (the default) the problem is linear least
     squares. Refining the tilt-axis angle or the tilt angles makes it
-    non-linear; all cases are solved with L-BFGS from the starting geometry.
+    non-linear; all cases are solved with L-BFGS from the starting geometry,
+    restarted until the loss stops decreasing. The angles are optimized in
+    units of the distance they move a point at the RMS radius of the points
+    (Angstroms, like the shifts and points): in degrees, their gradients are
+    orders of magnitude larger than those of the shifts, and L-BFGS stalls.
 
     Gauge: a rigid translation of the tomogram (moving every point and
     compensating with the per-tilt shifts) does not change the projections.
@@ -117,7 +123,7 @@ def fit_tilt_series(
     min_observations : int
         Points tracked in fewer tilts than this are ignored.
     max_iterations : int
-        Maximum L-BFGS iterations per fit.
+        Maximum L-BFGS iterations per restart.
 
     Returns
     -------
@@ -153,10 +159,15 @@ def fit_tilt_series(
     tilt_free[torch.argmin(tilt_angles0.abs())] = 0.0
     params = [points] + [p for p in (d_shifts, d_axis, d_tilt) if p.requires_grad]
 
+    # precondition: one unit of d_axis / d_tilt moves a point at the RMS
+    # radius of the points by about 1 A, like one unit of a shift or point
+    radius = float(points.detach().norm(dim=-1).pow(2).mean().sqrt())
+    angstroms_per_degree = torch.pi / 180 * max(radius, 1.0)
+
     def set_geometry() -> None:
         ts.sample_translations = shifts0 + d_shifts
-        ts.tilt_axis_angle = axis0 + d_axis
-        ts.tilt_angles = tilt_angles0 + d_tilt * tilt_free
+        ts.tilt_axis_angle = axis0 + d_axis / angstroms_per_degree
+        ts.tilt_angles = tilt_angles0 + d_tilt / angstroms_per_degree * tilt_free
 
     groups = _tilt_groups(ts.tilt_angles, n_weight_groups)
     weights = observed.float()
@@ -173,15 +184,25 @@ def fit_tilt_series(
             line_search_fn="strong_wolfe",
         )
 
-        def closure(w: torch.Tensor = weights, n: torch.Tensor = norm) -> torch.Tensor:
-            optimizer.zero_grad()
+        def loss_fn(w: torch.Tensor = weights, n: torch.Tensor = norm) -> torch.Tensor:
             set_geometry()
             residuals = ts.project_points(points) - tracks
-            loss = (w[..., None] * residuals**2).sum() / n
+            return (w[..., None] * residuals**2).sum() / n
+
+        def closure() -> torch.Tensor:
+            optimizer.zero_grad()
+            loss = loss_fn()
             loss.backward()  # type: ignore[no-untyped-call]
             return loss
 
-        optimizer.step(closure)  # type: ignore[no-untyped-call]
+        previous = float("inf")
+        for _ in range(_MAX_RESTARTS):
+            optimizer.step(closure)  # type: ignore[no-untyped-call]
+            with torch.no_grad():
+                loss = float(loss_fn())
+            if previous - loss <= 1e-10 * loss:
+                break
+            previous = loss
         if robust:
             with torch.no_grad():
                 set_geometry()
