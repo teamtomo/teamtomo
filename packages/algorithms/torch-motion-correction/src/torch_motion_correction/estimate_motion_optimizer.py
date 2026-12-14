@@ -620,18 +620,20 @@ def _setup_optimizer(
         )
     elif optimizer_type.lower() == "lbfgs":
         lr = kwargs.get("lr", 1)
-        max_iter = cast(
-            "int", kwargs.get("max_iter", 1)
-        )  # Minimal line search to reduce memory usage
+        # Iterations (and so line-search evaluations) per optimizer step. One
+        # leaves the strong-Wolfe line search no room: started a pixel or more
+        # from the answer, LBFGS stalls there. The evaluations run one after
+        # another, so more of them cost time, not memory.
+        max_iter = cast("int", kwargs.get("max_iter", 5))
         max_eval = cast("int | None", kwargs.get("max_eval", None))
         tolerance_grad = kwargs.get("tolerance_grad", 1e-11)
         tolerance_change = kwargs.get("tolerance_change", 1e-11)
         history_size = kwargs.get(
             "history_size", 5
         )  # Reduced from default 100 to save memory
-        # Limit max_eval to prevent excessive closure calls (defaults to max_iter * 2)
+        # Limit max_eval to prevent excessive closure calls
         if max_eval is None:
-            max_eval = max(1, int(max_iter * 1.25))  # Minimal evaluations
+            max_eval = max(1, int(max_iter * 1.25))
         line_search_fn = kwargs.get("line_search_fn", "strong_wolfe")
         return torch.optim.LBFGS(
             params=parameters,

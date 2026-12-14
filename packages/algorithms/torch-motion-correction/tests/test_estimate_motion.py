@@ -535,6 +535,24 @@ class TestEstimateLocalMotion:
             )
             assert result.shape == (2, sample_image.shape[0], 2, 2)
 
+    def test_lbfgs_recovers_global_shifts(self):
+        """With its default settings LBFGS reaches shifts of up to ~1.5 px from
+        zero; one evaluation per step stalled it about 1 px short."""
+        true = torch.tensor([[0.0, 0.0], [0.3, -0.4], [-0.6, 0.25], [1.7, -1.2]])
+        movie = _textured_movie(
+            DeformationField(data=true.T[:, :, None, None].clone()), (256, 256)
+        )
+        result, _ = estimate_local_motion(
+            image=movie,
+            pixel_spacing=1.0,
+            deformation_field_resolution=(4, 1, 1),
+            patch_sampling=PatchSamplingConfig(patch_shape=(128, 128)),
+            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5)),
+            optimization=OptimizationConfig(optimizer_type="lbfgs", max_iterations=10),
+        )
+        estimated = result.data[:, :, 0, 0].T  # (t, 2) yx, pixels at 1 A/px
+        assert (estimated + (true - true.mean(dim=0))).abs().max() < 0.1
+
     def test_lbfgs_optimizer(self, sample_image, pixel_spacing):
         """Test the LBFGS optimizer path (uses a separate closure/batching path)."""
         result, _ = estimate_local_motion(
