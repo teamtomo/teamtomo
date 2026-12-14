@@ -321,10 +321,16 @@ def estimate_local_motion(
 
     early_stopper = optimization.build_early_stopper()
 
+    lbfgs_loss_scale = 1.0
+    if optimizer_type.lower() == "lbfgs":
+        lbfgs_loss_scale = _lbfgs_loss_scale(motion_optimizer, loss_and_backward)
+
     pbar = tqdm.tqdm(range(max_iterations), disable=not progress)
     for iter_idx in pbar:
         if optimizer_type.lower() == "lbfgs":
-            avg_loss = _run_lbfgs_step(motion_optimizer, loss_and_backward)
+            avg_loss = _run_lbfgs_step(
+                motion_optimizer, loss_and_backward, lbfgs_loss_scale
+            )
         else:
             avg_loss = _run_standard_step(motion_optimizer, loss_and_backward)
 
@@ -503,9 +509,47 @@ def _accumulate_loss_and_gradients(
     return total_loss
 
 
+def _lbfgs_loss_scale(
+    motion_optimizer: torch.optim.LBFGS,
+    loss_and_backward: Callable[[], torch.Tensor],
+) -> float:
+    """Loss scale that makes the first LBFGS step about 1 Angstrom.
+
+    torch's LBFGS takes its first step along the gradient with length
+    ``min(1, 1 / |g|_1) * lr``, so with the small gradients of these losses
+    (about 1e-5 per Angstrom of shift) it barely moves and stops. Scaling the
+    loss by ``1 / |g|_1`` at the start fixes the first step at ``lr`` Angstrom
+    (L1 over all shifts); after that, LBFGS's curvature estimate does not depend
+    on the scale.
+
+    Parameters
+    ----------
+    motion_optimizer : torch.optim.LBFGS
+        The LBFGS optimizer.
+    loss_and_backward : Callable[[], torch.Tensor]
+        Computes the mean loss over the patches and accumulates its gradient.
+
+    Returns
+    -------
+    float
+        ``1 / |g|_1`` of the gradient at the starting field, or 1 if it is zero.
+    """
+    motion_optimizer.zero_grad()
+    loss_and_backward()
+    gradient_l1 = sum(
+        float(p.grad.abs().sum())
+        for group in motion_optimizer.param_groups
+        for p in group["params"]
+        if p.grad is not None
+    )
+    motion_optimizer.zero_grad()
+    return 1.0 / gradient_l1 if gradient_l1 > 0 else 1.0
+
+
 def _run_lbfgs_step(
     motion_optimizer: torch.optim.LBFGS,
     loss_and_backward: Callable[[], torch.Tensor],
+    loss_scale: float = 1.0,
 ) -> float:
     """Execute one LBFGS step.
 
@@ -516,18 +560,26 @@ def _run_lbfgs_step(
     loss_and_backward : Callable[[], torch.Tensor]
         Computes the mean loss over the patches, accumulates its gradient, and
         returns the detached loss.
+    loss_scale : float
+        Factor applied to the loss and its gradient inside the step (see
+        `_lbfgs_loss_scale`).
 
     Returns
     -------
     float
-        Mean loss over the patches at the start of this step.
+        Mean loss over the patches at the start of this step, unscaled.
     """
+    parameters = [p for group in motion_optimizer.param_groups for p in group["params"]]
 
     def closure() -> torch.Tensor:
         motion_optimizer.zero_grad()
-        return loss_and_backward()
+        loss = loss_and_backward()
+        for p in parameters:
+            if p.grad is not None:
+                p.grad.mul_(loss_scale)
+        return loss * loss_scale
 
-    return float(motion_optimizer.step(closure))
+    return float(motion_optimizer.step(closure)) / loss_scale
 
 
 def _run_standard_step(

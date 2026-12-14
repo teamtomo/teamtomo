@@ -11,9 +11,12 @@ from torch_motion_correction.deformation_field import DeformationField
 from torch_motion_correction.estimate_motion_optimizer import (
     _accumulate_loss_and_gradients,
     _compute_loss,
+    _lbfgs_loss_scale,
     _phase_shift_rfft_2d,
     _prepare_patch_state,
     _process_patch_batch,
+    _run_lbfgs_step,
+    _setup_optimizer,
     estimate_local_motion,
 )
 from torch_motion_correction.estimate_motion_xc import (
@@ -1016,3 +1019,23 @@ def test_find_peaks_recovers_parabola_vertex(vertex):
     shift_x = torch.where(peak_x <= w // 2, peak_x, peak_x - w)
     assert float(shift_y) == pytest.approx(vertex[0], abs=1e-6)
     assert float(shift_x) == pytest.approx(vertex[1], abs=1e-6)
+
+
+def test_lbfgs_loss_scale_makes_lbfgs_move_on_tiny_gradients():
+    """With gradients as small as on low-dose movies (~1e-6), torch's LBFGS takes
+    a negligible first step and stops; scaling the loss by 1 / |g|_1 at the
+    start (as estimate_local_motion does) lets it converge."""
+    target = torch.tensor([0.3, -0.4, 1.7, -1.2])
+    x = torch.zeros(4, requires_grad=True)
+    optimizer = _setup_optimizer("lbfgs", [x])  # the defaults used for motion
+
+    def loss_and_backward() -> torch.Tensor:
+        loss = 1e-6 * ((x - target) ** 2).sum()
+        loss.backward()
+        return loss.detach()
+
+    scale = _lbfgs_loss_scale(optimizer, loss_and_backward)
+    for _ in range(10):
+        _run_lbfgs_step(optimizer, loss_and_backward, scale)
+    # without the scale (1.0) it stays at the start, 1.7 from the target
+    assert float((x.detach() - target).abs().max()) < 1e-3
