@@ -620,10 +620,7 @@ def _setup_optimizer(
         )
     elif optimizer_type.lower() == "lbfgs":
         lr = kwargs.get("lr", 1)
-        # Iterations (and so line-search evaluations) per optimizer step. One
-        # leaves the strong-Wolfe line search no room: started a pixel or more
-        # from the answer, LBFGS stalls there. The evaluations run one after
-        # another, so more of them cost time, not memory.
+        # one iteration per step leaves the line search no room and LBFGS stalls
         max_iter = cast("int", kwargs.get("max_iter", 5))
         max_eval = cast("int | None", kwargs.get("max_eval", None))
         tolerance_grad = kwargs.get("tolerance_grad", 1e-11)
