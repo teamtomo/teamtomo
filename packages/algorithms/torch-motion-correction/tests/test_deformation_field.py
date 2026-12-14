@@ -3,7 +3,10 @@
 import pytest
 import torch
 
-from torch_motion_correction.deformation_field import DeformationField
+from torch_motion_correction.deformation_field import (
+    DeformationField,
+    _control_points_from_samples,
+)
 from torch_motion_correction.optimization_state import OptimizationState
 
 
@@ -71,6 +74,31 @@ def test_from_initial_field_base_reproduces_initial_field(grid_type):
             rtol=0,
         )
         torch.testing.assert_close(new_field(knots), torch.zeros_like(difference))
+
+
+def test_control_points_from_samples_extend_bilinear_values():
+    y, x = torch.linspace(0.125, 0.875, 6), torch.linspace(0.1, 0.9, 5)
+    yy, xx = torch.meshgrid(y, x, indexing="ij")
+    values = torch.stack([1 + 2 * yy - 3 * xx, yy * xx])[:, None].expand(2, 3, 6, 5)
+    field = DeformationField(_control_points_from_samples(values, (y, x)))
+
+    # The field passes through the values, and beyond them goes on as they do
+    points = _sample_points()
+    py, px = points[:, 1], points[:, 2]
+    expected = torch.stack([1 + 2 * py - 3 * px, py * px], dim=-1)
+    with torch.no_grad():
+        torch.testing.assert_close(field(points), expected, atol=1e-5, rtol=0)
+
+
+def test_control_points_from_samples_do_not_amplify_noise_at_edges():
+    y, x = torch.linspace(0.125, 0.875, 6), torch.linspace(0.1, 0.9, 5)
+    noise = torch.randn(2, 1000, 6, 5, generator=torch.Generator().manual_seed(0))
+    control_points = _control_points_from_samples(noise, (y, x))
+
+    # Control points fitted so the spline passes through the samples put 8 times
+    # their noise at the corners, less than a sample spacing beyond them
+    corners = control_points[..., [0, -1], :][..., [0, -1]]
+    assert corners.std() < 1.5 * noise.std()
 
 
 def test_to_same_device_returns_same_field():

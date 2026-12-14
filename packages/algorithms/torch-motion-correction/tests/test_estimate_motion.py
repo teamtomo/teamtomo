@@ -857,7 +857,10 @@ class TestFourierResolutionCropping:
 
 
 class TestCrossCorrelationPatchGeometry:
-    """The patch estimator's field must pass through the shifts at patch centers."""
+    """The patch estimator's field must follow the shifts at the patch centers.
+
+    Not the noise in them, though, beyond the outermost centers.
+    """
 
     def test_linear_shear_slope_recovered(self):
         t, h, w = 6, 256, 256
@@ -894,6 +897,55 @@ class TestCrossCorrelationPatchGeometry:
         expected = -(true_slopes - true_slopes[t // 2])
         ratio = (slopes * expected).sum() / expected.square().sum()
         assert abs(ratio.item() - 1) < 0.1
+
+    def test_corners_do_not_extrapolate_patch_noise(self):
+        t, h, w = 6, 256, 256
+        ramp = 2 * torch.arange(t) / (t - 1) - 1  # (t,) in [-1, 1]
+        true_data = torch.zeros(2, t, 2, 2)  # linear in y and x, so known everywhere
+        true_data[0] = 2 * ramp[:, None, None]  # drift in y
+        true_data[1, :, 0, :] = -1.5 * ramp[:, None]  # x shift sheared along y
+        true_data[1, :, 1, :] = 1.5 * ramp[:, None]
+        true_field = DeformationField(data=true_data)
+        movie = _textured_movie(true_field, (h, w))
+        generator = torch.Generator().manual_seed(1)
+        movie = movie + 1.5 * movie.std() * torch.randn(
+            movie.shape, generator=generator
+        )
+
+        result, positions = estimate_motion_cross_correlation_patches(
+            image=movie,
+            pixel_spacing=1.0,
+            patch_sampling=PatchSamplingConfig(patch_shape=(64, 64)),
+            reference_strategy="middle_frame",
+            refinement=XCRefinementConfig(
+                temporal_smoothing=False, outlier_rejection=False
+            ),
+            device=torch.device("cpu"),
+        )
+
+        def misfit(y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+            """(t, ny, nx, 2) estimated plus true shift: the field undoes the motion."""
+            tt, yy, xx = torch.meshgrid(torch.linspace(0, 1, t), y, x, indexing="ij")
+            tyx = torch.stack([tt, yy, xx], dim=-1)
+            with torch.no_grad():
+                return result(tyx) + true_field(tyx)
+
+        # Each field is defined up to a constant shift per axis: take it out where
+        # the shifts were measured, at the patch centers
+        centers = misfit(
+            positions[0, :, 0, 1].float() / (h - 1),
+            positions[0, 0, :, 2].float() / (w - 1),
+        )
+        offset = centers.mean(dim=(0, 1, 2))
+        ends = torch.tensor([0.0, 1.0])
+        corners = misfit(ends, ends)
+        center_error = (centers - offset).square().sum(dim=-1).mean().sqrt()
+        corner_error = (corners - offset).square().sum(dim=-1).mean().sqrt()
+
+        # The corners lie half a patch beyond the outermost patch centers. Fitting
+        # the control points there through the noisy shifts at the centers put them
+        # 8.7 px (RMS) off when the centers were 0.56 px off, 16 times as much.
+        assert corner_error < 3 * center_error
 
 
 class TestLossWeighting:

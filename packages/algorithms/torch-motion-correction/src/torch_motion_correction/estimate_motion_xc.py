@@ -9,7 +9,7 @@ from torch_grid_utils.patch_grid import patch_grid_lazy
 from torch_motion_correction.correct_motion import correct_motion, correct_motion_fast
 from torch_motion_correction.deformation_field import (
     DeformationField,
-    _fit_control_points,
+    _control_points_from_samples,
     _subtract_mean_shift,
 )
 from torch_motion_correction.types import (
@@ -196,8 +196,10 @@ def estimate_motion_cross_correlation_patches(
     -------
     DeformationField
         Estimated deformation field with shape (2, t, gh, gw). Its control points span
-        the whole image, and are fitted so the field passes through the shift measured
-        at each patch center.
+        the whole image. Between the outermost patch centers, they follow a spline
+        through the shifts measured at the patch centers. Beyond them, the field goes
+        on along y and x with the slope of a least-squares line through the shifts, so
+        it does not extrapolate the noise in the outermost patches.
     data_patch_positions: torch.Tensor
         (t, gh, gw, 3) patch center positions
     """
@@ -424,11 +426,9 @@ def estimate_motion_cross_correlation_patches(
         print(f"Estimated deformation field shape: {deformation_field_tensor.shape}")
 
     # The control points span the whole image while the shifts were measured at the
-    # patch centers, so fit control points that reproduce them there
-    control_points = _fit_control_points(
-        deformation_field_tensor,
-        positions=(frame_positions, patch_y, patch_x),
-        grid_type="catmull_rom",
+    # patch centers, inside it. The frames are the control points in time.
+    control_points = _control_points_from_samples(
+        deformation_field_tensor, positions=(patch_y, patch_x)
     )
     control_points = _subtract_mean_shift(control_points)
     return DeformationField(data=control_points), data_patch_positions
