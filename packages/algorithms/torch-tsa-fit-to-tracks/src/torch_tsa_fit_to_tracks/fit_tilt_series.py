@@ -14,8 +14,6 @@ from torch_tsa_fit_to_tracks.triangulate_points import (
 _TUKEY_C = 4.685
 # median of the norm of a 2D isotropic Gaussian, in units of its sigma
 _RAYLEIGH_MEDIAN = 1.1774
-# L-BFGS is restarted until the loss stops decreasing, at most this many times
-_MAX_RESTARTS = 50
 
 
 @dataclass
@@ -74,11 +72,11 @@ def fit_tilt_series(
 
     With only shifts refined (the default) the problem is linear least
     squares. Refining the tilt-axis angle or the tilt angles makes it
-    non-linear; all cases are solved with L-BFGS from the starting geometry,
-    restarted until the loss stops decreasing. The angles are optimized in
-    units of the distance they move a point at the RMS radius of the points
-    (Angstroms, like the shifts and points): in degrees, their gradients are
-    orders of magnitude larger than those of the shifts, and L-BFGS stalls.
+    non-linear; all cases are solved with L-BFGS from the starting geometry.
+    The angles are optimized in units of the distance they move a point at
+    the RMS radius of the points, in Angstroms like the shifts and points. In
+    contrast, in degrees their gradients are orders of magnitude larger than
+    those of the shifts, and L-BFGS stalls.
 
     Gauge: a rigid translation of the tomogram (moving every point and
     compensating with the per-tilt shifts) does not change the projections.
@@ -123,7 +121,7 @@ def fit_tilt_series(
     min_observations : int
         Points tracked in fewer tilts than this are ignored.
     max_iterations : int
-        Maximum L-BFGS iterations per restart.
+        Maximum L-BFGS iterations per fit.
 
     Returns
     -------
@@ -184,25 +182,15 @@ def fit_tilt_series(
             line_search_fn="strong_wolfe",
         )
 
-        def loss_fn(w: torch.Tensor = weights, n: torch.Tensor = norm) -> torch.Tensor:
+        def closure(w: torch.Tensor = weights, n: torch.Tensor = norm) -> torch.Tensor:
+            optimizer.zero_grad()
             set_geometry()
             residuals = ts.project_points(points) - tracks
-            return (w[..., None] * residuals**2).sum() / n
-
-        def closure() -> torch.Tensor:
-            optimizer.zero_grad()
-            loss = loss_fn()
+            loss = (w[..., None] * residuals**2).sum() / n
             loss.backward()  # type: ignore[no-untyped-call]
             return loss
 
-        previous = float("inf")
-        for _ in range(_MAX_RESTARTS):
-            optimizer.step(closure)  # type: ignore[no-untyped-call]
-            with torch.no_grad():
-                loss = float(loss_fn())
-            if previous - loss <= 1e-10 * loss:
-                break
-            previous = loss
+        optimizer.step(closure)  # type: ignore[no-untyped-call]
         if robust:
             with torch.no_grad():
                 set_geometry()
