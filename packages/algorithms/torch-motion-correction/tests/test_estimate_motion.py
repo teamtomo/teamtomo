@@ -1015,8 +1015,7 @@ class TestSubPixelPeaks:
         assert float(shift_y) == pytest.approx(vertex[0], abs=1e-6)
         assert float(shift_x) == pytest.approx(vertex[1], abs=1e-6)
 
-    @pytest.mark.parametrize("sub_pixel_refinement", [True, False])
-    def test_global_motion_recovers_fractional_shifts(self, sub_pixel_refinement):
+    def test_global_motion_recovers_fractional_shifts(self):
         from torch_fourier_shift import fourier_shift_image_2d
 
         texture = _smooth_texture()
@@ -1027,14 +1026,10 @@ class TestSubPixelPeaks:
             pixel_spacing=1.0,
             reference_frame=0,
             fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5)),
-            sub_pixel_refinement=sub_pixel_refinement,
         )
         estimated = field.data[:, :, 0, 0].T  # (t, 2) yx, pixels at 1 A/px
         error = (estimated - (true - true.mean(0))).abs().max()
-        if sub_pixel_refinement:
-            assert error < 0.05
-        else:
-            assert error > 0.2  # whole-pixel peaks
+        assert error < 0.05
 
     def test_patch_motion_refines_shifts_below_a_pixel(self):
         from torch_fourier_shift import fourier_shift_image_2d

@@ -28,7 +28,6 @@ def estimate_global_motion(
     device: torch.device | None = None,
     verbose: bool = False,
     downsample_factor: int = 1,
-    sub_pixel_refinement: bool = True,
 ) -> DeformationField:
     """Estimate motion using cross-correlation for the whole image.
 
@@ -54,11 +53,8 @@ def estimate_global_motion(
         Integer factor to downsample (average pool) each frame before cross-correlation.
         The sub-pixel precision lost to downsampling may be acceptable in exchange for
         large reductions in per-frame compute and memory on very large movies. Default
-        is 1 (no downsampling).
-    sub_pixel_refinement: bool
-        Refine each cross-correlation peak to sub-pixel precision with a
-        parabola through it and its neighbors. Default is True; False gives
-        whole-pixel shifts (of the downsampled frames).
+        is 1 (no downsampling). Each cross-correlation peak is refined to
+        sub-pixel precision with a parabola through it and its neighbors.
 
     Returns
     -------
@@ -127,8 +123,8 @@ def estimate_global_motion(
         cross_corr_fft = torch.conj(reference_fft) * frame_fft
         cross_corr = torch.fft.irfftn(cross_corr_fft, s=(h_ds, w_ds))
 
-        # Find peak position, refined to sub-pixel precision if requested
-        peak_y, peak_x = _find_peaks(cross_corr[None], sub_pixel_refinement)
+        # Find peak position, refined to sub-pixel precision
+        peak_y, peak_x = _find_peaks(cross_corr[None], sub_pixel_refinement=True)
 
         # Convert to shifts (handle wraparound)
         shift_y = torch.where(peak_y <= h_ds // 2, peak_y, peak_y - h_ds)
