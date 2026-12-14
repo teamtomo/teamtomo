@@ -4,6 +4,7 @@ from torch_tilt_series import TiltSeries
 from torch_subtract_membranes_tilt_series import (
     MembraneModel,
     fit_transfer,
+    lowpass_filter,
     membrane_geometry,
     project_voxels,
     radial_shells,
@@ -135,3 +136,12 @@ def test_projection_gradient():
     assert torch.autograd.gradcheck(
         lambda v: project_voxels(v, voxels, m, (10, 10)), (values,)
     )
+
+
+def test_lowpass_filter():
+    f = lowpass_filter((64, 64), pixel_spacing=5.0, resolution=20.0, device="cpu")
+    # frequency of index i is i / (64 * 5) A^-1; cutoff 1 / 20 is index 16
+    assert f[0, 0] == 1 and f[0, 16] == 1
+    assert 0 < f[0, 17] < 1
+    assert f[0, 19] == 0  # past 1.15 / 20
+    assert (f[0, 15:20].diff() <= 0).all()

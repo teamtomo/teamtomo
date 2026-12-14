@@ -40,7 +40,9 @@ subtracted, membranes, transfer = subtract_membranes(tilt_series, images, model,
 4. **Fit in tilt space** (`model_membranes`). Adam on profiles, displacement
    and amplitude. Each step projects into a few random tilts, fits a per-tilt,
    per-shell transfer T(|k|) = Re(sum I P*) / sum |P|^2 in closed form, and
-   minimises |I - T P|^2. T absorbs CTF, dose filtering and scale. Fitting in
+   minimises |I - T P|^2 up to `resolution` (20 Å by default; the
+   subtraction is low-passed the same way). T absorbs CTF, dose filtering
+   and scale. Fitting in
    tilt space avoids the missing-wedge bias of profiles measured in the
    tomogram.
 5. **Subtract** (`subtract_membranes`). Project, fit T per tilt, subtract.
