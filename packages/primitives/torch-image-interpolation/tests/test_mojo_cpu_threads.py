@@ -78,12 +78,12 @@ def test_partitioned_insert_matches_torch(ndim, bad):
     values = torch.randn(_N_BIG, generator=torch.Generator().manual_seed(2))
     for mode in INSERT_MODES[ndim]:
         results = {}
-        for backend in ("torch", "mojo"):
+        for backend in ("reference", "mojo"):
             with use_backend(backend):
                 results[backend] = INSERT[ndim](
                     values, coords, torch.zeros(_BIG[ndim]), interpolation=mode
                 )
-        for ref, out in zip(results["torch"], results["mojo"], strict=True):
+        for ref, out in zip(results["reference"], results["mojo"], strict=True):
             assert torch.allclose(ref, out, rtol=1e-4, atol=1e-5), mode
 
 

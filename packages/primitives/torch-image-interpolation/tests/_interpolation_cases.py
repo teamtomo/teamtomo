@@ -31,7 +31,7 @@ MOJO = MojoDevices(load_error)
 
 # The devices on which both backends run, so that a test can compare them on
 # the same device: the CPU, and CUDA (skipped where the GPU kernels didn't
-# build). MPS is left out because the torch backend's sampling doesn't run there.
+# build). MPS is left out because the reference backend's sampling doesn't run there.
 TORCH_DEVICES = ["cpu", MOJO.param("cuda")]
 
 # Every device the Mojo kernels run on, skipped (with the reason) where it is
@@ -158,8 +158,8 @@ def outcome(backend, fn):
 
 
 def assert_auto_matches_torch(fn):
-    """``fn()`` behaves under "auto" exactly as it does under "torch"."""
-    ref = outcome("torch", fn)
+    """``fn()`` behaves under "auto" exactly as it does under "reference"."""
+    ref = outcome("reference", fn)
     out = outcome("auto", fn)
     assert ref[0] == out[0], (ref, out)
     if ref[0] == "raised":

@@ -281,13 +281,13 @@ def should_use_mojo(
 ) -> bool:
     """Decide whether this ``ndim``-D ``op`` (``"sample"`` / ``"insert"``) runs on Mojo.
 
-    Honours :func:`~torch_image_interpolation.backend.get_backend`: ``"torch"``
+    Honours :func:`~torch_image_interpolation.backend.get_backend`: ``"reference"``
     never, ``"auto"`` when supported and available, ``"mojo"`` always -- raising
     :class:`RuntimeError` with the reason if that is impossible. When ``"auto"``
     falls back for want of the kernels, or at a performance cliff, a
     ``MojoFallbackWarning`` says why, once per process and reason.
     """
-    if get_backend() == "torch":
+    if get_backend() == "reference":
         return False
     return accept_or_report(
         _unsupported_reason(

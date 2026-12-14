@@ -170,8 +170,8 @@ Python side (`src/torch_fourier_slice/`):
 | `_backend/_validation.py` | shape checks, `prep_*`, `interp_code`, the **`KernelParams`** carrier |
 | `_backend/_device.py` | device addresses (CUDA VA / Metal `gpuAddress`), Metal heap residency, launch prep: re-exports `teamtomo_mojo_utils.gpu` |
 | `_backend/_loader.py` | this package's `teamtomo_mojo_utils.KernelLoader`: loads the CPU and the GPU Mojo module (each once per process, on first use; built and cached by `teamtomo_mojo_utils.build`, §8, DEVELOPERS.md); `mojo_kernels_available(device)`; one GPU `DeviceSession` per device |
-| `backend.py` | backend selection (`auto` / `mojo` / `torch`): decides per call whether the kernels or the torch reference run (§12) |
-| `reference/` | the same operations in plain torch (`_rfft.py`, `_slice.py`, `_line.py`): the torch backend, and the reference the kernels are tested against (§12) |
+| `backend.py` | backend selection (`auto` / `mojo` / `reference`): decides per call whether the kernels or the torch reference run (§12) |
+| `reference/` | the same operations in plain torch (`_rfft.py`, `_slice.py`, `_line.py`): the reference backend, and the reference the kernels are tested against (§12) |
 | `_removed.py`, `slice_extraction.py`, `slice_insertion.py`, `experimental.py` | names removed in 0.7.0, which raise with what replaced them |
 
 Mojo kernels (`_backend/_mojo/`) — two extension modules, `fourier_slice_cpu` and
@@ -295,7 +295,7 @@ and Metal paths, with no per-platform or per-CUDA-version wheels to publish and
 no CUDA index URL for users to match.
 
 `mojo` and `max` are dependencies on Linux and Apple Silicon macOS, where they
-have wheels; elsewhere the torch backend runs (§12).
+have wheels; elsewhere the reference backend runs (§12).
 
 ```bash
 pip install torch-fourier-slice    # brings mojo + max where wheels exist
@@ -413,15 +413,15 @@ gradient comes from autograd rather than the dedicated backward kernels.
 
 It has two jobs:
 
-- **The torch backend.** Every public function chooses, when it is called,
+- **The reference backend.** Every public function chooses, when it is called,
   between a kernel's `autograd.Function` and the reference op with the same
   call signature (`backend.use_mojo`). With the default `auto` backend the
   reference runs when the kernels can't: they are not installed, failed to
   build or load (a `MojoFallbackWarning` says why), the process was forked
   after they were loaded, or an input belongs to a `torch.func` transform or to
-  forward-mode autodiff. `set_backend("torch")` selects it outright, and
+  forward-mode autodiff. `set_backend("reference")` selects it outright, and
   `torch_fourier_slice.reference` is every public function pinned to it.
-- **Reference.** The tests against the classic functions, analytic ground
+- **The tests' reference.** The tests against the classic functions, analytic ground
   truths, finite differences, the Nyquist edge and the Hermitian bookkeeping
   run on both backends, so the reference is checked without Mojo too.
   `tests/test_reference_agreement.py` checks that the Mojo kernels on every

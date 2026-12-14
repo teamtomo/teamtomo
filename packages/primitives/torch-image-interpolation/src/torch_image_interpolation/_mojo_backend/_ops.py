@@ -143,8 +143,9 @@ def _check_deterministic(what: str) -> None:
     message = (
         f"the Mojo GPU kernel for {what} does not have a deterministic "
         "implementation, but you set 'torch.use_deterministic_algorithms(True)'. "
-        "Run the forward pass under torch_image_interpolation.use_backend('torch'), "
-        "or turn the flag off for this operation."
+        "Run the forward pass under "
+        "torch_image_interpolation.use_backend('reference'), or turn the flag off "
+        "for this operation."
     )
     if torch.is_deterministic_algorithms_warn_only_enabled():
         warnings.warn(message, UserWarning, stacklevel=2)

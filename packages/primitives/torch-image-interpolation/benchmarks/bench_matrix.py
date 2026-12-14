@@ -9,7 +9,7 @@ dtype, phase) combination, with columns ``operation``, ``backend``, ``device``,
 ``box``, ``n_points``, ``interp``, ``dtype``, ``phase``, ``ms``:
 
 - operation: ``sample`` | ``insert``
-- backend:   ``torch`` | ``mojo``
+- backend:   ``reference`` | ``mojo``
 - box:       the volume is ``(box, box, box)``
 - n_points:  number of coordinates sampled from / inserted into it
 - phase:     ``forward`` | ``forward_backward`` -- the forward pass alone (under
@@ -60,7 +60,7 @@ BOXES = (128, 256, 384, 512)
 N_POINTS = (10_000, 100_000, 1_000_000, 4_000_000)
 INTERPOLATIONS = ("trilinear", "nearest")
 DTYPES = ("float32", "complex64")
-BACKENDS = ("torch", "mojo")
+BACKENDS = ("reference", "mojo")
 PHASES = ("forward", "forward_backward")
 
 _TORCH_DTYPES = {"float32": torch.float32, "complex64": torch.complex64}
@@ -265,7 +265,7 @@ def _check(workload: Workload, operation: str, cfg: Config, device: str) -> None
                 file=sys.stderr,
             )
             return
-    diff = (outputs["torch"] - outputs["mojo"]).abs().max().item()
+    diff = (outputs["reference"] - outputs["mojo"]).abs().max().item()
     print(
         f"check {_describe(operation, cfg, device)}: max|torch-mojo| = {diff:.3e}",
         file=sys.stderr,
@@ -427,8 +427,8 @@ def render_table(rows: list[Row]) -> str:
                 f"{vals[b]:>13.3f} ms" if b in vals else f"{'--':>16}"
                 for b in backends_seen
             )
-            if "torch" in vals and "mojo" in vals and vals["mojo"] > 0:
-                speedup = f"{vals['torch'] / vals['mojo']:>9.2f}x"
+            if "reference" in vals and "mojo" in vals and vals["mojo"] > 0:
+                speedup = f"{vals['reference'] / vals['mojo']:>9.2f}x"
             else:
                 speedup = f"{'--':>10}"
             lines.append(

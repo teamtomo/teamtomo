@@ -1,7 +1,7 @@
-"""The torch backend on Apple's MPS device.
+"""The reference backend on Apple's MPS device.
 
 Boolean-mask indexing of tens of millions of points fails on MPS ("index N is
-out of bounds"), so the torch backend masks out-of-bounds points elementwise.
+out of bounds"), so the reference backend masks out-of-bounds points elementwise.
 These tests run only where an MPS device is present.
 """
 
@@ -38,14 +38,14 @@ def test_sample_3d_many_rotated_grids():
 
     rotations_mps, grid_mps = rotations.to("mps"), grid.to("mps")
     coordinates = torch.einsum("rij,dhwj->rdhwi", rotations_mps, grid_mps) + centre
-    with use_backend("torch"):
+    with use_backend("reference"):
         samples = sample_image_3d(volume.to("mps"), coordinates)
     assert samples.shape == (n_rotations, n, n, n)
 
     # compare against the CPU on a few rotations
     some = [0, 21, 63]
     coordinates_cpu = torch.einsum("rij,dhwj->rdhwi", rotations[some], grid) + centre
-    with use_backend("torch"):
+    with use_backend("reference"):
         expected = sample_image_3d(volume, coordinates_cpu)
     torch.testing.assert_close(samples[some].cpu(), expected, atol=1e-5, rtol=1e-5)
     outside = ((coordinates_cpu < 0) | (coordinates_cpu > n - 1)).any(dim=-1)
@@ -71,7 +71,7 @@ def test_sample_3d_matches_cpu(dtype, multichannel):
     torch.manual_seed(0)
     image = torch.randn(((3,) if multichannel else ()) + SHAPES[3], dtype=dtype)
     coordinates = _coordinates(3, SHAPES[3], 100_000)
-    with use_backend("torch"):
+    with use_backend("reference"):
         expected = sample_image_3d(image, coordinates)
         got = sample_image_3d(image.to("mps"), coordinates.to("mps"))
     torch.testing.assert_close(got.cpu(), expected, atol=1e-5, rtol=1e-5)
@@ -85,7 +85,7 @@ def test_insert_matches_cpu(ndim, multichannel):
     coordinates = _coordinates(ndim, SHAPES[ndim], 100_000)
     values = torch.randn((100_000,) + ((3,) if multichannel else ()))
     for mode in INSERT_MODES[ndim]:
-        with use_backend("torch"):
+        with use_backend("reference"):
             image, weights = INSERT[ndim](
                 values, coordinates, torch.zeros(shape), interpolation=mode
             )

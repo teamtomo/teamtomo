@@ -1,9 +1,9 @@
-"""Every implementation on every device against the torch backend on the CPU.
+"""Every implementation on every device against the reference backend on the CPU.
 
 Values and first-order gradients of every operation, mode and dtype, from the
-Mojo kernels on the CPU, CUDA and MPS, and from the torch backend on CUDA, which
+Mojo kernels on the CPU, CUDA and MPS, and from the reference backend on CUDA, which
 ``auto`` falls back to there (for the deterministic flag, inputs the kernels
-don't take, or GPU kernels that failed to build). Not the torch backend on MPS,
+don't take, or GPU kernels that failed to build). Not the reference backend on MPS,
 where torch's own sampling doesn't run. About 15% of the coordinates are out of
 bounds, so that the masking is exercised too.
 """
@@ -30,7 +30,7 @@ IMPLEMENTATIONS = [
     pytest.param(("mojo", "cuda"), marks=MOJO.requires("cuda"), id="mojo-cuda"),
     pytest.param(("mojo", "mps"), marks=MOJO.requires("mps"), id="mojo-mps"),
     pytest.param(
-        ("torch", "cuda"),
+        ("reference", "cuda"),
         marks=pytest.mark.skipif(
             not torch.cuda.is_available(), reason="no CUDA device"
         ),
@@ -40,8 +40,9 @@ IMPLEMENTATIONS = [
 
 
 def _runs(implementation):
-    """The runs to compare: the torch backend on the CPU, then ``implementation``."""
-    return (("expected", ("torch", "cpu")), ("actual", implementation))
+    """The runs to compare: the reference backend on the CPU, then
+    ``implementation``."""
+    return (("expected", ("reference", "cpu")), ("actual", implementation))
 
 
 # larger than the shared shapes: a few hundred pixels for the 1200 samples
@@ -63,7 +64,7 @@ def _cpu(g):
 
 
 def _tolerance(implementation):
-    """How closely ``implementation`` matches the torch backend on the CPU.
+    """How closely ``implementation`` matches the reference backend on the CPU.
 
     On the CPU the Mojo kernels add up their terms in a fixed order. On a GPU the
     atomic adds happen in a random order, so the rounding differs more.
@@ -86,7 +87,7 @@ def test_sample_matches_torch(implementation, ndim, dtype, channels):
     image = _image(ndim, dtype, channels)
     coords = _coords(ndim)
     for mode in SAMPLE_MODES[ndim]:
-        with use_backend("torch"):
+        with use_backend("reference"):
             ref = SAMPLE[ndim](image, coords, interpolation=mode)
         with use_backend(backend):
             out = SAMPLE[ndim](image.to(device), coords.to(device), interpolation=mode)
@@ -113,7 +114,7 @@ def test_sample_gradients_match_torch(implementation, ndim, dtype):
             grads[key] = (_cpu(img.grad), _cpu(crd.grad))
         close(grads["expected"][0], grads["actual"][0], **_tolerance(implementation))
         if mode == "nearest":
-            # zero on Mojo, None on the torch backend: rounding has no gradient
+            # zero on Mojo, None on the reference backend: rounding has no gradient
             assert grads["actual"][1] is None or not grads["actual"][1].any()
         else:
             close(grads["expected"][1], grads["actual"][1], rtol=1e-3, atol=1e-3)
@@ -197,7 +198,7 @@ def test_insert_many_samples_matches_torch(ndim, dtype):
     values = torch.randn((*N_PARTITIONED, 2), dtype=dtype)
     for mode in INSERT_MODES[ndim]:
         results = {}
-        for key, backend in (("expected", "torch"), ("actual", "mojo")):
+        for key, backend in (("expected", "reference"), ("actual", "mojo")):
             image = torch.zeros((2, *SHAPES[ndim]), dtype=dtype)
             weights = torch.zeros(SHAPES[ndim])
             with use_backend(backend):
@@ -217,7 +218,7 @@ def test_sample_gradients_of_many_samples_match_torch(ndim):
     coords = _coords(ndim, n=N_PARTITIONED, seed=12)
     for mode in SAMPLE_MODES[ndim]:
         grads = {}
-        for key, backend in (("expected", "torch"), ("actual", "mojo")):
+        for key, backend in (("expected", "reference"), ("actual", "mojo")):
             img = image.clone().requires_grad_(True)
             crd = coords.clone().requires_grad_(True)
             with use_backend(backend):

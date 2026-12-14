@@ -42,7 +42,7 @@ too: `-I $(python -c "import teamtomo_mojo_utils; print(teamtomo_mojo_utils.MOJO
   `export MODULAR_NVPTX_COMPILER_PATH=$(command -v ptxas)`.
 - **Metal.** Since Xcode 26 the Metal Toolchain is a separate download
   (`xcodebuild -downloadComponent MetalToolchain`). Without it every Metal build
-  fails, and calls on `mps` fall back to the torch backend. The CPU kernels are
+  fails, and calls on `mps` fall back to the reference backend. The CPU kernels are
   a separate build and still run.
 
 ## What the Mojo runtime does to its host process
@@ -52,7 +52,7 @@ too: `-I $(python -c "import teamtomo_mojo_utils; print(teamtomo_mojo_utils.MOJO
   both back.
 - Its worker threads don't survive `fork()`. A process forked after the kernels
   were loaded would hang in its first kernel call, so the loader reports the
-  kernels as unavailable there and the torch backend runs. Loading on first use,
+  kernels as unavailable there and the reference backend runs. Loading on first use,
   not at import, keeps workers forked from a parent that only imported the
   package on the kernels.
 
@@ -80,4 +80,4 @@ launch:
   take the CUDA path. This is untested on AMD hardware, including whether HIP
   accepts the `0x1` default-stream alias.
 - **Other device types** (`xpu`, `meta`, ...) never reach the kernels: `auto`
-  runs the torch backend, and `mojo` raises.
+  runs the reference backend, and `mojo` raises.

@@ -65,7 +65,8 @@ run on real hardware before it is merged. Say in the pull request which of the
 runs below you did, and on what GPU.
 
 Run each package from the repository root. The root pytest configuration turns
-warnings into errors, so a silent fallback to the torch backend fails the run:
+warnings into errors, so a fallback from the kernels to the plain-torch
+`"reference"` backend fails the run:
 
 ```bash
 uv run pytest -rs packages/primitives/torch-fourier-slice
@@ -83,11 +84,11 @@ uv run pytest -rs packages/primitives/torch-image-interpolation
   device. With Xcode 26 or newer, first install the Metal Toolchain
   (`xcodebuild -downloadComponent MetalToolchain`); without it every Metal
   build fails.
-* **No GPU, no Mojo.** The torch backends are what Windows, Intel macOS and
-  older Linux systems run. To check that the dependent packages work on them:
+* **No GPU, no Mojo.** Windows, Intel macOS and older Linux systems run the
+  plain-torch `"reference"` backends. To check that the dependent packages work on them:
 
   ```bash
-  TORCH_FOURIER_SLICE_BACKEND=torch TORCH_IMAGE_INTERPOLATION_BACKEND=torch \
+  TORCH_FOURIER_SLICE_BACKEND=reference TORCH_IMAGE_INTERPOLATION_BACKEND=reference \
       uv run pytest packages/algorithms/torch-2dtm packages/algorithms/torch-fit-in-map
   ```
 

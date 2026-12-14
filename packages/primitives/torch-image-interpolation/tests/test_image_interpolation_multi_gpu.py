@@ -98,14 +98,14 @@ def test_kernels_match_torch_on_every_gpu(dtype):
         device = torch.device("cuda", index)
         image, coords = image_cpu.to(device), coords_cpu.to(device)
         results = {}
-        for backend in ("torch", "mojo"):
+        for backend in ("reference", "mojo"):
             with use_backend(backend):
                 samples = sample_image_3d(image, coords)
                 inserted, weights = insert_into_image_3d(
                     samples, coords, torch.zeros_like(image)
                 )
             results[backend] = (samples, inserted, weights)
-        for mojo, expected in zip(results["mojo"], results["torch"], strict=True):
+        for mojo, expected in zip(results["mojo"], results["reference"], strict=True):
             assert mojo.device == device
             assert torch.allclose(mojo, expected, atol=1e-5)
 
@@ -115,7 +115,7 @@ def test_gradients_match_torch_on_the_second_gpu():
     device = torch.device("cuda", 1)
     g = torch.Generator().manual_seed(1)
     grads = {}
-    for backend in ("torch", "mojo"):
+    for backend in ("reference", "mojo"):
         image = torch.randn(11, 13, 17, generator=g.manual_seed(1)).to(device)
         coords = (
             torch.rand(200, 3, generator=g) * torch.tensor([10.0, 12.0, 16.0])
@@ -125,6 +125,6 @@ def test_gradients_match_torch_on_the_second_gpu():
         with use_backend(backend):
             sample_image_3d(image, coords).pow(2).sum().backward()
         grads[backend] = (image.grad, coords.grad)
-    for mojo, expected in zip(grads["mojo"], grads["torch"], strict=True):
+    for mojo, expected in zip(grads["mojo"], grads["reference"], strict=True):
         assert mojo.device == device
         assert torch.allclose(mojo, expected, atol=1e-4)

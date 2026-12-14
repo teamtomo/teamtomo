@@ -58,20 +58,20 @@ def _image_and_coordinates():
 
 def test_use_backend_restores_and_nests():
     assert tii.get_backend() == "auto"
-    with tii.use_backend("torch"):
+    with tii.use_backend("reference"):
         with tii.use_backend("mojo"):
             assert tii.get_backend() == "mojo"
-        assert tii.get_backend() == "torch"
+        assert tii.get_backend() == "reference"
     assert tii.get_backend() == "auto"
 
 
 def test_set_backend_is_process_wide():
-    tii.set_backend("torch")  # the `auto_backend` fixture restores the default
+    tii.set_backend("reference")  # the `auto_backend` fixture restores the default
     seen = []
     thread = threading.Thread(target=lambda: seen.append(tii.get_backend()))
     thread.start()
     thread.join()
-    assert tii.get_backend() == "torch" and seen == ["torch"]
+    assert tii.get_backend() == "reference" and seen == ["reference"]
 
 
 def test_use_backend_does_not_leak_into_other_threads():
@@ -80,7 +80,7 @@ def test_use_backend_does_not_leak_into_other_threads():
     inside, release, seen = threading.Event(), threading.Event(), []
 
     def other():
-        with tii.use_backend("torch"):
+        with tii.use_backend("reference"):
             inside.set()
             release.wait(timeout=10)
             seen.append(tii.get_backend())
@@ -93,7 +93,7 @@ def test_use_backend_does_not_leak_into_other_threads():
         release.set()
         thread.join()
         assert tii.get_backend() == "mojo"
-    assert seen == ["torch"] and tii.get_backend() == "auto"
+    assert seen == ["reference"] and tii.get_backend() == "auto"
 
 
 def test_unknown_backend_raises():
@@ -101,6 +101,37 @@ def test_unknown_backend_raises():
         tii.set_backend("numpy")
     with pytest.raises(ValueError, match="one of"), tii.use_backend("numpy"):
         pass
+
+
+def test_torch_is_a_deprecated_name_for_reference():
+    """``"torch"``, the reference backend's old name, warns and selects it."""
+    with pytest.deprecated_call(match="'torch' is deprecated, use 'reference'") as rec:
+        tii.set_backend("torch")  # type: ignore[arg-type]
+    assert tii.get_backend() == "reference"
+    assert [w.filename for w in rec] == [__file__]  # points at the caller
+    tii.set_backend("auto")
+    with pytest.deprecated_call(match="'torch' is deprecated") as rec:
+        with tii.use_backend("torch"):  # type: ignore[arg-type]
+            assert tii.get_backend() == "reference"
+    assert [w.filename for w in rec] == [__file__]
+    assert tii.get_backend() == "auto"
+
+
+def test_torch_in_the_environment_variable_is_deprecated():
+    code = "import torch_image_interpolation as t; print(t.get_backend())"
+    result = subprocess.run(
+        [sys.executable, "-W", "always::DeprecationWarning", "-c", code],
+        env={**os.environ, "TORCH_IMAGE_INTERPOLATION_BACKEND": "torch"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "reference"
+    assert "DeprecationWarning" in result.stderr
+    assert (
+        "TORCH_IMAGE_INTERPOLATION_BACKEND 'torch' is deprecated, use 'reference'"
+        in result.stderr
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +156,7 @@ def test_missing_mojo_falls_back_with_a_warning(monkeypatch, fresh_kernels):
     assert "Mojo CPU kernels" in message
     assert warned[0].filename == __file__  # points at the user's call
 
-    with tii.use_backend("torch"):
+    with tii.use_backend("reference"):
         assert torch.equal(samples, sample_image_2d(image, coordinates))
     with tii.use_backend("mojo"), pytest.raises(RuntimeError, match="mojo and max"):
         sample_image_2d(image, coordinates)
@@ -144,7 +175,7 @@ def test_broken_kernels_fall_back_with_one_warning(monkeypatch, fresh_kernels):
 
     assert len(warned) == 1
     assert "import torch before numpy" in str(warned[0].message)
-    with tii.use_backend("torch"):
+    with tii.use_backend("reference"):
         assert torch.equal(samples, sample_image_2d(image, coordinates))
 
 
@@ -163,7 +194,7 @@ def test_strict_raises_instead_of_falling_back(monkeypatch, fresh_kernels):
 
     with pytest.raises(tii.MojoFallbackError, match="torch-image-interpolation"):
         sample_image_2d(*_image_and_coordinates())
-    with tii.use_backend("torch"):  # an explicit choice of torch is no fallback
+    with tii.use_backend("reference"):  # an explicit choice is no fallback
         sample_image_2d(*_image_and_coordinates())
 
 
@@ -248,7 +279,7 @@ def test_forked_after_use_falls_back_to_torch_with_a_warning(tmp_path):
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
                 samples = tii.sample_image_3d(image, coordinates)
-            with tii.use_backend("torch"):
+            with tii.use_backend("reference"):
                 expected = tii.sample_image_3d(image, coordinates)
             return (
                 tii.mojo_available("cpu"),

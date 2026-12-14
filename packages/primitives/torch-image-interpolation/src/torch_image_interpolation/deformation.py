@@ -311,6 +311,6 @@ def _unsupported_reason(
 
 def _use_mojo(frames: torch.Tensor, shifts: torch.Tensor) -> bool:
     """Whether the Mojo kernels run this call; see ``_api.should_use_mojo``."""
-    if get_backend() == "torch":
+    if get_backend() == "reference":
         return False
     return _api.accept_or_report(_unsupported_reason(frames, shifts))
