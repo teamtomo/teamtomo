@@ -89,8 +89,13 @@ def _warp_xml(
 
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
-        f'<TiltSeries ImageDimensionsAngstrom="{image_dimensions}" '
-        f'LevelAngleX="{level_x}" LevelAngleY="{level_y}">\n'
+        "<TiltSeries "
+        + (
+            f'ImageDimensionsAngstrom="{image_dimensions}" '
+            if image_dimensions is not None
+            else ""
+        )
+        + f'LevelAngleX="{level_x}" LevelAngleY="{level_y}">\n'
         f"<Angles>{lines(angles)}</Angles>\n"
         f"<UseTilt>{lines(use_tilt)}</UseTilt>\n"
         f"<AxisAngle>{lines([85.0] * n_tilts)}</AxisAngle>\n"
@@ -176,6 +181,34 @@ def test_from_warp_xml_applies_local_grids_by_default(tmp_path):
         path, local_shifts_2d=lambda projected: torch.zeros_like(projected)
     )
     assert torch.allclose(custom.project_points(point), unshifted)
+
+
+def test_from_warp_xml_image_size_from_stack_without_image_dimensions(tmp_path):
+    """No ImageDimensionsAngstrom: the grids are placed using the image size in
+    pixels from the stack header times pixel_spacing."""
+    pytest.importorskip("warpxmlfile")
+    mrcfile = pytest.importorskip("mrcfile")
+
+    def values(x, y, z):
+        return (10 * y + x, -(10 * y + x))
+
+    kwargs = {"grid_size": (3, 2), "grid_values": values}
+    with_dims = tmp_path / "with_dims.xml"
+    with_dims.write_text(_warp_xml(image_dimensions="4000, 3000", **kwargs))
+    without_dims = tmp_path / "without_dims.xml"
+    without_dims.write_text(_warp_xml(image_dimensions=None, **kwargs))
+    stack = tmp_path / "TS_1.mrc"  # 1600 x 1200 px at 2.5 A = 4000 x 3000 A
+    mrcfile.write(stack, np.zeros((3, 1200, 1600), dtype=np.int8))
+
+    points = torch.tensor([[0.0, 0.0, 0.0], [100.0, 700.0, -1200.0]])
+    expected = from_warp_xml(with_dims).project_points(points)
+    loaded = from_warp_xml(without_dims, image_path=stack)
+    assert torch.allclose(loaded.project_points(points), expected, atol=1e-3)
+
+    with pytest.raises(ValueError, match="ImageDimensionsAngstrom"):
+        from_warp_xml(without_dims)
+    plain = from_warp_xml(without_dims, apply_local_shifts=False)
+    assert plain.local_shifts_2d is None
 
 
 def test_from_warp_xml_non_square_grid_orientation(tmp_path):

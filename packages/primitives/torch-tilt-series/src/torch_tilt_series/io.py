@@ -146,11 +146,12 @@ def from_warp_xml(
     Warp's per-tilt local deformation grids (`GridMovementX/Y`, cubic
     B-splines through the node values) are applied by default: each tilt
     becomes a `CubicBSplineGrid2d` passing through its nodes, evaluated at the
-    projected position (normalised by `ImageDimensionsAngstrom`) and
-    subtracted, as Warp does. The position is clamped to the image, whereas
-    Warp evaluates the spline's last cell beyond the edge, so points that
-    project outside the image differ by 1-2 Angstrom.
-    Set `apply_local_shifts=False`
+    projected position and subtracted, as Warp does. The position is
+    normalised by `ImageDimensionsAngstrom`, or, when the XML has none, by the
+    image size in pixels from the header of `image_path` times
+    `pixel_spacing`. The position is clamped to the image, whereas Warp
+    evaluates the spline's last cell beyond the edge, so points that project
+    outside the image differ by 1-2 Angstrom. Set `apply_local_shifts=False`
     to keep the global model only, or pass `local_shifts_2d` to supply your
     own callable instead. The 4-D `GridVolumeWarp` of M has no equivalent in
     `TiltSeries` and is ignored.
@@ -206,7 +207,9 @@ def from_warp_xml(
                     grid_x.values,
                     grid_y.values,
                     idx_valid,
-                    xml.image_dimensions_angstrom,
+                    _warp_image_dimensions_angstrom(
+                        xml, xml_path, image_path, pixel_spacing
+                    ),
                     device,
                 )
 
@@ -305,11 +308,38 @@ def _warp_ctf(xml, tilt_indices: np.ndarray) -> dict:  # type: ignore[no-untyped
     }
 
 
+def _warp_image_dimensions_angstrom(
+    xml,  # type: ignore[no-untyped-def]
+    xml_path: Path,
+    image_path: Path | str | None,
+    pixel_spacing: float,
+) -> tuple[float, float]:
+    """(width, height) of the tilt images in Angstroms, for the deformation grids.
+
+    `ImageDimensionsAngstrom` from the XML when present, otherwise the image
+    size in pixels from the header of `image_path` times `pixel_spacing`.
+    """
+    if xml.image_dimensions_angstrom is not None:
+        width, height = xml.image_dimensions_angstrom[:2]
+        return float(width), float(height)
+    if image_path is None:
+        raise ValueError(
+            f"{xml_path} has no ImageDimensionsAngstrom, needed to place its local "
+            "deformation grids: pass image_path (the image size is read from its "
+            "header and multiplied by pixel_spacing) or apply_local_shifts=False"
+        )
+    import mrcfile
+
+    with mrcfile.open(image_path, header_only=True, permissive=True) as mrc:
+        width_px, height_px = int(mrc.header.nx), int(mrc.header.ny)
+    return width_px * pixel_spacing, height_px * pixel_spacing
+
+
 def _warp_local_shifts_2d(
     grid_x: np.ndarray,
     grid_y: np.ndarray,
     tilt_indices: np.ndarray,
-    image_dimensions_angstrom: tuple[float, ...] | None,
+    image_dimensions_angstrom: tuple[float, float],
     device: torch.device | str,
 ) -> LocalShiftFn:
     """Warp `GridMovementX/Y` node values -> a `local_shifts_2d` callable.
@@ -320,15 +350,7 @@ def _warp_local_shifts_2d(
     and subtracts the result. `tilt_indices` selects and orders the tilts kept
     in the `TiltSeries`. A grid of ones (`1x1`) is a constant per tilt.
     """
-    if image_dimensions_angstrom is None:
-        raise ValueError(
-            "the XML has no ImageDimensionsAngstrom; cannot place its local "
-            "deformation grids - pass apply_local_shifts=False"
-        )
-    width, height = (
-        float(image_dimensions_angstrom[0]),
-        float(image_dimensions_angstrom[1]),
-    )
+    width, height = image_dimensions_angstrom
     grids = []
     for t in tilt_indices:
         nodes = torch.as_tensor(np.stack([grid_x[t], grid_y[t]]), dtype=torch.float32)
