@@ -60,6 +60,41 @@ def pixel_spacing():
     return 1.0
 
 
+def _textured_movie(
+    field: DeformationField, shape: tuple[int, int], seed: int = 0
+) -> torch.Tensor:
+    """Warp one smooth random texture by a known field, one frame per field time."""
+
+    generator = torch.Generator().manual_seed(seed)
+    texture = torch.randn(shape, generator=generator)
+    kernel = torch.exp(-(torch.arange(-6, 7.0) ** 2) / (2 * 2.0**2))
+    kernel = kernel / kernel.sum()
+    texture = torch.nn.functional.conv2d(
+        texture[None, None], kernel[None, None, :, None], padding=(6, 0)
+    )
+    texture = torch.nn.functional.conv2d(
+        texture, kernel[None, None, None, :], padding=(0, 6)
+    )[0, 0]
+    t = field.resolution[0]
+    return correct_motion(
+        image=texture.expand(t, *shape).clone(),
+        deformation_field=field,
+        pixel_spacing=1.0,
+        device=torch.device("cpu"),
+    )
+
+
+def _sub_pixel_movie() -> tuple[torch.Tensor, torch.Tensor]:
+    """Frames shifted globally by fractions of a pixel, mostly within one pixel.
+
+    Returns the movie and the expected global field, (t, 2) yx in pixels: the
+    shifts that undo the motion, with their mean removed.
+    """
+    true = torch.tensor([[0.0, 0.0], [0.3, -0.4], [-0.6, 0.25], [1.7, -1.2]])
+    movie = _textured_movie(DeformationField(data=true.T[:, :, None, None]), (256, 256))
+    return movie, -(true - true.mean(dim=0))
+
+
 class TestEstimateGlobalMotion:
     """Tests for estimate_global_motion function."""
 
@@ -741,41 +776,6 @@ class TestFourierResolutionCropping:
         torch.testing.assert_close(
             result_cropped.data, result_uncropped.data, atol=0.5, rtol=0.5
         )
-
-
-def _textured_movie(
-    field: DeformationField, shape: tuple[int, int], seed: int = 0
-) -> torch.Tensor:
-    """Warp one smooth random texture by a known field, one frame per field time."""
-
-    generator = torch.Generator().manual_seed(seed)
-    texture = torch.randn(shape, generator=generator)
-    kernel = torch.exp(-(torch.arange(-6, 7.0) ** 2) / (2 * 2.0**2))
-    kernel = kernel / kernel.sum()
-    texture = torch.nn.functional.conv2d(
-        texture[None, None], kernel[None, None, :, None], padding=(6, 0)
-    )
-    texture = torch.nn.functional.conv2d(
-        texture, kernel[None, None, None, :], padding=(0, 6)
-    )[0, 0]
-    t = field.resolution[0]
-    return correct_motion(
-        image=texture.expand(t, *shape).clone(),
-        deformation_field=field,
-        pixel_spacing=1.0,
-        device=torch.device("cpu"),
-    )
-
-
-def _sub_pixel_movie() -> tuple[torch.Tensor, torch.Tensor]:
-    """Frames shifted globally by fractions of a pixel, mostly within one pixel.
-
-    Returns the movie and the expected global field, (t, 2) yx in pixels: the
-    shifts that undo the motion, with their mean removed.
-    """
-    true = torch.tensor([[0.0, 0.0], [0.3, -0.4], [-0.6, 0.25], [1.7, -1.2]])
-    movie = _textured_movie(DeformationField(data=true.T[:, :, None, None]), (256, 256))
-    return movie, -(true - true.mean(dim=0))
 
 
 class TestCrossCorrelationPatchGeometry:
