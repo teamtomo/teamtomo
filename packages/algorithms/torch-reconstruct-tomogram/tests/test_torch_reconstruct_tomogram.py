@@ -405,22 +405,16 @@ def _spy_on_preprocessing(monkeypatch):
     return calls
 
 
-def test_default_highpass_is_one_period_per_box(tmp_path, monkeypatch):
+def test_no_highpass_by_default(tmp_path, monkeypatch):
     calls = _spy_on_preprocessing(monkeypatch)
-    tilt_series = make_tilt_series(tmp_path)  # pixel spacing 1 A
+    tilt_series = make_tilt_series(tmp_path)
     reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8)
-    reconstruct_tomogram(
-        tilt_series, (16, 16, 16), sidelength=8, output_pixel_spacing=2.0
-    )
     reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8)
-    reconstruct_subvolume(
-        tilt_series, torch.zeros(3), sidelength=8, output_pixel_spacing=2.0
-    )
-    # a box of 8 voxels spans 8 A at 1 A per voxel, 16 A at 2 A per voxel
-    assert [c["low"] for c in calls] == [1 / 8, 1 / 16, 1 / 8, 1 / 16]
+    # preprocess_tilt_series_images' own defaults apply (low=0: only the mean)
+    assert calls == [{}, {}]
 
 
-def test_explicit_low_overrides_default_highpass(tmp_path, monkeypatch):
+def test_explicit_low_is_passed_to_preprocessing(tmp_path, monkeypatch):
     calls = _spy_on_preprocessing(monkeypatch)
     tilt_series = make_tilt_series(tmp_path)
     reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, low=0.0)
