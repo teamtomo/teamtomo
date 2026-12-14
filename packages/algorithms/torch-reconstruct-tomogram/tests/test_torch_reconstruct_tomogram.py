@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import torch
+from torch_affine_utils.transforms_3d import Rz
 from torch_tilt_series import TiltSeries, load_tilt_series_images
 
 import torch_reconstruct_tomogram
@@ -208,7 +209,18 @@ def test_reconstruct_tomogram_batch_size(device, tmp_path):
     assert diff <= 1e-6 * recon_no_batch.abs().max()
 
 
-def test_reconstruct_subvolume_rotation_includes_tomo2sample(tmp_path, monkeypatch):
+def _scaled_sheared_rz(angle):
+    m = Rz(torch.tensor(angle), device="cpu")
+    shear_scale = torch.eye(4)
+    shear_scale[1, 2] = 0.2  # y += 0.2 x
+    shear_scale[0, 0] = 1.1  # z scaled
+    return shear_scale @ m
+
+
+@pytest.mark.parametrize("levelled2tomo", ["rotation", "rotation_scale_shear"])
+def test_reconstruct_subvolume_rotation_includes_tomo2sample(
+    levelled2tomo, tmp_path, monkeypatch
+):
     """The Fourier-insertion rotation must be the tomogram -> detector
     rotation (projection_matrices' rotation composed with tomo2sample's),
     not just projection_matrices' sample -> detector rotation alone.
@@ -218,12 +230,13 @@ def test_reconstruct_subvolume_rotation_includes_tomo2sample(tmp_path, monkeypat
     sample2tomo is the default identity, which is why this needs its own
     explicit test rather than relying on the (identity-only) tests above.
     """
-    from torch_affine_utils.transforms_3d import Rz
-
     import torch_reconstruct_tomogram.reconstruct as reconstruct_module
 
     tilt_series = make_tilt_series(tmp_path)
-    tilt_series.levelled2tomo = Rz(torch.tensor(37.0), device="cpu")
+    if levelled2tomo == "rotation":
+        tilt_series.levelled2tomo = Rz(torch.tensor(37.0), device="cpu")
+    else:  # levelled2tomo is an arbitrary transform, not only a rotation
+        tilt_series.levelled2tomo = _scaled_sheared_rz(37.0)
 
     captured = {}
     real_insert = reconstruct_module.insert_central_slices_rfft_3d_multichannel
@@ -243,6 +256,11 @@ def test_reconstruct_subvolume_rotation_includes_tomo2sample(tmp_path, monkeypat
     )
     expected = torch.linalg.pinv(expected_forward)
     assert torch.allclose(captured["rotation_matrices"], expected, atol=1e-5)
+    # it is the exact inverse of the tomogram -> detector transform
+    identity = torch.eye(3).expand_as(expected_forward)
+    assert torch.allclose(
+        captured["rotation_matrices"] @ expected_forward, identity, atol=1e-5
+    )
 
 
 @pytest.mark.parametrize("device", DEVICES)

@@ -71,7 +71,7 @@ def _reconstruct_subvolume(
     rotation_matrices = (
         tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
     )
-    rotation_matrices = torch.linalg.pinv(rotation_matrices)
+    rotation_matrices = torch.linalg.inv(rotation_matrices)
 
     sidelength_padded_output = int(_PAD_FACTOR * sidelength)
     sidelength_padded_native = max(
