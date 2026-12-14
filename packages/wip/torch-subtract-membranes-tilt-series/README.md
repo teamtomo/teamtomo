@@ -22,9 +22,15 @@ subtracted, membranes, transfer = subtract_membranes(tilt_series, images, model,
    signed offset s from the midsurface. This needs no skeletonisation and no
    nearest-neighbour search. Voxels with |s| up to `band_halfwidth` form the
    band. Each connected component of the mask is one membrane.
+   The Hessian gives n only up to sign, so the normals are then oriented
+   consistently along each membrane (`orient_normals`): the sign is propagated
+   over a minimum spanning tree of neighbouring band voxels, weighted by
+   1 - |n_i . n_j| (Hoppe et al., 1992). Each piece is then flipped to point
+   outward from its centroid, which is outward for closed membranes.
 2. **Model** (`MembraneModel`). density(x) = amplitude(x) *
-   profile_c(|s(x) - n(x) . u(x)|). The model has three parts:
-   - profile_c: one unsigned 1D profile per membrane.
+   profile_c(s(x) - n(x) . u(x)). The model has three parts:
+   - profile_c: one signed 1D profile per membrane, so an asymmetric bilayer
+     is modelled (`signed=False` gives an unsigned profile of |s - n . u|).
    - u: a smooth midsurface displacement (cubic B-spline grid).
    - amplitude: a smooth scale (cubic B-spline grid).
 
@@ -41,7 +47,8 @@ subtracted, membranes, transfer = subtract_membranes(tilt_series, images, model,
 
 ## Limitations
 
-- Unsigned profiles: the bilayer is treated as symmetric.
+- Normal orientation is only outward for closed membranes; for open sheets
+  it is consistent along the sheet but its direction is arbitrary.
 - Global alignment only: the local shifts of a `TiltSeries` are ignored.
 - Membranes closer together than about twice `sigma` are merged by the
   smoothing.
