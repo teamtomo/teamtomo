@@ -7,6 +7,7 @@ from torch_subtract_membranes_tilt_series import (
     membrane_geometry,
     project_voxels,
     radial_shells,
+    upsample_geometry,
     voxel_projection_matrices,
 )
 
@@ -104,3 +105,33 @@ def test_fit_transfer_recovers_per_shell_filter():
     i_rfft = p_rfft * true[:, shells]
     transfer = fit_transfer(i_rfft, p_rfft, shells, 4, regularisation=0.0)
     torch.testing.assert_close(transfer, true)
+
+
+def test_upsampled_geometry_matches_plane():
+    probabilities, _ = _slab()
+    g = membrane_geometry(
+        probabilities, sigma=2.5, band_halfwidth=5, min_membrane_voxels=10
+    )
+    fine = upsample_geometry(g, 2, band_halfwidth=4)
+    assert fine.shape == (64, 96, 96)
+    assert len(fine.voxels) > 6 * len(g.voxels[g.offset.abs() <= 4])
+    # coarse coordinates of the fine voxels (both grids centred at shape // 2)
+    z, y = fine.voxels[:, 0] / 2, fine.voxels[:, 1] / 2
+    true = (z - (15.3 + 0.2 * (y - 24))) / (1 + 0.2**2) ** 0.5
+    interior = (y > 8) & (y < 40)
+    signed = fine.offset[interior] / 2 * fine.normal[interior, 0].sign()
+    assert (signed - true[interior]).abs().mean() < 0.3
+
+
+def test_projection_gradient():
+    ts = TiltSeries(
+        tilt_angles=torch.tensor([0.0, 35.0]),
+        tilt_axis_angle=torch.tensor([10.0, 10.0]),
+        sample_translations=torch.zeros(2, 2),
+    )
+    m = voxel_projection_matrices(ts, (6, 10, 10), pixel_spacing=1.0)
+    voxels = torch.randint(0, 6, (20, 3))
+    values = torch.randn(20, dtype=torch.float64, requires_grad=True)
+    assert torch.autograd.gradcheck(
+        lambda v: project_voxels(v, voxels, m, (10, 10)), (values,)
+    )

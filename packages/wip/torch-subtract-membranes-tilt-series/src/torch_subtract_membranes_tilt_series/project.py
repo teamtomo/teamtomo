@@ -52,19 +52,44 @@ def project_voxels(
     projections: torch.Tensor
         `(t, h, w)` projected images.
     """
+    return _Project.apply(values, voxels, matrices, image_shape)
+
+
+def _bilinear_corners(voxels, matrix, image_shape):
+    """Flat pixel index and bilinear weight of each voxel's 4 corners in one tilt."""
     h, w = image_shape
-    n_tilts = matrices.shape[0]
     zyxw = torch.cat([voxels.float(), torch.ones_like(voxels[:, :1])], dim=-1)
-    centre = torch.tensor([h // 2, w // 2], device=values.device)
-    out = values.new_zeros(n_tilts * h * w)
-    for t in range(n_tilts):
-        yx = zyxw @ matrices[t].T + centre
-        y0, x0 = yx.floor().long().unbind(-1)
-        fy, fx = (yx - yx.floor()).unbind(-1)
-        for dy, wy in ((0, 1 - fy), (1, fy)):
-            for dx, wx in ((0, 1 - fx), (1, fx)):
-                y, x = y0 + dy, x0 + dx
-                inside = (y >= 0) & (y < h) & (x >= 0) & (x < w)
-                idx = t * h * w + (y * w + x).clamp(0, h * w - 1)
-                out = out.index_add(0, idx, values * wy * wx * inside)
-    return out.view(n_tilts, h, w)
+    centre = torch.tensor([h // 2, w // 2], device=voxels.device)
+    yx = zyxw @ matrix.T + centre
+    y0, x0 = yx.floor().long().unbind(-1)
+    fy, fx = (yx - yx.floor()).unbind(-1)
+    for dy, wy in ((0, 1 - fy), (1, fy)):
+        for dx, wx in ((0, 1 - fx), (1, fx)):
+            y, x = y0 + dy, x0 + dx
+            inside = (y >= 0) & (y < h) & (x >= 0) & (x < w)
+            yield (y * w + x).clamp(0, h * w - 1), wy * wx * inside
+
+
+class _Project(torch.autograd.Function):
+    """Linear splatting; the backward gathers instead of saving the corners."""
+
+    @staticmethod
+    def forward(ctx, values, voxels, matrices, image_shape):  # type: ignore[override]
+        h, w = image_shape
+        out = values.new_zeros(matrices.shape[0], h * w)
+        for t in range(matrices.shape[0]):
+            for idx, weight in _bilinear_corners(voxels, matrices[t], image_shape):
+                out[t].index_add_(0, idx, values * weight)
+        ctx.save_for_backward(voxels, matrices)
+        ctx.image_shape = image_shape
+        return out.view(-1, h, w)
+
+    @staticmethod
+    def backward(ctx, grad_output):  # type: ignore[override]
+        voxels, matrices = ctx.saved_tensors
+        grad = grad_output.new_zeros(len(voxels))
+        flat = grad_output.reshape(matrices.shape[0], -1)
+        for t in range(matrices.shape[0]):
+            for idx, weight in _bilinear_corners(voxels, matrices[t], ctx.image_shape):
+                grad += flat[t][idx] * weight
+        return grad, None, None, None
