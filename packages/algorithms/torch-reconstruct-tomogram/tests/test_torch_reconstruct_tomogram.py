@@ -396,20 +396,14 @@ def _point_peaks(tilt_series, points, size=128, sidelength=64):
 
 
 @pytest.mark.parametrize("geometry", GEOMETRIES)
-def test_reconstruction_follows_non_rotation_geometry(geometry):
+def test_reconstruction_follows_non_rotation_geometry(geometry, tmp_path):
     """Points away from the subvolume center come out as sharp as with only the
     tilt rotation when the projection also rotates (levelled2tomo), scales
     (per-tilt scales) or shears (levelled2tomo)."""
-    tilt_angles = torch.arange(-60.0, 61.0, 5.0)
     g = torch.Generator().manual_seed(0)
     points = (torch.rand(30, 3, generator=g) - 0.5) * torch.tensor([16.0, 44.0, 44.0])
     points = points[points[:, 1:].norm(dim=-1) > 12]  # away from the center
-    rotation_only = TiltSeries(
-        tilt_angles=tilt_angles,
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros(len(tilt_angles), 2),
-        pixel_spacing=1.0,
-    )
+    rotation_only = make_tilt_series(tmp_path)  # images are rendered in memory
     other = _with_geometry(rotation_only, geometry)
     baseline = _point_peaks(rotation_only, points).mean()
     assert _point_peaks(other, points).mean() > 0.9 * baseline
