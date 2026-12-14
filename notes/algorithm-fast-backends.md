@@ -70,7 +70,7 @@ single win so far**; the algorithm-level restructuring below comes on top.
 
 | option | what | measured | verdict |
 |---|---|---|---|
-| **(a) compose better in torch** | restructure the pipeline, no new kernels | interleaved A/B medians: tomogram 1.55x CPU, 3.0x MPS; subvolumes 1.6-2.6x CPU and 3.8x less memory; on MPS 128 subvolumes run in 0.5 s / 2.3 GB where the reference runs out of memory | **do it**: biggest win, keeps autograd, all devices, zero build |
+| **(a) compose better in torch** | restructure the pipeline, no new kernels | idle-machine A/B medians: tomogram 1.5x CPU, 1.8x MPS; subvolumes 1.45x CPU, 1.8x MPS and 3.8x less memory; on MPS 128 subvolumes run in 0.5 s / 2.3 GB where the reference runs out of memory | **do it**: biggest win, keeps autograd, all devices, zero build |
 | **(b) `torch.compile`** | compile the per-chunk function | no gain on either implementation, slower in most rows (table below), 4-150 s compile; inductor's fake FFT kernel has wrong strides for a non-last-axis c2c (torch 2.10), so the pruned FFT must run eagerly | **no**: FFTs and the Mojo insertion are opaque to inductor; only a few elementwise passes are left to fuse |
 | **(c) fused Mojo pipeline** | one kernel set for crop -> insert -> normalise -> irfft -> crop | not built. After (a), per patch: FFTs 54% CPU / 35% MPS, insertion (already Mojo) 26% / 25%; everything a kernel could fuse (crop, normalise, wrap-crops, multiply) is ~9% CPU / ~25% MPS | **not now**: ceiling ~1.1x CPU / ~1.3x MPS for kernels + backward kernels + GPU validation to maintain. A Mojo FFT won't beat vDSP / MPSGraph / cuFFT |
 | **(d1) primitive variants** | add to the *primitive* what the algorithm needs: insertion with one shared weight volume when poses are shared | private-kernel experiment: insertion 5.2 -> 3.7 ms/patch on MPS, -4 B/voxel/patch | **yes, in torch-fourier-slice**, with its own reference + parity tests |
@@ -105,8 +105,8 @@ budget-chunked).
 **Caveat: the machine was shared.** Another user process held ~10 CPU cores
 (load average ~13) through every run, and the GPU numbers swing up to 5x
 between identical calls. Each row below is a single run; read the ratios in the
-interleaved A/B table, not the absolute times. A re-run on a quiet machine, and
-on CUDA, is still to do.
+interleaved A/B table, not the absolute times. The idle-machine re-run is at
+the end of this section; CUDA is still to do.
 
 Interleaved A/B (`benchmarks/bench_ab.py`, 5 alternating pairs in one process,
 median of per-pair ratios; tomogram = 128 x 1024 x 1024 slab, 512 patches, batch 16;
@@ -151,13 +151,27 @@ above the loaded images, and the tomogram output alone is 2 GB):
 | subvolumes | mps | auto | compiled-reference | out of memory | | |
 | subvolumes | mps | auto | compiled-fused | 1.70 | 7.57 | 3.31 |
 
+Re-run on the idle machine (load average 2.2 at start), after the merge: the
+package against the oracle, `benchmarks/bench_ab.py --pairs 5`, same sizes
+(`benchmarks/results/m4pro_ab.md` in the package):
+
+| case | device | oracle (median s) | package (median s) | speed-up (median, range) |
+|---|---|---:|---:|---|
+| tomogram slab | CPU | 17.98 | 11.77 | 1.52x (1.52-1.53) |
+| tomogram slab | MPS | 3.12 | 1.77 | 1.76x (1.75-1.77) |
+| 48 subvolumes | CPU | 1.68 | 1.16 | 1.45x (1.45-1.47) |
+| 48 subvolumes | MPS | 0.43 | 0.24 | 1.79x (1.71-1.83) |
+
+The shared-machine MPS ratios (3x, 1.13x) were contention artefacts; trust these.
+
 Reading it:
 
 - **Subvolumes are where (a) matters most.** The reference has no batching, so
   memory grows ~85 MB per 96^3 subvolume: 7.2 GB for 128 on CPU (the first call
   swapped: 72 s), and out of memory on MPS. The fused path does them in
   1.9-2.3 GB and 0.5 s on MPS.
-- **Tomogram**: 1.4x CPU / 1.25x MPS in the single runs, 1.55x / 3x interleaved.
+- **Tomogram**: 1.4x CPU / 1.25x MPS in the single runs, 1.55x / 3x interleaved
+  on the shared machine, 1.5x / 1.8x on the idle one.
   Peak memory is about the same at equal `batch_size` (the 2 GB output and
   the fused path's 0.3 GB zero-padded image copy dominate; per patch the fused path
   holds ~57 MB vs ~85 MB). The real memory win is that `batch_size=None` no longer
@@ -272,4 +286,4 @@ really a missing primitive variant.
    on a custom Function's output) goes away with the old code.
 5. **Memory:** `batch_size` is replaced by `max_memory_gb` (default 2) on both
    `reconstruct_tomogram` and `reconstruct_subvolume`.
-6. **Numbers:** the A/B is re-run on an idle Mac for the package PR; CUDA later.
+6. **Numbers:** re-run on an idle Mac (section 4): 1.5x CPU, 1.8x MPS; CUDA later.
