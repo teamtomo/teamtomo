@@ -26,7 +26,7 @@ name = "torch-ctf-estimation"
 dynamic = ["version"]
 description = "Contrast transfer function estimation for cryo-EM images in PyTorch"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
 authors = [
     { name = "Alister Burt", email = "alisterburt@gmail.com" },
@@ -36,7 +36,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -44,7 +43,7 @@ classifiers = [
 ]
 dependencies = [
     "einops",
-    "numpy",
+    "numpy>=2.3",
     "pydantic>=2.0,<3",
     "scipy",
     "teamtomo-basemodel",

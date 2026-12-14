@@ -28,7 +28,7 @@ name = "torch-segment-micrograph"
 dynamic = ["version"]
 description = "Segment features in cryo-EM micrographs and tilt images"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
 authors = [{ name = "Alister Burt", email = "alisterburt@gmail.com" }]
 # https://pypi.org/classifiers/
@@ -36,7 +36,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -45,7 +44,7 @@ classifiers = [
 # Add your package dependencies here
 dependencies = [
     "torch",
-    "numpy",
+    "numpy>=2.3",
     "einops",
     "pooch",
     "tiler",
@@ -60,7 +59,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 [dependency-groups]
 test = ["pytest", "pytest-cov"]
 # dependencies of the training scripts in training/, not needed for inference
-train = ["einops", "numpy", "lightning", "torchvision", "imageio", "typer", "zenodo-get"]
+train = ["einops", "numpy>=2.3", "lightning", "torchvision", "imageio", "typer", "zenodo-get"]
 dev = [
     { include-group = "test" },
     "ipython",

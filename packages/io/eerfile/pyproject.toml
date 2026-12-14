@@ -48,7 +48,7 @@ dependencies = [
     # metadata parsing, and the reference decoder (tifffile + imagecodecs)
     "tifffile>=2025.10.16",
     "imagecodecs",
-    "numpy",
+    "numpy>=2.3",
     "pydantic",
     "torch",
     # native Mojo decoder (CPU and GPU) wherever wheels exist; elsewhere (Windows,

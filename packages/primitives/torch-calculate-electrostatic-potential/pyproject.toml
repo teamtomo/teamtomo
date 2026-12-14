@@ -29,7 +29,7 @@ name = "torch-calculate-electrostatic-potential"
 dynamic = ["version"]
 description = "Differentiable Cryo-EM electrostatic potential calculator with PyTorch."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
 authors = [
     { name = "Volodymyr Masalitin", email = "volodymyr.masalitin@ista.ac.at" },
@@ -40,7 +40,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -49,7 +48,7 @@ classifiers = [
 # Add your package dependencies here
 dependencies = [
     "torch>=2.0.0",
-    "numpy>=1.21.0",
+    "numpy>=2.3",
     "gemmi",
     "torch-structure-manipulation",
     "tqdm>=4.60.0",

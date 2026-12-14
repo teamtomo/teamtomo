@@ -45,7 +45,7 @@ classifiers = [
     "Operating System :: Unix",
     "Operating System :: MacOS",
 ]
-dependencies = ["numpy"]
+dependencies = ["numpy>=2.3"]
 
 [dependency-groups]
 test = ["pytest", "pytest-cov"]

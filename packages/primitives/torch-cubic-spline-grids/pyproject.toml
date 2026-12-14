@@ -9,7 +9,7 @@ name = "torch-cubic-spline-grids"
 dynamic = ["version"]
 description = "Cubic spline interpolation on multidimensional grids in PyTorch"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = {text = "BSD 3-Clause License"}
 authors = [
   {email = "alisterburt@gmail.com"},
@@ -19,7 +19,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -27,7 +26,7 @@ classifiers = [
 ]
 dependencies = [
     "torch",
-    "numpy",
+    "numpy>=2.3",
     "einops",
     "typing-extensions",
 ]
