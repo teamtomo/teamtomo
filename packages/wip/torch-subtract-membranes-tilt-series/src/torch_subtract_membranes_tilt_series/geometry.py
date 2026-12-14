@@ -315,3 +315,56 @@ def orient_normals(
         shape=g.shape,
         oriented=True,
     )
+
+
+def _upsample_shift(shape: tuple[int, ...], factor: int) -> torch.Tensor:
+    """Fine index of coarse voxel 0 (both grids centred at shape // 2)."""
+    return torch.tensor([(factor * n) // 2 - factor * (n // 2) for n in shape])
+
+
+def upsample_geometry(
+    geometry: MembraneGeometry, factor: int, band_halfwidth: float
+) -> MembraneGeometry:
+    """Geometry on a grid `factor` times finer, from a coarse geometry.
+
+    Each coarse band voxel x is split into `factor**3` fine voxels at
+    x + k / factor (k in [0, factor)^3, coarse units), with the offset of
+    each from the coarse voxel's tangent plane, s + n . k / factor. Both
+    grids are centred at shape // 2, as in the projection.  Use it to model
+    membranes at a finer pixel spacing than the segmentation.
+
+    Parameters
+    ----------
+    geometry: MembraneGeometry
+        Coarse geometry. Its band should reach a little past
+        `band_halfwidth` so the fine band is complete at its edges.
+    factor: int
+        Upsampling factor.
+    band_halfwidth: float
+        Fine voxels with `|offset| <= band_halfwidth` (coarse voxels) are kept.
+
+    Returns
+    -------
+    geometry: MembraneGeometry
+        Fine geometry; voxels, offsets and shape in fine voxels.
+    """
+    g = geometry
+    device = g.voxels.device
+    k = torch.stack(
+        torch.meshgrid(*[torch.arange(factor, device=device)] * 3, indexing="ij"), -1
+    ).reshape(-1, 3)
+    shift = _upsample_shift(g.shape, factor).to(device)
+    voxels = (factor * g.voxels[:, None] + shift + k).reshape(-1, 3)
+    offset = (g.offset[:, None] + (g.normal @ k.T.float()) / factor).reshape(-1)
+    normal = g.normal[:, None].expand(-1, len(k), -1).reshape(-1, 3)
+    label = g.label[:, None].expand(-1, len(k)).reshape(-1)
+    keep = offset.abs() <= band_halfwidth
+    return MembraneGeometry(
+        voxels=voxels[keep],
+        offset=factor * offset[keep],
+        normal=normal[keep],
+        label=label[keep],
+        n_membranes=g.n_membranes,
+        shape=tuple(factor * n for n in g.shape),  # type: ignore[arg-type]
+        oriented=g.oriented,
+    )

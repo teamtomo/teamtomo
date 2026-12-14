@@ -10,7 +10,10 @@ from torch_subtract_membranes_tilt_series.fit import (
     fit_transfer,
     radial_shells,
 )
-from torch_subtract_membranes_tilt_series.geometry import membrane_geometry
+from torch_subtract_membranes_tilt_series.geometry import (
+    membrane_geometry,
+    upsample_geometry,
+)
 from torch_subtract_membranes_tilt_series.model import MembraneModel
 from torch_subtract_membranes_tilt_series.project import (
     project_voxels,
@@ -32,6 +35,7 @@ def model_membranes(
     grid_spacing: float = 12.0,
     learning_rate: float = 0.05,
     signed: bool = True,
+    volume_pixel_spacing: float | None = None,
     verbose: bool = True,
 ) -> MembraneModel:
     """Build a 3D membrane model and refine it against the tilt images.
@@ -51,11 +55,13 @@ def model_membranes(
     images: torch.Tensor
         `(t, h, w)` preprocessed tilt images at `pixel_spacing`.
     tomogram: torch.Tensor
-        `(d, h, w)` tomogram at `pixel_spacing`, reconstructed from `images`.
+        `(d, h, w)` tomogram at `volume_pixel_spacing`, reconstructed from
+        the tilt series.
     probabilities: torch.Tensor
         `(d, h, w)` membrane probabilities for `tomogram`.
     pixel_spacing: float
-        Pixel spacing of images, tomogram and probabilities, in Angstroms.
+        Pixel spacing of `images`, in Angstroms. The model is built on a grid
+        with this spacing.
     n_iterations: int
         Refinement steps; 0 keeps the tomogram profiles.
     tilts_per_iteration: int
@@ -63,16 +69,23 @@ def model_membranes(
     n_shells: int
         Radial shells of the transfer function.
     band_halfwidth: float
-        Half width of the modelled band around each midsurface, in voxels.
+        Half width of the modelled band around each midsurface, in tomogram
+        voxels.
     sigma: float
-        Smoothing of the probabilities for the geometry, in voxels.
+        Smoothing of the probabilities for the geometry, in tomogram voxels.
     grid_spacing: float
-        Control point spacing of displacement and amplitude grids, in voxels.
+        Control point spacing of displacement and amplitude grids, in
+        tomogram voxels.
     learning_rate: float
         Adam learning rate.
     signed: bool
         Signed (asymmetric) profiles, along normals oriented consistently
         over each membrane; outward for closed membranes.
+    volume_pixel_spacing: float | None
+        Pixel spacing of `tomogram` and `probabilities`, an integer multiple
+        of `pixel_spacing` (default: equal to it). If coarser, the geometry
+        found on the tomogram grid is upsampled to the image pixel spacing
+        (`upsample_geometry`).
     verbose: bool
         Print progress.
 
@@ -81,13 +94,27 @@ def model_membranes(
     model: MembraneModel
     """
     start = time.perf_counter()
+    factor = 1
+    if volume_pixel_spacing is not None:
+        factor = round(volume_pixel_spacing / pixel_spacing)
+        if abs(factor * pixel_spacing - volume_pixel_spacing) > 1e-3 * pixel_spacing:
+            raise ValueError("volume_pixel_spacing must be a multiple of pixel_spacing")
     geometry = membrane_geometry(
-        probabilities, sigma=sigma, band_halfwidth=band_halfwidth, orient=signed
+        probabilities,
+        sigma=sigma,
+        band_halfwidth=band_halfwidth + (1 if factor > 1 else 0),
+        orient=signed,
     )
+    if factor > 1:
+        geometry = upsample_geometry(geometry, factor, band_halfwidth)
     model = MembraneModel(
-        geometry, band_halfwidth, grid_spacing=grid_spacing, signed=signed
+        geometry,
+        factor * band_halfwidth,
+        grid_spacing=factor * grid_spacing,
+        signed=signed,
+        field_step=factor,
     )
-    model.init_profiles_from_volume(tomogram)
+    model.init_profiles_from_volume(tomogram, factor=factor)
     model.profiles.data /= model.profiles.data.std()
     if verbose:
         print(

@@ -16,6 +16,7 @@ from torch_subtract_membranes_tilt_series.geometry import (
     MembraneGeometry,
     membrane_geometry,
     orient_normals,
+    upsample_geometry,
 )
 from torch_subtract_membranes_tilt_series.model import MembraneModel
 from torch_subtract_membranes_tilt_series.project import (
@@ -38,5 +39,6 @@ __all__ = [
     "project_voxels",
     "radial_shells",
     "subtract_membranes",
+    "upsample_geometry",
     "voxel_projection_matrices",
 ]
