@@ -413,6 +413,7 @@ def test_device_move():
     assert "cuda" in str(ts.tilt_axis_angle.device)
     assert "cuda" in str(ts.sample_translations.device)
     assert "cuda" in str(ts.x_tilts.device)
+    assert "cuda" in str(ts.scales.device)
     assert "cuda" in str(ts.sample2levelled.device)
     assert "cuda" in str(ts.levelled2tomo.device)
 
@@ -570,6 +571,7 @@ def test_copy(pixel_spacing):
         "tilt_axis_angle",
         "sample_translations",
         "x_tilts",
+        "scales",
         "sample2levelled",
         "levelled2tomo",
         "image_indices",
@@ -613,14 +615,3 @@ def test_scales_round_trip_to_sample_space():
     zyxw = ts.project_points(point_sample, output_zyxw=True)
     recovered = (ts.scope2sample @ ts.detector2scope @ zyxw[..., None])[..., :3, 0]
     assert torch.allclose(recovered, point_sample[:, None].expand(-1, 3, -1), atol=1e-4)
-
-
-def test_copy_and_to_keep_scales():
-    ts = make_tilt_series()
-    ts.scales = torch.tensor([1.05, 1.0, 0.97])
-    copied = ts.copy()
-    assert torch.equal(copied.scales, ts.scales)
-    copied.scales += 1
-    assert torch.equal(ts.scales, torch.tensor([1.05, 1.0, 0.97]))
-    ts.to("cpu")
-    assert torch.equal(ts.scales, torch.tensor([1.05, 1.0, 0.97]))

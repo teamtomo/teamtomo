@@ -43,12 +43,8 @@ def _reconstruct_subvolume(
     points_zyx = torch.as_tensor(_writable(points_zyx), device=device).float()
     points_zyx, ps = einops.pack([points_zyx], "* zyx")
 
-    # Fourier-insertion matrices: the linear part L of the tomogram -> detector
-    # projection (projection_matrices is sample -> detector only, so
-    # tomo2sample comes first). For d = L p, detector frequency k lies at
-    # volume frequency L^T k (Fourier slice theorem), so the slices are
-    # inserted with L^T: for a rotation that is L^-1, and the per-tilt scales
-    # in L scale each patch's contents consistently with its position
+    # insert with the transpose of the tomogram -> detector projection (Fourier
+    # slice theorem); it includes the per-tilt scales
     projection = (
         tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
     )
