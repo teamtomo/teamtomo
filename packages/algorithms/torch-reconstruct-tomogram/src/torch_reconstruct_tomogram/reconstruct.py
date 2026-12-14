@@ -71,8 +71,6 @@ def _reconstruct_subvolume(
     rotation_matrices = (
         tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
     )
-    # a valid geometry is always invertible; inv (unlike pinv, which needs an
-    # SVD) also runs natively on MPS
     rotation_matrices = torch.linalg.inv(rotation_matrices)
 
     sidelength_padded_output = int(_PAD_FACTOR * sidelength)

@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import torch
+from torch_affine_utils.transforms_3d import Rz
 from torch_tilt_series import TiltSeries, load_tilt_series_images
 
 import torch_reconstruct_tomogram
@@ -209,8 +210,6 @@ def test_reconstruct_tomogram_batch_size(device, tmp_path):
 
 
 def _scaled_sheared_rz(angle):
-    from torch_affine_utils.transforms_3d import Rz
-
     m = Rz(torch.tensor(angle), device="cpu")
     shear_scale = torch.eye(4)
     shear_scale[1, 2] = 0.2  # y += 0.2 x
@@ -231,8 +230,6 @@ def test_reconstruct_subvolume_rotation_includes_tomo2sample(
     sample2tomo is the default identity, which is why this needs its own
     explicit test rather than relying on the (identity-only) tests above.
     """
-    from torch_affine_utils.transforms_3d import Rz
-
     import torch_reconstruct_tomogram.reconstruct as reconstruct_module
 
     tilt_series = make_tilt_series(tmp_path)
