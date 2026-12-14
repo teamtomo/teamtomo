@@ -74,9 +74,8 @@ def fit_tilt_series(
     squares. Refining the tilt-axis angle or the tilt angles makes it
     non-linear; all cases are solved with L-BFGS from the starting geometry.
     The angles are optimized in units of the distance they move a point at
-    the RMS radius of the points, in Angstroms like the shifts and points. In
-    contrast, in degrees their gradients are orders of magnitude larger than
-    those of the shifts, and L-BFGS stalls.
+    the RMS radius of the points, in Angstroms. This puts the gradients on the
+    same scale.
 
     Gauge: a rigid translation of the tomogram (moving every point and
     compensating with the per-tilt shifts) does not change the projections.
