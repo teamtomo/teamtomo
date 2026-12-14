@@ -33,40 +33,12 @@ class TiltAlignResult:
     weights : torch.Tensor
         `(n_points, n_tilts)` final weight of each observation: 0 where not
         observed or rejected by the robust fit.
-    scales : torch.Tensor
-        `(n_tilts,)` per-tilt scale of the detector positions about the
-        detector center (all 1 unless `refine_scale`). `TiltSeries` has no
-        scale, so `tilt_series.project_points` alone does not include it: the
-        fitted positions are `scales * (projected - shifts) + shifts`, with
-        `shifts = tilt_series.sample_translations` (see `project_points`).
     """
 
     tilt_series: TiltSeries
     points_zyx: torch.Tensor
     residuals_yx: torch.Tensor
     weights: torch.Tensor
-    scales: torch.Tensor
-
-    def project_points(self, points_zyx: torch.Tensor) -> torch.Tensor:
-        """Detector yx positions (Angstroms) of points under the fit, scales included.
-
-        Parameters
-        ----------
-        points_zyx : torch.Tensor
-            `(n_points, 3)` zyx positions in Angstroms, relative to the
-            tomogram center.
-
-        Returns
-        -------
-        torch.Tensor
-            `(n_points, n_tilts, 2)` detector positions, yx, in Angstroms
-            relative to the detector center.
-        """
-        return _apply_scales(
-            self.tilt_series.project_points(points_zyx),
-            self.scales,
-            self.tilt_series.sample_translations,
-        )
 
     @property
     def rms_residual(self) -> float:
@@ -113,7 +85,7 @@ def fit_tilt_series(
     it. When tilt angles are refined, the angle of the tilt closest to 0 is
     held fixed, since a common offset of all tilt angles is equivalent to
     rotating the points. Likewise the scale of the tilt closest to 0 is held
-    at 1, since a common scale of all tilts is equivalent to scaling the
+    fixed, since a common scale of all tilts is equivalent to scaling the
     points.
 
     Parameters
@@ -140,12 +112,10 @@ def fit_tilt_series(
     refine_tilt_angles : bool
         Refine each tilt angle, except the one closest to 0.
     refine_scale : bool
-        Refine a free scale per tilt, except the one closest to 0, applied to
-        the detector positions about the detector center:
-        `scale * (projected - shift) + shift`. Absorbs a change in the size of
-        the specimen's projection between tilts (e.g. dose-dependent specimen
-        expansion, or a magnification change). Returned as
-        `TiltAlignResult.scales`.
+        Refine the per-tilt scale of the projected positions about the
+        detector center (`TiltSeries.scales`), except for the tilt closest
+        to 0. Absorbs a change in the size of the specimen's projection
+        between tilts, e.g. dose-dependent specimen expansion.
     robust : bool
         Down-weight outlying observations with a Tukey biweight on the
         residual length, re-estimated over `n_robust_iterations` fits.
@@ -163,8 +133,8 @@ def fit_tilt_series(
     Returns
     -------
     TiltAlignResult
-        The fitted geometry as a new `TiltSeries`, the 3D points, residuals,
-        weights and per-tilt scales.
+        The fitted geometry as a new `TiltSeries`, the 3D points, residuals
+        and weights.
     """
     device = tilt_series.device
     tracks = torch.as_tensor(tracks_yx, dtype=torch.float32, device=device)
@@ -180,6 +150,7 @@ def fit_tilt_series(
     ts = tilt_series.copy()
     tilt_angles0 = ts.tilt_angles.clone()
     axis0 = ts.tilt_axis_angle.clone()
+    scales0 = torch.broadcast_to(ts.scales, tilt_angles0.shape).clone()
     shifts0 = ts.sample_translations.clone()
 
     if points_zyx is None:
@@ -197,9 +168,9 @@ def fit_tilt_series(
         p for p in (d_shifts, d_axis, d_tilt, d_log_scale) if p.requires_grad
     ]
 
-    # precondition: one unit of d_axis / d_tilt / d_log_scale moves a point at
-    # the RMS radius of the points by about 1 A, like one unit of a shift or
-    # point
+    # precondition: one unit of d_axis / d_tilt / d_log_scale moves a point
+    # at the RMS radius of the points by about 1 A, like one unit of a shift
+    # or point
     radius = max(float(points.detach().norm(dim=-1).pow(2).mean().sqrt()), 1.0)
     angstroms_per_degree = torch.pi / 180 * radius
 
@@ -207,15 +178,7 @@ def fit_tilt_series(
         ts.sample_translations = shifts0 + d_shifts
         ts.tilt_axis_angle = axis0 + d_axis / angstroms_per_degree
         ts.tilt_angles = tilt_angles0 + d_tilt / angstroms_per_degree * tilt_free
-
-    def scales() -> torch.Tensor:
-        return torch.exp(d_log_scale / radius * tilt_free)
-
-    def predict() -> torch.Tensor:
-        set_geometry()
-        return _apply_scales(
-            ts.project_points(points), scales(), ts.sample_translations
-        )
+        ts.scales = scales0 * torch.exp(d_log_scale / radius * tilt_free)
 
     groups = _tilt_groups(ts.tilt_angles, n_weight_groups)
     weights = observed.float()
@@ -234,7 +197,8 @@ def fit_tilt_series(
 
         def closure(w: torch.Tensor = weights, n: torch.Tensor = norm) -> torch.Tensor:
             optimizer.zero_grad()
-            residuals = predict() - tracks
+            set_geometry()
+            residuals = ts.project_points(points) - tracks
             loss = (w[..., None] * residuals**2).sum() / n
             loss.backward()  # type: ignore[no-untyped-call]
             return loss
@@ -242,38 +206,26 @@ def fit_tilt_series(
         optimizer.step(closure)  # type: ignore[no-untyped-call]
         if robust:
             with torch.no_grad():
-                lengths = torch.linalg.norm(predict() - tracks, dim=-1)
+                set_geometry()
+                lengths = torch.linalg.norm(ts.project_points(points) - tracks, dim=-1)
                 weights = _tukey_weights(lengths, observed, groups)
 
     with torch.no_grad():
         set_geometry()
-        fitted_scales = scales()
         if refine_shifts:
-            _fix_translation_gauge(ts, points, shifts0, fitted_scales)
-        residuals = (
-            _apply_scales(
-                ts.project_points(points), fitted_scales, ts.sample_translations
-            )
-            - tracks
-        )
+            _fix_translation_gauge(ts, points, shifts0)
+        residuals = ts.project_points(points) - tracks
         residuals = torch.where(observed[..., None], residuals, torch.nan)
     ts.sample_translations = ts.sample_translations.detach()
     ts.tilt_axis_angle = ts.tilt_axis_angle.detach()
     ts.tilt_angles = ts.tilt_angles.detach()
+    ts.scales = ts.scales.detach()
     return TiltAlignResult(
         tilt_series=ts,
         points_zyx=points.detach(),
         residuals_yx=residuals.detach(),
         weights=weights.detach(),
-        scales=fitted_scales.detach(),
     )
-
-
-def _apply_scales(
-    projected: torch.Tensor, scales: torch.Tensor, shifts: torch.Tensor
-) -> torch.Tensor:
-    """Scale `(n_points, n_tilts, 2)` positions per tilt about the shifted center."""
-    return (projected - shifts) * scales[:, None] + shifts
 
 
 def _tilt_groups(tilt_angles: torch.Tensor, n_groups: int) -> torch.Tensor:
@@ -308,16 +260,14 @@ def _tukey_weights(
 
 
 def _fix_translation_gauge(
-    ts: TiltSeries, points: torch.Tensor, shifts0: torch.Tensor, scales: torch.Tensor
+    ts: TiltSeries, points: torch.Tensor, shifts0: torch.Tensor
 ) -> None:
     """Rigidly translate the tomogram so the shifts stay near `shifts0`.
 
-    Moving every point by `t` and every shift by `-s_i A_i t` (with `s_i` the
-    tilt's scale) leaves all detector positions unchanged; `t` is chosen to
-    minimize the change in shifts.
+    Moving every point by `t` and every shift by `-A_i t` leaves all
+    projections unchanged; `t` is chosen to minimize the change in shifts.
     """
     matrices, _ = affine_projection(ts)  # (n_tilts, 2, 3)
-    matrices = matrices * scales[:, None, None]
     change = ts.sample_translations - shifts0  # (n_tilts, 2)
     a = matrices.reshape(-1, 3)
     b = change.reshape(-1, 1)
