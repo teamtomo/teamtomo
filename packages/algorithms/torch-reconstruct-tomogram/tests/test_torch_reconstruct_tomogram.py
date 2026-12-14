@@ -244,13 +244,14 @@ def test_reconstruct_subvolume_rotation_includes_tomo2sample(
     expected_forward = (
         tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
     )
-    expected = torch.linalg.pinv(expected_forward)
-    assert torch.allclose(captured["rotation_matrices"], expected, atol=1e-5)
-    # it is the exact inverse of the tomogram -> detector transform
-    identity = torch.eye(3).expand_as(expected_forward)
-    assert torch.allclose(
-        captured["rotation_matrices"] @ expected_forward, identity, atol=1e-5
-    )
+    # Fourier slice theorem: detector frequency k lies at volume frequency
+    # L^T k for d = L p (for a pure rotation, L^T = L^-1)
+    assert torch.allclose(captured["rotation_matrices"], expected_forward.mT, atol=1e-6)
+    if levelled2tomo == "rotation":
+        expected_inverse = torch.linalg.inv(expected_forward)
+        assert torch.allclose(
+            captured["rotation_matrices"], expected_inverse, atol=1e-5
+        )
 
 
 def test_reconstruct_subvolume_clamps_insertion_weights(tmp_path, monkeypatch):
@@ -484,28 +485,43 @@ def test_reconstruct_tomogram_forwards_gridding_correction(tmp_path):
     assert not torch.allclose(corrected, uncorrected)
 
 
-def test_scales_move_patches_but_not_the_insertion_rotation(tmp_path, monkeypatch):
-    """TiltSeries.scales scale the patch positions (via project_points), not
-    the patches: the Fourier-insertion rotation is the same as without them."""
-    import torch_reconstruct_tomogram.reconstruct as reconstruct_module
-
-    captured = []
-    real_insert = reconstruct_module.insert_central_slices_rfft_3d_multichannel
-
-    def spy(*args, **kwargs):
-        captured.append(kwargs["rotation_matrices"].clone())
-        return real_insert(*args, **kwargs)
-
-    monkeypatch.setattr(
-        reconstruct_module, "insert_central_slices_rfft_3d_multichannel", spy
+def _point_peaks(tilt_series, points, size=128, sidelength=64):
+    """Reconstruct Gaussian blobs at the projections of `points`; their peaks."""
+    projected = tilt_series.project_points(points) + size // 2  # pixels
+    grid = torch.stack(
+        torch.meshgrid(torch.arange(size), torch.arange(size), indexing="ij"), dim=-1
+    ).float()  # (size, size, yx)
+    # (n_tilts, size, size): sum over points of exp(-|pixel - position|^2 / 2)
+    offsets = grid[None, None] - projected.transpose(0, 1)[:, :, None, None]
+    images = torch.exp(-0.5 * (offsets**2).sum(-1)).sum(dim=1)
+    volume = reconstruct_subvolume(
+        tilt_series, torch.zeros(3), sidelength, images=images, preprocess=False
     )
-    tilt_series = make_tilt_series(tmp_path)
-    reconstruct_subvolume(tilt_series, torch.tensor([0.0, 0.0, 0.0]), sidelength=8)
-    scaled = tilt_series.copy()
-    scaled.scales = torch.tensor([1.05, 1.0, 0.97])
-    reconstruct_subvolume(scaled, torch.tensor([0.0, 0.0, 0.0]), sidelength=8)
-    assert torch.allclose(captured[0], captured[1], atol=1e-6)
+    index = torch.round(points).long() + sidelength // 2
+    return volume[index[:, 0], index[:, 1], index[:, 2]]
 
-    point = torch.tensor([[0.0, 6.0, 4.0]])
-    ratio = project_points(scaled, point) / project_points(tilt_series, point)
-    assert torch.allclose(ratio[0, :, 0], scaled.scales, atol=1e-5)
+
+@pytest.mark.parametrize("geometry", ["scales", "sheared_levelled2tomo"])
+def test_reconstruction_follows_non_rotation_geometry(geometry):
+    """Points away from the subvolume center come out as sharp as with a pure
+    rotation when the projection also scales (per-tilt scales) or shears
+    (levelled2tomo): the insertion uses the projection's transpose."""
+    tilt_angles = torch.arange(-60.0, 61.0, 5.0)
+    g = torch.Generator().manual_seed(0)
+    points = (torch.rand(30, 3, generator=g) - 0.5) * torch.tensor([16.0, 44.0, 44.0])
+    points = points[points[:, 1:].norm(dim=-1) > 12]  # away from the center
+    rotation_only = TiltSeries(
+        tilt_angles=tilt_angles,
+        tilt_axis_angle=torch.tensor(0.0),
+        sample_translations=torch.zeros(len(tilt_angles), 2),
+        pixel_spacing=1.0,
+    )
+    other = rotation_only.copy()
+    if geometry == "scales":
+        other.scales = 1 + 0.05 * (tilt_angles / 60) ** 2
+    else:
+        shear = torch.eye(4)
+        shear[1, 2] = 0.1
+        other.levelled2tomo = shear @ Rz(torch.tensor(20.0))
+    baseline = _point_peaks(rotation_only, points).mean()
+    assert _point_peaks(other, points).mean() > 0.9 * baseline

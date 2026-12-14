@@ -43,21 +43,16 @@ def _reconstruct_subvolume(
     points_zyx = torch.as_tensor(_writable(points_zyx), device=device).float()
     points_zyx, ps = einops.pack([points_zyx], "* zyx")
 
-    # tomogram -> detector rotation: projection_matrices is sample -> detector
-    # only, so compose tomo2sample's rotation in first. Every patch's
-    # Fourier-insertion rotation must be expressed relative to the
-    # tomogram frame. The per-tilt scales only move the patch centers (via
-    # project_points), so they are taken out of the insertion rotation.
-    scales = torch.broadcast_to(tilt_series.scales, tilt_series.tilt_angles.shape)
-    unscale = torch.diag_embed(
-        torch.stack([torch.ones_like(scales), 1 / scales, 1 / scales], dim=-1)
+    # Fourier-insertion matrices: the linear part L of the tomogram -> detector
+    # projection (projection_matrices is sample -> detector only, so
+    # tomo2sample comes first). For d = L p, detector frequency k lies at
+    # volume frequency L^T k (Fourier slice theorem), so the slices are
+    # inserted with L^T: for a rotation that is L^-1, and the per-tilt scales
+    # in L scale each patch's contents consistently with its position
+    projection = (
+        tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
     )
-    rotation_matrices = (
-        unscale
-        @ tilt_series.projection_matrices[:, :3, :3]
-        @ tilt_series.tomo2sample[:3, :3]
-    )
-    rotation_matrices = torch.linalg.inv(rotation_matrices)
+    rotation_matrices = projection.mT
 
     sidelength_padded_output = int(_PAD_FACTOR * sidelength)
     sidelength_padded_native = max(
