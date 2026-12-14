@@ -6,11 +6,12 @@ XML, via warpxmlfile); raw tilt image pixel data is loaded from the MRC stack a
 TiltSeries points to, via mrcfile.
 """
 
+import warnings
 from pathlib import Path
 
 import numpy as np
 import torch
-from torch_cubic_spline_grids import CubicBSplineGrid2d
+from torch_cubic_spline_grids import CubicBSplineGrid2d, CubicBSplineGrid3d
 
 from torch_tilt_series.tilt_series import LocalShiftFn, TiltSeries, _writable
 
@@ -153,6 +154,25 @@ def from_warp_xml(
     to keep the global model only, or pass `local_shifts_2d` to supply your
     own callable instead. The 4-D `GridVolumeWarp` of M has no equivalent in
     `TiltSeries` and is ignored.
+
+    The CTF parameters of the `TiltSeries` (see `torch_tilt_series.ctf`) are
+    loaded when the XML has a `CTF` node with a `Defocus`, or a `GridCTF`:
+    voltage, Cs and
+    amplitude contrast from it, and per-tilt defocus, astigmatism, its angle
+    and the phase shift from `GridCTF`, `GridCTFDefocusDelta`,
+    `GridCTFDefocusAngle` and `GridCTFPhase`, evaluated per tilt as Warp does
+    (at the image centre), or from the `CTF` node when a grid is missing.
+    Defocus stays in micrometres; Warp's full `DefocusDelta` becomes half of
+    it and the phase shift goes from units of pi to degrees. Warp's B-factors,
+    dose weights, odd Zernikes / beam tilt and `MagnificationCorrection` are
+    not loaded.
+
+    `AreAnglesInverted="True"` (Warp: the defocus gradient runs the other way
+    to the tilt geometry) is absorbed into the geometry, with a warning: the
+    tilt angles and x-tilt are negated and the tomogram z flip is dropped.
+    Points in Warp tomogram coordinates project to the same image positions,
+    and their height `scope_z` changes sign, so the defocus of a point is
+    Warp's. `tilt_angles` are then the negatives of Warp's `Angles`.
     """
     import warpxmlfile
 
@@ -190,20 +210,99 @@ def from_warp_xml(
                     device,
                 )
 
+    has_ctf = xml.ctf is not None and (
+        "Defocus" in xml.ctf or xml.grids.get("GridCTF") is not None
+    )
+    ctf = _warp_ctf(xml, idx_valid) if has_ctf else {}
+
     # Warp tomogram z -> sample z: z flip (zyxw).
-    z_flip = torch.diag(torch.tensor([-1.0, 1.0, 1.0, 1.0]))
+    levelled2tomo = torch.diag(torch.tensor([-1.0, 1.0, 1.0, 1.0]))
+    x_tilts = -level_x
+    if str(xml.attributes.get("AreAnglesInverted", "False")) == "True":
+        # Warp keeps the projection of R(tilt, level_x) and takes the height
+        # from R(-tilt, -level_x) on a z-flipped point, which is minus the
+        # height. R(-tilt, -level_x) = F R(tilt, level_x) F (F: z flip, about
+        # which the in-plane rotation is symmetric), so negating the angles
+        # and dropping the tomogram z flip gives the same image positions and
+        # the negated height: a geometry of the right hand, no flag needed.
+        warnings.warn(
+            f'{xml_path} has AreAnglesInverted="True": absorbing it into the '
+            "geometry. tilt_angles and x_tilts are negated relative to Warp's "
+            "Angles/LevelAngleX and levelled2tomo is the identity instead of a "
+            "z flip. Points in Warp tomogram coordinates project to the same "
+            "image positions as in Warp, and the defocus gradient matches "
+            "Warp's inverted one.",
+            UserWarning,
+            stacklevel=2,
+        )
+        tilt_angles = -tilt_angles
+        x_tilts = -x_tilts
+        levelled2tomo = torch.eye(4)
     return TiltSeries(
         tilt_angles=tilt_angles[idx_valid],
         tilt_axis_angle=tilt_axis_angle[idx_valid],
         sample_translations=sample_translations[idx_valid],
-        levelled2tomo=z_flip,
-        x_tilts=-level_x,
+        levelled2tomo=levelled2tomo,
+        x_tilts=x_tilts,
         local_shifts_2d=local_shifts_2d,
         image_path=image_path,
         image_indices=idx_valid,
         pixel_spacing=pixel_spacing,
         device=device,
+        **ctf,
     )
+
+
+def _warp_per_tilt_grid(values: np.ndarray, n_tilts: int) -> np.ndarray:
+    """Evaluate a Warp `(depth, h, w)` CTF grid at each tilt, at the image centre.
+
+    Warp reads its per-tilt CTF grids at `(0.5, 0.5, t / (n_tilts - 1))`. A
+    `depth == n_tilts` grid with one node per tilt is that node's value;
+    anything else is evaluated as an interpolating cubic B-spline.
+    """
+    values = np.asarray(values, dtype=np.float64)
+    depth, height, width = values.shape
+    if (height, width) == (1, 1) and depth == n_tilts:
+        return values[:, 0, 0]
+    if values.size == 1:
+        return np.full(n_tilts, values.item())
+    nodes = torch.as_tensor(values, dtype=torch.float32)
+    # torch-cubic-spline-grids needs >= 2 nodes per axis: repeat singleton axes
+    nodes = nodes.expand(*(max(n, 2) for n in nodes.shape))
+    grid = CubicBSplineGrid3d.from_interpolants_at_control_points(nodes[None])
+    t = torch.linspace(0, 1, n_tilts) if n_tilts > 1 else torch.zeros(1)
+    coords = torch.stack([t, torch.full_like(t, 0.5), torch.full_like(t, 0.5)], -1)
+    with torch.no_grad():
+        return grid(coords)[:, 0].double().numpy()
+
+
+def _warp_ctf(xml, tilt_indices: np.ndarray) -> dict:  # type: ignore[no-untyped-def]
+    """Warp/M `CTF` node + `GridCTF*` grids -> TiltSeries CTF fields."""
+    params = xml.ctf
+    n_tilts = len(xml.angles)
+
+    def per_tilt(grid_name: str, param_name: str, default: float) -> np.ndarray:
+        grid = xml.grids.get(grid_name)
+        if grid is not None:
+            return _warp_per_tilt_grid(grid.values, n_tilts)[tilt_indices]
+        return np.full(len(tilt_indices), float(params.get(param_name, default)))
+
+    return {
+        "defocus": torch.as_tensor(per_tilt("GridCTF", "Defocus", 0.0)),
+        # Warp: defocus_u - defocus_v; here (defocus_u - defocus_v) / 2
+        "astigmatism": torch.as_tensor(
+            per_tilt("GridCTFDefocusDelta", "DefocusDelta", 0.0) / 2
+        ),
+        "astigmatism_angle": torch.as_tensor(
+            per_tilt("GridCTFDefocusAngle", "DefocusAngle", 0.0)
+        ),
+        # Warp: units of pi; here degrees
+        "phase_shift": torch.as_tensor(per_tilt("GridCTFPhase", "PhaseShift", 0.0))
+        * 180.0,
+        "voltage": float(params.get("Voltage", 300.0)),
+        "spherical_aberration": float(params.get("Cs", 2.7)),
+        "amplitude_contrast": float(params.get("Amplitude", 0.07)),
+    }
 
 
 def _warp_local_shifts_2d(

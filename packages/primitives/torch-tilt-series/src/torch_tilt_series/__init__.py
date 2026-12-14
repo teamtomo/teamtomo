@@ -9,6 +9,10 @@ except PackageNotFoundError:
 __author__ = "Marten Chaillet, Davide Torre"
 __email__ = "martenchaillet@gmail.com, davidetorre99@gmail.com"
 
+from torch_tilt_series.ctf import (
+    calculate_ctf_at_points,
+    calculate_defocus_at_points,
+)
 from torch_tilt_series.io import (
     from_aretomo_output,
     from_etomo_directory,
@@ -31,6 +35,8 @@ TiltSeries.from_warp_xml = classmethod(  # type: ignore[attr-defined]
 
 __all__ = [
     "TiltSeries",
+    "calculate_ctf_at_points",
+    "calculate_defocus_at_points",
     "load_tilt_series_images",
     "normalize_on_central_crop",
     "preprocess_tilt_series_images",
