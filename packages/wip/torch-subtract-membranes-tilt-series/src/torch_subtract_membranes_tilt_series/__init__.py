@@ -15,6 +15,7 @@ from torch_subtract_membranes_tilt_series.fit import (
 from torch_subtract_membranes_tilt_series.geometry import (
     MembraneGeometry,
     membrane_geometry,
+    orient_normals,
 )
 from torch_subtract_membranes_tilt_series.model import MembraneModel
 from torch_subtract_membranes_tilt_series.project import (
@@ -33,6 +34,7 @@ __all__ = [
     "fit_transfer",
     "membrane_geometry",
     "model_membranes",
+    "orient_normals",
     "project_voxels",
     "radial_shells",
     "subtract_membranes",

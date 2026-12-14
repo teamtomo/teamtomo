@@ -31,6 +31,7 @@ def model_membranes(
     sigma: float = 2.5,
     grid_spacing: float = 12.0,
     learning_rate: float = 0.05,
+    signed: bool = True,
     verbose: bool = True,
 ) -> MembraneModel:
     """Build a 3D membrane model and refine it against the tilt images.
@@ -69,6 +70,9 @@ def model_membranes(
         Control point spacing of displacement and amplitude grids, in voxels.
     learning_rate: float
         Adam learning rate.
+    signed: bool
+        Signed (asymmetric) profiles, along normals oriented consistently
+        over each membrane; outward for closed membranes.
     verbose: bool
         Print progress.
 
@@ -78,9 +82,11 @@ def model_membranes(
     """
     start = time.perf_counter()
     geometry = membrane_geometry(
-        probabilities, sigma=sigma, band_halfwidth=band_halfwidth
+        probabilities, sigma=sigma, band_halfwidth=band_halfwidth, orient=signed
     )
-    model = MembraneModel(geometry, band_halfwidth, grid_spacing=grid_spacing)
+    model = MembraneModel(
+        geometry, band_halfwidth, grid_spacing=grid_spacing, signed=signed
+    )
     model.init_profiles_from_volume(tomogram)
     model.profiles.data /= model.profiles.data.std()
     if verbose:
