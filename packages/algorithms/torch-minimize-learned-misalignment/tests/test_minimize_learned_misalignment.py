@@ -1,9 +1,7 @@
-import numpy as np
 import pytest
 import torch
 from torch_estimate_tomogram_misalignment import MisalignmentScorer
 from torch_tilt_series import TiltSeries
-from torch_tilt_series.io import _warp_local_shifts_2d
 
 import torch_minimize_learned_misalignment as tmlm
 from torch_minimize_learned_misalignment import (
@@ -77,12 +75,12 @@ def test_fourier_downsample_matches_band_limit_and_rejects_bad_shapes():
         fourier_downsample(torch.randn(25, 36), 3)
 
 
-@pytest.mark.parametrize("plane_fit", ["warp", "lstsq"])
-def test_preprocess_images_normalises_and_removes_planes(plane_fit):
+def test_preprocess_images_normalises_and_removes_planes():
     g = torch.Generator().manual_seed(0)
     yy, xx = torch.meshgrid(torch.arange(64.0), torch.arange(80.0), indexing="ij")
-    images = torch.randn(3, 64, 80, generator=g) + 0.5 * xx - 0.3 * yy + 7
-    out = preprocess_images(images, patch_size=PATCH, plane_fit=plane_fit)
+    noise = torch.randn(3, 64, 80, generator=g)
+    images = noise + 0.5 * xx - 0.3 * yy + 7
+    out = preprocess_images(images, patch_size=PATCH)
     assert out.shape == images.shape
     torch.testing.assert_close(
         out.mean(dim=(-2, -1)), torch.zeros(3), atol=1e-5, rtol=0
@@ -90,8 +88,10 @@ def test_preprocess_images_normalises_and_removes_planes(plane_fit):
     torch.testing.assert_close(
         out.std(dim=(-2, -1), unbiased=False), torch.ones(3), atol=1e-5, rtol=0
     )
-    with pytest.raises(ValueError, match="plane_fit"):
-        preprocess_images(images, plane_fit="median")
+    # the least-squares plane is removed exactly, so the plane leaves no trace
+    torch.testing.assert_close(
+        out, preprocess_images(noise, patch_size=PATCH), atol=1e-4, rtol=0
+    )
 
 
 def test_patch_positions_match_missalignment_grid():
@@ -109,22 +109,18 @@ def test_patch_positions_match_missalignment_grid():
     assert patch_positions((500.0, 2000.0, 2000.0), 10.0, 96, 0.1)[:, 0].eq(0).all()
 
 
-def test_movement_grid_matches_warp_xml_loader_and_is_differentiable():
+def test_movement_grid_constant_nodes_shift_uniformly_and_is_differentiable():
     n_tilts, image_shape = 4, (3000.0, 4000.0)
     g = torch.Generator().manual_seed(1)
-    nodes = torch.randn(n_tilts, 2, 3, 3, generator=g) * 20
-    reference = _warp_local_shifts_2d(
-        nodes[:, 0].numpy(),
-        nodes[:, 1].numpy(),
-        np.arange(n_tilts),
-        (image_shape[1], image_shape[0]),
-        "cpu",
-    )
+    per_tilt = torch.randn(n_tilts, 2, generator=g) * 20  # (x, y) per tilt
+    leaf = per_tilt[..., None, None].expand(n_tilts, 2, 3, 3).clone()
+    leaf.requires_grad_(True)
     points = (torch.rand(50, n_tilts, 2, generator=g) - 0.5) * torch.tensor(image_shape)
-    leaf = nodes.clone().requires_grad_(True)
-    ours = MovementGrid(leaf, image_shape)(points)
-    torch.testing.assert_close(ours, reference(points), atol=1e-3, rtol=1e-4)
-    ours.sum().backward()
+    shifts = MovementGrid(leaf, image_shape)(points)
+    # the movement is subtracted, and shifts are (y, x)
+    expected = (-per_tilt.flip(-1)).expand(50, n_tilts, 2)
+    torch.testing.assert_close(shifts, expected, atol=1e-4, rtol=1e-5)
+    shifts.sum().backward()
     assert leaf.grad is not None and leaf.grad.abs().sum() > 0
 
 

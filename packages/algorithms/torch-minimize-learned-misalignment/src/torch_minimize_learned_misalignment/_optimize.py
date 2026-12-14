@@ -92,7 +92,7 @@ def optimize_global(
 def resample_movement_nodes(
     nodes: torch.Tensor | None, shape: tuple[int, int], n_tilts: int
 ) -> torch.Tensor:
-    """Movement node values on a ``shape`` lattice, as warpylib's ``resize``.
+    """Movement node values resampled onto a ``shape`` lattice.
 
     Returns ``(n_tilts, 2, *shape)``: the existing grid evaluated at the new
     nodes, or zeros if there is none.

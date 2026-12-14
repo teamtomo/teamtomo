@@ -13,7 +13,6 @@ from torch_estimate_tomogram_misalignment import (
 
 from torch_minimize_learned_misalignment._geometry import patch_positions
 from torch_minimize_learned_misalignment._images import (
-    PlaneFit,
     crop_for_downsampling,
     fourier_downsample,
     preprocess_images,
@@ -79,8 +78,8 @@ class LearnedMisalignmentResult:
         The refined alignment (a new series; the input is not modified). Its
         ``local_shifts_2d`` holds the movement grid, if the schedule had one.
     movement_nodes: torch.Tensor or None
-        ``(n_tilts, 2, gh, gw)`` movement node values in Å (x, y channels), as
-        Warp's ``GridMovementX/Y``; ``None`` if no grid step ran.
+        ``(n_tilts, 2, gh, gw)`` movement node values in Å (x, y channels);
+        ``None`` if no grid step ran.
     losses: list[list[float]]
         Every loss evaluated in each step, in schedule order.
     schedule: tuple[Step, ...]
@@ -102,7 +101,6 @@ def minimize_learned_misalignment(
     patch_overlap: float = 0.1,
     batch_size: int = 16,
     initial_reliable_fraction: float = 0.5,
-    plane_fit: PlaneFit = "warp",
     models: dict[int, MisalignmentScorer] | None = None,
     device: torch.device | str | None = None,
     callback: Callable[[int, Step, TiltSeries, list[float]], None] | None = None,
@@ -133,9 +131,6 @@ def minimize_learned_misalignment(
         patches per backward pass (MissAlignment: 96, 0.1, 16).
     initial_reliable_fraction: float
         Fraction of central tilts trusted at the start of anchoring.
-    plane_fit: "warp" or "lstsq"
-        Plane fit used in preprocessing; see
-        :func:`torch_minimize_learned_misalignment.preprocess_images`.
     models: dict[int, MisalignmentScorer] or None
         Networks by iteration; missing ones are loaded with
         :func:`torch_estimate_tomogram_misalignment.load_pretrained_model`.
@@ -184,7 +179,7 @@ def minimize_learned_misalignment(
         )
         spacing = pixel_spacing * step.downsample
         problem = ScoringProblem(
-            images=preprocess_images(stack, patch_size=patch_size, plane_fit=plane_fit),
+            images=preprocess_images(stack, patch_size=patch_size),
             pixel_spacing=spacing,
             positions=patch_positions(
                 volume_shape, spacing, patch_size, patch_overlap

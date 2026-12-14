@@ -12,9 +12,8 @@ if TYPE_CHECKING:
     from torch_estimate_tomogram_misalignment import MisalignmentScorer
     from torch_tilt_series import TiltSeries
 
-# settings under which teamtomo subvolumes equal warpylib's
-# reconstruct_subvolumes_single(oversampling=2, apply_ctf=False), the input the
-# pretrained networks were trained on
+# subvolume reconstruction as the pretrained networks saw it in training:
+# 2x oversampled, no CTF, Fourier weights clamped at 1, no gridding correction
 RECONSTRUCTION_KWARGS = {"weighting": "clamped", "gridding_correction": False}
 
 

@@ -16,15 +16,15 @@ back to the alignment parameters.
 ```python
 import mrcfile
 import torch
-from torch_tilt_series import from_warp_xml
+from torch_tilt_series import from_aretomo_output
 from torch_minimize_learned_misalignment import minimize_learned_misalignment
 
-tilt_series = from_warp_xml("TS_01.xml", pixel_spacing=10.0, apply_local_shifts=False)
+tilt_series = from_aretomo_output("TS_01.aln", pixel_spacing=10.0)
 images = torch.as_tensor(mrcfile.read("TS_01_10.00Apx.mrc"))  # (n_tilts, h, w), 10 Å/px
 
 result = minimize_learned_misalignment(tilt_series, images, sample_thickness=1500.0)
 result.tilt_series  # refined alignment (translations + movement grid)
-result.movement_nodes  # (n_tilts, 2, 3, 3) Warp GridMovementX/Y node values, Å
+result.movement_nodes  # (n_tilts, 2, 3, 3) movement node values (x, y), Å
 ```
 
 ## Schedule
@@ -37,19 +37,18 @@ for (`PRETRAINED_SCHEDULE`). Step *k* uses network `iter<k>`:
 | 1 | 30 Å | per-tilt translations with anchoring |
 | 2 | 20 Å | per-tilt translations with anchoring |
 | 3, 4 | 10 Å | per-tilt translations |
-| 5-8 | 10 Å | 3x3 per-tilt movement grid (Warp `GridMovementX/Y`) |
+| 5-8 | 10 Å | 3x3 per-tilt movement grid |
 
 ## Fidelity to MissAlignment
 
 The input to the networks matches upstream:
-- **Subvolumes:** reconstructed with `weighting="clamped"` and
-  `gridding_correction=False`. On a 41-tilt test series these matched
-  warpylib's `reconstruct_subvolumes_single` voxel for voxel (correlation
-  1.0000), and per-patch scores agreed within 0.015 on all eight networks.
-- **Image preprocessing:** reproduces warpylib's `preprocess_tilt_data` to
-  float precision. This includes its float32 closed-form plane fit, which is
-  numerically inaccurate on large images but is what the networks were
-  trained on. Pass `plane_fit="lstsq"` for an accurate fit.
+- **Subvolumes:** 2x oversampled, without CTF, reconstructed with
+  `weighting="clamped"` and `gridding_correction=False`. On a 41-tilt test
+  series, per-patch scores agreed with MissAlignment's within 0.015 on all
+  eight networks.
+- **Image preprocessing:** Fourier downsampling, then per image: plane
+  subtraction, 128 px mirror padding with a raised-cosine edge, a hard
+  high-pass at one period per patch, and normalisation to mean 0, std 1.
 
 The optimisation follows upstream as well:
 - one LBFGS step per optimisation, with the strong-Wolfe line search;
@@ -61,8 +60,12 @@ The optimisation follows upstream as well:
 
 Deviations from upstream:
 - **Image size at coarse steps:** images are centre-cropped by fewer than
-  `2 * downsample` pixels so the downsampled size is exact. warpylib keeps the
-  full image and corrects the resulting scale per axis.
+  `2 * downsample` pixels so the downsampled size, and the pixel spacing, are
+  exact. Upstream keeps the full image and corrects the scale per axis.
+- **Plane fit:** the exact least-squares plane. Upstream's single-precision
+  closed-form fit is less accurate on large images; on the test series the
+  difference moves per-patch scores by at most 0.3 at 30 Å/px and 0.08 at
+  10 Å/px.
 - **Recentring:** solved exactly in the series' projection geometry.
 - **Scope:** spline and volume-warp modes are not ported.
 
@@ -70,8 +73,6 @@ Deviations from upstream:
 
 - **Method and scoring network:** MissAlignment, Marten Chaillet *et al.*
   (BSD-3-Clause).
-- **Pretrained weights:** Mart G. F. So-Last, easymode (GPL-3.0). They are
+- **Pretrained weights:** Mart So-Last, easymode (GPL-3.0). They are
   downloaded at runtime and never bundled; see
   `torch-estimate-tomogram-misalignment`.
-- **Reference implementation the subvolume conventions were matched to:**
-  warpylib, Dimitry Tegunov (MIT).

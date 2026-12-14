@@ -82,12 +82,12 @@ def _cardinal_basis(u: torch.Tensor, n: int) -> torch.Tensor:
 
 
 class MovementGrid:
-    """Per-tilt 2D image deformation, Warp's ``GridMovementX/Y``.
+    """Per-tilt 2D image deformation on a coarse lattice of movement nodes.
 
     Each tilt has a ``(gh, gw)`` lattice of node values (Å) for the x and y
     movement, spread over the image from edge to edge, interpolated with a
     cubic B-spline through the nodes and *subtracted* from the projected
-    position, as Warp does. ``nodes`` is a plain tensor and may require grad:
+    position, as in MissAlignment. ``nodes`` is a plain tensor and may require grad:
     the shift is linear in it, so gradients flow straight through.
 
     An instance is a ``local_shifts_2d`` callable for a
