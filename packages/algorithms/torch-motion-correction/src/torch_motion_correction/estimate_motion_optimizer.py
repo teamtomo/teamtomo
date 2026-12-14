@@ -235,7 +235,10 @@ def estimate_local_motion(
     optimizer_type = optimization.optimizer_type
     loss_type = optimization.loss_type
     grid_type = optimization.grid_type
-    optimizer_kwargs = optimization.optimizer_kwargs
+    optimizer_kwargs = dict(optimization.optimizer_kwargs or {})
+    if optimizer_type.lower() == "lbfgs":
+        # one LBFGS call runs all iterations and stops when converged
+        optimizer_kwargs.setdefault("max_iter", max_iterations)
 
     device = device if device is not None else image.device
     t, _h, _w = image.shape
@@ -263,7 +266,7 @@ def estimate_local_motion(
     motion_optimizer = _setup_optimizer(
         optimizer_type=optimizer_type,
         parameters=list(new_deformation_field.parameters()),
-        **(optimizer_kwargs if optimizer_kwargs is not None else {}),
+        **optimizer_kwargs,
     )
 
     cached_fft = state.cached_fft
@@ -273,9 +276,8 @@ def estimate_local_motion(
     # LBFGS options: optionally fit a fixed subset of patches to reduce memory
     use_checkpointing = False
     if optimizer_type.lower() == "lbfgs":
-        kwargs = optimizer_kwargs if optimizer_kwargs is not None else {}
-        use_checkpointing = kwargs.get("use_gradient_checkpointing", True)
-        n_subsample = kwargs.get("lbfgs_patch_subsample", None)
+        use_checkpointing = optimizer_kwargs.get("use_gradient_checkpointing", True)
+        n_subsample = optimizer_kwargs.get("lbfgs_patch_subsample", None)
         if n_subsample is not None and n_subsample < cached_fft.shape[0]:
             # The same patches every step, as the line search and curvature history
             # need one objective; spread evenly over the image
@@ -319,36 +321,34 @@ def estimate_local_motion(
             use_checkpointing=use_checkpointing,
         )
 
-    early_stopper = optimization.build_early_stopper()
+    pbar = tqdm.tqdm(total=max_iterations, disable=not progress)
 
-    lbfgs_loss_scale = 1.0
-    if optimizer_type.lower() == "lbfgs":
-        lbfgs_loss_scale = _lbfgs_loss_scale(motion_optimizer, loss_and_backward)
-
-    pbar = tqdm.tqdm(range(max_iterations), disable=not progress)
-    for iter_idx in pbar:
-        if optimizer_type.lower() == "lbfgs":
-            avg_loss = _run_lbfgs_step(
-                motion_optimizer, loss_and_backward, lbfgs_loss_scale
-            )
-        else:
-            avg_loss = _run_standard_step(motion_optimizer, loss_and_backward)
-
+    def record(step: int, avg_loss: float) -> None:
+        pbar.update(1)
         pbar.set_postfix({"avg_loss": f"{avg_loss:.6f}"})
-        if trajectory.sample_this_step(iter_idx):
+        if trajectory.sample_this_step(step):
             # Record the field this step stands for: base plus increment, mean removed
             trajectory.add_checkpoint(
                 deformation_field=_subtract_mean_shift(
                     new_deformation_field.data.detach() + deformation_field.data
                 ),
                 loss=avg_loss,
-                step=iter_idx,
+                step=step,
             )
 
-        # Break loop if early stopping criterion is met
-        if early_stopper is not None and early_stopper(avg_loss):
-            pbar.write(f"Early stopping at iter {iter_idx}. avg_loss={avg_loss:.6f}")
-            break
+    if optimizer_type.lower() == "lbfgs":
+        _run_lbfgs(motion_optimizer, loss_and_backward, record)
+    else:
+        early_stopper = optimization.build_early_stopper()
+        for iter_idx in range(max_iterations):
+            avg_loss = _run_standard_step(motion_optimizer, loss_and_backward)
+            record(iter_idx, avg_loss)
+            if early_stopper is not None and early_stopper(avg_loss):
+                pbar.write(
+                    f"Early stopping at iter {iter_idx}. avg_loss={avg_loss:.6f}"
+                )
+                break
+    pbar.close()
 
     # Return final deformation field
     final_data = new_deformation_field.data.detach() + deformation_field.data.detach()
@@ -509,77 +509,52 @@ def _accumulate_loss_and_gradients(
     return total_loss
 
 
-def _lbfgs_loss_scale(
+def _run_lbfgs(
     motion_optimizer: torch.optim.LBFGS,
     loss_and_backward: Callable[[], torch.Tensor],
-) -> float:
-    """Loss scale that makes the first LBFGS step about 1 Angstrom.
+    on_evaluation: Callable[[int, float], None],
+) -> None:
+    """Run LBFGS to convergence in one optimizer call.
 
+    The loss and its gradient are scaled by ``1 / |g|_1`` of the first gradient.
     torch's LBFGS takes its first step along the gradient with length
     ``min(1, 1 / |g|_1) * lr``, so with the small gradients of these losses
-    (about 1e-5 per Angstrom of shift) it barely moves and stops. Scaling the
-    loss by ``1 / |g|_1`` at the start fixes the first step at ``lr`` Angstrom
-    (L1 over all shifts); after that, LBFGS's curvature estimate does not depend
-    on the scale.
+    (about 1e-5 per Angstrom of shift) it barely moved; scaled, the first step
+    is ``lr`` Angstrom (L1 over all shifts) and the stopping tolerances are in
+    units of that step. LBFGS's curvature estimate does not depend on the scale.
 
     Parameters
     ----------
     motion_optimizer : torch.optim.LBFGS
-        The LBFGS optimizer.
-    loss_and_backward : Callable[[], torch.Tensor]
-        Computes the mean loss over the patches and accumulates its gradient.
-
-    Returns
-    -------
-    float
-        ``1 / |g|_1`` of the gradient at the starting field, or 1 if it is zero.
-    """
-    motion_optimizer.zero_grad()
-    loss_and_backward()
-    gradient_l1 = sum(
-        float(p.grad.abs().sum())
-        for group in motion_optimizer.param_groups
-        for p in group["params"]
-        if p.grad is not None
-    )
-    motion_optimizer.zero_grad()
-    return 1.0 / gradient_l1 if gradient_l1 > 0 else 1.0
-
-
-def _run_lbfgs_step(
-    motion_optimizer: torch.optim.LBFGS,
-    loss_and_backward: Callable[[], torch.Tensor],
-    loss_scale: float = 1.0,
-) -> float:
-    """Execute one LBFGS step.
-
-    Parameters
-    ----------
-    motion_optimizer : torch.optim.LBFGS
-        The LBFGS optimizer.
+        The LBFGS optimizer; its ``max_iter`` bounds the iterations.
     loss_and_backward : Callable[[], torch.Tensor]
         Computes the mean loss over the patches, accumulates its gradient, and
         returns the detached loss.
-    loss_scale : float
-        Factor applied to the loss and its gradient inside the step (see
-        `_lbfgs_loss_scale`).
-
-    Returns
-    -------
-    float
-        Mean loss over the patches at the start of this step, unscaled.
+    on_evaluation : Callable[[int, float], None]
+        Called after each loss evaluation (line-search trials included) with
+        its index and the unscaled loss.
     """
     parameters = [p for group in motion_optimizer.param_groups for p in group["params"]]
+    n_evaluations = 0
+    scale: float | None = None
 
     def closure() -> torch.Tensor:
+        nonlocal n_evaluations, scale
         motion_optimizer.zero_grad()
         loss = loss_and_backward()
+        on_evaluation(n_evaluations, float(loss))
+        n_evaluations += 1
+        if scale is None:
+            gradient_l1 = sum(
+                float(p.grad.abs().sum()) for p in parameters if p.grad is not None
+            )
+            scale = 1.0 / gradient_l1 if gradient_l1 > 0 else 1.0
         for p in parameters:
             if p.grad is not None:
-                p.grad.mul_(loss_scale)
-        return loss * loss_scale
+                p.grad.mul_(scale)
+        return loss * scale
 
-    return float(motion_optimizer.step(closure)) / loss_scale
+    motion_optimizer.step(closure)
 
 
 def _run_standard_step(
@@ -674,19 +649,18 @@ def _setup_optimizer(
             centered=centered,
         )
     elif optimizer_type.lower() == "lbfgs":
+        # _run_lbfgs scales the loss so the first step is lr A: the tolerances
+        # are in A of shift and in loss units of that first step
         lr = kwargs.get("lr", 1)
-        max_iter = cast(
-            "int", kwargs.get("max_iter", 1)
-        )  # Minimal line search to reduce memory usage
+        max_iter = cast("int", kwargs.get("max_iter", 100))
         max_eval = cast("int | None", kwargs.get("max_eval", None))
-        tolerance_grad = kwargs.get("tolerance_grad", 1e-11)
-        tolerance_change = kwargs.get("tolerance_change", 1e-11)
+        tolerance_grad = kwargs.get("tolerance_grad", 1e-7)
+        tolerance_change = kwargs.get("tolerance_change", 1e-4)
         history_size = kwargs.get(
             "history_size", 5
         )  # Reduced from default 100 to save memory
-        # Limit max_eval to prevent excessive closure calls (defaults to max_iter * 2)
         if max_eval is None:
-            max_eval = max(1, int(max_iter * 1.25))  # Minimal evaluations
+            max_eval = max(1, int(max_iter * 1.25))
         line_search_fn = kwargs.get("line_search_fn", "strong_wolfe")
         return torch.optim.LBFGS(
             params=parameters,

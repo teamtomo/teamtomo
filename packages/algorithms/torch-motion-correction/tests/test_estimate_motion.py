@@ -11,11 +11,10 @@ from torch_motion_correction.deformation_field import DeformationField
 from torch_motion_correction.estimate_motion_optimizer import (
     _accumulate_loss_and_gradients,
     _compute_loss,
-    _lbfgs_loss_scale,
     _phase_shift_rfft_2d,
     _prepare_patch_state,
     _process_patch_batch,
-    _run_lbfgs_step,
+    _run_lbfgs,
     _setup_optimizer,
     estimate_local_motion,
 )
@@ -585,6 +584,25 @@ class TestEstimateLocalMotion:
         )
         assert ("2/2" in capsys.readouterr().err) == progress
 
+    def test_lbfgs_recovers_global_shifts_and_stops(self):
+        """Started from zero, LBFGS reaches global shifts of up to ~1.5 px and
+        stops once converged, well before max_iterations."""
+        true = torch.tensor([[0.0, 0.0], [0.3, -0.4], [-0.6, 0.25], [1.7, -1.2]])
+        movie = _textured_movie(
+            DeformationField(data=true.T[:, :, None, None].clone()), (256, 256)
+        )
+        result, trajectory = estimate_local_motion(
+            image=movie,
+            pixel_spacing=1.0,
+            deformation_field_resolution=(4, 1, 1),
+            patch_sampling=PatchSamplingConfig(patch_shape=(128, 128)),
+            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5)),
+            optimization=OptimizationConfig(optimizer_type="lbfgs"),
+        )
+        estimated = result.data[:, :, 0, 0].T  # (t, 2) yx, pixels at 1 A/px
+        assert (estimated + (true - true.mean(dim=0))).abs().max() < 0.1
+        assert len(trajectory.checkpoints) < 50  # one per loss evaluation
+
     def test_lbfgs_optimizer(self, sample_image, pixel_spacing):
         """Test the LBFGS optimizer path (uses a separate closure/batching path)."""
         result, _ = estimate_local_motion(
@@ -1021,10 +1039,10 @@ def test_find_peaks_recovers_parabola_vertex(vertex):
     assert float(shift_x) == pytest.approx(vertex[1], abs=1e-6)
 
 
-def test_lbfgs_loss_scale_makes_lbfgs_move_on_tiny_gradients():
-    """With gradients as small as on low-dose movies (~1e-6), torch's LBFGS takes
-    a negligible first step and stops; scaling the loss by 1 / |g|_1 at the
-    start (as estimate_local_motion does) lets it converge."""
+def test_run_lbfgs_converges_on_tiny_gradients():
+    """With gradients as small as on low-dose movies (~1e-6), unscaled torch LBFGS
+    takes a negligible first step and stops; _run_lbfgs scales the loss by the
+    first gradient and converges, then stops on its tolerances."""
     target = torch.tensor([0.3, -0.4, 1.7, -1.2])
     x = torch.zeros(4, requires_grad=True)
     optimizer = _setup_optimizer("lbfgs", [x])  # the defaults used for motion
@@ -1034,8 +1052,8 @@ def test_lbfgs_loss_scale_makes_lbfgs_move_on_tiny_gradients():
         loss.backward()
         return loss.detach()
 
-    scale = _lbfgs_loss_scale(optimizer, loss_and_backward)
-    for _ in range(10):
-        _run_lbfgs_step(optimizer, loss_and_backward, scale)
-    # without the scale (1.0) it stays at the start, 1.7 from the target
+    losses: list[float] = []
+    _run_lbfgs(optimizer, loss_and_backward, lambda _, loss: losses.append(loss))
     assert float((x.detach() - target).abs().max()) < 1e-3
+    assert losses[0] == pytest.approx(1e-6 * float((target**2).sum()))  # unscaled
+    assert len(losses) < 20
