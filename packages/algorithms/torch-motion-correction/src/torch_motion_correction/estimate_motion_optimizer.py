@@ -56,7 +56,6 @@ def _prepare_patch_state(
     initial_deformation_field: DeformationField | None,
     device: torch.device,
     loss_mask: torch.Tensor | None = None,
-    min_patch_weight: float = 0.5,
 ) -> _PrecomputedPatchState:
     """Extract, mask, Fourier-crop, and cache all patches once, in small chunks.
 
@@ -94,9 +93,8 @@ def _prepare_patch_state(
     loss_mask : torch.Tensor | None
         Optional (H, W) weights in [0, 1] (see :func:`estimate_local_motion`). The
         window of each patch is cut out with the same patch grid as the movie and
-        averaged down to the (possibly Fourier-cropped) patch grid.
-    min_patch_weight : float
-        Patches whose mean ``loss_mask`` value is below this are dropped.
+        averaged down to the (possibly Fourier-cropped) patch grid. Patches whose
+        window is all zero are dropped, since they add nothing to the loss.
 
     Returns
     -------
@@ -173,11 +171,11 @@ def _prepare_patch_state(
             cropped_shape=(ph_eff, pw_eff),
             device=device,
         )
-        keep = torch.nonzero(patch_weights >= min_patch_weight).flatten()
+        # An all-zero patch has zero loss and gradient; skipping it only saves work.
+        keep = torch.nonzero(patch_weights > 0).flatten()
         if keep.numel() == 0:
             raise ValueError(
-                f"No patch has a mean loss-mask weight >= {min_patch_weight}; "
-                "check the loss mask or lower min_patch_weight."
+                "The loss mask is zero in every patch; check the loss mask."
             )
         cached_fft = cached_fft[keep.to(cached_fft.device)]
         all_centers_norm = all_centers_norm[:, keep.to(all_centers_norm.device)]
@@ -271,7 +269,6 @@ def estimate_local_motion(
     device: torch.device | None = None,
     trajectory_kwargs: dict | None = None,
     loss_mask: torch.Tensor | None = None,
-    min_patch_weight: float = 0.5,
 ) -> tuple[DeformationField, OptimizationTracker]:
     """Estimate local motion using a gradient-based deformation field optimization.
 
@@ -308,14 +305,10 @@ def estimate_local_motion(
         illuminated area of a DeCo-LACE beam, with the beam edge and the fill outside
         it set to 0; a soft edge is fine). The movie itself is not modified. Each
         patch's loss becomes a weighted NCC/CC/MSE over its pixels, and the patch
-        counts in proportion to its mean weight; patches whose mean weight is below
-        ``min_patch_weight`` are dropped. The mask is static (camera frame): keep a
-        margin wider than the motion between zero-weight features and the region
-        you trust. If None (default), every pixel counts equally.
-    min_patch_weight: float
-        Patches whose mean ``loss_mask`` weight is below this value are dropped.
-        Default is 0.5. Ignored if ``loss_mask`` is None.
-
+        counts in proportion to its mean weight; patches where the mask is all zero
+        are skipped. The mask is static (camera frame): keep a margin wider than the
+        motion between zero-weight features and the region you trust. If None
+        (default), every pixel counts equally.
 
     Returns
     -------
@@ -355,7 +348,6 @@ def estimate_local_motion(
         initial_deformation_field=initial_deformation_field,
         device=device,
         loss_mask=loss_mask,
-        min_patch_weight=min_patch_weight,
     )
     new_deformation_field = state.new_deformation_field
     deformation_field = state.base_deformation_field

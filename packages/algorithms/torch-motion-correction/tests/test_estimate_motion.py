@@ -1049,15 +1049,14 @@ class TestLossMask:
             initial_deformation_field=None,
             device=torch.device("cpu"),
             loss_mask=mask,
-            min_patch_weight=0.0,
         )
         x_centre = state.centers_norm[0, :, 2] * (w - 1)
         expected = ((w // 2 - (x_centre.round() - 16)).clamp(0, 32) / 32).float()
         torch.testing.assert_close(state.patch_weights, expected, atol=0.04, rtol=0)
         assert state.loss_weights.shape[0] == state.cached_fft.shape[0]
 
-    def test_patches_below_min_weight_are_dropped(self):
-        """Patches mostly outside the mask are not optimised on."""
+    def test_only_all_zero_patches_are_dropped(self):
+        """Patches where the mask is all zero are skipped; partial ones are kept."""
         from torch_motion_correction.estimate_motion_optimizer import (
             _prepare_patch_state,
         )
@@ -1065,7 +1064,7 @@ class TestLossMask:
         t, h, w = 3, 128, 128
         image = torch.randn(t, h, w)
         mask = torch.zeros(h, w)
-        mask[:, : w // 2] = 1.0
+        mask[:, : w // 2 + 8] = 1.0  # some patches have only a sliver inside
         kwargs = {
             "image": image,
             "pixel_spacing": 1.0,
@@ -1077,10 +1076,14 @@ class TestLossMask:
             "device": torch.device("cpu"),
         }
         everything = _prepare_patch_state(**kwargs)
-        masked = _prepare_patch_state(**kwargs, loss_mask=mask, min_patch_weight=0.5)
+        masked = _prepare_patch_state(**kwargs, loss_mask=mask)
         assert masked.cached_fft.shape[0] < everything.cached_fft.shape[0]
-        assert bool((masked.patch_weights >= 0.5).all())
-        with pytest.raises(ValueError, match="loss-mask weight"):
+        assert bool((masked.patch_weights > 0).all())
+        assert bool((masked.patch_weights < 0.5).any())  # slivers are kept
+        x_centre = everything.centers_norm[0, :, 2] * (w - 1)
+        n_overlapping = int(((x_centre.round() - 16) < w // 2 + 8).sum())
+        assert masked.cached_fft.shape[0] == n_overlapping
+        with pytest.raises(ValueError, match="zero in every patch"):
             _prepare_patch_state(**kwargs, loss_mask=torch.zeros(h, w))
         with pytest.raises(ValueError, match="does not match"):
             _prepare_patch_state(**kwargs, loss_mask=torch.ones(h, w + 1))
@@ -1107,11 +1110,10 @@ class TestLossMask:
             initial_deformation_field=None,
             device=torch.device("cpu"),
             loss_mask=mask,
-            min_patch_weight=0.3,
         )
         n_patches = state.cached_fft.shape[0]
         # a short last batch, and patches of different weights
-        assert n_patches % 5 != 0 and bool((state.patch_weights < 1).any())
+        assert n_patches % 7 != 0 and bool((state.patch_weights < 1).any())
         parameter = next(state.new_deformation_field.parameters())
         with torch.no_grad():
             parameter.normal_(std=0.5)
@@ -1132,7 +1134,7 @@ class TestLossMask:
             )
 
         results = []
-        for batch_size in (None, 5):
+        for batch_size in (None, 7):
             parameter.grad = None
             loss = _accumulate_loss_and_gradients(
                 process_batch_fn=process_batch,
@@ -1176,9 +1178,7 @@ class TestLossMask:
             "device": torch.device("cpu"),
         }
         plain, _ = estimate_local_motion(**kwargs)
-        masked, _ = estimate_local_motion(
-            **kwargs, loss_mask=mask, min_patch_weight=0.5
-        )
+        masked, _ = estimate_local_motion(**kwargs, loss_mask=mask)
 
         def drift(field):  # total x displacement between first and last frame
             return float((field.data[1, -1] - field.data[1, 0]).abs().mean())
