@@ -20,7 +20,11 @@ from torch_motion_correction.estimate_motion_optimizer import (
 )
 from torch_motion_correction.estimate_motion_xc import (
     _apply_outlier_rejection,
+<<<<<<< ours
     _find_peaks,
+=======
+    _control_points_a_patch_apart,
+>>>>>>> theirs
     estimate_global_motion,
     estimate_motion_cross_correlation_patches,
 )
@@ -856,10 +860,55 @@ class TestFourierResolutionCropping:
         torch.testing.assert_close(along_x, along_y.flip(-1), atol=0.01, rtol=0)
 
 
-class TestCrossCorrelationPatchGeometry:
-    """The patch estimator's field must follow the shifts at the patch centers.
+def _noisy_linear_motion(
+    t: int = 6, shape: tuple[int, int] = (256, 256)
+) -> tuple[DeformationField, torch.Tensor]:
+    """Return a field linear in y and x, so known everywhere, and its noisy movie."""
+    ramp = 2 * torch.arange(t) / (t - 1) - 1  # (t,) in [-1, 1]
+    true_data = torch.zeros(2, t, 2, 2)
+    true_data[0] = 2 * ramp[:, None, None]  # drift in y
+    true_data[1, :, 0, :] = -1.5 * ramp[:, None]  # x shift sheared along y
+    true_data[1, :, 1, :] = 1.5 * ramp[:, None]
+    true_field = DeformationField(data=true_data)
+    movie = _textured_movie(true_field, shape)
+    generator = torch.Generator().manual_seed(1)
+    movie = movie + 1.5 * movie.std() * torch.randn(movie.shape, generator=generator)
+    return true_field, movie
 
-    Not the noise in them, though, beyond the outermost centers.
+
+def _misfit(
+    result: DeformationField,
+    true_field: DeformationField,
+    y: torch.Tensor,
+    x: torch.Tensor,
+) -> torch.Tensor:
+    """(t, ny, nx, 2) estimated plus true shift: the field undoes the motion."""
+    t = result.data.shape[1]
+    tt, yy, xx = torch.meshgrid(torch.linspace(0, 1, t), y, x, indexing="ij")
+    tyx = torch.stack([tt, yy, xx], dim=-1)
+    with torch.no_grad():
+        return result(tyx) + true_field(tyx)
+
+
+@pytest.mark.parametrize(
+    ("span", "patch_size", "n_centers", "expected"),
+    [
+        (3198, 512, 13, 7),  # 512 px patches overlapping by half on a K2 frame
+        (2686, 1024, 6, 3),  # 1024 px patches
+        (192, 64, 4, 4),  # patches side by side: one control point per patch
+        (32, 64, 2, 2),  # never fewer than 2...
+        (0, 64, 1, 1),  # ...unless there is a single patch
+    ],
+)
+def test_control_points_a_patch_apart(span, patch_size, n_centers, expected):
+    assert _control_points_a_patch_apart(span, patch_size, n_centers) == expected
+
+
+class TestCrossCorrelationPatchGeometry:
+    """The patch estimator's field must follow the motion at the patch centers.
+
+    Not the noise in the shifts measured there, though: neither between the centers
+    nor beyond the outermost ones.
     """
 
     def test_linear_shear_slope_recovered(self):
@@ -899,18 +948,8 @@ class TestCrossCorrelationPatchGeometry:
         assert abs(ratio.item() - 1) < 0.1
 
     def test_corners_do_not_extrapolate_patch_noise(self):
-        t, h, w = 6, 256, 256
-        ramp = 2 * torch.arange(t) / (t - 1) - 1  # (t,) in [-1, 1]
-        true_data = torch.zeros(2, t, 2, 2)  # linear in y and x, so known everywhere
-        true_data[0] = 2 * ramp[:, None, None]  # drift in y
-        true_data[1, :, 0, :] = -1.5 * ramp[:, None]  # x shift sheared along y
-        true_data[1, :, 1, :] = 1.5 * ramp[:, None]
-        true_field = DeformationField(data=true_data)
-        movie = _textured_movie(true_field, (h, w))
-        generator = torch.Generator().manual_seed(1)
-        movie = movie + 1.5 * movie.std() * torch.randn(
-            movie.shape, generator=generator
-        )
+        true_field, movie = _noisy_linear_motion()
+        h, w = movie.shape[-2:]
 
         result, positions = estimate_motion_cross_correlation_patches(
             image=movie,
@@ -923,22 +962,17 @@ class TestCrossCorrelationPatchGeometry:
             device=torch.device("cpu"),
         )
 
-        def misfit(y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
-            """(t, ny, nx, 2) estimated plus true shift: the field undoes the motion."""
-            tt, yy, xx = torch.meshgrid(torch.linspace(0, 1, t), y, x, indexing="ij")
-            tyx = torch.stack([tt, yy, xx], dim=-1)
-            with torch.no_grad():
-                return result(tyx) + true_field(tyx)
-
         # Each field is defined up to a constant shift per axis: take it out where
         # the shifts were measured, at the patch centers
-        centers = misfit(
+        centers = _misfit(
+            result,
+            true_field,
             positions[0, :, 0, 1].float() / (h - 1),
             positions[0, 0, :, 2].float() / (w - 1),
         )
         offset = centers.mean(dim=(0, 1, 2))
         ends = torch.tensor([0.0, 1.0])
-        corners = misfit(ends, ends)
+        corners = _misfit(result, true_field, ends, ends)
         center_error = (centers - offset).square().sum(dim=-1).mean().sqrt()
         corner_error = (corners - offset).square().sum(dim=-1).mean().sqrt()
 
@@ -946,6 +980,40 @@ class TestCrossCorrelationPatchGeometry:
         # the control points there through the noisy shifts at the centers put them
         # 8.7 px (RMS) off when the centers were 0.56 px off, 16 times as much.
         assert corner_error < 3 * center_error
+
+    def test_shifts_averaged_between_patch_centers(self):
+        true_field, movie = _noisy_linear_motion()
+        h, w = movie.shape[-2:]
+
+        errors = []
+        # Control points about a patch apart (the default), then one per patch
+        # (asking for more than there are patches)
+        for control_points in (None, (h, w)):
+            result, positions = estimate_motion_cross_correlation_patches(
+                image=movie,
+                pixel_spacing=1.0,
+                patch_sampling=PatchSamplingConfig(patch_shape=(64, 64)),
+                reference_strategy="middle_frame",
+                refinement=XCRefinementConfig(
+                    temporal_smoothing=False,
+                    outlier_rejection=False,
+                    spatial_control_points=control_points,
+                ),
+                device=torch.device("cpu"),
+            )
+            centers = _misfit(
+                result,
+                true_field,
+                positions[0, :, 0, 1].float() / (h - 1),
+                positions[0, 0, :, 2].float() / (w - 1),
+            )
+            offset = centers.mean(dim=(0, 1, 2))
+            errors.append((centers - offset).square().sum(dim=-1).mean().sqrt())
+
+        # 4 control points fit the linear motion as well as 6 through the shifts of
+        # the 6 overlapping patches, and average out their noise: 0.71 times the
+        # error at the centers here, 0.71 to 0.87 over 8 noise seeds
+        assert errors[0] < 0.9 * errors[1]
 
 
 class TestLossWeighting:

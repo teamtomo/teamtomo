@@ -79,32 +79,42 @@ def _fit_control_points(
     return torch.einsum("ti,hj,wk,cijk->cthw", *inverses, values)
 
 
-def _knot_values_from_samples_1d(n_knots: int, positions: torch.Tensor) -> torch.Tensor:
+def _knot_values_from_samples_1d(
+    n_knots: int, positions: torch.Tensor, n_fit: int | None = None
+) -> torch.Tensor:
     """Return the (n_knots, m) matrix taking values at m positions to knot values.
 
     The knots are evenly spaced over [0, 1], and the m sorted, evenly spaced positions
     lie inside it. Between the outermost positions, the knot values are those of a
-    Catmull-Rom spline through the values. Beyond them, the spline goes on in a
-    straight line with the slope of a least-squares line through all the values, so
-    the noise in the outermost values is not extrapolated.
+    Catmull-Rom spline fitted to the values by least squares, with ``n_fit`` control
+    points evenly spaced from the first position to the last. With m of them, the
+    default, it passes through the values; with fewer, it averages out their noise.
+    Beyond the outermost positions, the spline goes on in a straight line with the
+    slope of a least-squares line through all the values, so the noise in the
+    outermost values is not extrapolated.
     """
     m = len(positions)
     if m == 1:
         return positions.new_ones((n_knots, 1))
-    knots = torch.linspace(
-        0, 1, n_knots, dtype=positions.dtype, device=positions.device
-    )
+    n_fit = m if n_fit is None else min(max(n_fit, 2), m)
+    # Small matrices: build them on the CPU, where every linalg routine exists
+    positions = positions.detach().cpu().float()
+    knots = torch.linspace(0, 1, n_knots)
     first, last = positions[0], positions[-1]
     inside = knots.clamp(first, last)
-    matrix = _spline_basis_1d(m, (inside - first) / (last - first), "catmull_rom")
+    fit = torch.linalg.pinv(
+        _spline_basis_1d(n_fit, (positions - first) / (last - first), "catmull_rom")
+    )
+    spline = _spline_basis_1d(n_fit, (inside - first) / (last - first), "catmull_rom")
     centered = positions - positions.mean()
     slope = centered / centered.square().sum()  # weights of the values in the slope
-    return matrix + (knots - inside)[:, None] * slope[None, :]
+    return spline @ fit + (knots - inside)[:, None] * slope[None, :]
 
 
 def _control_points_from_samples(
     values: torch.Tensor,
     positions: tuple[torch.Tensor, torch.Tensor],
+    n_fit: tuple[int, int] | None = None,
 ) -> torch.Tensor:
     """Return Catmull-Rom control points spanning [0, 1] from values sampled inside it.
 
@@ -116,6 +126,10 @@ def _control_points_from_samples(
     positions : tuple[torch.Tensor, torch.Tensor]
         Normalized, sorted and evenly spaced (y, x) positions of the points along
         each axis, each in [0, 1].
+    n_fit : tuple[int, int], optional
+        (y, x) number of control points of the spline fitted to the values between
+        the outermost points, from 2 to (mh, mw). The default, (mh, mw), passes it
+        through the values.
 
     Returns
     -------
@@ -123,7 +137,11 @@ def _control_points_from_samples(
         (2, t, mh, mw) control points. See ``_knot_values_from_samples_1d`` for how
         they follow the values along y and along x.
     """
-    y, x = (_knot_values_from_samples_1d(len(p), p.to(values)) for p in positions)
+    n_fit_yx = (None, None) if n_fit is None else n_fit
+    y, x = (
+        _knot_values_from_samples_1d(len(p), p, n).to(values)
+        for p, n in zip(positions, n_fit_yx, strict=True)
+    )
     return torch.einsum("hj,wk,ctjk->cthw", y, x, values)
 
 

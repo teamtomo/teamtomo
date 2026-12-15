@@ -1,5 +1,7 @@
 """Estimate motion to a deformation field using cross correlation."""
 
+import math
+
 import einops
 import torch
 import torch.nn.functional as F
@@ -180,7 +182,8 @@ def estimate_motion_cross_correlation_patches(
         when None.
     refinement: XCRefinementConfig, optional
         Post-processing configuration (sub-pixel refinement, temporal smoothing,
-        outlier rejection). Defaults to ``XCRefinementConfig()`` when None.
+        outlier rejection, spatial control points). Defaults to
+        ``XCRefinementConfig()`` when None.
     initial_deformation_field: DeformationField | None
         Optional deformation field to apply to the image before motion estimation.
         If provided, the image will be corrected first, and the newly calculated
@@ -197,9 +200,11 @@ def estimate_motion_cross_correlation_patches(
     DeformationField
         Estimated deformation field with shape (2, t, gh, gw). Its control points span
         the whole image. Between the outermost patch centers, they follow a spline
-        through the shifts measured at the patch centers. Beyond them, the field goes
-        on along y and x with the slope of a least-squares line through the shifts, so
-        it does not extrapolate the noise in the outermost patches.
+        fitted by least squares to the shifts measured at the patch centers, with
+        ``refinement.spatial_control_points`` control points, by default about a
+        patch apart. Beyond them, the field goes on along y and x with the slope of a
+        least-squares line through the shifts, so it does not extrapolate the noise
+        in the outermost patches.
     data_patch_positions: torch.Tensor
         (t, gh, gw, 3) patch center positions
     """
@@ -427,11 +432,47 @@ def estimate_motion_cross_correlation_patches(
 
     # The control points span the whole image while the shifts were measured at the
     # patch centers, inside it. The frames are the control points in time.
+    n_fit = refinement.spatial_control_points
+    if n_fit is None:
+        spans = (
+            (patch_y[-1] - patch_y[0]) * (h - 1),
+            (patch_x[-1] - patch_x[0]) * (w - 1),
+        )
+        n_fit = (
+            _control_points_a_patch_apart(float(spans[0]), ph, gh),
+            _control_points_a_patch_apart(float(spans[1]), pw, gw),
+        )
     control_points = _control_points_from_samples(
-        deformation_field_tensor, positions=(patch_y, patch_x)
+        deformation_field_tensor, positions=(patch_y, patch_x), n_fit=n_fit
     )
     control_points = _subtract_mean_shift(control_points)
     return DeformationField(data=control_points), data_patch_positions
+
+
+def _control_points_a_patch_apart(span: float, patch_size: int, n_centers: int) -> int:
+    """Return how many control points to fit between the outermost patch centers.
+
+    Each patch shift is the motion averaged over the patch, and overlapping patches
+    share pixels, so control points closer than a patch would only follow the noise in
+    the shifts. Fit as many as fit at least a patch apart, from 2 to ``n_centers``.
+
+    Parameters
+    ----------
+    span : float
+        Distance between the outermost patch centers, in pixels.
+    patch_size : int
+        Patch size along the same axis, in pixels.
+    n_centers : int
+        Number of patch centers along the axis.
+
+    Returns
+    -------
+    int
+        Number of control points: as many as patch centers when the patches do
+        not overlap.
+    """
+    n_fit = math.floor(span / patch_size + 1e-6) + 1
+    return min(max(n_fit, 2), n_centers)
 
 
 def _find_peaks(cross_corr: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
