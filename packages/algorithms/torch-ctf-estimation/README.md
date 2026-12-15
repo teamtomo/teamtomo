@@ -47,6 +47,11 @@ fitting = CTFFittingParams(
 mean_ps, result1d, result2d = estimate_ctf(image, optical, fitting)
 ```
 
+Images are downsampled to `target_pixel_spacing_angstroms` (3 Å by default) for
+fitting, or to a finer spacing if the fit range needs it: the example above fits at
+2.5 Å per pixel to reach 5 Å. `patch_sidelength` is in these downsampled pixels.
+You get a warning if the image itself does not reach the requested resolution.
+
 To also estimate sample thickness, use `estimate_ctf_and_thickness` with a
 `ThicknessParams`:
 

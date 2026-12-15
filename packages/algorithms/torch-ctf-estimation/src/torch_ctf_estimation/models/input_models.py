@@ -20,8 +20,9 @@ class OpticalParams(BaseModel):
     target_pixel_spacing_angstroms: float = Field(
         default=3.0,
         description=(
-            "Internal fitting pixel spacing in Å. Images are Fourier-rescaled "
-            "to max(target, source) and are never upsampled."
+            "Coarsest internal fitting pixel spacing in Å. Lowered automatically "
+            "when the fit range needs a finer one (half its high-resolution limit). "
+            "Images are Fourier-rescaled to this spacing and are never upsampled."
         ),
     )
 

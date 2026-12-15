@@ -62,6 +62,18 @@ def test_estimate_ctf_2d_image():
     # assert torch.all(defocus_field <= defocus_range_microns[1])
 
 
+def test_estimate_ctf_spectrum_reaches_fit_range():
+    """The default 3 A target is lowered so that a fit to 5 A is not cut at 6 A."""
+    _mean_ps, result1d, _result2d = estimate_ctf(
+        torch.randn(500, 500),
+        default_optical_params(),
+        default_fitting_params(defocus_grid_resolution=(1, 1, 1)),
+        device=torch.device("cpu"),
+    )
+    finest = 1 / result1d.frequencies_1d.max().item()
+    assert finest == pytest.approx(5.0, rel=1e-3)
+
+
 def test_estimate_ctf_2d_image_linear_model():
     """Test estimate_ctf with 2D image and linear defocus model."""
     image = torch.randn(1024, 1024)
