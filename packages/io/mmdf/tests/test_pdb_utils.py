@@ -1,5 +1,8 @@
 """Tests for PDB download and caching functionality."""
 
+import urllib.error
+import urllib.request
+
 import pytest
 
 from mmdf._pdb_utils import (
@@ -117,11 +120,26 @@ def test_use_cached_file():
     assert mtime1 == mtime2  # File wasn't re-downloaded
 
 
-@pytest.mark.network
-def test_download_nonexistent_pdb():
-    """Test error handling for non-existent PDB ID (requires network)."""
-    with pytest.raises(FileNotFoundError, match="not found"):
+@pytest.mark.parametrize(
+    "status,expected,match",
+    [
+        (404, FileNotFoundError, "not found"),
+        (500, OSError, "HTTP error 500"),
+        (None, OSError, "Network error"),  # no response, e.g. a certificate failure
+    ],
+)
+def test_download_errors(mock_pdb_cache, monkeypatch, status, expected, match):
+    """RCSB errors become clear exceptions and leave no file in the cache."""
+
+    def fail(url, filename):
+        if status is None:
+            raise urllib.error.URLError("certificate verify failed")
+        raise urllib.error.HTTPError(url, status, "error", None, None)
+
+    monkeypatch.setattr(urllib.request, "urlretrieve", fail)
+    with pytest.raises(expected, match=match):
         fetch_pdb("9999")
+    assert list(mock_pdb_cache.iterdir()) == []
 
 
 def test_cached_file_exists():

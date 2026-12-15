@@ -43,17 +43,21 @@ def setup_slice_volume(
     pixel_spacing: float = 1.0, volume_dim: int = 128
 ) -> torch.Tensor:
     """Downloads and prepares a test volume from a set PDB file using ttsim3D."""
-    tmp_dir = os.path.join(os.path.dirname(__file__), "tmp")
-    os.makedirs(tmp_dir, exist_ok=True)
-
-    # Download PDB file
+    # downloaded once, to $TEAMTOMO_TEST_DATA (CI caches it) or tests/tmp
+    data_dir = os.environ.get("TEAMTOMO_TEST_DATA") or os.path.join(
+        os.path.dirname(__file__), "tmp"
+    )
+    os.makedirs(data_dir, exist_ok=True)
     url = "https://files.rcsb.org/download/pdb_00007myi.cif"
-    pdb_path = os.path.join(tmp_dir, "pdb_00007myi.cif")
+    pdb_path = os.path.join(data_dir, "pdb_00007myi.cif")
     if not os.path.exists(pdb_path):
-        http = urllib3.PoolManager()
-        response = http.request("GET", url)
-        with open(pdb_path, "wb") as f:
+        response = urllib3.PoolManager().request("GET", url, timeout=30)
+        if response.status != 200:
+            raise OSError(f"HTTP {response.status} downloading {url}")
+        # via a temporary name, so an interrupted download is never reused
+        with open(pdb_path + ".part", "wb") as f:
             f.write(response.data)
+        os.replace(pdb_path + ".part", pdb_path)
 
     # Instantiate the configuration object
     sim_conf = SimulatorConfig(

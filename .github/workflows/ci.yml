@@ -136,12 +136,15 @@ jobs:
           key: ${{ steps.mojo-cache.outputs.cache-primary-key }}
 
       # Cache the data files that some tests download (e.g. an EMDB map for
-      # torch-fit-in-map), so an unreachable server doesn't fail CI.
+      # torch-fit-in-map), so an unreachable server doesn't fail CI. Tests
+      # download to $TEAMTOMO_TEST_DATA; mmdf's pdb: reader to its own cache.
       # Saved only when the job passes, i.e. every download worked.
       - name: Cache test downloads
         uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/test-data
+          path: |
+            ${{ runner.temp }}/test-data
+            ~/.cache/mmdf
           key: test-data-${{ hashFiles('packages/**/tests/**/*.py') }}
           restore-keys: test-data-
 
