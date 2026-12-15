@@ -252,6 +252,35 @@ def test_reconstruct_subvolume_rotation_includes_tomo2sample(
     )
 
 
+def test_reconstruct_subvolume_clamps_insertion_weights(tmp_path, monkeypatch):
+    """A frequency inserted with total weight w < 1 keeps that fraction of its
+    value: the weights are clamped to 1 before dividing, as in
+    torch-fourier-slice's backproject. Dividing by w itself would amplify
+    sparsely sampled frequencies into noise."""
+    import torch_reconstruct_tomogram.reconstruct as reconstruct_module
+
+    real_insert = reconstruct_module.insert_central_slices_rfft_3d_multichannel
+
+    def reconstruct_with_weight(weight):
+        def uniform(*args, **kwargs):
+            volume_rfft, weights = real_insert(*args, **kwargs)
+            return torch.full_like(volume_rfft, weight), torch.full_like(
+                weights, weight
+            )
+
+        monkeypatch.setattr(
+            reconstruct_module, "insert_central_slices_rfft_3d_multichannel", uniform
+        )
+        return reconstruct_subvolume(
+            tilt_series, torch.zeros(3), sidelength=8, preprocess=False
+        )
+
+    tilt_series = make_tilt_series(tmp_path)
+    fully_sampled = reconstruct_with_weight(1.0)
+    sparsely_sampled = reconstruct_with_weight(0.25)
+    assert torch.allclose(sparsely_sampled, 0.25 * fully_sampled, atol=1e-6)
+
+
 @pytest.mark.parametrize("function", ["subvolume", "tomogram"])
 @pytest.mark.parametrize("device", DEVICES)
 def test_preloaded_images_equal_images_from_disk(function, device, tmp_path):
