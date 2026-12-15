@@ -1,5 +1,6 @@
 """Estimate local motion using a deformation field."""
 
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
@@ -321,7 +322,11 @@ def estimate_local_motion(
             use_checkpointing=use_checkpointing,
         )
 
-    pbar = tqdm.tqdm(total=max_iterations, disable=not progress)
+    # LBFGS reports every loss evaluation (line-search trials included), so its
+    # bar runs up to max_eval and ends early when the optimizer converges
+    is_lbfgs = optimizer_type.lower() == "lbfgs"
+    total = motion_optimizer.defaults["max_eval"] if is_lbfgs else max_iterations
+    pbar = tqdm.tqdm(total=total, disable=not progress)
 
     def record(step: int, avg_loss: float) -> None:
         pbar.update(1)
@@ -336,7 +341,15 @@ def estimate_local_motion(
                 step=step,
             )
 
-    if optimizer_type.lower() == "lbfgs":
+    if is_lbfgs:
+        if optimization.early_stopping:
+            warnings.warn(
+                'early_stopping is ignored for optimizer_type="lbfgs", which stops '
+                "on its own tolerances (optimizer_kwargs tolerance_change and "
+                "tolerance_grad).",
+                UserWarning,
+                stacklevel=2,
+            )
         _run_lbfgs(motion_optimizer, loss_and_backward, record)
     else:
         early_stopper = optimization.build_early_stopper()
@@ -517,11 +530,12 @@ def _run_lbfgs(
     """Run LBFGS to convergence in one optimizer call.
 
     The loss and its gradient are scaled by ``1 / |g|_1`` of the first gradient.
-    torch's LBFGS takes its first step along the gradient with length
-    ``min(1, 1 / |g|_1) * lr``, so with the small gradients of these losses
-    (about 1e-5 per Angstrom of shift) it barely moved; scaled, the first step
-    is ``lr`` Angstrom (L1 over all shifts) and the stopping tolerances are in
-    units of that step. LBFGS's curvature estimate does not depend on the scale.
+    torch's LBFGS takes its first step along ``-g`` with multiplier
+    ``min(1, 1 / |g|_1) * lr``, so its L1 length is ``min(|g|_1, 1) * lr``. With
+    the small gradients of these losses (``|g|_1`` about 1e-5 per Angstrom of
+    shift) it barely moved; scaled to ``|g|_1 = 1``, the first step is ``lr``
+    Angstrom (L1 over all shifts) and the stopping tolerances are in units of
+    that step. LBFGS's curvature estimate does not depend on the scale.
 
     Parameters
     ----------
@@ -649,13 +663,14 @@ def _setup_optimizer(
             centered=centered,
         )
     elif optimizer_type.lower() == "lbfgs":
-        # _run_lbfgs scales the loss so the first step is lr A: the tolerances
-        # are in A of shift and in loss units of that first step
+        # _run_lbfgs scales the loss so the first step is lr A (L1 over all
+        # shifts; best left at 1): the tolerances are in A of shift and in loss
+        # units of that first step
         lr = kwargs.get("lr", 1)
         max_iter = cast("int", kwargs.get("max_iter", 100))
         max_eval = cast("int | None", kwargs.get("max_eval", None))
         tolerance_grad = kwargs.get("tolerance_grad", 1e-7)
-        tolerance_change = kwargs.get("tolerance_change", 1e-4)
+        tolerance_change = kwargs.get("tolerance_change", 1e-6)
         history_size = kwargs.get(
             "history_size", 5
         )  # Reduced from default 100 to save memory

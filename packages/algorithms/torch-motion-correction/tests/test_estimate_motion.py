@@ -584,6 +584,20 @@ class TestEstimateLocalMotion:
         )
         assert ("2/2" in capsys.readouterr().err) == progress
 
+    def test_lbfgs_warns_that_early_stopping_is_ignored(
+        self, sample_image, pixel_spacing
+    ):
+        with pytest.warns(UserWarning, match="early_stopping is ignored"):
+            estimate_local_motion(
+                image=sample_image,
+                pixel_spacing=pixel_spacing,
+                deformation_field_resolution=(sample_image.shape[0], 1, 1),
+                patch_sampling=PatchSamplingConfig(patch_shape=(32, 32)),
+                optimization=OptimizationConfig(
+                    optimizer_type="lbfgs", max_iterations=2, early_stopping=True
+                ),
+            )
+
     def test_lbfgs_recovers_global_shifts_and_stops(self):
         """Started from zero, LBFGS reaches global shifts of up to ~1.5 px and
         stops once converged, well before max_iterations."""
