@@ -20,6 +20,8 @@ This package provides (sub-)tomogram reconstruction and subtilt extraction drive
 
 By default (`preprocess=True`) the images are preprocessed with `torch_tilt_series.preprocess_tilt_series_images()` before reconstruction: plane subtraction, removal of the mean (no high- or low-pass), and central-crop normalization. These defaults are recommended: they remove background gradients while keeping signal at all frequencies up to Nyquist, and any filter avoids artifacts at the image borders by filtering a mirror-padded copy. Every setting is configurable for maximal flexibility in processing workflows: pass `**preprocessing_kwargs` to override any default (`low=`, `high=`, `falloff=`, `bandpass_padding=`, `subtract_background=`, `normalize=`; see `preprocess_tilt_series_images()`'s docstring), or `preprocess=False` to reconstruct from images you have preprocessed yourself.
 
+After preprocessing (and also with `preprocess=False`), the border of each image is faded to the image mean over `edge_taper=16` output voxels with a cosine, as Warp does. Without it, each tilt's field-of-view edge is backprojected along that tilt's direction and draws lines through the tomogram. The width is in output voxels, so it covers the same part of the tomogram at any `output_pixel_spacing`; `edge_taper=0` turns it off.
+
 ## Installation
 
 ```bash

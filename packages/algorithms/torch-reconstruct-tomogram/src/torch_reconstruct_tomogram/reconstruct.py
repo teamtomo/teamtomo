@@ -171,6 +171,35 @@ def _resolve_images(
     return resolved
 
 
+def _taper_field_of_view(
+    images: torch.Tensor,
+    edge_taper: float,
+    input_pixel_spacing: float,
+    output_pixel_spacing: float,
+) -> torch.Tensor:
+    """Fade each image's outer `edge_taper` output voxels to its mean.
+
+    Each tilt's field-of-view edge is otherwise backprojected along that tilt's
+    direction, which draws lines through the tomogram. The width is given in
+    output voxels and converted to input pixels, so it covers the same part of
+    the tomogram whatever the input pixel spacing.
+    """
+    width = edge_taper * output_pixel_spacing / input_pixel_spacing
+    if width <= 0:
+        return images
+
+    def ramp(n: int) -> torch.Tensor:
+        # cosine from 0 at the image edge to 1 at `width` pixels inside it
+        x = torch.arange(n, device=images.device, dtype=images.dtype) + 0.5
+        distance = torch.minimum(x, n - x) / min(width, n / 2)
+        return 0.5 - 0.5 * torch.cos(torch.pi * distance.clamp(max=1.0))
+
+    h, w = images.shape[-2:]
+    mask = ramp(h)[:, None] * ramp(w)[None, :]
+    mean = images.mean(dim=(-2, -1), keepdim=True)
+    return mean + (images - mean) * mask
+
+
 def reconstruct_subvolume(
     tilt_series: TiltSeries,
     points_zyx: torch.Tensor,
@@ -178,6 +207,7 @@ def reconstruct_subvolume(
     output_pixel_spacing: float | None = None,
     images: torch.Tensor | None = None,
     preprocess: bool = True,
+    edge_taper: float = 16,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct 3D patch(es) at location(s) in the sample.
@@ -210,6 +240,11 @@ def reconstruct_subvolume(
         `torch_tilt_series.preprocess_tilt_series_images`: plane subtraction,
         removal of the mean (no high- or low-pass by default) and central-crop
         normalization.
+    edge_taper : float
+        Width in output voxels over which each image's border is faded to the
+        image mean (cosine), applied after preprocessing and also with
+        `preprocess=False`. Without it each tilt's field-of-view edge is
+        backprojected as a line through the tomogram. 0 turns it off.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -221,6 +256,13 @@ def reconstruct_subvolume(
         `(..., sidelength, sidelength, sidelength)` subvolumes.
     """
     images = _resolve_images(tilt_series, images, preprocess, **preprocessing_kwargs)
+    pixel_spacing = tilt_series.pixel_spacing  # raises if unset
+    images = _taper_field_of_view(
+        images,
+        edge_taper,
+        input_pixel_spacing=pixel_spacing,
+        output_pixel_spacing=output_pixel_spacing or pixel_spacing,
+    )
     return _reconstruct_subvolume(
         tilt_series,
         images,
@@ -280,6 +322,7 @@ def reconstruct_tomogram(
     blend_margin: int | None = None,
     images: torch.Tensor | None = None,
     preprocess: bool = True,
+    edge_taper: float = 16,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct the full tomogram by tiling reconstructed patches in 3D.
@@ -318,6 +361,11 @@ def reconstruct_tomogram(
         `torch_tilt_series.preprocess_tilt_series_images`: plane subtraction,
         removal of the mean (no high- or low-pass by default) and central-crop
         normalization.
+    edge_taper : float
+        Width in output voxels over which each image's border is faded to the
+        image mean (cosine), applied after preprocessing and also with
+        `preprocess=False`. Without it each tilt's field-of-view edge is
+        backprojected as a line through the tomogram. 0 turns it off.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -333,6 +381,12 @@ def reconstruct_tomogram(
     pixel_spacing = tilt_series.pixel_spacing  # raises if unset
     if output_pixel_spacing is None:
         output_pixel_spacing = pixel_spacing
+    images = _taper_field_of_view(
+        images,
+        edge_taper,
+        input_pixel_spacing=pixel_spacing,
+        output_pixel_spacing=output_pixel_spacing,
+    )
 
     if blend_margin is None:
         blend_margin = sidelength // 4
