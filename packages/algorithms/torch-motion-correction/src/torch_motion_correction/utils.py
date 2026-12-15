@@ -183,11 +183,11 @@ def make_filtered_rfft(
 ]:
     """Return a function that masks, Fourier-crops and filters images of a shape.
 
-    The motion estimators all mask their images (whole frames or patches) in real
-    space, take their rfft and apply the band-pass and B-factor filters. Above the
-    band-pass cutoff the rfft is zero, so it can be cropped to a coarser working
-    pixel spacing first, and everything after (cross-correlation, phase shifts) runs
-    on the smaller array.
+    The images (whole frames or patches) are masked and transformed at full
+    resolution. The rfft is then cropped to ``working_pixel_spacing`` and filtered
+    there, so the estimators cross-correlate or phase-shift the smaller array. The
+    crop loses nothing the band-pass keeps if ``working_pixel_spacing`` is at most
+    half the cutoff, ``fourier_filter.frequency_range[1] / 2``.
 
     Parameters
     ----------
