@@ -1,4 +1,26 @@
-"""(sub-)tomogram reconstruction in pytorch."""
+"""(sub-)tomogram reconstruction in pytorch.
+
+Each patch is reconstructed in a box padded to twice its size: its tilt-image
+crops are Fourier-transformed, inserted as central slices, divided by the
+insertion weights and inverse-transformed, then the central box is kept and
+gridding-corrected. The steps are arranged for speed and peak memory (the
+equivalent straightforward pipeline is the test oracle in
+``tests/_oracle.py``):
+
+* the images are zero-padded once and each crop is a block copy out of an
+  ``unfold`` view; the zero padding stands in for out-of-image masks.
+* the sub-pixel shift is not a separate phase-ramp pass: the insertion
+  already evaluates a per-pixel phase for ``shifts_2d``.
+* no Fourier rescale when the crop is already at the output pixel spacing.
+* one weight volume: every patch shares the tilt rotations, so every weight
+  volume is the same; it is clamped and inverted once.
+* a pruned inverse FFT: each 1D inverse transform is followed by the crop
+  along its axis, so later axes transform fewer lines.
+* one real multiplier holds the gridding correction (and, for a tomogram, the
+  blending window).
+* patches are processed in chunks that fit ``max_memory_gb``; the result does
+  not depend on the chunking.
+"""
 
 import functools
 from typing import Any
@@ -6,17 +28,25 @@ from typing import Any
 import einops
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torch_fourier_rescale import fourier_rescale_rfft_2d
 from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
+from torch_grid_utils import dft_center
 from torch_tilt_series import (
     TiltSeries,
     load_tilt_series_images,
     preprocess_tilt_series_images,
 )
 
-from torch_reconstruct_tomogram.projection import _extract_particle_tilt_series
+from torch_reconstruct_tomogram.projection import project_points
 
 _PAD_FACTOR = 2.0
+
+# Bytes of working memory per patch, per voxel of the padded box's rfft, at the
+# peak of a chunk: the inserted complex data (8) plus either the per-patch
+# weights the insertion returns (4) or the first inverse-FFT stage's output (8).
+_BYTES_PER_BOX_VOXEL = 8 + 8
+_DEFAULT_MAX_MEMORY_GB = 2.0
 
 
 def _writable(data):
@@ -25,112 +55,171 @@ def _writable(data):
     return data
 
 
-@functools.lru_cache(maxsize=8)
-def _sinc2_crop(n: int, sidelength: int, device: torch.device) -> torch.Tensor:
-    """sinc(|k|)^2 gridding correction over the central sidelength^3 crop.
+def _padded_sizes(
+    sidelength: int, input_pixel_spacing: float, output_pixel_spacing: float
+) -> tuple[int, int]:
+    """Padded box size at the output and at the input pixel spacing."""
+    n_out = int(_PAD_FACTOR * sidelength)
+    n_nat = max(1, round(n_out * output_pixel_spacing / input_pixel_spacing))
+    return n_out, n_nat
 
-    Equal to cropping `sinc(fftfreq_norm((n,) * 3, rfft=False, fftshift=True))**2`
-    to [lo:lo + sidelength] per axis, with lo = n // 2 - sidelength // 2, but
-    only evaluated at crop size. |k| is radial, so this is not separable.
+
+def _chunk_size(sidelength: int, max_memory_gb: float) -> int:
+    """Patches per chunk keeping a chunk's working memory within ``max_memory_gb``.
+
+    Counts the per-patch working set only; the images, the output and (for a
+    tomogram) the volume being accumulated come on top.
     """
-    lo = n // 2 - sidelength // 2
-    freq = torch.fft.fftshift(torch.fft.fftfreq(n, device=device))[lo : lo + sidelength]
-    s = sidelength
-    grid = torch.stack(
-        [
-            einops.repeat(freq, "d -> d h w", h=s, w=s),
-            einops.repeat(freq, "h -> d h w", d=s, w=s),
-            einops.repeat(freq, "w -> d h w", d=s, h=s),
-        ],
-        dim=-1,
-    )
-    grid = einops.reduce(grid**2, "... f -> ...", reduction="sum") ** 0.5
-    return torch.sinc(grid) ** 2
+    if not max_memory_gb > 0:
+        raise ValueError(f"max_memory_gb must be positive, got {max_memory_gb}")
+    n = int(_PAD_FACTOR * sidelength)
+    per_patch = _BYTES_PER_BOX_VOXEL * n * n * (n // 2 + 1)
+    return max(1, int(max_memory_gb * 1024**3) // per_patch)
 
 
-def _reconstruct_subvolume(
-    tilt_series: TiltSeries,
-    images: torch.Tensor,
-    points_zyx: torch.Tensor,
-    sidelength: int,
-    output_pixel_spacing: float | None = None,
-) -> torch.Tensor:
-    """Reconstruct subvolume(s), given already-loaded images."""
-    device = images.device
-    input_pixel_spacing = tilt_series.pixel_spacing  # raises if unset
-    if output_pixel_spacing is None:
-        output_pixel_spacing = input_pixel_spacing
+class _PaddedImages:
+    """Images zero-padded once, so every patch crop is an in-bounds block copy.
 
-    points_zyx = torch.as_tensor(_writable(points_zyx), device=device).float()
-    points_zyx, ps = einops.pack([points_zyx], "* zyx")
+    Patches of ``n`` pixels centred anywhere (inside or outside the image)
+    are windows of the padded stack: a window whose centre lies more than
+    ``n`` pixels outside the image is clamped into the padding, which is all
+    zeros there, so it reads an all-zero patch.
+    """
 
-    # tomogram -> detector rotation: projection_matrices is sample -> detector
-    # only, so compose tomo2sample's rotation in first. Every patch's
-    # Fourier-insertion rotation must be expressed relative to the
-    # tomogram frame.
+    def __init__(self, images: torch.Tensor, n: int):
+        self.n = n
+        self.shape = images.shape[-2:]
+        self.padded = F.pad(images, (n, n, n, n))
+        # (t, H - n + 1, W - n + 1, n, n) view, nothing copied
+        self.windows = self.padded.unfold(1, n, 1).unfold(2, n, 1)
+
+    def crop(self, integer_yx: torch.Tensor) -> torch.Tensor:
+        """``(p, t, n, n)`` patches centred (at ``n // 2``) on ``integer_yx``.
+
+        ``integer_yx`` is ``(p, t, 2)``.
+        """
+        n = self.n
+        start = integer_yx.long() - n // 2 + n
+        r0 = start[..., 0].clamp(0, self.windows.shape[1] - 1)
+        c0 = start[..., 1].clamp(0, self.windows.shape[2] - 1)
+        tilt = torch.arange(self.windows.shape[0], device=integer_yx.device)
+        return self.windows[tilt[None, :], r0, c0]
+
+
+def _wrap_crop(x: torch.Tensor, dim: int, n: int, s: int) -> torch.Tensor:
+    """Indices ``(i - s // 2) mod n`` for ``i in range(s)`` along ``dim``.
+
+    The centred crop of the un-fftshifted array: centred index ``n // 2 - s // 2
+    + i`` of ``fftshift(x)`` is index ``(i - s // 2) mod n`` of ``x``.
+    """
+    h = s // 2
+    return torch.cat([x.narrow(dim, n - h, h), x.narrow(dim, 0, s - h)], dim=dim)
+
+
+def _pruned_irfftn_crop(volume_rfft: torch.Tensor, n: int, s: int) -> torch.Tensor:
+    """Centred ``s**3`` crop of ``irfftn(volume_rfft, s=(n, n, n))``, computed pruned.
+
+    Equals ``fftshift(irfftn(x))[lo:lo + s] ** 3`` with ``lo = n // 2 - s // 2``.
+    The inverse 3D DFT is separable: run it one axis at a time and drop the
+    voxels outside the crop right after each axis, so later axes transform
+    fewer lines. The Hermitian (last) axis goes last, as ``irfft`` needs.
+    """
+    x = torch.fft.ifft(volume_rfft, dim=-2)
+    x = _wrap_crop(x, -2, n, s)
+    x = torch.fft.ifft(x, dim=-3)
+    x = _wrap_crop(x, -3, n, s)
+    x = torch.fft.irfft(x, n=n, dim=-1)
+    return _wrap_crop(x, -1, n, s)
+
+
+@functools.lru_cache(maxsize=8)
+def _inverse_sinc2_crop(n: int, s: int, device: torch.device) -> torch.Tensor:
+    """``1 / sinc(|k|)**2`` over the central ``s**3`` crop of an ``n**3`` box."""
+    lo = n // 2 - s // 2
+    f = torch.fft.fftshift(torch.fft.fftfreq(n, device=device))[lo : lo + s] ** 2
+    r = (f[:, None, None] + f[None, :, None] + f[None, None, :]) ** 0.5
+    return 1 / torch.sinc(r) ** 2
+
+
+def _insertion_rotations(tilt_series: TiltSeries) -> torch.Tensor:
+    """Detector -> tomogram rotations for the Fourier insertion.
+
+    projection_matrices is sample -> detector only, so tomo2sample's rotation
+    is composed in first: every patch's insertion rotation must be expressed
+    relative to the tomogram frame.
+    """
     rotation_matrices = (
         tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
     )
-    rotation_matrices = torch.linalg.inv(rotation_matrices)
+    return torch.linalg.inv(rotation_matrices)
 
-    sidelength_padded_output = int(_PAD_FACTOR * sidelength)
-    sidelength_padded_native = max(
-        1,
-        round(sidelength_padded_output * output_pixel_spacing / input_pixel_spacing),
-    )
 
-    particle_tilt_series_rfft = _extract_particle_tilt_series(
-        tilt_series,
-        images,
-        points_zyx,
-        sidelength=sidelength_padded_native,
-        return_rfft=True,
-    )
+def _reconstruct_patches(
+    tilt_series: TiltSeries,
+    prepared: _PaddedImages,
+    points_zyx: torch.Tensor,
+    sidelength: int,
+    n_out: int,
+    rotation_matrices: torch.Tensor,
+    multiplier: torch.Tensor,
+) -> torch.Tensor:
+    """``(p, s, s, s)`` patches at ``points_zyx (p, 3)``, times ``multiplier``."""
+    n_nat = prepared.n
+    device = points_zyx.device
 
-    # the insertion takes the rfft with DC at the origin, as rfftn returns it
-    particle_tilt_series_rfft = fourier_rescale_rfft_2d(
-        dft=particle_tilt_series_rfft,
-        image_shape=(sidelength_padded_native, sidelength_padded_native),
-        target_shape=(sidelength_padded_output, sidelength_padded_output),
-        fftshift=False,
-    )
+    # projected patch centres, in pixels from the image's array origin
+    yx = project_points(tilt_series, points_zyx)
+    yx = yx + dft_center(prepared.shape, rfft=False, fftshift=True, device=device)
+    integer_yx = torch.round(yx)
+    # crop at the rounded position, then shift by (rounded - exact) and by
+    # -n // 2 (moving the box centre to the origin, as the insertion expects).
+    # The insertion applies the conjugate ramp of its shifts_2d, so it is
+    # given the negated total shift
+    shift = integer_yx - yx - n_nat // 2  # (p, t, 2), input pixels
 
-    particle_tilt_series_rfft = einops.rearrange(
-        particle_tilt_series_rfft,
-        "n_positions n_tilts h w_rfft -> n_tilts n_positions h w_rfft",
-    )
+    patches = prepared.crop(integer_yx)  # (p, t, n_nat, n_nat)
+    patches_rfft = torch.fft.rfftn(patches, dim=(-2, -1))
+    del patches
 
-    patches_rfft, weights = insert_central_slices_rfft_3d_multichannel(
-        image_rfft=particle_tilt_series_rfft,
-        volume_shape=(sidelength_padded_output,) * 3,
+    if n_nat != n_out:
+        # cropped or padded with DC at index 0, as rfftn returns it and the
+        # insertion takes it
+        patches_rfft = fourier_rescale_rfft_2d(
+            dft=patches_rfft,
+            image_shape=(n_nat, n_nat),
+            target_shape=(n_out, n_out),
+            fftshift=False,
+        )
+        # a shift of `shift` input pixels is `shift * n_out / n_nat` output pixels
+        shift = shift * (n_out / n_nat)
+
+    data, weights = insert_central_slices_rfft_3d_multichannel(
+        image_rfft=patches_rfft.transpose(0, 1),  # (t, p, h, w) view
+        volume_shape=(n_out,) * 3,
         rotation_matrices=rotation_matrices,
+        shifts_2d=-shift,
         fftfreq_max=0.5,
     )
+    del patches_rfft
 
-    # one weight volume per position, clamped (as torch-fourier-slice's
-    # backproject does) so sparsely sampled frequencies, with weights below 1,
-    # are not amplified into noise; dividing in place keeps peak memory down
-    patches_rfft /= weights.clamp_(min=1.0)
+    # every patch shares the rotations, so every weight volume is the same. It
+    # is clamped to 1 (as torch-fourier-slice's backproject does) so sparsely
+    # sampled frequencies, with weights below 1, are not amplified into noise.
+    # `clamp` makes a new tensor, so the (p, ...) weights are freed before the
+    # inverse FFT allocates (a view of weights[0] would keep them all alive)
+    inverse_weight = weights[0].clamp(min=1.0).reciprocal_()
+    del weights
+    if torch.is_grad_enabled() and data.requires_grad:
+        # the Mojo insertion's outputs are views of one autograd Function,
+        # which autograd won't let be modified in place
+        data = data * inverse_weight
+    else:
+        data *= inverse_weight
+    del inverse_weight
 
-    patches = torch.fft.irfftn(
-        patches_rfft,
-        s=(sidelength_padded_output,) * 3,
-        dim=(-3, -2, -1),
-    )
-
-    # central crop keeping the centre [n // 2] at [sidelength // 2]; a symmetric
-    # crop of the (always even) padded box would leave sidelength + 1 when odd.
-    # The crop is taken straight from the un-fftshifted irfftn output: centred
-    # index lo + i of fftshift(patches) is index (i - sidelength // 2) mod n of
-    # patches, so only the kept voxels are gathered (no full-volume fftshift)
-    n = sidelength_padded_output
-    idx = (torch.arange(sidelength, device=device) - sidelength // 2) % n
-    patches = patches[..., idx[:, None, None], idx[None, :, None], idx[None, None, :]]
-
-    # gridding correction, evaluated only over the kept region
-    patches = patches / _sinc2_crop(n, sidelength, device)
-    [patches] = einops.unpack(patches, ps, "* d h w")
-
+    patches = _pruned_irfftn_crop(data, n_out, sidelength)
+    del data
+    patches *= multiplier
     return patches
 
 
@@ -204,6 +293,7 @@ def reconstruct_subvolume(
     images: torch.Tensor | None = None,
     preprocess: bool = True,
     edge_taper: float = 16,
+    max_memory_gb: float = _DEFAULT_MAX_MEMORY_GB,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct 3D patch(es) at location(s) in the sample.
@@ -241,6 +331,10 @@ def reconstruct_subvolume(
         image mean (cosine), applied after preprocessing and also with
         `preprocess=False`. Without it each tilt's field-of-view edge is
         backprojected as a line through the tomogram. 0 turns it off.
+    max_memory_gb : float
+        Bound on the working memory of the subvolumes reconstructed at once;
+        more than fit are reconstructed in chunks, with the same result. The
+        images and the output come on top.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -252,20 +346,42 @@ def reconstruct_subvolume(
         `(..., sidelength, sidelength, sidelength)` subvolumes.
     """
     images = _resolve_images(tilt_series, images, preprocess, **preprocessing_kwargs)
-    pixel_spacing = tilt_series.pixel_spacing  # raises if unset
+    device = images.device
+    input_pixel_spacing = tilt_series.pixel_spacing  # raises if unset
+    if output_pixel_spacing is None:
+        output_pixel_spacing = input_pixel_spacing
     images = _taper_field_of_view(
         images,
         edge_taper,
-        input_pixel_spacing=pixel_spacing,
-        output_pixel_spacing=output_pixel_spacing or pixel_spacing,
-    )
-    return _reconstruct_subvolume(
-        tilt_series,
-        images,
-        points_zyx,
-        sidelength,
+        input_pixel_spacing=input_pixel_spacing,
         output_pixel_spacing=output_pixel_spacing,
     )
+    points_zyx = torch.as_tensor(_writable(points_zyx), device=device).float()
+    points_zyx, ps = einops.pack([points_zyx], "* zyx")
+
+    n_out, n_nat = _padded_sizes(sidelength, input_pixel_spacing, output_pixel_spacing)
+    prepared = _PaddedImages(images, n_nat)
+    rotation_matrices = _insertion_rotations(tilt_series)
+    multiplier = _inverse_sinc2_crop(n_out, sidelength, device)
+
+    chunk = _chunk_size(sidelength, max_memory_gb)
+    out = [
+        _reconstruct_patches(
+            tilt_series,
+            prepared,
+            points_zyx[i : i + chunk],
+            sidelength,
+            n_out,
+            rotation_matrices,
+            multiplier,
+        )
+        for i in range(0, len(points_zyx), chunk)
+    ]
+    patches = (
+        torch.cat(out) if out else torch.zeros((0,) + (sidelength,) * 3, device=device)
+    )
+    [patches] = einops.unpack(patches, ps, "* d h w")
+    return patches
 
 
 def _cosine_taper_window(core_length: int, margin: int, device) -> torch.Tensor:
@@ -313,12 +429,12 @@ def reconstruct_tomogram(
     tilt_series: TiltSeries,
     volume_shape: tuple[int, int, int],
     sidelength: int,
-    batch_size: int | None = None,
     output_pixel_spacing: float | None = None,
     blend_margin: int | None = None,
     images: torch.Tensor | None = None,
     preprocess: bool = True,
     edge_taper: float = 16,
+    max_memory_gb: float = _DEFAULT_MAX_MEMORY_GB,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct the full tomogram by tiling reconstructed patches in 3D.
@@ -333,9 +449,6 @@ def reconstruct_tomogram(
     sidelength : int
         Spacing between patch centers in voxels; patches are reconstructed on
         a grid tiling `volume_shape`.
-    batch_size : int | None
-        Reconstruct at most this many patches at a time, to bound memory;
-        defaults to all patches at once.
     output_pixel_spacing : float | None
         Voxel size of the output in Angstroms; defaults to
         `tilt_series.pixel_spacing`.
@@ -362,6 +475,10 @@ def reconstruct_tomogram(
         image mean (cosine), applied after preprocessing and also with
         `preprocess=False`. Without it each tilt's field-of-view edge is
         backprojected as a line through the tomogram. 0 turns it off.
+    max_memory_gb : float
+        Bound on the working memory of the patches reconstructed at once;
+        patches are reconstructed in chunks that fit, with the same result.
+        The images and the output volume come on top.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -409,42 +526,46 @@ def reconstruct_tomogram(
     ) * output_pixel_spacing
 
     window_1d = _cosine_taper_window(sidelength, blend_margin, device=device)
-    window_3d = (
-        window_1d[:, None, None] * window_1d[None, :, None] * window_1d[None, None, :]
-    )
-
-    # accumulate on the compute device. The patch windows are separable and
-    # the patch centers lie on a regular grid, so the summed blending weight
-    # is an outer product of three 1D sums and never needs a volume of its own
-    tomogram = torch.zeros(volume_shape, dtype=torch.float32, device=device)
+    # the patch windows are separable and the patch centers lie on a regular
+    # grid, so the summed blending weight is an outer product of three 1D sums
+    # and never needs a volume of its own
     weight_z, weight_y, weight_x = (
         _summed_window_1d(window_1d, centers, half, n)
         for centers, n in ((z_centers, d), (y_centers, h), (x_centers, w))
     )
 
-    chunk_size = batch_size or len(centers_flat)
+    n_out, n_nat = _padded_sizes(patch_sidelength, pixel_spacing, output_pixel_spacing)
+    prepared = _PaddedImages(images, n_nat)
+    rotation_matrices = _insertion_rotations(tilt_series)
+    # gridding correction and blending window in one multiplier
+    multiplier = (
+        _inverse_sinc2_crop(n_out, patch_sidelength, device)
+        * window_1d[:, None, None]
+        * window_1d[None, :, None]
+        * window_1d[None, None, :]
+    )
 
-    for start in range(0, len(centers_flat), chunk_size):
-        chunk_centers = centers_flat[start : start + chunk_size]
-        chunk_centers_ang = centers_ang_flat[start : start + chunk_size]
-
-        patches_batch = _reconstruct_subvolume(
+    # accumulate on the compute device
+    tomogram = torch.zeros(volume_shape, dtype=torch.float32, device=device)
+    chunk = _chunk_size(patch_sidelength, max_memory_gb)
+    for start in range(0, len(centers_flat), chunk):
+        chunk_centers = centers_flat[start : start + chunk]
+        patches = _reconstruct_patches(
             tilt_series,
-            images,
-            chunk_centers_ang,
+            prepared,
+            centers_ang_flat[start : start + chunk],
             patch_sidelength,
-            output_pixel_spacing=output_pixel_spacing,
+            n_out,
+            rotation_matrices,
+            multiplier,
         )
-        patches_batch = patches_batch * window_3d
-
-        for patch, (cz, cy, cx) in zip(patches_batch, chunk_centers, strict=True):
+        for patch, (cz, cy, cx) in zip(patches, chunk_centers, strict=True):
             (src_z, dst_z), (src_y, dst_y), (src_x, dst_x) = (
                 _clipped_placement(c, half, patch_sidelength, n)
                 for c, n in ((cz, d), (cy, h), (cx, w))
             )
             tomogram[dst_z, dst_y, dst_x].add_(patch[src_z, src_y, src_x])
-
-        del patches_batch
+        del patches
 
     # every voxel lies in the flat (weight 1) core of at least one patch, so
     # each 1D weight sum is >= 1; the clamp only guards degenerate input

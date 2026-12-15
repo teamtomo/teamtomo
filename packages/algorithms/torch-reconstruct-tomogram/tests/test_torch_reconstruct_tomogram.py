@@ -183,11 +183,15 @@ def test_reconstruct_tomogram(volume_shape, output_pixel_spacing, device, tmp_pa
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_reconstruct_tomogram_batch_size(device, tmp_path):
+def test_reconstruct_tomogram_max_memory_gb(device, tmp_path):
     tilt_series = make_tilt_series(tmp_path, device)
     recon_no_batch = reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8)
+    # two 24^3 boxes' working memory: the 8 patches are done 2 at a time
     recon_with_batch = reconstruct_tomogram(
-        tilt_series, (16, 16, 16), sidelength=8, batch_size=2
+        tilt_series,
+        (16, 16, 16),
+        sidelength=8,
+        max_memory_gb=2 * 16 * 24**2 * 13 / 1024**3,
     )
     assert recon_no_batch.shape == (16, 16, 16)
     assert recon_with_batch.shape == (16, 16, 16)
@@ -313,13 +317,13 @@ def test_edge_taper_fades_image_borders_in_output_voxels(
     import torch_reconstruct_tomogram.reconstruct as reconstruct_module
 
     captured = {}
-    real_extract = reconstruct_module._extract_particle_tilt_series
+    real_padded_images = reconstruct_module._PaddedImages
 
-    def spy(tilt_series, images, *args, **kwargs):
+    def spy(images, n):
         captured["images"] = images.clone()
-        return real_extract(tilt_series, images, *args, **kwargs)
+        return real_padded_images(images, n)
 
-    monkeypatch.setattr(reconstruct_module, "_extract_particle_tilt_series", spy)
+    monkeypatch.setattr(reconstruct_module, "_PaddedImages", spy)
     tilt_series = make_tilt_series(tmp_path, size=64)
     generator = torch.Generator().manual_seed(0)
     images = 5 + torch.randn((3, 64, 64), generator=generator)
