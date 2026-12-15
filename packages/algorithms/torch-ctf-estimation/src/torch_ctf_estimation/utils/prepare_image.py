@@ -14,6 +14,43 @@ if TYPE_CHECKING:
     import torch
 
 
+def fitting_pixel_spacing(
+    finest_resolution_angstroms: float,
+    pixel_spacing_angstroms: float,
+    target_pixel_spacing_angstroms: float = 3.0,
+) -> float:
+    """Pixel spacing to fit at so that the spectrum reaches the requested resolution.
+
+    Parameters
+    ----------
+    finest_resolution_angstroms : float
+        High-resolution limit of the fit range in Angstroms.
+    pixel_spacing_angstroms : float
+        Source pixel spacing in Angstroms.
+    target_pixel_spacing_angstroms : float, optional
+        Coarsest spacing to fit at. Default 3.0.
+
+    Returns
+    -------
+    float
+        The target spacing, lowered to half the finest resolution if needed, but
+        never below the source spacing. Warns if the source Nyquist itself is
+        coarser than the finest resolution.
+    """
+    source_nyquist = 2 * pixel_spacing_angstroms
+    if finest_resolution_angstroms < source_nyquist * (1 - 1e-6):
+        warnings.warn(
+            f"The fit range extends to {finest_resolution_angstroms:g} Å, but the "
+            f"image only reaches {source_nyquist:g} Å (Nyquist at "
+            f"{pixel_spacing_angstroms:g} Å per pixel). Fitting stops at Nyquist.",
+            stacklevel=2,
+        )
+    return max(
+        min(target_pixel_spacing_angstroms, finest_resolution_angstroms / 2),
+        pixel_spacing_angstroms,
+    )
+
+
 def prepare_image_for_ctf(
     image: torch.Tensor,
     pixel_spacing_angstroms: float,
