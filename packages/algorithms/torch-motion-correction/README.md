@@ -30,6 +30,11 @@ Movie motion estimation and correction using PyTorch. Implements a spline-based 
     `tolerance_grad=1e-7`, in units of the first step (the loss is scaled so
     that step is `lr` = 1 Å);
   - `early_stopping` is ignored, with a warning.
+- `estimate_global_motion` and `estimate_motion_cross_correlation_patches`
+  cross-correlate at `working_pixel_spacing`, by default
+  `frequency_range[1] / 3`: each image's rfft is cropped to it after masking,
+  as `estimate_local_motion` already did at `frequency_range[1] / 2`.
+  `downsample_factor` (average pooling) is deprecated, with a `FutureWarning`.
 
 ## Authors
 
