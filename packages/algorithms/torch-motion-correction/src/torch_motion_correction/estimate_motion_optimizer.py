@@ -9,7 +9,6 @@ import einops
 import torch
 import torch.utils.checkpoint as checkpoint
 import tqdm
-from torch_fourier_rescale import fourier_rescale_2d
 
 from torch_motion_correction.deformation_field import (
     DeformationField,
@@ -21,7 +20,7 @@ from torch_motion_correction.types import (
     OptimizationConfig,
     PatchSamplingConfig,
 )
-from torch_motion_correction.utils import prepare_patch_filters
+from torch_motion_correction.utils import make_filtered_rfft
 
 
 @dataclass
@@ -93,7 +92,6 @@ def _prepare_patch_state(
         deformation fields (frozen base + optimizable increment).
     """
     patch_shape = patch_sampling.patch_shape
-    ph, pw = patch_shape
 
     _, h, w = image.shape
     hl, hu = int(0.25 * h), int(0.75 * h)
@@ -111,24 +109,15 @@ def _prepare_patch_state(
         device=device,
     )
 
-    # Real-space apodization mask at full (uncropped) resolution
-    circle_mask, _, _ = prepare_patch_filters(
+    # Mask at full resolution, then crop to the band-pass cutoff's Nyquist spacing
+    filtered_rfft, (pixel_spacing_eff, _), (ph_eff, pw_eff) = make_filtered_rfft(
         shape=patch_shape,
         pixel_spacing=pixel_spacing,
         fourier_filter=fourier_filter,
+        working_pixel_spacing=fourier_filter.frequency_range[1] / 2,
         mask_smoothing_fraction=1.0,  # optimizer historically uses radius == smoothing
         device=device,
     )
-
-    crop_pixel_spacing = fourier_filter.frequency_range[1] / 2
-    will_crop = crop_pixel_spacing > pixel_spacing  # Only if crop would reduce size
-    if will_crop:
-        ph_eff = round(ph * pixel_spacing / crop_pixel_spacing)
-        pw_eff = round(pw * pixel_spacing / crop_pixel_spacing)
-        pixel_spacing_eff = pixel_spacing * (ph / ph_eff)
-    else:
-        ph_eff, pw_eff = ph, pw
-        pixel_spacing_eff = pixel_spacing
 
     fft_chunks = []
     centers_chunks = []
@@ -137,29 +126,11 @@ def _prepare_patch_state(
     )
     for patch_chunk, centers_chunk in chunk_iter:
         patch_chunk = patch_chunk.to(device)
-        patch_chunk = (patch_chunk - norm_mean) / norm_std
-        masked_chunk = patch_chunk * circle_mask
-        if will_crop:
-            cropped_chunk, _ = fourier_rescale_2d(
-                masked_chunk, target_shape=(ph_eff, pw_eff)
-            )
-        else:
-            cropped_chunk = masked_chunk
-        fft_chunks.append(torch.fft.rfftn(cropped_chunk, dim=(-2, -1)))
+        fft_chunks.append(filtered_rfft((patch_chunk - norm_mean) / norm_std))
         centers_chunks.append(centers_chunk)
 
     cached_fft = torch.cat(fft_chunks, dim=0)  # (n_patches, t, ph_eff, pw_eff//2+1)
     all_centers_norm = torch.cat(centers_chunks, dim=1)  # (t, n_patches, 3)
-
-    # Fourier filters, rebuilt at the (possibly cropped) resolution/spacing.
-    _, b_factor_envelope, bandpass_filter = prepare_patch_filters(
-        shape=(ph_eff, pw_eff),
-        pixel_spacing=pixel_spacing_eff,
-        fourier_filter=fourier_filter,
-        mask_smoothing_fraction=1.0,
-        device=device,
-    )
-    cached_fft *= bandpass_filter * b_factor_envelope
 
     with torch.no_grad():
         base_shifts_cache = base_deformation_field(all_centers_norm).detach()
