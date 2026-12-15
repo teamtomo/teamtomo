@@ -53,7 +53,8 @@ def estimate_global_motion(
         Integer factor to downsample (average pool) each frame before cross-correlation.
         The sub-pixel precision lost to downsampling may be acceptable in exchange for
         large reductions in per-frame compute and memory on very large movies. Default
-        is 1 (no downsampling).
+        is 1 (no downsampling). Each cross-correlation peak is refined to
+        sub-pixel precision with a parabola through it and its neighbors.
 
     Returns
     -------
@@ -122,15 +123,14 @@ def estimate_global_motion(
         cross_corr_fft = torch.conj(reference_fft) * frame_fft
         cross_corr = torch.fft.irfftn(cross_corr_fft, s=(h_ds, w_ds))
 
-        # Find peak position
-        peak_idx = torch.argmax(cross_corr.flatten())
-        peak_y, peak_x = divmod(peak_idx.item(), w_ds)
+        # Find peak position, refined to sub-pixel precision
+        peak_y, peak_x = _find_peaks(cross_corr[None])
 
         # Convert to shifts (handle wraparound)
-        shift_y = peak_y if peak_y <= h_ds // 2 else peak_y - h_ds
-        shift_x = peak_x if peak_x <= w_ds // 2 else peak_x - w_ds
+        shift_y = torch.where(peak_y <= h_ds // 2, peak_y, peak_y - h_ds)
+        shift_x = torch.where(peak_x <= w_ds // 2, peak_x, peak_x - w_ds)
 
-        shifts[frame_idx] = torch.tensor([shift_y, shift_x], device=device)
+        shifts[frame_idx] = torch.stack([shift_y[0], shift_x[0]])
 
     if verbose:
         print(
@@ -211,7 +211,6 @@ def estimate_motion_cross_correlation_patches(
     # frequency_range = fourier_filter.frequency_range
     ph, pw = patch_sampling.patch_shape
     step_h, step_w = patch_sampling.patch_step
-    sub_pixel_refinement = refinement.sub_pixel_refinement
     temporal_smoothing = refinement.temporal_smoothing
     smoothing_window_size = refinement.smoothing_window_size
     outlier_rejection = refinement.outlier_rejection
@@ -366,20 +365,8 @@ def estimate_motion_cross_correlation_patches(
         cross_corr_fft = torch.conj(ref_patches_fft) * frame_patches_fft
         cross_corr = torch.fft.irfftn(cross_corr_fft, s=(ph, pw))
 
-        # Vectorized peak finding for all patches
-        # Reshape to (gh*gw, ph*pw) for vectorized argmax
-        cross_corr_flat = cross_corr.view(gh * gw, ph * pw)
-        peak_indices = torch.argmax(cross_corr_flat, dim=1)  # (gh*gw,)
-
-        if sub_pixel_refinement:
-            # Use sub-pixel peak finding
-            peak_y, peak_x = _apply_sub_pixel_refinement(
-                cross_corr_flat, peak_indices, ph, pw
-            )
-        else:
-            # Use integer peak finding (as floats, like the sub-pixel peaks)
-            peak_y = (peak_indices // pw).to(cross_corr.dtype)
-            peak_x = (peak_indices % pw).to(cross_corr.dtype)
+        # Vectorized sub-pixel peak finding for all patches, (gh*gw,) each
+        peak_y, peak_x = _find_peaks(cross_corr.reshape(gh * gw, ph, pw))
 
         # Convert to shifts (handle wraparound)
         shift_y = torch.where(peak_y <= ph // 2, peak_y, peak_y - ph)
@@ -444,75 +431,53 @@ def estimate_motion_cross_correlation_patches(
     return DeformationField(data=control_points), data_patch_positions
 
 
-def _apply_sub_pixel_refinement(
-    cross_corr: torch.Tensor,
-    peak_indices: torch.Tensor,
-    patch_height: int,
-    patch_width: int,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Apply sub-pixel refinement to peak positions using parabolic fitting.
+def _find_peaks(cross_corr: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Peak position of each cross-correlation, to sub-pixel precision.
+
+    The whole-pixel maximum is refined with a parabola through it and its two
+    neighbors, separately in y and in x.
+
+    The cross-correlations come straight from an inverse FFT, so they are
+    periodic: zero shift is at index 0 and a shift of -1 at the last index. The
+    parabolic refinement therefore takes the peak's neighbors with wraparound,
+    so that the small shifts that sit at the array edges are refined too.
 
     Parameters
     ----------
     cross_corr: torch.Tensor
-        Cross-correlation values (gh*gw, ph*pw)
-    peak_indices: torch.Tensor
-        Integer peak indices (gh*gw,)
-    patch_height: int
-        Height of patches
-    patch_width: int
-        Width of patches
+        (n, h, w) cross-correlations.
 
     Returns
     -------
     peak_y: torch.Tensor
-        Refined y coordinates (gh*gw,)
+        (n,) peak rows, in [-0.5, h - 0.5).
     peak_x: torch.Tensor
-        Refined x coordinates (gh*gw,)
+        (n,) peak columns, in [-0.5, w - 0.5).
     """
-    num_patches = cross_corr.shape[0]
+    n, h, w = cross_corr.shape
+    peak_indices = torch.argmax(cross_corr.reshape(n, h * w), dim=1)
+    y = peak_indices // w
+    x = peak_indices % w
+    peak_y = y.to(cross_corr.dtype)
+    peak_x = x.to(cross_corr.dtype)
 
-    # Convert flat indices to 2D coordinates
-    peak_y_int = peak_indices // patch_width
-    peak_x_int = peak_indices % patch_width
+    batch = torch.arange(n, device=cross_corr.device)
+    center = cross_corr[batch, y, x]
 
-    # Initialize refined coordinates
-    peak_y_refined = peak_y_int.float()
-    peak_x_refined = peak_x_int.float()
+    def offset(before: torch.Tensor, after: torch.Tensor) -> torch.Tensor:
+        curvature = before - 2 * center + after
+        safe = torch.where(curvature < 0, curvature, torch.ones_like(curvature))
+        # the vertex of a parabola through a maximum lies within half a pixel
+        vertex = (0.5 * (before - after) / safe).clamp(-0.5, 0.5)
+        return torch.where(curvature < 0, vertex, torch.zeros_like(vertex))
 
-    # Reshape cross_corr to 3D for easier neighborhood access
-    cross_corr_3d = cross_corr.view(num_patches, patch_height, patch_width)
-
-    # Apply sub-pixel refinement to each patch using parabolic fitting
-    for i in range(num_patches):
-        y_int = peak_y_int[i].item()
-        x_int = peak_x_int[i].item()
-
-        # Check bounds for parabolic fit (need 3x3 neighborhood)
-        if 1 <= y_int < patch_height - 1 and 1 <= x_int < patch_width - 1:
-            # Extract 3x3 neighborhood around peak
-            y_vals = cross_corr_3d[i, y_int - 1 : y_int + 2, x_int]
-            x_vals = cross_corr_3d[i, y_int, x_int - 1 : x_int + 2]
-
-            # Parabolic fit for y direction
-            if y_vals[2] != y_vals[0]:
-                y_offset = (
-                    0.5
-                    * (y_vals[0] - y_vals[2])
-                    / (y_vals[0] - 2 * y_vals[1] + y_vals[2])
-                )
-                peak_y_refined[i] += y_offset
-
-            # Parabolic fit for x direction
-            if x_vals[2] != x_vals[0]:
-                x_offset = (
-                    0.5
-                    * (x_vals[0] - x_vals[2])
-                    / (x_vals[0] - 2 * x_vals[1] + x_vals[2])
-                )
-                peak_x_refined[i] += x_offset
-
-    return peak_y_refined, peak_x_refined
+    peak_y = peak_y + offset(
+        cross_corr[batch, (y - 1) % h, x], cross_corr[batch, (y + 1) % h, x]
+    )
+    peak_x = peak_x + offset(
+        cross_corr[batch, y, (x - 1) % w], cross_corr[batch, y, (x + 1) % w]
+    )
+    return peak_y, peak_x
 
 
 def _apply_temporal_smoothing(
