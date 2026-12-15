@@ -273,6 +273,53 @@ def test_preloaded_images_equal_images_from_disk(function, device, tmp_path):
     assert torch.allclose(from_disk, preloaded)
 
 
+@pytest.mark.parametrize(
+    ("edge_taper", "output_pixel_spacing", "width"),
+    [(16, None, 16), (8, 2.0, 16), (0, None, 0)],  # width in input pixels
+)
+@pytest.mark.parametrize("function", ["subvolume", "tomogram"])
+def test_edge_taper_fades_image_borders_in_output_voxels(
+    function, edge_taper, output_pixel_spacing, width, tmp_path, monkeypatch
+):
+    import torch_reconstruct_tomogram.reconstruct as reconstruct_module
+
+    captured = {}
+    real_extract = reconstruct_module._extract_particle_tilt_series
+
+    def spy(tilt_series, images, *args, **kwargs):
+        captured["images"] = images.clone()
+        return real_extract(tilt_series, images, *args, **kwargs)
+
+    monkeypatch.setattr(reconstruct_module, "_extract_particle_tilt_series", spy)
+    tilt_series = make_tilt_series(tmp_path, size=64)
+    generator = torch.Generator().manual_seed(0)
+    images = 5 + torch.randn((3, 64, 64), generator=generator)
+    kwargs = {
+        "images": images,
+        "preprocess": False,  # the taper applies with or without preprocessing
+        "edge_taper": edge_taper,
+        "output_pixel_spacing": output_pixel_spacing,
+    }
+    if function == "subvolume":
+        reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8, **kwargs)
+    else:
+        reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, **kwargs)
+
+    tapered = captured["images"]
+    if width == 0:
+        assert torch.equal(tapered, images)
+        return
+    mean = images.mean(dim=(-2, -1), keepdim=True)
+    # the outermost pixels sit at the image mean, the interior is untouched
+    assert (tapered[:, :, 0] - mean[..., 0]).abs().max() < 0.05
+    assert (tapered[:, 0, :] - mean[..., 0]).abs().max() < 0.05
+    inner = (slice(None), slice(width, -width), slice(width, -width))
+    assert torch.equal(tapered[inner], images[inner])
+    # ... and the taper reaches exactly `width` pixels in
+    edge_band = tapered[:, width - 1, width:-width] - images[:, width - 1, width:-width]
+    assert edge_band.abs().max() > 0
+
+
 def test_preloaded_images_must_match_tilt_series_geometry(tmp_path):
     tilt_series = make_tilt_series(tmp_path)
     point = torch.tensor([0.0, 0.0, 0.0])
