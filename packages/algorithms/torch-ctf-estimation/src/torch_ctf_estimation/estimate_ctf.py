@@ -9,6 +9,8 @@ Chaining choices:
 - ``astigmatism_search`` (default True): grid-search astigmatism and angle on the
   patch-mean spectrum at the 1D defocus and start every 2D fit there with small
   steps, instead of at 1,000 A with 1,000 A steps.
+  With the linear model the patch-mean spectrum is smeared by the defocus gradient,
+  so the gradient is searched first and the search runs on the tilt-corrected mean.
 - ``use_1d_defocus_for_spatial``: build the 2D field from per-patch 1D fits
   (useful for linear tilt or a spatial grid) instead of one 2D optimisation.
 - ``patch_sidelength < 0``: whole-image mode (requires ``nh=nw=1``).
@@ -44,11 +46,15 @@ from torch_ctf_estimation.estimate_ctf_2d.search_astigmatism_2d import (
     search_astigmatism_2d,
     start_astigmatism_um,
 )
+from torch_ctf_estimation.estimate_ctf_2d.search_linear_gradient_2d import (
+    search_linear_gradient_2d,
+)
 from torch_ctf_estimation.models import (
     CTFFittingParams,
     Defocus1DResults,
     Defocus2DResults,
     LaserParams,
+    LinearDefocusModel,
     OpticalParams,
     Thickness1DResults,
     Thickness2DResults,
@@ -73,6 +79,12 @@ from torch_ctf_estimation.utils.tilt_corrected_ps import tilt_corrected_mean_ps_
 # are in Angstroms of defocus_u - defocus_v.
 _ASTIG_UM_TO_UV_A = 2.0e4
 
+# Adam steps on the linear model's gradient (um per image length, and unit-vector
+# components) when the fit starts from a searched gradient. The default angle
+# step of 50 would throw that start away in the first iteration.
+_WARM_GRADIENT_MAGNITUDE_LR = 0.01
+_WARM_GRADIENT_ANGLE_LR = 0.01
+
 
 class _AstigmatismStart(NamedTuple):
     """Start and Adam steps for the 2D fits' astigmatism (torch-ctf units)."""
@@ -81,6 +93,36 @@ class _AstigmatismStart(NamedTuple):
     angle_deg: float
     astigmatism_lr: float
     astigmatism_angle_lr: float
+
+
+def _tilt_corrected_mean_ps(
+    *,
+    patch_ps: torch.Tensor,
+    positions: torch.Tensor,
+    result1d: Defocus1DResults,
+    gradient: LinearDefocusModel,
+    optical_params: OpticalParams,
+    new_spacing: float,
+    patch_shape: tuple[int, int],
+) -> torch.Tensor:
+    """Mean of the patch spectra, each rescaled to the centre defocus."""
+    # the mean over frames: one specimen tilt, and far fewer spectra to resample
+    result = Defocus2DResults(
+        defocus_model_type="linear",
+        defocus_model=gradient,
+        patch_power_spectra=patch_ps.mean(dim=0, keepdim=True),
+    )
+    mean_ps, _aux = tilt_corrected_mean_ps_2d(
+        result1d,
+        result,
+        normalised_patch_positions=positions[:1],
+        optical_params=optical_params.model_copy(
+            update={"pixel_spacing_angstroms": new_spacing}
+        ),
+        defocus_average_um=gradient.defocus_0,
+        image_shape=patch_shape,
+    )
+    return mean_ps
 
 
 def _search_astigmatism_start(
@@ -273,8 +315,54 @@ def _estimate_defocus(
     if optimize_phase_1d and result1d.ctf_model.phase_shift_degrees is not None:
         initial_phase_shift_2d = _scalar(result1d.ctf_model.phase_shift_degrees)
 
+    # The astigmatism search compares one CTF with the patch-mean spectrum. A defocus
+    # gradient smears that mean, and the search then returns a large false astigmatism
+    # that keeps the linear fit at zero gradient. Find the gradient first.
+    gradient_start: LinearDefocusModel | None = None
+    astig_search_ps = patch_ps_2d
+    n_patches = patch_ps_2d.shape[1] * patch_ps_2d.shape[2]
+    if (
+        fitting_params.defocus_model == "linear"
+        and not use_1d_spatial
+        and n_patches >= 3  # fewer cannot define a plane (whole-image mode has one)
+    ):
+        defocus_0, magnitude, angle_deg = search_linear_gradient_2d(
+            patch_power_spectra=patch_ps_2d,
+            normalised_patch_positions=positions,
+            defocus_um=initial_defocus_2d,
+            image_extent_angstroms=max(h, w) * new_spacing,
+            phase_shift_deg=initial_phase_shift_2d,
+            frequency_fit_range_angstroms=fitting_params.frequency_fit_range_angstroms,
+            pixel_spacing_angstroms=new_spacing,
+            voltage_kev=optical_params.voltage_kev,
+            spherical_aberration_mm=optical_params.spherical_aberration_mm,
+            amplitude_contrast_fraction=optical_params.amplitude_contrast_fraction,
+            image_shape=patch_shape,
+            envelope_B=initial_envelope_B_2d,
+            laser_params=laser_params,
+            axis_mask=axis_mask,
+            use_amplitude=fitting_params.use_amplitude_2d,
+            defocus_bounds_microns=defocus_bounds,
+        )
+        gradient_start = LinearDefocusModel(
+            defocus_0=defocus_0,
+            defocus_gradient_magnitude=magnitude,
+            defocus_gradient_angle=angle_deg,
+        )
+        initial_defocus_2d = defocus_0
+        if fitting_params.optimize_astigmatism and fitting_params.astigmatism_search:
+            astig_search_ps = _tilt_corrected_mean_ps(
+                patch_ps=patch_ps_2d,
+                positions=positions,
+                result1d=result1d,
+                gradient=gradient_start,
+                optical_params=optical_params,
+                new_spacing=new_spacing,
+                patch_shape=patch_shape,
+            )
+
     astig_start = _search_astigmatism_start(
-        patch_ps=patch_ps_2d,
+        patch_ps=astig_search_ps,
         fitting_params=fitting_params,
         optical_params=optical_params,
         laser_params=laser_params,
@@ -306,6 +394,7 @@ def _estimate_defocus(
         axis_mask=axis_mask,
         patch_shape=patch_shape,
         astig_start=astig_start,
+        gradient_start=gradient_start,
     )
 
     return _DefocusPipeline(
@@ -343,11 +432,13 @@ def _run_defocus_2d(
     axis_mask: torch.Tensor | None,
     patch_shape: tuple[int, int],
     astig_start: _AstigmatismStart | None = None,
+    gradient_start: LinearDefocusModel | None = None,
 ) -> Defocus2DResults:
     """2D defocus branch (1D-spatial or full 2D fit).
 
     ``astig_start`` (from the astigmatism search) sets the astigmatism start and
     Adam steps of every 2D fit here; None keeps the fits' own defaults.
+    ``gradient_start`` does the same for the gradient of the linear fit.
     """
     h, w = image_hw
     astig_kwargs = _astigmatism_kwargs(astig_start)
@@ -490,6 +581,16 @@ def _run_defocus_2d(
         if optimize_phase_1d and result_1x1.phase_shift_degrees is not None:
             initial_phase_shift_for_2d = result_1x1.phase_shift_degrees
 
+    gradient_kwargs: dict[str, float] = {}
+    if gradient_start is not None:
+        gradient_kwargs = {
+            "initial_defocus_gradient_magnitude": (
+                gradient_start.defocus_gradient_magnitude
+            ),
+            "initial_defocus_gradient_angle": gradient_start.defocus_gradient_angle,
+            "defocus_gradient_magnitude_lr": _WARM_GRADIENT_MAGNITUDE_LR,
+            "defocus_gradient_angle_lr": _WARM_GRADIENT_ANGLE_LR,
+        }
     result2d = estimate_ctf_2d(
         patch_power_spectra=patch_ps,
         normalised_patch_positions=positions,
@@ -504,6 +605,7 @@ def _run_defocus_2d(
         initial_astigmatism=initial_astigmatism_2d,
         initial_astigmatism_angle=initial_astigmatism_angle_2d,
         **astig_lr_kwargs,
+        **gradient_kwargs,
         fix_defocus_0=fix_defocus_0_val,
         n_iterations=fitting_params.n_iterations_2d,
         optimize_phase_shift=optimize_phase_1d,

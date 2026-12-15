@@ -16,24 +16,32 @@ DEFOCUS_0 = 2.0
 GRADIENT = 0.6  # µm per normalised unit
 
 
-def _linear_defocus(model_angle_deg: float, row: float, col: float) -> float:
+def _linear_defocus(
+    model_angle_deg: float, row: float, col: float, gradient: float = GRADIENT
+) -> float:
     """Defocus of the package's linear model; row and col are normalised to [0, 1]."""
     angle = math.radians(model_angle_deg)
     projected = (row - 0.5) * math.cos(angle) + (col - 0.5) * math.sin(angle)
-    return DEFOCUS_0 + GRADIENT * projected
+    return DEFOCUS_0 + gradient * projected
 
 
-def _tilted_ctf_image(model_angle_deg: float, seed: int = 0) -> torch.Tensor:
+def _tilted_ctf_image(
+    model_angle_deg: float,
+    seed: int = 0,
+    sidelength: int = SIDELENGTH,
+    gradient: float = GRADIENT,
+    noise_std: float = 0.3,
+) -> torch.Tensor:
     """Noise filtered by a CTF whose defocus varies linearly, built block by block."""
     generator = torch.Generator().manual_seed(seed)
-    noise = torch.randn((SIDELENGTH, SIDELENGTH), generator=generator)
+    noise = torch.randn((sidelength, sidelength), generator=generator)
     spectrum = torch.fft.rfft2(noise)
-    image = torch.zeros(SIDELENGTH, SIDELENGTH)
-    block = SIDELENGTH // BLOCKS
+    image = torch.zeros(sidelength, sidelength)
+    block = sidelength // BLOCKS
     for i in range(BLOCKS):
         for j in range(BLOCKS):
             defocus = _linear_defocus(
-                model_angle_deg, (i + 0.5) / BLOCKS, (j + 0.5) / BLOCKS
+                model_angle_deg, (i + 0.5) / BLOCKS, (j + 0.5) / BLOCKS, gradient
             )
             ctf = calculate_ctf_2d(
                 defocus=defocus,
@@ -44,15 +52,17 @@ def _tilted_ctf_image(model_angle_deg: float, seed: int = 0) -> torch.Tensor:
                 amplitude_contrast=0.1,
                 phase_shift=0.0,
                 pixel_size=PIXEL_SPACING,
-                image_shape=(SIDELENGTH, SIDELENGTH),
+                image_shape=(sidelength, sidelength),
                 rfft=True,
                 fftshift=False,
             )
-            filtered = torch.fft.irfft2(spectrum * ctf, s=(SIDELENGTH, SIDELENGTH))
+            filtered = torch.fft.irfft2(spectrum * ctf, s=(sidelength, sidelength))
             rows = slice(i * block, (i + 1) * block)
             cols = slice(j * block, (j + 1) * block)
             image[rows, cols] = filtered[rows, cols]
-    return image + 0.3 * torch.randn((SIDELENGTH, SIDELENGTH), generator=generator)
+    return image + noise_std * torch.randn(
+        (sidelength, sidelength), generator=generator
+    )
 
 
 @pytest.mark.parametrize(
@@ -169,3 +179,40 @@ def test_linear_model_reproduces_gradient_direction(
             * ((row - 0.5) * fitted_cos + (col - 0.5) * fitted_sin)
         )
     assert fitted == pytest.approx(expected, abs=0.06)
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_steep_tilt_is_not_fitted_as_astigmatism(seed):
+    """A noisy image of a specimen tilted by 60 degrees, without astigmatism.
+
+    The astigmatism search used to run on the patch-mean spectrum, which the defocus
+    gradient smears: it returned a false astigmatism above 0.1 um, and the linear fit
+    stayed near zero gradient (a specimen tilt of about 20 degrees).
+    """
+    sidelength = 1536
+    tilt_deg = 60.0
+    extent_um = (sidelength - 1) * PIXEL_SPACING * 1e-4
+    image = _tilted_ctf_image(
+        90.0,
+        seed=seed,
+        sidelength=sidelength,
+        gradient=math.tan(math.radians(tilt_deg)) * extent_um,
+        noise_std=4.0,
+    )
+    _mean_ps, _result1d, result2d = estimate_ctf(
+        image,
+        OpticalParams(
+            pixel_spacing_angstroms=PIXEL_SPACING,
+            amplitude_contrast_fraction=0.1,
+            target_pixel_spacing_angstroms=PIXEL_SPACING,
+        ),
+        CTFFittingParams(
+            defocus_grid_resolution=(1, 1, 1),
+            frequency_fit_range_angstroms=(40.0, 5.0),
+            defocus_range_microns=(0.5, 6.0),
+            defocus_model="linear",
+        ),
+        device=torch.device("cpu"),
+    )
+    assert result2d.tilt_magnitude_deg == pytest.approx(tilt_deg, abs=3.0)
+    assert result2d.astigmatism < 0.03
