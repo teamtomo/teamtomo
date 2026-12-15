@@ -27,6 +27,6 @@ def mock_pdb_cache(tmp_path, monkeypatch):
     def mock_get_cache_dir():
         return cache_dir
 
-    monkeypatch.setattr("mmdf._pdb_download.get_cache_dir", mock_get_cache_dir)
+    monkeypatch.setattr("mmdf._pdb_utils.get_cache_dir", mock_get_cache_dir)
 
     return cache_dir
