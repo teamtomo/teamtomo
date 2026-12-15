@@ -62,10 +62,6 @@ Deviations from upstream:
 - **Image size at coarse steps:** images are centre-cropped by fewer than
   `2 * downsample` pixels so the downsampled size, and the pixel spacing, are
   exact. Upstream keeps the full image and corrects the scale per axis.
-- **Plane fit:** the exact least-squares plane. Upstream's single-precision
-  closed-form fit is less accurate on large images; on the test series the
-  difference moves per-patch scores by at most 0.3 at 30 Å/px and 0.08 at
-  10 Å/px.
 - **Recentring:** solved exactly in the series' projection geometry.
 - **Scope:** spline and volume-warp modes are not ported.
 
