@@ -11,7 +11,10 @@ from torch_ctf_estimation.utils.patches import (
     extract_ctf_patches,
     normalised_patch_positions,
 )
-from torch_ctf_estimation.utils.prepare_image import prepare_image_for_ctf
+from torch_ctf_estimation.utils.prepare_image import (
+    fitting_pixel_spacing,
+    prepare_image_for_ctf,
+)
 from torch_ctf_estimation.utils.rfft_shape import as_image_shape
 
 
@@ -37,6 +40,23 @@ def test_prepare_image_never_upsamples():
         device=torch.device("cpu"),
     )
     assert spacing == 4.0
+
+
+@pytest.mark.parametrize(
+    ("finest", "source", "expected"),
+    [
+        (8.0, 1.0, 3.0),  # the target already reaches the fit range
+        (5.0, 1.0, 2.5),  # lowered to reach it
+        (5.0, 2.5, 2.5),  # the source Nyquist is exactly the limit
+    ],
+)
+def test_fitting_pixel_spacing_reaches_fit_range(finest, source, expected):
+    assert fitting_pixel_spacing(finest, source, 3.0) == expected
+
+
+def test_fitting_pixel_spacing_warns_beyond_source_nyquist():
+    with pytest.warns(UserWarning, match="image only reaches 8 Å"):
+        assert fitting_pixel_spacing(5.0, 4.0, 3.0) == 4.0
 
 
 def test_extract_ctf_patches_overlapping():

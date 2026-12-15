@@ -74,7 +74,10 @@ from torch_ctf_estimation.utils.patches import (
     extract_ctf_patches,
     normalised_patch_positions,
 )
-from torch_ctf_estimation.utils.prepare_image import prepare_image_for_ctf
+from torch_ctf_estimation.utils.prepare_image import (
+    fitting_pixel_spacing,
+    prepare_image_for_ctf,
+)
 from torch_ctf_estimation.utils.tilt_corrected_ps import (
     tilt_corrected_mean_ps_2d,
     warp_rfft_power_isotropic,
@@ -296,12 +299,24 @@ def _estimate_defocus(
     fitting_params: CTFFittingParams,
     laser_params: LaserParams | None,
     device: torch.device,
+    thickness_fit_range_angstroms: tuple[float, float] | None = None,
 ) -> _DefocusPipeline:
-    """Run the shared 1D-then-2D defocus chain, keeping intermediates for thickness."""
+    """Run the shared 1D-then-2D defocus chain, keeping intermediates for thickness.
+
+    The thickness fit reuses these power spectra, so its fit range (if given) also
+    limits how far the image can be downsampled.
+    """
+    finest_resolution = fitting_params.frequency_fit_range_angstroms[1]
+    if thickness_fit_range_angstroms is not None:
+        finest_resolution = min(finest_resolution, thickness_fit_range_angstroms[1])
     image, new_spacing = prepare_image_for_ctf(
         image,
         pixel_spacing_angstroms=optical_params.pixel_spacing_angstroms,
-        target_pixel_spacing_angstroms=optical_params.target_pixel_spacing_angstroms,
+        target_pixel_spacing_angstroms=fitting_pixel_spacing(
+            finest_resolution_angstroms=finest_resolution,
+            pixel_spacing_angstroms=optical_params.pixel_spacing_angstroms,
+            target_pixel_spacing_angstroms=optical_params.target_pixel_spacing_angstroms,
+        ),
         device=device,
     )
     t, h, w = image.shape
@@ -829,7 +844,12 @@ def estimate_ctf_and_thickness(
     if device is None:
         device = image.device
     pipeline = _estimate_defocus(
-        image, optical_params, fitting_params, laser_params, device
+        image,
+        optical_params,
+        fitting_params,
+        laser_params,
+        device,
+        thickness_fit_range_angstroms=thickness_params.frequency_fit_range_angstroms,
     )
     result2d = pipeline.result2d
 
