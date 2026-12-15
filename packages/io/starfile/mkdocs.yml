@@ -3,9 +3,9 @@ site_url: https://teamtomo.org/starfile
 site_author: teamtomo
 site_description: >-
   Documentation for starfile
-repo_name: teamtomo/starfile
-repo_url: https://github.com/teamtomo/starfile
-edit_uri: edit/main/docs/
+repo_name: teamtomo/teamtomo
+repo_url: https://github.com/teamtomo/teamtomo
+edit_uri: edit/main/packages/io/starfile/docs/
 copyright: Copyright &copy; 2022 - 2022 teamtomo
 
 

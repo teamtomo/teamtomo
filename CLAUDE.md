@@ -43,6 +43,17 @@ Each package has its own `pyproject.toml`, `src/<name>/` and `tests/`.
 - On Apple Silicon run with `PYTORCH_ENABLE_MPS_FALLBACK=0`, and read
   CONTRIBUTING, "Apple Silicon (MPS) pitfalls", before trusting an MPS result.
 
+## Tests
+
+Before adding a test, read the package's whole test module. Where the new case
+fits what is there, fold it in: a case in an existing parametrization, a method
+in the class that already tests that function, the module's fixtures and
+synthetic-data helpers. Add a new test, helper or class when nothing fits.
+
+- Put imports at the top of the module (lazy imports only for optional
+  dependencies).
+- Confirm each new test goes red without your change.
+
 ## Pull requests
 
 Branch from `main` on a fork and open the PR against `teamtomo/teamtomo`.

@@ -45,7 +45,7 @@ classifiers = [
 dependencies = [
     "torch",
     "scipy",
-    "torch-grid-utils",
+    "torch-grid-utils>=0.7.0",
     "torch-ctf",
 ]
 

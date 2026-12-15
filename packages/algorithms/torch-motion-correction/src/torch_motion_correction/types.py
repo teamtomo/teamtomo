@@ -102,7 +102,11 @@ class OptimizationConfig:
     Parameters
     ----------
     max_iterations : int
-        Maximum number of optimization iterations. Default is 100.
+        Maximum number of optimization iterations. Default is 100. With "lbfgs"
+        this bounds the iterations of a single LBFGS call, which stops once
+        converged (its tolerances are settable through ``optimizer_kwargs``); the
+        trajectory then records each loss evaluation, line-search trials
+        included.
     optimizer_type : str
         Optimizer to use. One of "adam", "sgd", "rmsprop", "lbfgs".
         Default is "adam".
@@ -112,9 +116,13 @@ class OptimizationConfig:
         Cubic spline interpolation type for the deformation field being optimized.
         Either "catmull_rom" or "bspline". Default is "catmull_rom".
     optimizer_kwargs : dict, optional
-        Additional keyword arguments forwarded to the optimizer constructor.
+        Additional keyword arguments forwarded to the optimizer constructor. For
+        "lbfgs", ``lr`` is the L1 length in Angstrom of the first step (the loss
+        is scaled to make it so) and is best left at its default of 1: larger
+        values, such as an Adam learning rate, cost more loss evaluations.
     early_stopping : bool
-        Whether to enable early stopping. Default is False.
+        Whether to enable early stopping. Not used by "lbfgs", which stops on its
+        own tolerances. Default is False.
     early_stopping_patience : int
         Number of steps without significant improvement before stopping. Default is 5.
     early_stopping_window_size : int
@@ -161,11 +169,10 @@ class OptimizationConfig:
 class XCRefinementConfig:
     """Post-processing configuration for cross-correlation motion estimation.
 
+    Cross-correlation peaks are always refined to sub-pixel precision.
+
     Parameters
     ----------
-    sub_pixel_refinement : bool
-        Whether to apply parabolic sub-pixel refinement to cross-correlation
-        peaks. Default is True.
     temporal_smoothing : bool
         Whether to apply Savitzky-Golay temporal smoothing across frames for
         each patch position. Default is True.
@@ -181,7 +188,6 @@ class XCRefinementConfig:
         Default is 3.0.
     """
 
-    sub_pixel_refinement: bool = True
     temporal_smoothing: bool = True
     smoothing_window_size: int = 5
     outlier_rejection: bool = True

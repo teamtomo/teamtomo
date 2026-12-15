@@ -1,9 +1,8 @@
 # starfile
-[![License](https://img.shields.io/pypi/l/starfile.svg?color=green)](https://github.com/teamtomo/starfile/raw/main/LICENSE)
+[![License](https://img.shields.io/pypi/l/starfile.svg?color=green)](https://github.com/teamtomo/teamtomo/blob/main/packages/io/starfile/LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/starfile.svg?color=green)](https://pypi.org/project/starfile)
 [![Python Version](https://img.shields.io/pypi/pyversions/starfile.svg?color=green)](https://python.org)
-[![CI](https://github.com/teamtomo/starfile/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/starfile/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/teamtomo/starfile/branch/main/graph/badge.svg)](https://codecov.io/gh/teamtomo/starfile)
+[![CI](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml)
 
 
 *starfile* is a package for reading and writing

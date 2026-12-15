@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import torch
+from torch_affine_utils.transforms_3d import Rz
 from torch_tilt_series import TiltSeries, load_tilt_series_images
 
 import torch_reconstruct_tomogram
@@ -140,56 +141,45 @@ def test_project_points_local_shifts_are_angstroms_not_pixels():
     )
 
 
+@pytest.mark.parametrize("source", ["disk", "preloaded"])
 @pytest.mark.parametrize("device", DEVICES)
-def test_reconstruct_subvolume_preprocess_toggle(device, tmp_path):
+def test_reconstruct_subvolume_preprocess_toggle(source, device, tmp_path):
+    # with preloaded images `preprocess` still applies: `images` replaces the
+    # loading step only, which lets two half-stacks be preprocessed identically
     tilt_series = make_tilt_series(tmp_path, device)
     point = torch.tensor([0.0, 0.0, 0.0], device=device)
+    images = load_tilt_series_images(tilt_series) if source == "preloaded" else None
 
     preprocessed = reconstruct_subvolume(
-        tilt_series, point, sidelength=8, preprocess=True
+        tilt_series, point, sidelength=8, images=images, preprocess=True
     )
-    raw = reconstruct_subvolume(tilt_series, point, sidelength=8, preprocess=False)
+    raw = reconstruct_subvolume(
+        tilt_series, point, sidelength=8, images=images, preprocess=False
+    )
     assert not torch.allclose(preprocessed, raw)
 
 
+@pytest.mark.parametrize(
+    ("volume_shape", "output_pixel_spacing"),
+    [
+        ((16, 16, 16), None),
+        ((8, 24, 20), None),  # not divisible by sidelength: cropped to the shape
+        ((16, 16, 16), 2.0),
+    ],
+)
 @pytest.mark.parametrize("device", DEVICES)
-def test_reconstruct_subvolume_preprocessing_kwargs_are_forwarded(device, tmp_path):
-    tilt_series = make_tilt_series(tmp_path, device)
-    point = torch.tensor([0.0, 0.0, 0.0], device=device)
-
-    default = reconstruct_subvolume(tilt_series, point, sidelength=8)
-    custom = reconstruct_subvolume(
-        tilt_series, point, sidelength=8, high=0.3, bandpass_padding=4
-    )
-    assert not torch.allclose(default, custom)
-
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_reconstruct_tomogram_output_pixel_spacing(device, tmp_path):
+def test_reconstruct_tomogram(volume_shape, output_pixel_spacing, device, tmp_path):
     tilt_series = make_tilt_series(tmp_path, device)
     volume = reconstruct_tomogram(
-        tilt_series, (16, 16, 16), sidelength=8, output_pixel_spacing=2.0
+        tilt_series,
+        volume_shape,
+        sidelength=8,
+        output_pixel_spacing=output_pixel_spacing,
     )
-    assert volume.shape == (16, 16, 16)
-    assert torch.isfinite(volume).all()
-
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_reconstruct_tomogram(device, tmp_path):
-    tilt_series = make_tilt_series(tmp_path, device)
-    volume = reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8)
-    assert volume.shape == (16, 16, 16)
+    assert volume.shape == volume_shape
     assert volume.dtype == torch.float32
     assert device in str(volume.device)
     assert torch.isfinite(volume).all()
-
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_reconstruct_tomogram_non_cubic(device, tmp_path):
-    tilt_series = make_tilt_series(tmp_path, device)
-    # shape not divisible by sidelength is still cropped to the requested shape
-    volume = reconstruct_tomogram(tilt_series, (8, 24, 20), sidelength=8)
-    assert volume.shape == (8, 24, 20)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -208,7 +198,18 @@ def test_reconstruct_tomogram_batch_size(device, tmp_path):
     assert diff <= 1e-6 * recon_no_batch.abs().max()
 
 
-def test_reconstruct_subvolume_rotation_includes_tomo2sample(tmp_path, monkeypatch):
+def _scaled_sheared_rz(angle):
+    m = Rz(torch.tensor(angle), device="cpu")
+    shear_scale = torch.eye(4)
+    shear_scale[1, 2] = 0.2  # y += 0.2 x
+    shear_scale[0, 0] = 1.1  # z scaled
+    return shear_scale @ m
+
+
+@pytest.mark.parametrize("levelled2tomo", ["rotation", "rotation_scale_shear"])
+def test_reconstruct_subvolume_rotation_includes_tomo2sample(
+    levelled2tomo, tmp_path, monkeypatch
+):
     """The Fourier-insertion rotation must be the tomogram -> detector
     rotation (projection_matrices' rotation composed with tomo2sample's),
     not just projection_matrices' sample -> detector rotation alone.
@@ -218,12 +219,13 @@ def test_reconstruct_subvolume_rotation_includes_tomo2sample(tmp_path, monkeypat
     sample2tomo is the default identity, which is why this needs its own
     explicit test rather than relying on the (identity-only) tests above.
     """
-    from torch_affine_utils.transforms_3d import Rz
-
     import torch_reconstruct_tomogram.reconstruct as reconstruct_module
 
     tilt_series = make_tilt_series(tmp_path)
-    tilt_series.levelled2tomo = Rz(torch.tensor(37.0), device="cpu")
+    if levelled2tomo == "rotation":
+        tilt_series.levelled2tomo = Rz(torch.tensor(37.0), device="cpu")
+    else:  # levelled2tomo is an arbitrary transform, not only a rotation
+        tilt_series.levelled2tomo = _scaled_sheared_rz(37.0)
 
     captured = {}
     real_insert = reconstruct_module.insert_central_slices_rfft_3d_multichannel
@@ -243,35 +245,108 @@ def test_reconstruct_subvolume_rotation_includes_tomo2sample(tmp_path, monkeypat
     )
     expected = torch.linalg.pinv(expected_forward)
     assert torch.allclose(captured["rotation_matrices"], expected, atol=1e-5)
-
-
-@pytest.mark.parametrize("device", DEVICES)
-def test_reconstruct_subvolume_accepts_preloaded_images(device, tmp_path):
-    tilt_series = make_tilt_series(tmp_path, device)
-    point = torch.tensor([0.0, 0.0, 0.0], device=device)
-
-    from_disk = reconstruct_subvolume(tilt_series, point, sidelength=8)
-    preloaded = reconstruct_subvolume(
-        tilt_series,
-        point,
-        sidelength=8,
-        images=load_tilt_series_images(tilt_series),
+    # it is the exact inverse of the tomogram -> detector transform
+    identity = torch.eye(3).expand_as(expected_forward)
+    assert torch.allclose(
+        captured["rotation_matrices"] @ expected_forward, identity, atol=1e-5
     )
+
+
+def test_reconstruct_subvolume_clamps_insertion_weights(tmp_path, monkeypatch):
+    """A frequency inserted with total weight w < 1 keeps that fraction of its
+    value: the weights are clamped to 1 before dividing, as in
+    torch-fourier-slice's backproject. Dividing by w itself would amplify
+    sparsely sampled frequencies into noise."""
+    import torch_reconstruct_tomogram.reconstruct as reconstruct_module
+
+    real_insert = reconstruct_module.insert_central_slices_rfft_3d_multichannel
+
+    def reconstruct_with_weight(weight):
+        def uniform(*args, **kwargs):
+            volume_rfft, weights = real_insert(*args, **kwargs)
+            return torch.full_like(volume_rfft, weight), torch.full_like(
+                weights, weight
+            )
+
+        monkeypatch.setattr(
+            reconstruct_module, "insert_central_slices_rfft_3d_multichannel", uniform
+        )
+        return reconstruct_subvolume(
+            tilt_series, torch.zeros(3), sidelength=8, preprocess=False
+        )
+
+    tilt_series = make_tilt_series(tmp_path)
+    fully_sampled = reconstruct_with_weight(1.0)
+    sparsely_sampled = reconstruct_with_weight(0.25)
+    assert torch.allclose(sparsely_sampled, 0.25 * fully_sampled, atol=1e-6)
+
+
+@pytest.mark.parametrize("function", ["subvolume", "tomogram"])
+@pytest.mark.parametrize("device", DEVICES)
+def test_preloaded_images_equal_images_from_disk(function, device, tmp_path):
+    tilt_series = make_tilt_series(tmp_path, device)
+    if function == "subvolume":
+        point = torch.tensor([0.0, 0.0, 0.0], device=device)
+
+        def reconstruct(**kwargs):
+            return reconstruct_subvolume(tilt_series, point, sidelength=8, **kwargs)
+    else:
+
+        def reconstruct(**kwargs):
+            return reconstruct_tomogram(
+                tilt_series, (16, 16, 16), sidelength=8, **kwargs
+            )
+
+    from_disk = reconstruct()
+    preloaded = reconstruct(images=load_tilt_series_images(tilt_series))
     assert torch.allclose(from_disk, preloaded)
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_reconstruct_tomogram_accepts_preloaded_images(device, tmp_path):
-    tilt_series = make_tilt_series(tmp_path, device)
+@pytest.mark.parametrize(
+    ("edge_taper", "output_pixel_spacing", "width"),
+    [(16, None, 16), (8, 2.0, 16), (0, None, 0)],  # width in input pixels
+)
+@pytest.mark.parametrize("function", ["subvolume", "tomogram"])
+def test_edge_taper_fades_image_borders_in_output_voxels(
+    function, edge_taper, output_pixel_spacing, width, tmp_path, monkeypatch
+):
+    import torch_reconstruct_tomogram.reconstruct as reconstruct_module
 
-    from_disk = reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8)
-    preloaded = reconstruct_tomogram(
-        tilt_series,
-        (16, 16, 16),
-        sidelength=8,
-        images=load_tilt_series_images(tilt_series),
-    )
-    assert torch.allclose(from_disk, preloaded)
+    captured = {}
+    real_extract = reconstruct_module._extract_particle_tilt_series
+
+    def spy(tilt_series, images, *args, **kwargs):
+        captured["images"] = images.clone()
+        return real_extract(tilt_series, images, *args, **kwargs)
+
+    monkeypatch.setattr(reconstruct_module, "_extract_particle_tilt_series", spy)
+    tilt_series = make_tilt_series(tmp_path, size=64)
+    generator = torch.Generator().manual_seed(0)
+    images = 5 + torch.randn((3, 64, 64), generator=generator)
+    kwargs = {
+        "images": images,
+        "preprocess": False,  # the taper applies with or without preprocessing
+        "edge_taper": edge_taper,
+        "output_pixel_spacing": output_pixel_spacing,
+    }
+    if function == "subvolume":
+        reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8, **kwargs)
+    else:
+        reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, **kwargs)
+
+    tapered = captured["images"]
+    if width == 0:
+        assert torch.equal(tapered, images)
+        return
+    mean = images.mean(dim=(-2, -1), keepdim=True)
+    # the outermost pixels sit at the image mean, the interior is untouched
+    assert (tapered[:, :, 0] - mean[..., 0]).abs().max() < 0.05
+    assert (tapered[:, 0, :] - mean[..., 0]).abs().max() < 0.05
+    inner = (slice(None), slice(width, -width), slice(width, -width))
+    assert torch.equal(tapered[inner], images[inner])
+    # ... and the taper reaches exactly `width` pixels in
+    edge_band = tapered[:, width - 1, width:-width] - images[:, width - 1, width:-width]
+    assert edge_band.abs().max() > 0
 
 
 def test_preloaded_images_must_match_tilt_series_geometry(tmp_path):
@@ -281,23 +356,6 @@ def test_preloaded_images_must_match_tilt_series_geometry(tmp_path):
     too_few = torch.zeros((2, 32, 32))
     with pytest.raises(ValueError, match="2 tilts but tilt_series geometry"):
         reconstruct_subvolume(tilt_series, point, sidelength=8, images=too_few)
-
-
-def test_preloaded_images_still_go_through_preprocessing(tmp_path):
-    # `images` replaces the loading step only, so `preprocess` must still
-    # apply to what the caller hands over. This is what lets two half-stacks
-    # be preprocessed identically.
-    tilt_series = make_tilt_series(tmp_path)
-    point = torch.tensor([0.0, 0.0, 0.0])
-    images = load_tilt_series_images(tilt_series)
-
-    preprocessed = reconstruct_subvolume(
-        tilt_series, point, sidelength=8, images=images, preprocess=True
-    )
-    raw = reconstruct_subvolume(
-        tilt_series, point, sidelength=8, images=images, preprocess=False
-    )
-    assert not torch.allclose(preprocessed, raw)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -387,31 +445,17 @@ def _spy_on_preprocessing(monkeypatch):
     return calls
 
 
-def test_default_highpass_is_one_period_per_box(tmp_path, monkeypatch):
+def test_preprocessing_defaults_and_kwargs(tmp_path, monkeypatch):
     calls = _spy_on_preprocessing(monkeypatch)
-    tilt_series = make_tilt_series(tmp_path)  # pixel spacing 1 A
+    tilt_series = make_tilt_series(tmp_path)
+    # no kwargs: preprocess_tilt_series_images' own defaults (low=0: the mean)
     reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8)
-    reconstruct_tomogram(
-        tilt_series, (16, 16, 16), sidelength=8, output_pixel_spacing=2.0
-    )
     reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8)
+    # kwargs are forwarded as given
+    reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, low=0.1)
     reconstruct_subvolume(
-        tilt_series, torch.zeros(3), sidelength=8, output_pixel_spacing=2.0
+        tilt_series, torch.zeros(3), sidelength=8, high=0.3, bandpass_padding=4
     )
-    # a box of 8 voxels spans 8 A at 1 A per voxel, 16 A at 2 A per voxel
-    assert [c["low"] for c in calls] == [1 / 8, 1 / 16, 1 / 8, 1 / 16]
-
-
-def test_explicit_low_overrides_default_highpass(tmp_path, monkeypatch):
-    calls = _spy_on_preprocessing(monkeypatch)
-    tilt_series = make_tilt_series(tmp_path)
-    reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, low=0.0)
-    reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8, low=0.3)
-    assert [c["low"] for c in calls] == [0.0, 0.3]
-
-
-def test_no_highpass_without_preprocessing(tmp_path, monkeypatch):
-    calls = _spy_on_preprocessing(monkeypatch)
-    tilt_series = make_tilt_series(tmp_path)
+    # no preprocessing: not called
     reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, preprocess=False)
-    assert calls == []
+    assert calls == [{}, {}, {"low": 0.1}, {"high": 0.3, "bandpass_padding": 4}]

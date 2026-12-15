@@ -28,6 +28,7 @@ members = [
     "torch-ctf",
     "torch-ctf-estimation",
     "torch-cubic-spline-grids",
+    "torch-estimate-tomogram-misalignment",
     "torch-find-peaks",
     "torch-fit-in-map",
     "torch-fourier-filter",
@@ -4099,6 +4100,7 @@ dependencies = [
     { name = "torch-ctf" },
     { name = "torch-ctf-estimation" },
     { name = "torch-cubic-spline-grids" },
+    { name = "torch-estimate-tomogram-misalignment" },
     { name = "torch-find-peaks" },
     { name = "torch-fit-in-map" },
     { name = "torch-fourier-filter" },
@@ -4173,6 +4175,7 @@ requires-dist = [
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
+    { name = "torch-estimate-tomogram-misalignment", editable = "packages/algorithms/torch-estimate-tomogram-misalignment" },
     { name = "torch-find-peaks", editable = "packages/primitives/torch-find-peaks" },
     { name = "torch-fit-in-map", editable = "packages/algorithms/torch-fit-in-map" },
     { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
@@ -4872,6 +4875,52 @@ dev = [
 ]
 test = [
     { name = "pytest", specifier = ">=6.0" },
+    { name = "pytest-cov" },
+]
+
+[[package]]
+name = "torch-estimate-tomogram-misalignment"
+source = { editable = "packages/algorithms/torch-estimate-tomogram-misalignment" }
+dependencies = [
+    { name = "pooch" },
+    { name = "torch" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pooch" },
+    { name = "torch" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
     { name = "pytest-cov" },
 ]
 

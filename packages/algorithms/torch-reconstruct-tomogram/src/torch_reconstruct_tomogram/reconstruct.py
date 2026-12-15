@@ -29,7 +29,7 @@ def _writable(data):
 def _sinc2_crop(n: int, sidelength: int, device: torch.device) -> torch.Tensor:
     """sinc(|k|)^2 gridding correction over the central sidelength^3 crop.
 
-    Equal to cropping `sinc(fftfreq_grid((n,) * 3, fftshift=True, norm=True))**2`
+    Equal to cropping `sinc(fftfreq_norm((n,) * 3, rfft=False, fftshift=True))**2`
     to [lo:lo + sidelength] per axis, with lo = n // 2 - sidelength // 2, but
     only evaluated at crop size. |k| is radial, so this is not separable.
     """
@@ -71,7 +71,7 @@ def _reconstruct_subvolume(
     rotation_matrices = (
         tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
     )
-    rotation_matrices = torch.linalg.pinv(rotation_matrices)
+    rotation_matrices = torch.linalg.inv(rotation_matrices)
 
     sidelength_padded_output = int(_PAD_FACTOR * sidelength)
     sidelength_padded_native = max(
@@ -111,11 +111,10 @@ def _reconstruct_subvolume(
         fftfreq_max=0.5,
     )
 
-    # one weight volume per position; elementwise (no boolean-mask gather/scatter
-    # or host sync). Weights at or below threshold become 1 so those voxels are
-    # left unchanged, and dividing in place keeps peak memory down.
-    weights = torch.where(weights > 1e-3, weights, 1.0)
-    patches_rfft /= weights
+    # one weight volume per position, clamped (as torch-fourier-slice's
+    # backproject does) so sparsely sampled frequencies, with weights below 1,
+    # are not amplified into noise; dividing in place keeps peak memory down
+    patches_rfft /= weights.clamp_(min=1.0)
 
     patches = torch.fft.irfftn(
         patches_rfft,
@@ -137,20 +136,6 @@ def _reconstruct_subvolume(
     [patches] = einops.unpack(patches, ps, "* d h w")
 
     return patches
-
-
-def _box_highpass(
-    tilt_series: TiltSeries, sidelength: int, output_pixel_spacing: float | None
-) -> float:
-    """High-pass cutoff, in cycles per input pixel, of one period per box.
-
-    A box of `sidelength` output voxels spans
-    `sidelength * output_pixel_spacing` Angstroms.
-    """
-    input_pixel_spacing = tilt_series.pixel_spacing  # raises if unset
-    if output_pixel_spacing is None:
-        output_pixel_spacing = input_pixel_spacing
-    return min(0.5, input_pixel_spacing / (sidelength * output_pixel_spacing))
 
 
 def _resolve_images(
@@ -186,6 +171,35 @@ def _resolve_images(
     return resolved
 
 
+def _taper_field_of_view(
+    images: torch.Tensor,
+    edge_taper: float,
+    input_pixel_spacing: float,
+    output_pixel_spacing: float,
+) -> torch.Tensor:
+    """Fade each image's outer `edge_taper` output voxels to its mean.
+
+    Each tilt's field-of-view edge is otherwise backprojected along that tilt's
+    direction, which draws lines through the tomogram. The width is given in
+    output voxels and converted to input pixels, so it covers the same part of
+    the tomogram whatever the input pixel spacing.
+    """
+    width = edge_taper * output_pixel_spacing / input_pixel_spacing
+    if width <= 0:
+        return images
+
+    def ramp(n: int) -> torch.Tensor:
+        # cosine from 0 at the image edge to 1 at `width` pixels inside it
+        x = torch.arange(n, device=images.device, dtype=images.dtype) + 0.5
+        distance = torch.minimum(x, n - x) / min(width, n / 2)
+        return 0.5 - 0.5 * torch.cos(torch.pi * distance.clamp(max=1.0))
+
+    h, w = images.shape[-2:]
+    mask = ramp(h)[:, None] * ramp(w)[None, :]
+    mean = images.mean(dim=(-2, -1), keepdim=True)
+    return mean + (images - mean) * mask
+
+
 def reconstruct_subvolume(
     tilt_series: TiltSeries,
     points_zyx: torch.Tensor,
@@ -193,47 +207,62 @@ def reconstruct_subvolume(
     output_pixel_spacing: float | None = None,
     images: torch.Tensor | None = None,
     preprocess: bool = True,
+    edge_taper: float = 16,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct 3D patch(es) at location(s) in the sample.
 
-    Rank-polymorphic: input (..., 3) -> output (..., d, h, w)
+    Rank-polymorphic: points `(..., 3)` give subvolumes `(..., d, h, w)`.
 
-    - tilt_series supplies the projection geometry,
-    - points_zyx are zyx coordinates in Angstroms, relative to the tomogram center
-    - sidelength is the output subvolume size in voxels
-    - output_pixel_spacing is the voxel size of the output in Angstroms
-      (defaults to `tilt_series.pixel_spacing`); the per-tilt 2D crops are
-      Fourier-rescaled to this pixel size before 3D reconstruction, so local
-      (subvolume) and global (tomogram) reconstructions can each target an
-      arbitrary output pixel size independent of the raw data's
-    - images, if given, are used instead of reading `tilt_series.image_path`.
-      They must already be selected and ordered to match the geometry, i.e.
-      `(n_tilts, h, w)` lining up 1:1 with `tilt_series.tilt_angles`;
-      `tilt_series.image_indices` is not applied to them. `preprocess` still
-      applies, so several stacks passed this way are preprocessed identically.
-      The compute device is taken from `images.device`, so caller-supplied
-      data is left wherever the caller put it
-    - preprocess, if True (default), applies
-      `torch_tilt_series.preprocess_tilt_series_images` to the loaded images
-      before reconstruction: plane subtraction, a hard high-pass and
-      central-crop normalization, with no low-pass. The high-pass removes
-      structure larger than the subvolume, which the subvolume could only
-      hold as an offset or gradient. Its cutoff `low` defaults to one period
-      per subvolume: `input_pixel_spacing / (sidelength *
-      output_pixel_spacing)` cycles per input pixel. Pass `low=` to set
-      another cutoff, or `low=0` to remove only the mean (the previous
-      default)
-    - `**preprocessing_kwargs` are forwarded to `preprocess_tilt_series_images`,
-      overriding any of its defaults (`low`, `high`, `falloff`,
-      `bandpass_padding`, `subtract_background`, `normalize`) - see that
-      function's docstring for details
+    Parameters
+    ----------
+    tilt_series : TiltSeries
+        Projection geometry, plus `image_path` / `image_indices` to load the
+        raw images (unless `images` is given) and `pixel_spacing`.
+    points_zyx : torch.Tensor
+        `(..., 3)` zyx coordinates of the subvolume centers in Angstroms,
+        relative to the tomogram center.
+    sidelength : int
+        Subvolume sidelength in output voxels.
+    output_pixel_spacing : float | None
+        Voxel size of the output in Angstroms; defaults to
+        `tilt_series.pixel_spacing`. The per-tilt 2D crops are
+        Fourier-rescaled to this pixel size before 3D reconstruction.
+    images : torch.Tensor | None
+        `(n_tilts, h, w)` images to use instead of reading
+        `tilt_series.image_path`, already selected and ordered to match
+        `tilt_series.tilt_angles` (`tilt_series.image_indices` is not applied
+        to them). `preprocess` still applies, so several stacks passed this
+        way are preprocessed identically. The computation runs on
+        `images.device`.
+    preprocess : bool
+        Preprocess the images with
+        `torch_tilt_series.preprocess_tilt_series_images`: plane subtraction,
+        removal of the mean (no high- or low-pass by default) and central-crop
+        normalization.
+    edge_taper : float
+        Width in output voxels over which each image's border is faded to the
+        image mean (cosine), applied after preprocessing and also with
+        `preprocess=False`. Without it each tilt's field-of-view edge is
+        backprojected as a line through the tomogram. 0 turns it off.
+    **preprocessing_kwargs : Any
+        Forwarded to `preprocess_tilt_series_images`, overriding its defaults
+        (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
+        `normalize`); see its docstring. Pass `low=` for a high-pass.
+
+    Returns
+    -------
+    torch.Tensor
+        `(..., sidelength, sidelength, sidelength)` subvolumes.
     """
-    if preprocess:
-        preprocessing_kwargs.setdefault(
-            "low", _box_highpass(tilt_series, sidelength, output_pixel_spacing)
-        )
     images = _resolve_images(tilt_series, images, preprocess, **preprocessing_kwargs)
+    pixel_spacing = tilt_series.pixel_spacing  # raises if unset
+    images = _taper_field_of_view(
+        images,
+        edge_taper,
+        input_pixel_spacing=pixel_spacing,
+        output_pixel_spacing=output_pixel_spacing or pixel_spacing,
+    )
     return _reconstruct_subvolume(
         tilt_series,
         images,
@@ -293,59 +322,71 @@ def reconstruct_tomogram(
     blend_margin: int | None = None,
     images: torch.Tensor | None = None,
     preprocess: bool = True,
+    edge_taper: float = 16,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct the full tomogram by tiling reconstructed patches in 3D.
 
-    - tilt_series supplies the projection geometry, plus `image_path`/
-      `image_indices` used to load the raw images
-    - volume_shape is the (d, h, w) shape of the output tomogram, in voxels
-    - sidelength is the spacing between patch centers, in voxels; patches
-      are reconstructed on a grid tiling `volume_shape`
-    - batch_size, if set, reconstructs at most this many patches per chunk
-      (to bound memory usage); defaults to reconstructing all patches at once
-    - output_pixel_spacing is the voxel size of the output in Angstroms
-      (defaults to `tilt_series.pixel_spacing`)
-    - blend_margin is the extra margin, in voxels, added around each patch
-      (total reconstructed patch size is `sidelength + 2 * blend_margin`);
-      overlapping patches are cosine-tapered and blended together over this
-      margin to avoid seams at patch boundaries. Defaults to
-      `sidelength // 4`
-    - images, if given, are used instead of reading `tilt_series.image_path`.
-      They must already be selected and ordered to match the geometry, i.e.
-      `(n_tilts, h, w)` lining up 1:1 with `tilt_series.tilt_angles`;
-      `tilt_series.image_indices` is not applied to them. `preprocess` still
-      applies, so several stacks passed this way are preprocessed identically.
-      This is what makes half-tomogram reconstruction possible without
-      round-tripping the split stacks through disk: pass the same
-      `tilt_series` with each half's images to get two volumes sharing one
-      alignment. The compute device is taken from `images.device`, so
-      caller-supplied data is left wherever the caller put it
-    - preprocess, if True (default), applies
-      `torch_tilt_series.preprocess_tilt_series_images` to the loaded images
-      before reconstruction: plane subtraction, a hard high-pass and
-      central-crop normalization, with no low-pass. Patches are reconstructed
-      independently, so structure larger than a patch would show up as a
-      low-frequency field, strongest at the edges of the tomogram; the
-      high-pass removes it.
-      Its cutoff `low` defaults to one period per patch: `input_pixel_spacing
-      / (sidelength * output_pixel_spacing)` cycles per input pixel. Pass
-      `low=` to set another cutoff, or `low=0` to remove only the mean (the
-      previous default)
-    - `**preprocessing_kwargs` are forwarded to `preprocess_tilt_series_images`,
-      overriding any of its defaults (`low`, `high`, `falloff`,
-      `bandpass_padding`, `subtract_background`, `normalize`) - see that
-      function's docstring for details
+    Parameters
+    ----------
+    tilt_series : TiltSeries
+        Projection geometry, plus `image_path` / `image_indices` to load the
+        raw images (unless `images` is given) and `pixel_spacing`.
+    volume_shape : tuple[int, int, int]
+        `(d, h, w)` shape of the output tomogram in voxels.
+    sidelength : int
+        Spacing between patch centers in voxels; patches are reconstructed on
+        a grid tiling `volume_shape`.
+    batch_size : int | None
+        Reconstruct at most this many patches at a time, to bound memory;
+        defaults to all patches at once.
+    output_pixel_spacing : float | None
+        Voxel size of the output in Angstroms; defaults to
+        `tilt_series.pixel_spacing`.
+    blend_margin : int | None
+        Extra margin in voxels around each patch, which is reconstructed at
+        `sidelength + 2 * blend_margin`; overlapping patches are
+        cosine-tapered and blended over this margin. Defaults to
+        `sidelength // 4`.
+    images : torch.Tensor | None
+        `(n_tilts, h, w)` images to use instead of reading
+        `tilt_series.image_path`, already selected and ordered to match
+        `tilt_series.tilt_angles` (`tilt_series.image_indices` is not applied
+        to them). `preprocess` still applies, so several stacks passed this
+        way are preprocessed identically: pass the same `tilt_series` with
+        each half's images to get even/odd half-tomograms sharing one
+        alignment. The computation runs on `images.device`.
+    preprocess : bool
+        Preprocess the images with
+        `torch_tilt_series.preprocess_tilt_series_images`: plane subtraction,
+        removal of the mean (no high- or low-pass by default) and central-crop
+        normalization.
+    edge_taper : float
+        Width in output voxels over which each image's border is faded to the
+        image mean (cosine), applied after preprocessing and also with
+        `preprocess=False`. Without it each tilt's field-of-view edge is
+        backprojected as a line through the tomogram. 0 turns it off.
+    **preprocessing_kwargs : Any
+        Forwarded to `preprocess_tilt_series_images`, overriding its defaults
+        (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
+        `normalize`); see its docstring. Pass `low=` for a high-pass.
+
+    Returns
+    -------
+    torch.Tensor
+        `(d, h, w)` tomogram on the compute device.
     """
-    if preprocess:
-        preprocessing_kwargs.setdefault(
-            "low", _box_highpass(tilt_series, sidelength, output_pixel_spacing)
-        )
     images = _resolve_images(tilt_series, images, preprocess, **preprocessing_kwargs)
 
     pixel_spacing = tilt_series.pixel_spacing  # raises if unset
     if output_pixel_spacing is None:
         output_pixel_spacing = pixel_spacing
+    images = _taper_field_of_view(
+        images,
+        edge_taper,
+        input_pixel_spacing=pixel_spacing,
+        output_pixel_spacing=output_pixel_spacing,
+    )
 
     if blend_margin is None:
         blend_margin = sidelength // 4
