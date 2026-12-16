@@ -127,6 +127,7 @@ def fourier_rescale_rfft_2d(
     dft: torch.Tensor,
     image_shape: tuple[int, int],
     target_shape: tuple[int, int],
+    fftshift: bool = True,
 ) -> torch.Tensor:
     """Rescale a 2D rfft by padding or cropping to achieve target shape.
 
@@ -138,12 +139,18 @@ def fourier_rescale_rfft_2d(
         Original image shape (h, w)
     target_shape : tuple[int, int]
         Target image shape (h, w)
+    fftshift : bool
+        Whether ``dft`` has its zero frequency in the centre of dims (-2,), as
+        above. If False, it is at index 0, as ``torch.fft.rfftn`` returns it, and
+        so is the result's.
 
     Returns
     -------
     torch.Tensor
         The rescaled DFT
     """
+    if not fftshift:
+        dft = torch.fft.fftshift(dft, dim=(-2,))
     h, w = image_shape
     target_h, target_w = target_shape
 
@@ -159,4 +166,6 @@ def fourier_rescale_rfft_2d(
             dft, dim=-1, source_dim_length=w, target_dim_length=target_w, is_rfft=True
         )
 
+    if not fftshift:
+        dft = torch.fft.ifftshift(dft, dim=(-2,))
     return dft

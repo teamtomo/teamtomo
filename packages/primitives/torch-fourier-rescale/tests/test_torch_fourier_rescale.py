@@ -336,6 +336,16 @@ def test_fourier_rescale_rfft_2d_with_even_odd_arrays(source_shape, target_shape
     expected_shape = (target_shape[-2], expected_rfft_width)
     assert dft_rescaled.shape[-2:] == expected_shape
 
+    # The same rfft with DC at index 0, as rfftn returns it, gives the same result
+    # with DC at index 0
+    unshifted = fourier_rescale_rfft_2d(
+        dft=dft,
+        image_shape=source_shape,
+        target_shape=target_shape,
+        fftshift=False,
+    )
+    torch.testing.assert_close(unshifted, torch.fft.ifftshift(dft_rescaled, dim=(-2,)))
+
 
 @pytest.mark.parametrize(
     "source_shape,target_shape",
@@ -376,3 +386,15 @@ def test_fourier_rescale_rfft_3d_with_even_odd_arrays(source_shape, target_shape
     expected_rfft_width = target_shape[-1] // 2 + 1
     expected_shape = (target_shape[-3], target_shape[-2], expected_rfft_width)
     assert dft_rescaled.shape[-3:] == expected_shape
+
+    # The same rfft with DC at index 0, as rfftn returns it, gives the same result
+    # with DC at index 0
+    unshifted = fourier_rescale_rfft_3d(
+        dft=dft,
+        image_shape=source_shape,
+        target_shape=target_shape,
+        fftshift=False,
+    )
+    torch.testing.assert_close(
+        unshifted, torch.fft.ifftshift(dft_rescaled, dim=(-3, -2))
+    )

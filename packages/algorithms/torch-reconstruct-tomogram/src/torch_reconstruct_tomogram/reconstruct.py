@@ -87,16 +87,12 @@ def _reconstruct_subvolume(
         return_rfft=True,
     )
 
-    particle_tilt_series_rfft = torch.fft.fftshift(particle_tilt_series_rfft, dim=(-2,))
-
+    # the insertion takes the rfft with DC at the origin, as rfftn returns it
     particle_tilt_series_rfft = fourier_rescale_rfft_2d(
         dft=particle_tilt_series_rfft,
         image_shape=(sidelength_padded_native, sidelength_padded_native),
         target_shape=(sidelength_padded_output, sidelength_padded_output),
-    )
-    # the insertion takes the rfft with DC at the origin
-    particle_tilt_series_rfft = torch.fft.ifftshift(
-        particle_tilt_series_rfft, dim=(-2,)
+        fftshift=False,
     )
 
     particle_tilt_series_rfft = einops.rearrange(
