@@ -24,6 +24,7 @@ from torch_ctf.ctf_lpp import (
     initialize_laser_params,
     make_laser_coords,
 )
+from torch_ctf.ctf_model import CTF
 from torch_ctf.ctf_thickness import (
     calculate_ctf_thickness_1d,
     calculate_ctf_thickness_2d,
@@ -44,6 +45,7 @@ __author__ = "Josh Dickerson"
 __email__ = "jdickerson@berkeley.edu"
 
 __all__ = [
+    "CTF",
     "apply_astigmatism_to_defocus",
     "apply_even_zernikes",
     "apply_odd_zernikes",
