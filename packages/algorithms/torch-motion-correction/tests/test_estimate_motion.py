@@ -1029,8 +1029,24 @@ class TestLossMask:
             )
         torch.testing.assert_close(losses[0], losses[1], rtol=1e-5, atol=1e-6)
 
-    def test_patch_weights_follow_the_mask(self):
-        """Each patch's weight is its mean mask value, in the movie's patch order."""
+    @pytest.mark.parametrize("loss_type", ["ncc", "cc", "mse"])
+    def test_patch_counts_by_its_mean_weight(self, loss_type):
+        """Uniform weights f scale a patch's loss by f, as its unmasked area would."""
+        ph = pw = 16
+        shifted = self._random_rfft(ph=ph, pw=pw)
+        t = shifted.shape[1]
+        reference = (shifted.sum(1, keepdim=True) - shifted) / (t - 1)
+        ones = torch.ones(shifted.shape[0], ph, pw)
+        losses = [
+            _compute_loss(
+                shifted, reference, ph, pw, loss_type=loss_type, t=t, loss_weights=w
+            )
+            for w in (ones, 0.5 * ones)
+        ]
+        torch.testing.assert_close(losses[1], 0.5 * losses[0], rtol=1e-5, atol=1e-6)
+
+    def test_loss_weights_follow_the_mask(self):
+        """Each patch's mean loss weight is its mean mask value, in patch order."""
         from torch_motion_correction.estimate_motion_optimizer import (
             _prepare_patch_state,
         )
@@ -1052,7 +1068,8 @@ class TestLossMask:
         )
         x_centre = state.centers_norm[0, :, 2] * (w - 1)
         expected = ((w // 2 - (x_centre.round() - 16)).clamp(0, 32) / 32).float()
-        torch.testing.assert_close(state.patch_weights, expected, atol=0.04, rtol=0)
+        patch_weights = state.loss_weights.mean(dim=(-2, -1))
+        torch.testing.assert_close(patch_weights, expected, atol=0.04, rtol=0)
         assert state.loss_weights.shape[0] == state.cached_fft.shape[0]
 
     def test_only_all_zero_patches_are_dropped(self):
@@ -1078,8 +1095,9 @@ class TestLossMask:
         everything = _prepare_patch_state(**kwargs)
         masked = _prepare_patch_state(**kwargs, loss_mask=mask)
         assert masked.cached_fft.shape[0] < everything.cached_fft.shape[0]
-        assert bool((masked.patch_weights > 0).all())
-        assert bool((masked.patch_weights < 0.5).any())  # slivers are kept
+        patch_weights = masked.loss_weights.mean(dim=(-2, -1))
+        assert bool((patch_weights > 0).all())
+        assert bool((patch_weights < 0.5).any())  # slivers are kept
         x_centre = everything.centers_norm[0, :, 2] * (w - 1)
         n_overlapping = int(((x_centre.round() - 16) < w // 2 + 8).sum())
         assert masked.cached_fft.shape[0] == n_overlapping
@@ -1113,12 +1131,13 @@ class TestLossMask:
         )
         n_patches = state.cached_fft.shape[0]
         # a short last batch, and patches of different weights
-        assert n_patches % 7 != 0 and bool((state.patch_weights < 1).any())
+        patch_weights = state.loss_weights.mean(dim=(-2, -1))
+        assert n_patches % 7 != 0 and bool((patch_weights < 1).any())
         parameter = next(state.new_deformation_field.parameters())
         with torch.no_grad():
             parameter.normal_(std=0.5)
 
-        def process_batch(fft, centers, base_shifts, loss_weights, patch_weights):
+        def process_batch(fft, centers, base_shifts, loss_weights):
             return _process_patch_batch(
                 fft_batch=fft,
                 patch_batch_centers=centers,
@@ -1130,7 +1149,6 @@ class TestLossMask:
                 loss_type="ncc",
                 t=t,
                 loss_weights=loss_weights,
-                patch_weights=patch_weights,
             )
 
         results = []
@@ -1143,7 +1161,6 @@ class TestLossMask:
                 base_shifts_cache=state.base_shifts_cache,
                 patch_batch_size=batch_size,
                 loss_weights=state.loss_weights,
-                patch_weights=state.patch_weights,
             )
             results.append((loss, parameter.grad.clone()))
         torch.testing.assert_close(results[1][0], results[0][0])
