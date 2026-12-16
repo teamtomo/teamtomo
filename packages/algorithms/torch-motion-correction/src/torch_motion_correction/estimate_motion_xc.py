@@ -319,15 +319,18 @@ def estimate_motion_cross_correlation_patches(
         patches = patches.to(device)
         return (patches - norm_mean) / norm_std
 
-    # For "mean_except_current", precompute the sum of every frame's patches once.
+    # For "mean_except_current", the sum of every frame's patches: the patches of
+    # the summed frames
     total_patches_sum = None
     if reference_strategy == "mean_except_current":
-        for other_frame_idx in range(t):
-            other_patches = _get_frame_patches(other_frame_idx)
-            if total_patches_sum is None:
-                total_patches_sum = other_patches.clone()
-            else:
-                total_patches_sum += other_patches
+        summed, _ = patch_grid_lazy(
+            images=image.sum(dim=0, keepdim=True),
+            patch_shape=(1, ph, pw),
+            patch_step=(1, step_h, step_w),
+            distribute_patches=patch_sampling.distribute_patches,
+        )
+        summed = einops.rearrange(summed[0], "1 gh gw 1 ph pw -> gh gw ph pw")
+        total_patches_sum = (summed.to(device) - t * norm_mean) / norm_std
     elif reference_strategy == "middle_frame":
         ref_patches_middle = _get_frame_patches(reference_frame) * mask
         ref_patches_fft_middle = (
@@ -509,26 +512,11 @@ def _apply_temporal_smoothing(
     if window_size < 3:
         return deformation_field  # No smoothing for very small windows
 
-    # Apply Savitzky-Golay smoothing to each patch independently
-    smoothed_field = deformation_field.clone()
-
-    # Process each patch position
-    for gy in range(deformation_field.shape[2]):
-        for gx in range(deformation_field.shape[3]):
-            # Extract time series for this patch
-            y_series = deformation_field[0, :, gy, gx].detach().cpu().numpy()
-            x_series = deformation_field[1, :, gy, gx].detach().cpu().numpy()
-
-            # Apply Savitzky-Golay smoothing
-            if len(y_series) >= window_size:
-                smoothed_y = savgol_filter(y_series, window_size, 1)
-                smoothed_x = savgol_filter(x_series, window_size, 1)
-
-                # Convert back to torch and update
-                smoothed_field[0, :, gy, gx] = torch.from_numpy(smoothed_y).to(device)
-                smoothed_field[1, :, gy, gx] = torch.from_numpy(smoothed_x).to(device)
-
-    return smoothed_field
+    # Savitzky-Golay smoothing of each patch's shifts over time, in one call
+    smoothed = savgol_filter(
+        deformation_field.detach().cpu().numpy(), window_size, 1, axis=1
+    )
+    return torch.from_numpy(smoothed).to(device=device, dtype=deformation_field.dtype)
 
 
 def _apply_outlier_rejection(
@@ -577,12 +565,12 @@ def _apply_outlier_rejection(
     shift_x_flat = shift_x.flatten()
 
     # Interpolated medians, so two patches that disagree are judged symmetrically
-    median_y = torch.quantile(shift_y_flat, 0.5)
-    median_x = torch.quantile(shift_x_flat, 0.5)
+    median_y = _median(shift_y_flat)
+    median_x = _median(shift_x_flat)
     deviation_y = torch.abs(shift_y_flat - median_y)
     deviation_x = torch.abs(shift_x_flat - median_x)
-    spread_y = 1.4826 * torch.quantile(deviation_y, 0.5)
-    spread_x = 1.4826 * torch.quantile(deviation_x, 0.5)
+    spread_y = 1.4826 * _median(deviation_y)
+    spread_x = 1.4826 * _median(deviation_x)
 
     # Identify outliers in either direction
     outliers_y = (deviation_y > outlier_threshold * spread_y) & (deviation_y > 1.0)
@@ -591,36 +579,36 @@ def _apply_outlier_rejection(
     # If either X or Y is an outlier, mark the entire patch as outlier
     outliers_combined = outliers_y | outliers_x
 
-    # Count outliers
-    num_outliers_y = outliers_y.sum().item()
-    num_outliers_x = outliers_x.sum().item()
-    num_outliers_combined = outliers_combined.sum().item()
-    total_patches = shift_y_flat.numel()
-
-    if verbose and num_outliers_combined > 0:
+    if verbose and outliers_combined.any():
         print(
-            f"Frame {frame_idx}: Found {num_outliers_y} Y outliers, "
-            f"{num_outliers_x} X outliers, {num_outliers_combined} patches "
-            f"rejected (either X or Y outlier) out of {total_patches} patches"
+            f"Frame {frame_idx}: Found {int(outliers_y.sum())} Y outliers, "
+            f"{int(outliers_x.sum())} X outliers, {int(outliers_combined.sum())} "
+            f"patches rejected (either X or Y outlier) out of "
+            f"{shift_y_flat.numel()} patches"
         )
 
-    # Calculate means for replacement (excluding patches that are outliers
-    # in either direction)
-    valid_y = shift_y_flat[~outliers_combined]
-    valid_x = shift_x_flat[~outliers_combined]
+    # Replace both X and Y of an outlier patch with the means of the valid patches
+    # (the medians if none is valid); masked sums keep this on the device, without
+    # waiting for the outlier count
+    valid = (~outliers_combined).to(shift_y_flat.dtype)
+    n_valid = valid.sum()
+    mean_y = torch.where(
+        n_valid > 0, (shift_y_flat * valid).sum() / n_valid.clamp(min=1), median_y
+    )
+    mean_x = torch.where(
+        n_valid > 0, (shift_x_flat * valid).sum() / n_valid.clamp(min=1), median_x
+    )
+    corrected_shift_y = torch.where(outliers_combined, mean_y, shift_y_flat)
+    corrected_shift_x = torch.where(outliers_combined, mean_x, shift_x_flat)
+    return corrected_shift_y.view(shift_y.shape), corrected_shift_x.view(shift_x.shape)
 
-    mean_y = torch.mean(valid_y) if len(valid_y) > 0 else median_y
-    mean_x = torch.mean(valid_x) if len(valid_x) > 0 else median_x
 
-    # Replace outliers with means (replace both X and Y if either is an outlier)
-    corrected_shift_y_flat = shift_y_flat.clone()
-    corrected_shift_x_flat = shift_x_flat.clone()
+def _median(values: torch.Tensor) -> torch.Tensor:
+    """Median of a 1D tensor, the mean of the middle two for an even length.
 
-    corrected_shift_y_flat[outliers_combined] = mean_y
-    corrected_shift_x_flat[outliers_combined] = mean_x
-
-    # Reshape back to grid
-    corrected_shift_y = corrected_shift_y_flat.view(shift_y.shape)
-    corrected_shift_x = corrected_shift_x_flat.view(shift_x.shape)
-
-    return corrected_shift_y, corrected_shift_x
+    As ``torch.quantile(values, 0.5)``, without its check for NaNs, which waits
+    for the device.
+    """
+    ordered = torch.sort(values).values
+    n = values.numel()
+    return (ordered[(n - 1) // 2] + ordered[n // 2]) / 2
