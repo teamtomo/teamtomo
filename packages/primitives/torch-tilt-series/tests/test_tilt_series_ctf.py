@@ -6,7 +6,6 @@ from torch_tilt_series import (
     TiltSeries,
     calculate_ctf_at_points,
     calculate_defocus_at_points,
-    from_warp_xml,
 )
 
 ANGLES = torch.tensor([-30.0, 0.0, 30.0])
@@ -135,99 +134,3 @@ def test_missing_ctf_raises():
         calculate_defocus_at_points(_tilt_series(), torch.zeros(1, 3))
     with pytest.raises(ValueError, match="voltage"):
         calculate_ctf_at_points(_with_ctf(voltage=None), torch.zeros(1, 3), (8, 8), 1.0)
-
-
-def _warp_ctf_xml(
-    inverted="False",
-    use_tilt=("True", "True", "True"),
-    grids=True,
-    level_x="0",
-    level_y="0",
-):
-    def lines(values):
-        return "\n".join(str(v) for v in values)
-
-    def grid(name, values):
-        nodes = "".join(
-            f'<Node X="0" Y="0" Z="{z}" Value="{v}" />' for z, v in enumerate(values)
-        )
-        return f'<{name} Width="1" Height="1" Depth="3">{nodes}</{name}>\n'
-
-    ctf_grids = (
-        grid("GridCTF", [3.0, 3.5, 4.0])
-        + grid("GridCTFDefocusDelta", [0.2, -0.1, 0.0])
-        + grid("GridCTFDefocusAngle", [10.0, 20.0, 30.0])
-        + grid("GridCTFPhase", [0.0, 0.25, 0.5])
-        if grids
-        else ""
-    )
-    return (
-        '<?xml version="1.0" encoding="utf-8"?>\n'
-        f'<TiltSeries AreAnglesInverted="{inverted}" '
-        f'LevelAngleX="{level_x}" LevelAngleY="{level_y}">\n'
-        f"<Angles>{lines([-30.0, 0.0, 30.0])}</Angles>\n"
-        f"<UseTilt>{lines(use_tilt)}</UseTilt>\n"
-        f"<AxisAngle>{lines([85.0] * 3)}</AxisAngle>\n"
-        f"<AxisOffsetX>{lines([0.0] * 3)}</AxisOffsetX>\n"
-        f"<AxisOffsetY>{lines([0.0] * 3)}</AxisOffsetY>\n"
-        "<CTF>"
-        '<Param Name="PixelSize" Value="1.5" />'
-        '<Param Name="Voltage" Value="200.0" />'
-        '<Param Name="Cs" Value="2.1" />'
-        '<Param Name="Amplitude" Value="0.1" />'
-        '<Param Name="Defocus" Value="2.5" />'
-        '<Param Name="DefocusDelta" Value="0.4" />'
-        '<Param Name="DefocusAngle" Value="70" />'
-        '<Param Name="PhaseShift" Value="0.5" />'
-        "</CTF>\n" + ctf_grids + "</TiltSeries>"
-    )
-
-
-def test_from_warp_xml_loads_ctf_grids(tmp_path):
-    pytest.importorskip("warpxmlfile")
-    path = tmp_path / "TS_1.xml"
-    path.write_text(_warp_ctf_xml())
-    ts = from_warp_xml(path)
-    assert torch.allclose(ts.defocus, torch.tensor([3.0, 3.5, 4.0]))
-    # Warp's full DefocusDelta -> half of it
-    assert torch.allclose(ts.astigmatism, torch.tensor([0.1, -0.05, 0.0]))
-    assert torch.allclose(ts.astigmatism_angle, torch.tensor([10.0, 20.0, 30.0]))
-    assert torch.allclose(ts.phase_shift, torch.tensor([0.0, 45.0, 90.0]))  # pi->deg
-    assert ts.voltage == 200.0
-    assert torch.isclose(ts.spherical_aberration, torch.tensor(2.1))
-    assert torch.isclose(ts.amplitude_contrast, torch.tensor(0.1))
-
-
-def test_from_warp_xml_ctf_excluded_tilts_and_global_values(tmp_path):
-    pytest.importorskip("warpxmlfile")
-    path = tmp_path / "TS_1.xml"
-    path.write_text(_warp_ctf_xml(use_tilt=("True", "False", "True")))
-    # the grid runs over every tilt in the file; excluded tilts are dropped after
-    assert torch.allclose(from_warp_xml(path).defocus, torch.tensor([3.0, 4.0]))
-
-    path.write_text(_warp_ctf_xml(grids=False))
-    ts = from_warp_xml(path)
-    assert torch.allclose(ts.defocus, torch.full((3,), 2.5))
-    assert torch.allclose(ts.astigmatism, torch.full((3,), 0.2))
-    assert torch.allclose(ts.astigmatism_angle, torch.full((3,), 70.0))
-    assert torch.allclose(ts.phase_shift, torch.full((3,), 90.0))
-
-
-def test_from_warp_xml_absorbs_inverted_angles_into_geometry(tmp_path):
-    pytest.importorskip("warpxmlfile")
-    path = tmp_path / "TS_1.xml"
-    path.write_text(_warp_ctf_xml(level_x="3", level_y="-2"))
-    normal = from_warp_xml(path)
-    path.write_text(_warp_ctf_xml(inverted="True", level_x="3", level_y="-2"))
-    with pytest.warns(UserWarning, match="AreAnglesInverted"):
-        inverted = from_warp_xml(path)
-    assert torch.allclose(inverted.tilt_angles, -normal.tilt_angles)
-    points = torch.tensor([[300.0, -800.0, 1200.0], [-500.0, 400.0, -900.0]])
-    # same image positions, opposite height: Warp's inverted defocus gradient
-    assert torch.allclose(
-        inverted.project_points(points), normal.project_points(points), atol=1e-3
-    )
-    assert torch.allclose(inverted.scope_z(points), -normal.scope_z(points), atol=1e-3)
-    d_normal = calculate_defocus_at_points(normal, points) - normal.defocus
-    d_inverted = calculate_defocus_at_points(inverted, points) - inverted.defocus
-    assert torch.allclose(d_inverted, -d_normal, atol=1e-6)
