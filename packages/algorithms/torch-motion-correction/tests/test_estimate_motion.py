@@ -824,6 +824,37 @@ class TestFourierResolutionCropping:
             result_cropped.data, result_uncropped.data, atol=0.5, rtol=0.5
         )
 
+    def test_non_square_patches_keep_the_x_spacing(self):
+        """64 x 40 patches cropped to 2.5 A become 26 x 16 pixels of 2.46 x 2.5 A,
+        so the x shifts must be converted with the x spacing. Transposing the
+        movie and the patches then transposes the result; converting both axes
+        with the y spacing made x shifts of 8 px 0.12 px too small."""
+        true = torch.tensor([[0.0, -8.0], [0.0, -3.0], [0.0, 3.0], [0.0, 8.0]])
+        movie = _textured_movie(
+            DeformationField(data=true.T[:, :, None, None].clone()), (256, 256)
+        )
+        expected = -(true - true.mean(dim=0))
+
+        def estimate(movie, patch_shape, start):
+            result, _ = estimate_local_motion(
+                image=movie,
+                pixel_spacing=1.0,
+                deformation_field_resolution=(4, 1, 1),
+                patch_sampling=PatchSamplingConfig(patch_shape=patch_shape),
+                initial_deformation_field=DeformationField(
+                    data=start.T[:, :, None, None].clone()
+                ),
+                fourier_filter=FourierFilterConfig(
+                    b_factor=0, frequency_range=(100, 5)
+                ),
+                optimization=OptimizationConfig(optimizer_type="lbfgs"),
+            )
+            return result.data[:, :, 0, 0].T  # (t, 2) yx, pixels at 1 A/px
+
+        along_x = estimate(movie, (64, 40), expected)
+        along_y = estimate(movie.transpose(-2, -1), (40, 64), expected.flip(-1))
+        torch.testing.assert_close(along_x, along_y.flip(-1), atol=0.01, rtol=0)
+
 
 class TestCrossCorrelationPatchGeometry:
     """The patch estimator's field must pass through the shifts at patch centers."""

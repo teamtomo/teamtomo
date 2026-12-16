@@ -33,7 +33,7 @@ class _PrecomputedPatchState:
     cached_fft: torch.Tensor  # (n_patches, t, ph, pw//2+1), bandpass and B applied
     centers_norm: torch.Tensor  # (t, n_patches, 3)
     base_shifts_cache: torch.Tensor  # (t, n_patches, 2), detached
-    pixel_spacing: float  # possibly Fourier-cropped
+    pixel_spacing: tuple[float, float]  # (y, x), possibly Fourier-cropped
     ph: int  # possibly Fourier-cropped
     pw: int  # possibly Fourier-cropped
 
@@ -125,10 +125,10 @@ def _prepare_patch_state(
     if will_crop:
         ph_eff = round(ph * pixel_spacing / crop_pixel_spacing)
         pw_eff = round(pw * pixel_spacing / crop_pixel_spacing)
-        pixel_spacing_eff = pixel_spacing * (ph / ph_eff)
     else:
         ph_eff, pw_eff = ph, pw
-        pixel_spacing_eff = pixel_spacing
+    # per axis, as the crop rounds each patch dimension on its own
+    pixel_spacing_eff = (pixel_spacing * ph / ph_eff, pixel_spacing * pw / pw_eff)
 
     fft_chunks = []
     centers_chunks = []
@@ -151,10 +151,11 @@ def _prepare_patch_state(
     cached_fft = torch.cat(fft_chunks, dim=0)  # (n_patches, t, ph_eff, pw_eff//2+1)
     all_centers_norm = torch.cat(centers_chunks, dim=1)  # (t, n_patches, 3)
 
-    # Fourier filters, rebuilt at the (possibly cropped) resolution/spacing.
+    # Fourier filters, rebuilt at the (possibly cropped) resolution/spacing. They
+    # take one spacing: the y one, within a few percent of x for small patches.
     _, b_factor_envelope, bandpass_filter = prepare_patch_filters(
         shape=(ph_eff, pw_eff),
-        pixel_spacing=pixel_spacing_eff,
+        pixel_spacing=pixel_spacing_eff[0],
         fourier_filter=fourier_filter,
         mask_smoothing_fraction=1.0,
         device=device,
@@ -411,7 +412,7 @@ def _process_patch_batch(
     patch_batch_centers: torch.Tensor,
     base_shifts_batch: torch.Tensor,
     new_deformation_field: DeformationField,
-    pixel_spacing: float,
+    pixel_spacing: tuple[float, float],
     ph: int,
     pw: int,
     loss_type: str,
@@ -431,8 +432,8 @@ def _process_patch_batch(
         and detached.
     new_deformation_field : DeformationField
         Optimisable deformation field increment.
-    pixel_spacing : float
-        Pixel spacing in Angstroms (of the, possibly cropped, patches).
+    pixel_spacing : tuple[float, float]
+        (y, x) pixel spacing in Angstroms of the, possibly cropped, patches.
     ph : int
         Patch height in pixels (possibly cropped).
     pw : int
@@ -451,7 +452,7 @@ def _process_patch_batch(
         new_deformation_field(patch_batch_centers) + base_shifts_batch
     )
     predicted_shifts = einops.rearrange(predicted_shifts, "t b yx -> b t yx")
-    predicted_shifts_px = predicted_shifts / pixel_spacing
+    predicted_shifts_px = predicted_shifts / predicted_shifts.new_tensor(pixel_spacing)
 
     shifted_patches = _phase_shift_rfft_2d(
         dft=fft_batch, shifts=predicted_shifts_px, image_shape=(ph, pw)
