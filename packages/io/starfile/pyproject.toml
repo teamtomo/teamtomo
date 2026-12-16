@@ -45,7 +45,7 @@ classifiers = [
 ]
 # add your package dependencies here
 dependencies = [
-    "numpy",
+    "numpy>=2.3",
     "pandas>=2.1.1",
     "pyarrow",
     "typing-extensions",

@@ -46,7 +46,7 @@ keywords = ["cryo-EM", "orientation distribution", "visualization"]
 # Add your package dependencies here
 dependencies = [
     "matplotlib",
-    "numpy",
+    "numpy>=2.3",
     "torch",
     "torch-so3>0.6.0",  # torch_so3.h3
 ]
@@ -71,7 +71,6 @@ dev = [
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py312"
 src = ["src"]
 
 # https://docs.astral.sh/ruff/rules

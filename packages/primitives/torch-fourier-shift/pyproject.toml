@@ -29,7 +29,7 @@ name = "torch-fourier-shift"
 dynamic = ["version"]
 description = "Shift 2D/3D images by phase shifting Fourier transforms in PyTorch"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
 authors = [{ name = "Alister Burt", email = "alisterburt@gmail.com" }]
 # https://pypi.org/classifiers/
@@ -37,14 +37,13 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
 ]
 # add your package dependencies here
-dependencies = ["torch", "numpy", "einops", "torch-grid-utils>=0.7.0"]
+dependencies = ["torch", "numpy>=2.3", "einops", "torch-grid-utils>=0.7.0"]
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"

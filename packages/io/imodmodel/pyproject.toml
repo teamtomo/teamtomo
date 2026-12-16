@@ -22,7 +22,7 @@ classifiers = [
 ]
 dynamic = ["version"]
 dependencies = [
-    "numpy",
+    "numpy>=2.3",
     "pandas",
     "pydantic>=2"
 ]

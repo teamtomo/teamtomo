@@ -31,7 +31,7 @@ name = "torch-image-interpolation"
 dynamic = ["version"]
 description = "Linear interpolation and gridding for 2D and 3D images in PyTorch"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
 authors = [{ name = "Alister Burt", email = "alisterburt@gmail.com" }]
 # https://pypi.org/classifiers/
@@ -39,7 +39,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -48,7 +47,7 @@ classifiers = [
 # add your package dependencies here
 dependencies = [
     "torch",
-    "numpy",
+    "numpy>=2.3",
     "einops",
     # fused CPU/GPU kernels (see README "Backends") wherever wheels exist; elsewhere
     # (Windows, Intel macOS) the torch backend runs. GPU support lives in the

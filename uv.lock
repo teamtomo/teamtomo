@@ -855,7 +855,7 @@ requires-dist = [
     { name = "imagecodecs" },
     { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = ">=26.7.0" },
     { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = "==1.2.0" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pydantic" },
     { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "tifffile", specifier = ">=2025.10.16" },
@@ -909,7 +909,7 @@ test = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "numpy" }]
+requires-dist = [{ name = "numpy", specifier = ">=2.3" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -954,7 +954,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "mrcfile", specifier = ">=1.3.0" },
-    { name = "numpy", specifier = ">=1.19.0" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pandas", specifier = ">=1.3.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
 ]
@@ -1517,7 +1517,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pandas" },
     { name = "pydantic", specifier = ">=2" },
 ]
@@ -4029,7 +4029,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pandas", specifier = ">=2.1.1" },
     { name = "pyarrow" },
     { name = "typing-extensions" },
@@ -4259,7 +4259,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pandas" },
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -4356,7 +4356,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "matplotlib" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "torch" },
     { name = "torch-so3", editable = "packages/primitives/torch-so3" },
 ]
@@ -4558,7 +4558,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "einops" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "torch" },
 ]
 
@@ -4611,7 +4611,7 @@ test = [
 requires-dist = [
     { name = "einops", specifier = ">=0.6.0" },
     { name = "gemmi" },
-    { name = "numpy", specifier = ">=1.21.0" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "setuptools" },
     { name = "torch", specifier = ">=2.0.0" },
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
@@ -4674,7 +4674,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "einops" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "scipy" },
     { name = "torch" },
 ]
@@ -4797,7 +4797,7 @@ test = [
 requires-dist = [
     { name = "einops" },
     { name = "matplotlib", marker = "extra == 'plot'" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pydantic", specifier = ">=2.0,<3" },
     { name = "scipy" },
     { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
@@ -4857,7 +4857,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "einops" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "torch" },
     { name = "typing-extensions" },
 ]
@@ -5138,7 +5138,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "einops" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "torch" },
 ]
 
@@ -5185,7 +5185,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "torch" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
 ]
@@ -5239,7 +5239,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "einops" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "torch" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
 ]
@@ -5326,7 +5326,7 @@ dev = [
     { name = "ipython" },
     { name = "matplotlib" },
     { name = "mypy" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -5343,7 +5343,7 @@ dev = [
 test = [
     { name = "einops" },
     { name = "matplotlib" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "scipy" },
@@ -5383,7 +5383,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "einops" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "scipy" },
     { name = "torch" },
 ]
@@ -5439,7 +5439,7 @@ requires-dist = [
     { name = "einops" },
     { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = ">=26.7.0" },
     { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = "==1.2.0" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "torch" },
 ]
@@ -5490,7 +5490,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "mrcfile" },
-    { name = "numpy", specifier = ">=2.2.6" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pydantic", specifier = ">=2.0,<3" },
     { name = "torch" },
     { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
@@ -5547,7 +5547,7 @@ test = [
 requires-dist = [
     { name = "einops" },
     { name = "h5py" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pandas" },
     { name = "torch" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
@@ -5782,7 +5782,7 @@ train = [
 [package.metadata]
 requires-dist = [
     { name = "einops" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pooch" },
     { name = "tiler" },
     { name = "torch" },
@@ -5808,7 +5808,7 @@ train = [
     { name = "einops" },
     { name = "imageio" },
     { name = "lightning" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "torchvision" },
     { name = "typer" },
     { name = "zenodo-get" },
@@ -5843,7 +5843,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "h5py" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pooch" },
     { name = "torch" },
 ]
@@ -5895,7 +5895,7 @@ test = [
 requires-dist = [
     { name = "h3", specifier = ">=4" },
     { name = "healpy", marker = "sys_platform != 'win32'" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "scipy" },
     { name = "torch" },
 ]
@@ -5945,7 +5945,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "gemmi" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pandas" },
     { name = "roma" },
     { name = "torch" },
@@ -5996,7 +5996,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "einops" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "torch" },
     { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
@@ -6069,7 +6069,7 @@ requires-dist = [
     { name = "einops" },
     { name = "etomofiles", marker = "extra == 'io'", editable = "packages/io/etomofiles" },
     { name = "mrcfile", marker = "extra == 'io'" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "torch" },
     { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
@@ -6139,7 +6139,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "einops" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "scipy" },
     { name = "torch" },
     { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
