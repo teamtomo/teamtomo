@@ -58,9 +58,10 @@ def estimate_global_motion(
     working_pixel_spacing: float, optional
         Pixel spacing in Angstroms to cross-correlate at. Each frame's rfft is
         cropped to it after masking, which loses nothing below the band-pass cutoff.
-        Default ``fourier_filter.frequency_range[1] / 3``, three pixels per cutoff
-        wavelength, so the parabola through each cross-correlation peak and its
-        neighbors stays sub-pixel precise. Never finer than ``pixel_spacing``.
+        Default ``fourier_filter.frequency_range[1] / 4``, so Nyquist is at twice
+        the cutoff frequency: the cross-correlation peak spans enough pixels for
+        the parabola through it and its neighbors to stay sub-pixel precise. Never
+        finer than ``pixel_spacing``.
 
     Returns
     -------
@@ -92,7 +93,7 @@ def estimate_global_motion(
         )
         working_pixel_spacing = pixel_spacing * downsample_factor
     if working_pixel_spacing is None:
-        working_pixel_spacing = fourier_filter.frequency_range[1] / 3
+        working_pixel_spacing = fourier_filter.frequency_range[1] / 4
 
     filtered_rfft, spacing, (h_ds, w_ds) = make_filtered_rfft(
         shape=(h, w),
@@ -198,7 +199,7 @@ def estimate_motion_cross_correlation_patches(
         Whether to print progress information. Default is False.
     working_pixel_spacing: float, optional
         Pixel spacing in Angstroms to cross-correlate the patches at, as in
-        ``estimate_global_motion``. Default ``fourier_filter.frequency_range[1] / 3``.
+        ``estimate_global_motion``. Default ``fourier_filter.frequency_range[1] / 4``.
 
     Returns
     -------
@@ -294,7 +295,7 @@ def estimate_motion_cross_correlation_patches(
 
     # Mask, crop and filters (only need to set these up once)
     if working_pixel_spacing is None:
-        working_pixel_spacing = fourier_filter.frequency_range[1] / 3
+        working_pixel_spacing = fourier_filter.frequency_range[1] / 4
     filtered_rfft, spacing, (ph_ds, pw_ds) = make_filtered_rfft(
         shape=(ph, pw),
         pixel_spacing=pixel_spacing,
