@@ -1,4 +1,4 @@
-"""Backend selection: auto / torch / mojo, and when auto falls back to torch."""
+"""Backend selection: auto / reference / mojo, and when auto falls back to torch."""
 
 import inspect
 import os
@@ -60,21 +60,21 @@ def unavailable(monkeypatch):
 
 def test_default_is_auto_and_use_backend_restores():
     assert tfs.get_backend() == "auto"
-    with tfs.use_backend("torch"):
-        assert tfs.get_backend() == "torch"
+    with tfs.use_backend("reference"):
+        assert tfs.get_backend() == "reference"
         with tfs.use_backend("mojo"):
             assert tfs.get_backend() == "mojo"
-        assert tfs.get_backend() == "torch"
+        assert tfs.get_backend() == "reference"
     assert tfs.get_backend() == "auto"
 
 
 def test_set_backend_is_process_wide():
-    tfs.set_backend("torch")  # the `auto_backend` fixture restores the default
+    tfs.set_backend("reference")  # the `auto_backend` fixture restores the default
     seen = []
     thread = threading.Thread(target=lambda: seen.append(tfs.get_backend()))
     thread.start()
     thread.join()
-    assert tfs.get_backend() == "torch" and seen == ["torch"]
+    assert tfs.get_backend() == "reference" and seen == ["reference"]
 
 
 def test_use_backend_does_not_leak_into_other_threads():
@@ -82,7 +82,7 @@ def test_use_backend_does_not_leak_into_other_threads():
     inside, release, seen = threading.Event(), threading.Event(), []
 
     def other():
-        with tfs.use_backend("torch"):
+        with tfs.use_backend("reference"):
             inside.set()
             release.wait(timeout=10)
             seen.append(tfs.get_backend())
@@ -95,7 +95,7 @@ def test_use_backend_does_not_leak_into_other_threads():
         release.set()
         thread.join()
         assert tfs.get_backend() == "mojo"
-    assert seen == ["torch"] and tfs.get_backend() == "auto"
+    assert seen == ["reference"] and tfs.get_backend() == "auto"
 
 
 @pytest.mark.parametrize("select", [tfs.set_backend, tfs.use_backend])
@@ -108,7 +108,7 @@ def test_unknown_backend_raises(select):
 
 def test_environment_variable_sets_the_default():
     code = "import torch_fourier_slice as t; print(t.get_backend())"
-    for value, expected in (("torch", "torch"), ("MOJO", "mojo")):
+    for value, expected in (("reference", "reference"), ("MOJO", "mojo")):
         result = subprocess.run(
             [sys.executable, "-c", code],
             env={**os.environ, "TORCH_FOURIER_SLICE_BACKEND": value},
@@ -127,6 +127,37 @@ def test_environment_variable_sets_the_default():
     assert "TORCH_FOURIER_SLICE_BACKEND must be one of" in result.stderr
 
 
+def test_torch_is_a_deprecated_name_for_reference():
+    """``"torch"``, the reference backend's old name, warns and selects it."""
+    with pytest.deprecated_call(match="'torch' is deprecated, use 'reference'") as rec:
+        tfs.set_backend("torch")  # type: ignore[arg-type]
+    assert tfs.get_backend() == "reference"
+    assert [w.filename for w in rec] == [__file__]  # points at the caller
+    tfs.set_backend("auto")
+    with pytest.deprecated_call(match="'torch' is deprecated") as rec:
+        with tfs.use_backend("torch"):  # type: ignore[arg-type]
+            assert tfs.get_backend() == "reference"
+    assert [w.filename for w in rec] == [__file__]
+    assert tfs.get_backend() == "auto"
+
+
+def test_torch_in_the_environment_variable_is_deprecated():
+    code = "import torch_fourier_slice; print(torch_fourier_slice.get_backend())"
+    result = subprocess.run(
+        [sys.executable, "-W", "always::DeprecationWarning", "-c", code],
+        env={**os.environ, "TORCH_FOURIER_SLICE_BACKEND": "torch"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "reference"
+    assert "DeprecationWarning" in result.stderr
+    assert (
+        "TORCH_FOURIER_SLICE_BACKEND 'torch' is deprecated, use 'reference'"
+        in result.stderr
+    )
+
+
 def test_reference_functions_keep_signature_and_docstring():
     for name in reference.__all__:
         public, pinned = getattr(tfs, name), getattr(reference, name)
@@ -137,16 +168,16 @@ def test_reference_functions_keep_signature_and_docstring():
 
 
 @requires_mojo
-def test_reference_and_torch_backend_agree_and_differ_from_mojo():
+def test_reference_module_and_backend_agree_and_differ_from_mojo():
     """The pinned functions really run torch, the default really runs Mojo."""
     volume_rfft, rotations = _volume_rfft_and_rotations()
 
     mojo = tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
     pinned = reference.extract_central_slices_rfft_3d(volume_rfft, rotations)
-    with tfs.use_backend("torch"):
-        torch_backend = tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
+    with tfs.use_backend("reference"):
+        selected = tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
 
-    assert torch.equal(pinned, torch_backend)
+    assert torch.equal(pinned, selected)
     assert not torch.equal(mojo, pinned)  # float32 rounding of another code path
     assert torch.allclose(mojo, pinned, atol=1e-5 * pinned.abs().max())
 
@@ -213,7 +244,7 @@ def test_strict_raises_instead_of_falling_back(unavailable, monkeypatch):
 
     with pytest.raises(tfs.MojoFallbackError, match="torch-fourier-slice"):
         tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
-    with tfs.use_backend("torch"):  # an explicit choice of torch is no fallback
+    with tfs.use_backend("reference"):  # an explicit choice is no fallback
         tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
 
 
@@ -228,14 +259,14 @@ def test_mojo_backend_raises_instead_of_falling_back(unavailable):
         tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
 
 
-def test_torch_backend_never_touches_the_kernels(monkeypatch):
+def test_reference_backend_never_touches_the_kernels(monkeypatch):
     def fail(kind):
-        raise AssertionError("the torch backend must not load the Mojo kernels")
+        raise AssertionError("the reference backend must not load the Mojo kernels")
 
     monkeypatch.setattr(_loader.KERNELS, "load", fail)
     volume_rfft, rotations = _volume_rfft_and_rotations()
 
-    with tfs.use_backend("torch"):
+    with tfs.use_backend("reference"):
         tfs.extract_central_slices_rfft_3d(volume_rfft, rotations)
     reference.project_3d_to_2d(torch.randn(8, 8, 8), rotations)
 
@@ -283,7 +314,7 @@ def test_other_device_types_fall_back(monkeypatch):
         backend.use_mojo(OnXpu())
 
 
-def test_torch_func_transforms_run_on_the_torch_backend():
+def test_torch_func_transforms_run_on_the_reference_backend():
     """The kernels' autograd functions don't support torch.func; auto mode
     must keep working as the torch implementation does."""
     volume_rfft, rotations = _volume_rfft_and_rotations()
@@ -304,7 +335,7 @@ def test_torch_func_transforms_run_on_the_torch_backend():
         torch.func.grad(loss)(rotations)
 
 
-def test_forward_mode_autodiff_runs_on_the_torch_backend():
+def test_forward_mode_autodiff_runs_on_the_reference_backend():
     volume_rfft, rotations = _volume_rfft_and_rotations()
     tangent = torch.randn_like(volume_rfft)
 

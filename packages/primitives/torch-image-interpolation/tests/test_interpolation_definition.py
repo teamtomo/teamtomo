@@ -1,6 +1,6 @@
 """Sampling and insertion against their definitions, on both backends.
 
-The other modules compare the Mojo kernels with the torch backend; these pin
+The other modules compare the Mojo kernels with the reference backend; these pin
 what both must compute. A sample is the sum of its neighbouring pixels, each
 weighed by the interpolation kernel along every axis, with indices past the
 edge clamped to it, and zero out of bounds. An insertion spreads a value over
@@ -31,7 +31,7 @@ from torch_image_interpolation import (
     use_backend,
 )
 
-BACKENDS = ["torch", pytest.param("mojo", marks=requires_mojo)]
+BACKENDS = ["reference", pytest.param("mojo", marks=requires_mojo)]
 
 KEYS_A = -0.75  # torch's bicubic; Catmull-Rom would be -0.5
 
@@ -266,8 +266,8 @@ def test_insertion_accumulates_into_the_image_and_weights_given(backend):
     assert torch.allclose(w2.sum(), torch.tensor(60.0))
 
 
-# auto: float64 and complex128 are the torch backend's alone
-@pytest.mark.parametrize("backend", ["torch", "auto"])
+# auto: float64 and complex128 are the reference backend's alone
+@pytest.mark.parametrize("backend", ["reference", "auto"])
 @pytest.mark.parametrize("ndim", [1, 2, 3])
 @pytest.mark.parametrize(
     "dtype", [torch.float32, torch.float64, torch.complex64, torch.complex128]
@@ -299,7 +299,7 @@ def test_values_of_another_dtype_than_the_image_raise(backend, ndim):
 
 
 # ---------------------------------------------------------------------------
-# gradients: those of the torch backend are the derivatives of its forward,
+# gradients: those of the reference backend are the derivatives of its forward,
 # checked by finite differences in float64. The Mojo kernels take float32
 # only; their gradients are compared with these in test_backend_agreement.
 # ---------------------------------------------------------------------------
@@ -316,7 +316,7 @@ def test_sample_gradients_are_derivatives(ndim):
     image = random_image(ndim, torch.float64).requires_grad_(True)
     coords = _off_the_integers(ndim, 7).requires_grad_(True)
     for mode in SAMPLE_MODES[ndim][1:]:  # nearest is constant between pixels
-        with use_backend("torch"):
+        with use_backend("reference"):
             assert torch.autograd.gradcheck(
                 lambda i, c, mode=mode: SAMPLE[ndim](i, c, interpolation=mode),
                 (image, coords),
@@ -338,5 +338,5 @@ def test_insertion_gradients_are_derivatives(ndim):
     # insertion takes its coordinates in float32 whatever their dtype: a step
     # of 1e-6 would measure their rounding. The weights are linear between the
     # integers, which are at least 0.1 away, so a large step is exact.
-    with use_backend("torch"):
+    with use_backend("reference"):
         assert torch.autograd.gradcheck(insert, (values, coords), eps=1e-2, atol=1e-4)

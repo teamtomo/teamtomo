@@ -5,14 +5,14 @@ Two backends compute the same results:
 * ``"mojo"`` -- the Mojo kernels (multithreaded on the CPU, one thread per
   sample on a GPU). Installed with the package on Linux and Apple Silicon
   macOS, and built on first use.
-* ``"torch"`` -- the same operations in plain torch. Always available, slower,
-  and differentiable to any order.
+* ``"reference"`` -- the same operations in plain torch. Always available,
+  slower, and differentiable to any order.
 
-The default, ``"auto"``, uses the Mojo kernels and falls back to torch when
-they can't be used, so every function keeps working: they are not installed,
-they failed to build or load, the process was forked after they were loaded,
-or an input belongs to a ``torch.func`` transform or to forward-mode autodiff,
-which the kernels don't support. Each of these warns a
+The default, ``"auto"``, uses the Mojo kernels and falls back to the reference
+backend when they can't be used, so every function keeps working: they are not
+installed, they failed to build or load, the process was forked after they were
+loaded, or an input belongs to a ``torch.func`` transform or to forward-mode
+autodiff, which the kernels don't support. Each of these warns a
 :class:`MojoFallbackWarning` once per process, saying why and how to fix it
 (``TEAMTOMO_MOJO_QUIET=1`` silences it, ``TEAMTOMO_MOJO_STRICT=1`` makes it an
 error). ``"mojo"`` raises instead of falling back.
@@ -21,18 +21,23 @@ The initial setting comes from the ``TORCH_FOURIER_SLICE_BACKEND`` environment
 variable.
 
 >>> import torch_fourier_slice as tfs
->>> tfs.set_backend("torch")  # for the whole process
+>>> tfs.set_backend("reference")  # for the whole process
 >>> with tfs.use_backend("mojo"):  # for this block, in this thread
 ...     ...
 
-:mod:`torch_fourier_slice.reference` holds every function pinned to the torch
-backend.
+:mod:`torch_fourier_slice.reference` holds every function pinned to the
+reference backend.
+
+``"torch"``, the reference backend's name on ``main`` before the 0.7.0 release,
+is still accepted (in :func:`set_backend`, :func:`use_backend` and the
+environment variable) with a ``DeprecationWarning``.
 """
 
 from __future__ import annotations
 
 import contextvars
 import os
+import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
@@ -50,18 +55,34 @@ from ._backend import _loader
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-Backend = Literal["auto", "torch", "mojo"]
-_VALID: tuple[str, ...] = ("auto", "torch", "mojo")
+Backend = Literal["auto", "reference", "mojo"]
+_VALID: tuple[str, ...] = ("auto", "reference", "mojo")
+# old names still accepted, with a DeprecationWarning: old -> new
+_DEPRECATED: dict[str, str] = {"torch": "reference"}
 _ENV = "TORCH_FOURIER_SLICE_BACKEND"
 
 
-def _validated(name: str, source: str) -> str:
+def _validated(name: str, source: str, stacklevel: int) -> str:
+    """``name`` if valid, its new name if deprecated, else raise ``ValueError``.
+
+    ``stacklevel`` counts from the caller of this function, as for
+    :func:`warnings.warn`.
+    """
+    if name in _DEPRECATED:
+        new = _DEPRECATED[name]
+        warnings.warn(
+            f"{source} {name!r} is deprecated, use {new!r} (the same backend)",
+            DeprecationWarning,
+            stacklevel=stacklevel + 1,
+        )
+        return new
     if name not in _VALID:
         raise ValueError(f"{source} must be one of {_VALID}, got {name!r}")
     return name
 
 
-_default: str = _validated(os.environ.get(_ENV, "auto").lower(), _ENV)
+# warns at import for a deprecated name, attributed to the importing module
+_default: str = _validated(os.environ.get(_ENV, "auto").lower(), _ENV, stacklevel=2)
 # `use_backend` overrides the default per thread / async task
 _override: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "torch_fourier_slice_backend", default=None
@@ -69,7 +90,7 @@ _override: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 
 
 def get_backend() -> str:
-    """Backend in effect here: ``"auto"``, ``"torch"`` or ``"mojo"``."""
+    """Backend in effect here: ``"auto"``, ``"reference"`` or ``"mojo"``."""
     return _override.get() or _default
 
 
@@ -79,7 +100,7 @@ def set_backend(name: Backend) -> None:
     A surrounding :func:`use_backend` block still takes precedence.
     """
     global _default
-    _default = _validated(name, "backend")
+    _default = _validated(name, "backend", stacklevel=2)
 
 
 @contextmanager
@@ -89,7 +110,8 @@ def use_backend(name: Backend) -> Iterator[None]:
     Applies to the current thread (or async task) only, so concurrent blocks
     don't disturb each other.
     """
-    token = _override.set(_validated(name, "backend"))
+    # from this generator, past contextlib's __enter__, to the `with` statement
+    token = _override.set(_validated(name, "backend", stacklevel=3))
     try:
         yield
     finally:
@@ -164,11 +186,11 @@ def use_mojo(*tensors: torch.Tensor | None) -> bool:
     """Decide whether a call with these tensor arguments runs on the Mojo kernels.
 
     Raises ``RuntimeError`` when the ``"mojo"`` backend is selected and can't
-    serve the call. The ``"auto"`` backend falls back to torch, warning (once
-    per reason) when that costs speed.
+    serve the call. The ``"auto"`` backend falls back to the reference backend,
+    warning (once per reason) when that costs speed.
     """
     backend = get_backend()
-    if backend == "torch":
+    if backend == "reference":
         return False
     unusable = _unusable_reason(tensors)
     if unusable is None:

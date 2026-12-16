@@ -34,8 +34,8 @@ from . import _ops
 
 _ONCE_DIFFERENTIABLE = (
     b"torch-image-interpolation: the Mojo kernels are differentiable only once. "
-    b"For higher-order gradients run the forward pass on the torch backend "
-    b"(`with torch_image_interpolation.use_backend('torch'): ...`)."
+    b"For higher-order gradients run the forward pass on the reference backend "
+    b"(`with torch_image_interpolation.use_backend('reference'): ...`)."
 )
 
 

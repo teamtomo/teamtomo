@@ -33,7 +33,7 @@ pip install torch-image-interpolation
 On Linux (x86-64 and aarch64, glibc 2.34 or newer, e.g. Ubuntu 22.04, Debian 12,
 RHEL 9) and Apple Silicon macOS 15 or newer, this installs the Mojo compiler and
 runtime (`mojo` and `max`, about 1 GB) for the Mojo kernels. On Windows and Intel
-macOS they are not installed and the PyTorch backend runs, with a
+macOS they are not installed and the reference backend runs, with a
 `MojoFallbackWarning` that says what, if anything, gets you the kernels there.
 
 `mojo` and `max` have no wheels for Linux with an older glibc (RHEL / Rocky 8,
@@ -45,7 +45,7 @@ pip install --no-deps torch-image-interpolation teamtomo-mojo-utils
 pip install torch numpy einops
 ```
 
-The PyTorch backend then runs. To use the kernels there, run in a container
+The reference backend then runs. To use the kernels there, run in a container
 with a newer glibc, which can still use the GPU. On a Rocky Linux 8 A100 cluster
 this works with Apptainer (Docker: `docker run --gpus all -it gcc:13`):
 
@@ -70,19 +70,20 @@ backend, with a `MojoFallbackWarning`.
 Two backends implement the operations and give the same results to float32
 rounding:
 
-* **`torch`**: the PyTorch implementation, built on
+* **`reference`**: the PyTorch implementation, built on
   [`torch.nn.functional.grid_sample`](https://pytorch.org/docs/stable/generated/torch.nn.functional.grid_sample.html)
-  and `index_put_`. Always available.
+  and `index_put_`. Always available. Up to 0.6.0 it was called `torch`, which
+  still works but warns a `DeprecationWarning`.
 * **`mojo`**: fused [Mojo](https://www.modular.com/mojo) kernels, multithreaded
   on the CPU and one thread per sample on a GPU: CUDA (any device index) or
   Apple's `mps`. They take `float32` and `complex64` images.
 
 The default, `auto`, uses the Mojo kernels whenever they can serve a call and
-the PyTorch backend otherwise. That is the case:
+the reference backend otherwise. That is the case:
 
 * for inputs the kernels don't take: other dtypes, inputs of `torch.func`
   transforms or forward-mode autodiff, lazily conjugated images, and anything
-  the PyTorch backend would reject, which it then rejects as before;
+  the reference backend would reject, which it then rejects as before;
 * on a GPU while `torch.use_deterministic_algorithms(True)` is set, for
   insertion, for the image gradient of a sample and for the gradients of
   `apply_deformation_field`;
@@ -114,7 +115,7 @@ on their own, e.g. `warnings.simplefilter("ignore", tii.MojoSlowCallWarning)`.
 import torch_image_interpolation as tii
 
 tii.mojo_available("cpu")  # True if the CPU kernels built and loaded
-tii.set_backend("torch")  # "auto" (default), "mojo" or "torch", process-wide
+tii.set_backend("reference")  # "auto" (default), "mojo" or "reference", process-wide
 with tii.use_backend("mojo"):  # for this block and thread; raises instead of falling back
     ...
 ```
@@ -131,11 +132,11 @@ share an environment each get their own.
 
 The backends differ in two corner cases. The gradient with respect to a
 coordinate that is exactly an integer is one-sided on the Mojo backend, where
-the PyTorch backend gives zero for linear insertion. Nearest-neighbour sampling
+the reference backend gives zero for linear insertion. Nearest-neighbour sampling
 of a coordinate exactly halfway between two pixels may pick the other one.
 
 The kernels provide first derivatives, and raise when asked for a second one.
-For higher-order derivatives use the PyTorch backend.
+For higher-order derivatives use the reference backend.
 
 The CPU kernels use at most `torch.get_num_threads()` threads, and fewer for
 small inputs: up to about 8,000 samples run on the calling thread.
@@ -153,10 +154,10 @@ unchanged.
 Each public function checks its arguments, then asks `should_use_mojo` (in
 `_mojo_backend/_api.py`) whether the Mojo kernels can take the call. If they
 can, it returns their result; otherwise the rest of the function body is the
-relegated to the PyTorch backend, which should work on most platforms.
+relegated to the reference backend, which should work on most platforms.
 Paths are relative to `src/torch_image_interpolation/`.
 
-| Function | PyTorch backend | Mojo backend: Python entry → per-sample op |
+| Function | reference backend | Mojo backend: Python entry → per-sample op |
 | --- | --- | --- |
 | `sample_image_1d` | `image_interpolation_1d.py`: the function body (`grid_sample`) | `_mojo_backend/_api.py`: `sample_image` → `_mojo/_interp.mojo`: `_sample_one` |
 | `sample_image_2d` | `image_interpolation_2d.py`: the function body (`grid_sample`) | `_mojo_backend/_api.py`: `sample_image` → `_mojo/_interp.mojo`: `_sample_one` |
@@ -171,7 +172,7 @@ On the Mojo backend the entry points wrap the kernels in `autograd.Function`s
 (`_mojo/image_interpolation_cpu.mojo`) or a GPU kernel (`_mojo/_device.mojo`).
 Both run the per-sample op in the table, and its gradients
 (`_sample_backward_impl`, `_insert_backward_impl`), which are in
-`_mojo/_interp.mojo` too. The PyTorch backend gets its gradients from autograd.
+`_mojo/_interp.mojo` too. The reference backend gets its gradients from autograd.
 
 # Usage
 
@@ -313,11 +314,11 @@ samples every frame there. The kernel writes the frames or accumulates their
 sum, without ever storing the field. On an M4 Pro, 40 frames of
 4096 x 4096 take 59 ms on MPS (45 ms for the sum alone) and 0.46 s on the CPU,
 with bicubic sampling. The GPU kernel takes fields of up to 129 control points
-along x and leaves finer ones to the PyTorch backend, with a warning.
+along x and leaves finer ones to the reference backend, with a warning.
 
 The Mojo backend's gradients are kernels too. They keep nothing per pixel for the
 backward pass, where PyTorch keeps every frame's sampling positions, and are
-differentiable once (use the PyTorch backend for higher orders).
+differentiable once (use the reference backend for higher orders).
 
 ## Similar packages
 

@@ -32,10 +32,12 @@ Every function runs on one of two backends, which give the same results:
 * **`mojo`**: compute kernels written in [Mojo](https://www.modular.com/mojo).
   They run multithreaded on the CPU, or on the GPU the input tensor is on
   (CUDA, any device index, or Apple's `mps`).
-* **`torch`**: the same operations in plain torch. Always available and slower.
+* **`reference`**: the same operations in plain torch. Always available and
+  slower. On `main` before the 0.7.0 release it was called `torch`, which still
+  works but warns a `DeprecationWarning`.
 
-The default, `auto`, uses the Mojo kernels and falls back to torch when they
-can't be used. That happens:
+The default, `auto`, uses the Mojo kernels and falls back to the reference
+backend when they can't be used. That happens:
 
 * where `mojo` isn't installed (see [Installation](#installation));
 * when the kernels fail to build or load;
@@ -64,7 +66,7 @@ The warnings about single calls (e.g. a `float64` input) are
 on their own, e.g. `warnings.simplefilter("ignore", tfs.MojoSlowCallWarning)`.
 
 The kernels provide first derivatives, and raise when asked for a second one.
-For higher-order derivatives use the torch backend.
+For higher-order derivatives use the reference backend.
 
 The CPU kernels use at most `torch.get_num_threads()` threads, and fewer for
 small inputs, which run on the calling thread.
@@ -74,10 +76,10 @@ import torch_fourier_slice as tfs
 
 tfs.mojo_kernels_available()  # True if the CPU kernels built and loaded
 tfs.mojo_kernels_available("mps")  # the same for the GPU kernels ("cuda" or "mps")
-tfs.set_backend("torch")  # "auto" (default), "mojo" or "torch", process-wide
+tfs.set_backend("reference")  # "auto" (default), "mojo" or "reference", process-wide
 with tfs.use_backend("mojo"):  # for this block and thread; raises instead of falling back
     ...
-tfs.reference.project_3d_to_2d(volume, rotation_matrices)  # always the torch backend
+tfs.reference.project_3d_to_2d(volume, rotation_matrices)  # always the reference backend
 ```
 
 The `TORCH_FOURIER_SLICE_BACKEND` environment variable sets the default.
@@ -96,11 +98,12 @@ results are reproducible to float32 rounding, not bit for bit.
 ### Location of Implementation Code
 
 The underlying Fourier slice operation can be executed though the Mojo kernels or
-through a PyTorch backend. Public functions accept the same arguments, checks
-inputs for correctness, and then dispatches work to the appropriate backend.
+through the reference backend in plain PyTorch. Public functions accept the same
+arguments, checks inputs for correctness, and then dispatches work to the
+appropriate backend.
 The table below indicates where the _actual implementation_ of each function lives.
 
-| Function | torch backend | Mojo backend: `autograd.Function` → per-pixel op |
+| Function | reference backend | Mojo backend: `autograd.Function` → per-pixel op |
 | --- | --- | --- |
 | `extract_central_slices_rfft_3d` | `reference/_slice.py`: `extract_slices_3d` | `_backend/_slice_3d.py`: `ExtractSlices3D` → `_backend/_mojo/_slice_3d.mojo`: `_extract_slice_3d_pixel` |
 | `insert_central_slices_rfft_3d` | `reference/_slice.py`: `insert_slices_3d` | `_backend/_slice_3d.py`: `InsertSlices3D` → `_backend/_mojo/_slice_3d.mojo`: `_insert_slice_3d_pixel` |
@@ -167,7 +170,7 @@ pip install torch-fourier-slice
 On Linux (x86-64 and aarch64, glibc 2.34 or newer, e.g. Ubuntu 22.04, Debian 12,
 RHEL 9) and Apple Silicon macOS 15 or newer, this installs the Mojo compiler and
 runtime (`mojo` and `max`, about 1 GB) for the kernels. On Windows and Intel
-macOS they are not installed and the torch backend runs, with a
+macOS they are not installed and the reference backend runs, with a
 `MojoFallbackWarning` that says what, if anything, gets you the kernels there.
 
 `mojo` and `max` have no wheels for Linux with an older glibc (RHEL / Rocky 8,
@@ -179,7 +182,7 @@ pip install --no-deps torch-fourier-slice teamtomo-mojo-utils
 pip install torch torch-grid-utils torch-ctf
 ```
 
-The torch backend then runs. To use the kernels there, run in a container with
+The reference backend then runs. To use the kernels there, run in a container with
 a newer glibc, which can still use the GPU. On a Rocky Linux 8 A100 cluster this
 works with Apptainer (Docker: `docker run --gpus all -it gcc:13`):
 

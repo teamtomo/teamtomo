@@ -59,7 +59,7 @@ def test_sample_nonfinite_coordinates(device, ndim, bad):
         # exactly as if the coordinate were anywhere else outside the image
         assert torch.equal(out, expected), mode
         assert torch.count_nonzero(out[mask]) == 0
-        with use_backend("torch"):
+        with use_backend("reference"):
             ref = SAMPLE[ndim](image, coords, interpolation=mode)
         # grid_sample can return NaN here (bicubic, and linear / bilinear on
         # macOS's CPU), but the torch path selects 0 for outside samples
@@ -79,13 +79,13 @@ def test_insert_nonfinite_coordinates_are_dropped(device, ndim, bad, n):
     values = values.to(device)
     for mode in INSERT_MODES[ndim]:
         results = {}
-        for backend in ("torch", "mojo"):
+        for backend in ("reference", "mojo"):
             image = torch.zeros((2, *SHAPES[ndim]), device=device)
             with use_backend(backend):
                 results[backend] = INSERT[ndim](
                     values, coords, image, interpolation=mode
                 )
-        for ref, out in zip(results["torch"], results["mojo"], strict=True):
+        for ref, out in zip(results["reference"], results["mojo"], strict=True):
             assert torch.isfinite(out).all()
             assert torch.allclose(ref, out, rtol=1e-3, atol=1e-3 * ref.abs().max())
         # the weights hold exactly the samples that were kept
@@ -122,7 +122,7 @@ def test_sample_backward_nonfinite_coordinates(device, ndim, bad, n):
 
     for mode in SAMPLE_MODES[ndim]:
         g_image, g_coords = grads("mojo", coords, mode)
-        ref_image, ref_coords = grads("torch", outside, mode)
+        ref_image, ref_coords = grads("reference", outside, mode)
         assert torch.isfinite(g_image).all() and torch.isfinite(g_coords).all()
         assert torch.count_nonzero(g_coords[mask]) == 0
         scale = ref_image.abs().max()
@@ -152,7 +152,7 @@ def test_insert_backward_nonfinite_coordinates(device, ndim, bad):
         return values.grad, crd.grad
 
     for mode in INSERT_MODES[ndim]:
-        ref_values, ref_coords = grads("torch", mode)
+        ref_values, ref_coords = grads("reference", mode)
         g_values, g_coords = grads("mojo", mode)
         assert torch.count_nonzero(g_values[mask]) == 0
         assert_same(ref_values, g_values)
@@ -202,7 +202,7 @@ def test_nearest_rounds_half_to_even_like_torch_round(device):
 
     # insertion: the torch path rounds with torch.round and indexes exactly
     results = {}
-    for backend in ("torch", "mojo"):
+    for backend in ("reference", "mojo"):
         with use_backend(backend):
             _, weights = insert_into_image_1d(
                 torch.ones_like(coords),
@@ -211,7 +211,7 @@ def test_nearest_rounds_half_to_even_like_torch_round(device):
                 interpolation="nearest",
             )
         results[backend] = weights
-    assert torch.equal(results["torch"], results["mojo"])
+    assert torch.equal(results["reference"], results["mojo"])
     assert torch.equal(
         results["mojo"].nonzero().flatten(), torch.unique(expected, sorted=True)
     )
@@ -237,12 +237,12 @@ def test_known_difference_insert_coordinate_gradient_at_integer_coordinates():
     ramp = torch.arange(8.0) ** 2
     values = torch.tensor([1.0, 2.0, 1.0])
     grads = {}
-    for backend in ("torch", "mojo"):
+    for backend in ("reference", "mojo"):
         coords = torch.tensor([3.0, 5.0, 2.5], requires_grad=True)
         with use_backend(backend):
             image, _ = insert_into_image_1d(values, coords, torch.zeros(8))
         (image * ramp).sum().backward()
         grads[backend] = coords.grad
-    assert grads["torch"].tolist() == [0.0, 0.0, 5.0]
+    assert grads["reference"].tolist() == [0.0, 0.0, 5.0]
     # value * (ramp[i + 1] - ramp[i]) at the integers
     assert grads["mojo"].tolist() == [7.0, 22.0, 5.0]

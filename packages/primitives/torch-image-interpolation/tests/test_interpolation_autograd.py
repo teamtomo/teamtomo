@@ -41,7 +41,7 @@ from torch_image_interpolation import (
 def grid_sample_batch_sizes(monkeypatch):
     """Record the batch size of every `grid_sample` input during the test.
 
-    Pins the torch backend: the Mojo kernels don't go through `grid_sample`.
+    Pins the reference backend: the Mojo kernels don't go through `grid_sample`.
     """
     seen = []
     real = F.grid_sample
@@ -51,7 +51,7 @@ def grid_sample_batch_sizes(monkeypatch):
         return real(input, grid, **kwargs)
 
     monkeypatch.setattr(F, "grid_sample", spy)
-    with use_backend("torch"):
+    with use_backend("reference"):
         yield seen
 
 
@@ -110,7 +110,7 @@ def test_untracked_insert_bumps_version_counters_like_torch(
     values = torch.ones(coords.shape[0], device=device)
     for mode in INSERT_MODES[ndim]:
         versions = {}
-        for backend in ("torch", "mojo"):
+        for backend in ("reference", "mojo"):
             image = torch.zeros(SHAPES[ndim], device=device)
             weights = (
                 torch.zeros(SHAPES[ndim], device=device) if given_weights else None
@@ -122,7 +122,7 @@ def test_untracked_insert_bumps_version_counters_like_torch(
             versions[backend] = (image._version, out._version, out_weights._version)
             if given_weights:
                 assert weights._version == out_weights._version
-        assert versions["mojo"] == versions["torch"] == (1, 1, 1)
+        assert versions["mojo"] == versions["reference"] == (1, 1, 1)
 
 
 @requires_mojo
@@ -144,7 +144,7 @@ def test_insert_invalidates_graphs_that_saved_its_targets(device, stale):
         return scale.grad
 
     match = "modified by an inplace operation"
-    for backend in ("torch", "auto", "mojo"):
+    for backend in ("reference", "auto", "mojo"):
         with use_backend(backend), pytest.raises(RuntimeError, match=match):
             fn()
 
@@ -168,7 +168,7 @@ def test_insert_into_leaf_that_requires_grad_raises_before_writing(leaf):
     first and let autograd object afterwards, leaving the leaf modified."""
     coords = inside_coords(2)
     values = torch.ones(coords.shape[0])
-    for backend in ("torch", "auto"):
+    for backend in ("reference", "auto"):
         image = torch.zeros(SHAPES[2], requires_grad=leaf == "image")
         weights = torch.zeros(SHAPES[2], requires_grad=leaf == "weights")
         with use_backend(backend), pytest.raises(RuntimeError, match="leaf Variable"):
@@ -186,7 +186,7 @@ def test_insert_gradients_through_view_inputs():
     coords = spilling_coords(2, n=(6, 5))
     values = torch.randn((6, 5, 2))
     grads = {}
-    for backend in ("torch", "mojo"):
+    for backend in ("reference", "mojo"):
         stack = (torch.randn(3, 2, *SHAPES[2]) * 0.1).requires_grad_(True)
         image = (stack * 1.0)[1]  # a view of a non-leaf
         weights = torch.zeros(2, *SHAPES[2])[0]  # a view
@@ -201,7 +201,7 @@ def test_insert_gradients_through_view_inputs():
             img.sum() + (w * torch.linspace(0, 1, w.numel()).reshape(w.shape)).sum()
         ).backward()
         grads[backend] = (stack.grad, vals.grad, crd.grad)
-    for a, b in zip(grads["torch"], grads["mojo"], strict=True):
+    for a, b in zip(grads["reference"], grads["mojo"], strict=True):
         close(a, b, rtol=1e-3, atol=1e-3)
 
 
@@ -260,7 +260,7 @@ def test_insert_autograd_matches_torch(device, ndim, requires_grad, as_views):
     (torch: None), and weights that require grad whenever any input did.
     """
     for mode in INSERT_MODES[ndim]:
-        ref = _insert_graph("torch", device, ndim, mode, requires_grad, as_views)
+        ref = _insert_graph("reference", device, ndim, mode, requires_grad, as_views)
         out = _insert_graph("mojo", device, ndim, mode, requires_grad, as_views)
         assert out[0] == ref[0], (mode, "requires_grad of (image, weights)")
         assert out[1] == ref[1], (mode, "versions of (image, weights)")
@@ -288,7 +288,7 @@ def test_sample_double_backward_raises(device, wrt):
     """Second-order terms used to be dropped without a word (the backward
     kernels' outputs entered the graph as constants). torch raises here too:
     grid_sample's backward has no derivative."""
-    for backend, match in (("torch", "not implemented"), ("mojo", _ONLY_ONCE)):
+    for backend, match in (("reference", "not implemented"), ("mojo", _ONLY_ONCE)):
         image = random_image(2).to(device).requires_grad_(True)
         coords = inside_coords(2).to(device).requires_grad_(True)
         with use_backend(backend):
@@ -320,7 +320,7 @@ def test_insert_double_backward_raises_on_mojo(device):
         (g**2).sum().backward()
         return values.grad
 
-    assert penalty("torch").abs().sum() > 0  # a real second-order term exists
+    assert penalty("reference").abs().sum() > 0  # a real second-order term exists
     with pytest.raises(RuntimeError, match=_ONLY_ONCE):
         penalty("mojo")
 
@@ -356,5 +356,5 @@ def test_second_order_through_the_insertion_output_matches_torch(device):
         g.sum().backward()
         return base.grad, values.grad
 
-    for ref, out in zip(second_order("torch"), second_order("mojo"), strict=True):
+    for ref, out in zip(second_order("reference"), second_order("mojo"), strict=True):
         assert torch.allclose(ref, out, rtol=1e-4, atol=1e-4)

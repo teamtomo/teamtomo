@@ -8,9 +8,9 @@ support). They are built and loaded the first time a function needs them; where
 that fails, every function falls back to the same operations in plain torch.
 :func:`mojo_kernels_available` says whether the kernels can be used, and
 :func:`set_backend` / :func:`use_backend` (or the ``TORCH_FOURIER_SLICE_BACKEND``
-environment variable) select ``"mojo"`` or ``"torch"`` explicitly instead of the
+environment variable) select ``"mojo"`` or ``"reference"`` explicitly instead of the
 default ``"auto"``. :mod:`torch_fourier_slice.reference` holds every function
-pinned to the torch backend.
+pinned to the reference backend.
 
 Each function follows its input tensor's device: a CPU tensor runs the
 multithreaded CPU kernel, an ``mps`` / ``cuda`` tensor runs the GPU kernel on
@@ -36,7 +36,7 @@ its adjoint insertion (scatter):
 All are differentiable w.r.t. their volume/slice/line data, their pose
 (rotations or directions), their 2D / 3D shifts, and -- for the insertions --
 their weights. The Mojo kernels give first derivatives; for higher orders or
-``torch.func`` transforms use the torch backend.
+``torch.func`` transforms use the reference backend.
 """
 
 from importlib.metadata import PackageNotFoundError, version

@@ -843,7 +843,7 @@ class TestExactField:
         assert streamed.device == image.device
         torch.testing.assert_close(streamed, expected, atol=1e-4, rtol=0)
 
-    @pytest.mark.parametrize("backend", ["auto", "torch", "mojo"])
+    @pytest.mark.parametrize("backend", ["auto", "reference", "mojo"])
     @pytest.mark.parametrize("grid_type", ["catmull_rom", "bspline"])
     def test_gradients_match_correct_motion_slow(self, grid_type, backend):
         """grad=True works on every backend, "mojo" included."""
@@ -925,7 +925,7 @@ class TestExactField:
         )
 
 
-@pytest.mark.parametrize("backend", ["auto", "torch"])
+@pytest.mark.parametrize("backend", ["auto", "reference"])
 @pytest.mark.parametrize("grad", [True, False])
 def test_empty_movie(backend, grad):
     image = torch.zeros((0, 16, 18))

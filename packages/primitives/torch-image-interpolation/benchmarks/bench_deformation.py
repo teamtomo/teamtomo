@@ -6,7 +6,7 @@ median wall time of a call over ``--repeats`` runs, after one warm-up call
 that builds and loads the kernels. Each row is one (device, backend, size,
 frames, interpolation, output, grad) combination. ``--grads`` also times the
 forward and backward pass together, for the gradient of the shifts (``shifts``)
-or of the frames and the shifts (``both``). The torch backend is skipped on
+or of the frames and the shifts (``both``). The reference backend is skipped on
 ``mps`` for bicubic sampling, which ``grid_sample`` can't do there with border
 padding.
 
@@ -78,7 +78,7 @@ def main() -> None:
     parser.add_argument("--sizes", default="1024,4096")
     parser.add_argument("--frames", default="40")
     parser.add_argument("--devices", default=None, help="default: cpu and the GPU")
-    parser.add_argument("--backends", default="torch,mojo")
+    parser.add_argument("--backends", default="reference,mojo")
     parser.add_argument("--interpolations", default="bicubic,bilinear")
     parser.add_argument("--outputs", default="frames,sum")
     parser.add_argument("--grads", default="none", help="of none,shifts,both")
@@ -105,7 +105,7 @@ def main() -> None:
                 for backend in args.backends.split(","):
                     for interpolation in args.interpolations.split(","):
                         if (backend, device.type, interpolation) == (
-                            "torch",
+                            "reference",
                             "mps",
                             "bicubic",
                         ):

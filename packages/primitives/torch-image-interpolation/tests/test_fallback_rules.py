@@ -1,7 +1,7 @@
 """When the auto backend runs torch, and the mojo backend raises instead.
 
 The Mojo path must be a drop-in for the torch path -- or step aside. Each
-test runs the public function under ``use_backend("torch")`` and under
+test runs the public function under ``use_backend("reference")`` and under
 ``"auto"`` and requires the same outcome: the same values, or the same
 exception type. Where ``"auto"`` gets there by falling back to torch,
 ``use_backend("mojo")`` must raise a ``RuntimeError`` naming the reason.
@@ -74,7 +74,7 @@ def test_sample_interpolation_names_match_torch(ndim, name):
 
 @pytest.mark.parametrize("ndim", [1, 2, 3])
 @pytest.mark.parametrize("name", ALL_NAMES)
-@pytest.mark.parametrize("backend", ["torch", "auto", "mojo"])
+@pytest.mark.parametrize("backend", ["reference", "auto", "mojo"])
 def test_insert_interpolation_names(ndim, name, backend):
     """Unknown names raise: torch used to return the image untouched, Mojo to
     insert with whatever kind the name meant for another rank."""
@@ -109,7 +109,7 @@ def test_unsupported_dtype_falls_back_in_auto_and_raises_in_mojo():
     assert len(warned) == 1  # once per reason
     assert "torch-image-interpolation ran a call" in str(warned[0].message)
     assert warned[0].filename == __file__  # points at the user's call
-    with use_backend("torch"):
+    with use_backend("reference"):
         ref = sample_image_2d(image, coords)
     assert torch.equal(out, ref) and out.dtype == torch.float64
     with use_backend("mojo"), pytest.raises(RuntimeError, match="float32"):
@@ -320,7 +320,7 @@ def test_sample_coordinates_on_another_device_fall_back():
 @pytest.mark.parametrize("ndim", [1, 2, 3])
 def test_mps_runs_the_mojo_kernels(ndim):
     """``auto`` takes the Metal kernels, as ``mojo`` does (which would raise if
-    it couldn't), and matches the torch backend on the CPU.
+    it couldn't), and matches the reference backend on the CPU.
 
     In 1D and 2D that is also what lets ``auto`` sample on MPS at all: torch's
     own path (grid_sample's border padding) doesn't run there.
@@ -332,7 +332,7 @@ def test_mps_runs_the_mojo_kernels(ndim):
         out = SAMPLE[ndim](image.to("mps"), coords.to("mps"))
     with use_backend("auto"):
         auto = SAMPLE[ndim](image.to("mps"), coords.to("mps"))
-    with use_backend("torch"):
+    with use_backend("reference"):
         ref = SAMPLE[ndim](image, coords)
     assert out.device.type == "mps"
     assert torch.equal(auto.cpu(), out.cpu())
@@ -573,7 +573,7 @@ def test_dual_level_without_tangents_stays_on_mojo():
     image, coords = random_image(2), inside_coords(2)
     with forward_ad.dual_level(), use_backend("mojo"):
         out = sample_image_2d(image, coords)
-    with use_backend("torch"):
+    with use_backend("reference"):
         assert_same(sample_image_2d(image, coords), out)
 
 
@@ -626,7 +626,7 @@ def test_deterministic_flag_sends_gpu_image_gradient_to_torch():
             forward()
         # torch has no deterministic grid_sample backward on CUDA: it raises,
         # and so does "auto" now, with the same error
-        for backend in ("torch", "auto"):
+        for backend in ("reference", "auto"):
             with use_backend(backend):
                 loss = forward()
             with pytest.raises(RuntimeError, match="grid_sampler_3d_backward_cuda"):

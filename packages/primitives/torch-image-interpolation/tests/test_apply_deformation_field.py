@@ -87,7 +87,7 @@ def test_dense_shift_field_matches_torch_cubic_spline_grids(spline, nh, nw):
 @pytest.mark.parametrize("spline", SPLINES)
 def test_torch_path_samples_at_pixel_plus_shift(spline):
     frames, shifts = _inputs(2, 17, 19, 3, 4)
-    with use_backend("torch"):
+    with use_backend("reference"):
         actual = apply_deformation_field(frames, shifts, spline=spline)
     pixels = torch.stack(
         torch.meshgrid(torch.arange(17.0), torch.arange(19.0), indexing="ij"), dim=-1
@@ -104,7 +104,7 @@ def test_torch_path_samples_at_pixel_plus_shift(spline):
 @pytest.mark.parametrize("case", CASES, ids=str)
 def test_mojo_matches_torch(device, spline, interpolation, case):
     frames, shifts = _inputs(*case)
-    with use_backend("torch"):
+    with use_backend("reference"):
         expected = apply_deformation_field(
             frames, shifts, spline=spline, interpolation=interpolation
         )
@@ -171,7 +171,7 @@ def test_no_frames(device, output):
     assert (result == 0).all()
 
 
-@pytest.mark.parametrize("backend", ["torch", "auto"])
+@pytest.mark.parametrize("backend", ["reference", "auto"])
 @pytest.mark.parametrize("output", OUTPUTS)
 def test_no_frames_on_every_backend(backend, output):
     frames = torch.zeros((0, 8, 9), requires_grad=True)
@@ -234,7 +234,7 @@ def test_mojo_gradients_match_torch(device, spline, interpolation, case):
     keep = _away_from_kinks(shifts, spline, shape, interpolation)
     cotangent = torch.randn(frames.shape, generator=torch.Generator().manual_seed(1))
     cotangent = cotangent * keep
-    with use_backend("torch"):
+    with use_backend("reference"):
         expected = _gradients(
             frames.double(), shifts.double(), cotangent, ("frames", "shifts"), **kwargs
         )
@@ -260,7 +260,7 @@ def test_mojo_gradients_per_input_and_output(device, wrt, output):
     if output == "sum":
         keep = keep.all(0)
     cotangent = torch.randn(keep.shape, generator=generator) * keep
-    with use_backend("torch"):
+    with use_backend("reference"):
         expected = _gradients(
             frames.double(), shifts.double(), cotangent, wrt, output=output
         )
@@ -413,7 +413,7 @@ def test_auto_uses_mojo_without_gradients(device, monkeypatch):
 @pytest.mark.parametrize("device", [MOJO.param("cuda"), MOJO.param("mps")])
 def test_gpu_falls_back_for_a_very_fine_field(device):
     frames, shifts = _inputs(1, 12, 300, 2, 200, amplitude=0.5)
-    with use_backend("torch"):
+    with use_backend("reference"):
         expected = apply_deformation_field(frames, shifts, interpolation="bilinear")
     with use_backend("mojo"), pytest.raises(RuntimeError, match="control points"):
         apply_deformation_field(frames.to(device), shifts.to(device))
