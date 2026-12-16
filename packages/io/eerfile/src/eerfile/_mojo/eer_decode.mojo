@@ -22,9 +22,12 @@ Two passes, both parallel without atomics (see `eer_cpu.mojo`):
    decoder state (bit position, pixel) -- at every band boundary, i.e. every
    `band` sensor pixels. It also counts the events and validates the frame.
 2. `decode_band` restarts a frame's decoder at a checkpoint and decodes just
-   that band, adding each event into the output. Work items are (group, band)
+   that band, adding each event into the output (on the CPU, into 8-bit counts
+   that are then widened into it). Work items are (group, band)
    pairs: an item decodes its band of every frame of its group into its own
    region of the output, which stays in cache while the frames are summed.
+
+The CPU runs both passes on several bitstreams at once (`eer_lanes.mojo`).
 """
 
 from std.atomic import Atomic, Ordering
@@ -59,7 +62,7 @@ struct EerParams(Copyable, DevicePassable, Movable):
     `n_pixels` is the sensor pixels per frame (`height * width`); `hsize` /
     `vsize` are the super-resolution factors and `hshift` / `vshift` the
     sub-pixel bits dropped to reach them. `band` is the sensor pixels per band
-    (a multiple or a divisor of `width`), `n_bands = ceil(n_pixels / band)`.
+    (a multiple of `width`, or on the GPU a divisor too), `n_bands = ceil(n_pixels / band)`.
     """
 
     comptime device_type = Self
@@ -197,7 +200,54 @@ def _fastdiv_magic(d: Int) -> Tuple[UInt64, UInt64]:
     return (m, UInt64(s))
 
 
-@always_inline
+struct SubpixelMap(Copyable, Movable):
+    """The output pixel of a code's event, at super-resolution."""
+
+    var width: Int
+    var magic: UInt64
+    var magic_shift: UInt64
+    var sb: UInt64
+    var vpos: UInt64  # the vertical sub-pixel bits' position in a code
+    var hmask: UInt64
+    var vmask: UInt64
+    var hxor: UInt64
+    var vxor: UInt64
+    var hshift: UInt64
+    var vshift: UInt64
+    var hsize: Int
+    var vsize: Int
+    var out_width: Int
+
+    @always_inline
+    def __init__(out self, p: EerParams):
+        self.width = Int(p.width)
+        var magic = _fastdiv_magic(self.width)
+        self.magic = magic[0]
+        self.magic_shift = magic[1]
+        self.sb = UInt64(p.skipbits)
+        self.vpos = UInt64(p.skipbits + p.horzbits)
+        self.hmask = (UInt64(1) << UInt64(p.horzbits)) - 1
+        self.vmask = (UInt64(1) << UInt64(p.vertbits)) - 1
+        self.hxor = UInt64(p.horzbits)
+        self.vxor = UInt64(p.vertbits)
+        self.hshift = UInt64(p.hshift)
+        self.vshift = UInt64(p.vshift)
+        self.hsize = Int(p.hsize)
+        self.vsize = Int(p.vsize)
+        self.out_width = self.width * self.hsize
+
+    @always_inline
+    def index(self, t: Int, w: UInt64) -> Int:
+        """Output index of sensor pixel `t`, reached by the code in `w`."""
+        var row = Int((UInt64(t) * self.magic) >> self.magic_shift)
+        var col = t - row * self.width
+        var h = Int((((w >> self.sb) & self.hmask) ^ self.hxor) >> self.hshift)
+        var v = Int(
+            (((w >> self.vpos) & self.vmask) ^ self.vxor) >> self.vshift
+        )
+        return (row * self.vsize + v) * self.out_width + col * self.hsize + h
+
+
 def index_frame(
     data: BytePtr,
     frames: I64Ptr,
@@ -205,6 +255,10 @@ def index_frame(
     p: EerParams,
     checkpoints: U32Ptr,
     status: I64Ptr,
+    start_bit: Int = 0,
+    start_pix: Int = 0,
+    start_k: Int = 1,
+    start_events: Int = 0,
 ):
     """Parse frame `j` once: its checkpoints, event count / error status.
 
@@ -212,6 +266,10 @@ def index_frame(
     the first code whose run reaches pixel `k * band` or beyond, so that
     decoding from it yields exactly the events of pixels >= `k * band`.
     Checkpoints past the end of the stream hold `NO_CODES`.
+
+    The parse can resume from a state `eer_lanes.mojo` left it in: at
+    (`start_bit`, `start_pix`), after `start_events` events, with the
+    checkpoints before `start_k` recorded.
 
     The hot loop decodes `per_load` codes from each load, without branching
     on the kind of code; any code whose run reaches the next band boundary
@@ -224,12 +282,12 @@ def index_frame(
     var cp = checkpoints.unsafe_offset(j * (n_bands + 1) * 2)
     cp[unsafe_offset=0] = 0
     cp[unsafe_offset=1] = 0
-    var k = 1
-    var next_boundary = band
+    var k = start_k
+    var next_boundary = k * band
     var limit = min(next_boundary, n_pixels)
-    var bit = 0
-    var pix = 0
-    var events = 0
+    var bit = start_bit
+    var pix = start_pix
+    var events = start_events
     var result: Int64 = 0
     var m64 = UInt64(s.mask)
     while True:
@@ -309,19 +367,40 @@ def decode_band[
     dst: Pointer[Scalar[dtype], UntrackedOrigin[mut=True]],
 ):
     """Add the events of band `k` of frame `j` into `dst` (one group's plane).
-
-    Branch-free on the kind of code: a continuation code adds 0 to the pixel
-    it reaches (which lies inside the band), an event code adds 1.
     """
     var n_bands = Int(p.n_bands)
     var cp = checkpoints.unsafe_offset((j * (n_bands + 1) + k) * 2)
     var start = cp[unsafe_offset=0]
     if start == NO_CODES:
         return
-    var s = Stream(data, frames, j, p)
-    var bit = Int(start)
-    var pix = Int(cp[unsafe_offset=1])
-    var stop = min((k + 1) * Int(p.band), Int(p.n_pixels))
+    decode_codes[superres, dtype, atomic](
+        Stream(data, frames, j, p),
+        Int(start),
+        Int(cp[unsafe_offset=1]),
+        min((k + 1) * Int(p.band), Int(p.n_pixels)),
+        SubpixelMap(p),
+        dst,
+    )
+
+
+@always_inline
+def decode_codes[
+    superres: Bool, dtype: DType, atomic: Bool = False
+](
+    s: Stream,
+    start_bit: Int,
+    start_pix: Int,
+    stop: Int,
+    m: SubpixelMap,
+    dst: Pointer[Scalar[dtype], UntrackedOrigin[mut=True]],
+):
+    """Add the events from (`start_bit`, `start_pix`) to pixel `stop` into `dst`.
+
+    Branch-free on the kind of code: a continuation code adds 0 to the pixel
+    it reaches (which lies inside the band), an event code adds 1.
+    """
+    var bit = start_bit
+    var pix = start_pix
     var m64 = UInt64(s.mask)
 
     comptime if not superres:
@@ -357,19 +436,6 @@ def decode_band[
             bit += s.sb + ev * s.sub
             pix = t + ev
     else:
-        var width = Int(p.width)
-        var magic = _fastdiv_magic(width)
-        var hb = UInt64(p.horzbits)
-        var hmask = (UInt64(1) << hb) - 1
-        var vmask = (UInt64(1) << UInt64(p.vertbits)) - 1
-        var hxor = UInt64(p.horzbits)
-        var vxor = UInt64(p.vertbits)
-        var hshift = UInt64(p.hshift)
-        var vshift = UInt64(p.vshift)
-        var hsize = Int(p.hsize)
-        var vsize = Int(p.vsize)
-        var out_width = width * hsize
-        var sb64 = UInt64(s.sb)
         while True:
             var hit = False
             var tail = bit > s.fast_end
@@ -385,13 +451,7 @@ def decode_band[
                     hit = True
                     break
                 var ev = Int(skip != s.mask)
-                var row = Int((UInt64(t) * magic[0]) >> magic[1])
-                var col = t - row * width
-                var h = Int((((w >> sb64) & hmask) ^ hxor) >> hshift)
-                var v = Int((((w >> (sb64 + hb)) & vmask) ^ vxor) >> vshift)
-                _add[dtype, atomic](
-                    dst, (row * vsize + v) * out_width + col * hsize + h, ev
-                )
+                _add[dtype, atomic](dst, m.index(t, w), ev)
                 var length = s.sb + ev * s.sub
                 w >>= UInt64(length)
                 bit += length
@@ -399,30 +459,3 @@ def decode_band[
                 i += 1
             if hit:
                 return
-
-
-@always_inline
-def zero_band[
-    dtype: DType
-](k: Int, p: EerParams, dst: Pointer[Scalar[dtype], UntrackedOrigin[mut=True]]):
-    """Zero the output pixels of band `k` (in one group's plane)."""
-    var width = Int(p.width)
-    var hsize = Int(p.hsize)
-    var vsize = Int(p.vsize)
-    var out_width = width * hsize
-    var p0 = k * Int(p.band)
-    var p1 = min(p0 + Int(p.band), Int(p.n_pixels))
-    if hsize == 1 and vsize == 1:
-        for i in range(p0, p1):
-            dst[unsafe_offset=i] = 0
-        return
-    # a band is whole rows, or part of one row
-    var r0 = p0 // width
-    var r1 = (p1 + width - 1) // width
-    var c0 = p0 - r0 * width
-    var c1 = c0 + (p1 - p0) if r1 - r0 == 1 else width
-    for r in range(r0, r1):
-        for dy in range(vsize):
-            var base = (r * vsize + dy) * out_width
-            for i in range(base + c0 * hsize, base + c1 * hsize):
-                dst[unsafe_offset=i] = 0

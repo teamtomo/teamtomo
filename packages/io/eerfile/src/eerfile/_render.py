@@ -244,7 +244,7 @@ def _render_on_cpu(
             bits=(layout.skipbits, layout.horzbits, layout.vertbits),
             factors=factors,
             dtype=dst.dtype,
-            band_pixels_out=_ops.cpu_band_pixels(dst.dtype),
+            band_pixels_out=_ops.cpu_band_pixels(layout.width, factors),
             zero_output=True,
             threads=threads,
         )

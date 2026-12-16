@@ -8,12 +8,16 @@ group, writing `out[g] = sum of the frames of group g`, rendered at the
 super-resolution factor of `params`. It runs two parallel passes, without
 atomics and without materialising a frame:
 
-1. index: one work item per frame (`index_frame`), which parses the frame and
+1. index: one work item per few frames (`index_frames`), which parses them and
    records a checkpoint every `band` pixels;
 2. render: one work item per (group, band): zero that band of the group's
    output, then decode the band of every frame in the group into it. The band
    (at most a few hundred KiB of output) stays in cache while the group's
-   frames are summed into it, and no two items write the same memory.
+   frames are summed into it, and no two items write the same memory. Groups of
+   few frames get several bands per item.
+
+Both decode several bitstreams at once on each thread (see `eer_lanes.mojo`):
+an item holds enough of them -- frames, or bands of a frame -- to do so.
 
 `addrs` = (data, frames, group_offsets, checkpoints, status, out): raw
 addresses of contiguous CPU buffers --
@@ -29,6 +33,7 @@ output is then incomplete.
 """
 
 from std.math import ceildiv
+from std.memory import unsafe_memset_zero
 from std.os import abort
 from std.python import PythonObject
 from std.python.bindings import PythonModuleBuilder
@@ -45,11 +50,44 @@ from eer_decode import (
     EerParams,
     I64Ptr,
     U32Ptr,
-    decode_band,
     index_frame,
     read_params,
-    zero_band,
 )
+from eer_lanes import (
+    LANES,
+    MIN_STREAMS,
+    decode_bands,
+    index_frames,
+    lanes_support,
+)
+
+# frames summed into 8-bit counts: a frame has at most one event per pixel
+comptime MAX_U8_FRAMES = 255
+
+
+@always_inline
+def _flush[
+    dtype: DType, add: Bool
+](
+    counts: BytePtr,
+    dst: Pointer[Scalar[dtype], UntrackedOrigin[mut=True]],
+    n: Int,
+):
+    """`dst = counts`, or `dst += counts`, `n` pixels widened to `dtype`."""
+    comptime W = 16
+    var i = 0
+    while i + W <= n:
+        var v = counts.unsafe_offset(i).unsafe_load[width=W]().cast[dtype]()
+        comptime if add:
+            v += dst.unsafe_offset(i).unsafe_load[width=W]()
+        dst.unsafe_offset(i).unsafe_store(v)
+        i += W
+    while i < n:
+        var v = counts[unsafe_offset=i].cast[dtype]()
+        comptime if add:
+            v += dst[unsafe_offset=i]
+        dst[unsafe_offset=i] = v
+        i += 1
 
 
 @always_inline
@@ -64,15 +102,26 @@ def _index(
     """Pass 1 over all frames; returns how many failed."""
     var n = Int(p.n_frames)
 
-    def item(j: Int) {imm data, imm frames, imm p, imm cp, imm status}:
-        index_frame(data, frames, j, p, cp, status)
-
     var workers = _workers(p, n)
+    var chunk = min(ceildiv(n, workers), LANES)
+    var n_items = ceildiv(n, chunk)
+
+    def item(
+        i: Int,
+    ) {imm data, imm frames, imm p, imm cp, imm status, imm chunk, imm n}:
+        var j0 = i * chunk
+        var j1 = min(j0 + chunk, n)
+        if j1 - j0 < MIN_STREAMS or not lanes_support(p):
+            for j in range(j0, j1):
+                index_frame(data, frames, j, p, cp, status)
+        else:
+            index_frames(data, frames, j0, j1, p, cp, status)
+
     if workers == 1:
-        for j in range(n):
-            item(j)
+        for i in range(n_items):
+            item(i)
     else:
-        parallelize(item, n, workers)
+        parallelize(item, n_items, workers)
     var failed = 0
     for j in range(n):
         if status[unsafe_offset=j] < 0:
@@ -90,10 +139,24 @@ def _render[
     cp: U32Ptr,
     out_addr: Int,
 ):
-    """Pass 2: one work item per (group, band)."""
+    """Pass 2: one work item per (group, `per_item` bands)."""
     var n_bands = Int(p.n_bands)
-    var n_items = Int(p.n_groups) * n_bands
+    var n_groups = Int(p.n_groups)
+    var workers = _workers(p, n_groups * n_bands)
+    # bands per item: enough streams for the lanes, but >= 4 items per thread
+    var frames_per_group = ceildiv(Int(p.n_frames), n_groups)
+    var per_item = max(
+        1,
+        min(
+            ceildiv(2 * LANES, frames_per_group),
+            n_groups * n_bands // (4 * workers),
+            n_bands,
+        ),
+    )
+    var group_items = ceildiv(n_bands, per_item)
+    var n_items = n_groups * group_items
     var plane = p.plane()
+    var per_pixel = Int(p.hsize * p.vsize)
     var zero = p.zero_output != 0
     var out0 = Pointer[Scalar[dtype], UntrackedOrigin[mut=True]](
         unsafe_from_address=out_addr
@@ -103,7 +166,10 @@ def _render[
         i: Int,
     ) {
         imm n_bands,
+        imm per_item,
+        imm group_items,
         imm plane,
+        imm per_pixel,
         imm zero,
         imm out0,
         imm goff,
@@ -112,17 +178,42 @@ def _render[
         imm p,
         imm cp,
     }:
-        var g = i // n_bands
-        var k = i - g * n_bands
+        var g = i // group_items
+        var k0 = (i - g * group_items) * per_item
+        var k1 = min(k0 + per_item, n_bands)
         var dst = out0.unsafe_offset(g * plane)
-        if zero:
-            zero_band[dtype](k, p, dst)
-        for j in range(
-            Int(goff[unsafe_offset=g]), Int(goff[unsafe_offset=g + 1])
-        ):
-            decode_band[superres, dtype](data, frames, j, k, p, cp, dst)
+        # the bands' region of the output: whole rows, so contiguous
+        var first = k0 * Int(p.band)
+        var n = (min(k1 * Int(p.band), Int(p.n_pixels)) - first) * per_pixel
+        dst = dst.unsafe_offset(first * per_pixel)
+        var j0 = Int(goff[unsafe_offset=g])
+        var j1 = Int(goff[unsafe_offset=g + 1])
+        comptime if dtype == DType.uint8:
+            if zero:
+                unsafe_memset_zero(dst, count=n)
+            decode_bands[superres, dtype](
+                data, frames, j0, j1, k0, k1, p, cp, dst
+            )
+        else:
+            # count in 8 bits, a buffer that fits in L1, then widen (SIMD)
+            var buffer = List[UInt8](unsafe_uninit_length=n)
+            var counts = BytePtr(unsafe_from_address=Int(buffer.unsafe_ptr()))
+            var overwrite = zero
+            var j = j0
+            while j < j1 or overwrite:
+                var end = min(j + MAX_U8_FRAMES, j1)
+                unsafe_memset_zero(counts, count=n)
+                decode_bands[superres, DType.uint8](
+                    data, frames, j, end, k0, k1, p, cp, counts
+                )
+                if overwrite:
+                    _flush[dtype, add=False](counts, dst, n)
+                else:
+                    _flush[dtype, add=True](counts, dst, n)
+                overwrite = False
+                j = end
+            _ = buffer^  # used by address only: keep it alive until here
 
-    var workers = _workers(p, n_items)
     if workers == 1:
         for i in range(n_items):
             item(i)
