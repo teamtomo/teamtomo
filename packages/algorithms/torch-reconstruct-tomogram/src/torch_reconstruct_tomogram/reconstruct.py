@@ -10,6 +10,7 @@ from torch_fourier_rescale import fourier_rescale_rfft_2d
 from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
 from torch_tilt_series import (
     TiltSeries,
+    calculate_ctf_at_points,
     load_tilt_series_images,
     preprocess_tilt_series_images,
 )
@@ -54,6 +55,7 @@ def _reconstruct_subvolume(
     points_zyx: torch.Tensor,
     sidelength: int,
     output_pixel_spacing: float | None = None,
+    ctf_weighting: bool = False,
 ) -> torch.Tensor:
     """Reconstruct subvolume(s), given already-loaded images."""
     device = images.device
@@ -100,17 +102,48 @@ def _reconstruct_subvolume(
         "n_positions n_tilts h w_rfft -> n_tilts n_positions h w_rfft",
     )
 
-    patches_rfft, weights = insert_central_slices_rfft_3d_multichannel(
-        image_rfft=particle_tilt_series_rfft,
+    insert = functools.partial(
+        insert_central_slices_rfft_3d_multichannel,
         volume_shape=(sidelength_padded_output,) * 3,
         rotation_matrices=rotation_matrices,
         fftfreq_max=0.5,
     )
 
-    # one weight volume per position, clamped (as torch-fourier-slice's
-    # backproject does) so sparsely sampled frequencies, with weights below 1,
-    # are not amplified into noise; dividing in place keeps peak memory down
-    patches_rfft /= weights.clamp_(min=1.0)
+    if not ctf_weighting:
+        patches_rfft, weights = insert(image_rfft=particle_tilt_series_rfft)
+
+        # one weight volume per position, clamped (as torch-fourier-slice's
+        # backproject does) so sparsely sampled frequencies, with weights below
+        # 1, are not amplified into noise; dividing in place keeps peak memory
+        # down
+        patches_rfft /= weights.clamp_(min=1.0)
+    else:
+        # CTF of each patch centre in each tilt, negated from torch-ctf's sign
+        # so that the reconstruction keeps the contrast of the images
+        ctfs = -calculate_ctf_at_points(
+            tilt_series,
+            points_zyx,
+            image_shape=(sidelength_padded_output, sidelength_padded_output),
+            pixel_spacing=output_pixel_spacing,
+        ).to(device)
+        ctfs = einops.rearrange(
+            ctfs, "n_positions n_tilts h w_rfft -> n_tilts n_positions h w_rfft"
+        )
+
+        # as in Warp: insert the CTF-multiplied tilts with |CTF| as weights, so
+        # each patch's weights sum |CTF| over the tilts that sample a voxel
+        patches_rfft, ctf_weights = insert(
+            image_rfft=particle_tilt_series_rfft * ctfs, weights=ctfs.abs()
+        )
+        # interpolation weights alone, shared by all patches
+        _, weights = insert(
+            image_rfft=torch.zeros_like(particle_tilt_series_rfft[:, :1])
+        )
+
+        # every voxel becomes the |CTF|-weighted average of the phase-flipped
+        # tilts; as above, voxels with less than a full sample's interpolation
+        # weight are not amplified
+        patches_rfft *= weights.clamp_(max=1.0) / ctf_weights.clamp_(min=1e-6)
 
     patches = torch.fft.irfftn(
         patches_rfft,
@@ -204,6 +237,7 @@ def reconstruct_subvolume(
     images: torch.Tensor | None = None,
     preprocess: bool = True,
     edge_taper: float = 16,
+    ctf_weighting: bool = False,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct 3D patch(es) at location(s) in the sample.
@@ -241,6 +275,18 @@ def reconstruct_subvolume(
         image mean (cosine), applied after preprocessing and also with
         `preprocess=False`. Without it each tilt's field-of-view edge is
         backprojected as a line through the tomogram. 0 turns it off.
+    ctf_weighting : bool
+        Weight the reconstruction by the CTF of the tilts, as Warp does, using
+        the CTF parameters of `tilt_series`. Each subvolume's crops are
+        multiplied by their CTF at the subvolume center
+        (`torch_tilt_series.calculate_ctf_at_points`), inserted with `|CTF|`
+        as weights and divided by the summed `|CTF|`: every frequency is the
+        `|CTF|`-weighted average of the phase-flipped tilts. The contrast of
+        the images is kept and the CTF amplitude is not deconvolved. The CTF
+        spreads a point over about `wavelength * defocus / resolution` (~100
+        Angstroms at 2 um defocus and 4 Angstroms), and only what falls inside
+        the crops (twice `sidelength`) is recovered, so `sidelength` times the
+        output pixel spacing should be at least that spread.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -265,6 +311,7 @@ def reconstruct_subvolume(
         points_zyx,
         sidelength,
         output_pixel_spacing=output_pixel_spacing,
+        ctf_weighting=ctf_weighting,
     )
 
 
@@ -319,6 +366,7 @@ def reconstruct_tomogram(
     images: torch.Tensor | None = None,
     preprocess: bool = True,
     edge_taper: float = 16,
+    ctf_weighting: bool = False,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct the full tomogram by tiling reconstructed patches in 3D.
@@ -362,6 +410,14 @@ def reconstruct_tomogram(
         image mean (cosine), applied after preprocessing and also with
         `preprocess=False`. Without it each tilt's field-of-view edge is
         backprojected as a line through the tomogram. 0 turns it off.
+    ctf_weighting : bool
+        Weight every patch by the CTF of the tilts, as Warp does; see
+        `reconstruct_subvolume`. Each patch is corrected with the defocus at
+        its center, so smaller patches follow the defocus gradient across the
+        tilted sample more closely, but each patch
+        (`sidelength + 2 * blend_margin` voxels) should be at least as large
+        as the CTF's spread of a point; a larger `blend_margin` grows the
+        patches without changing their spacing.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -434,6 +490,7 @@ def reconstruct_tomogram(
             chunk_centers_ang,
             patch_sidelength,
             output_pixel_spacing=output_pixel_spacing,
+            ctf_weighting=ctf_weighting,
         )
         patches_batch = patches_batch * window_3d
 

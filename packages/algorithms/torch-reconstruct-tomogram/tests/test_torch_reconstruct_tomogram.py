@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rz
+from torch_ctf import calculate_ctf_2d
 from torch_tilt_series import TiltSeries, load_tilt_series_images
 
 import torch_reconstruct_tomogram
@@ -459,3 +460,281 @@ def test_preprocessing_defaults_and_kwargs(tmp_path, monkeypatch):
     # no preprocessing: not called
     reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, preprocess=False)
     assert calls == [{}, {}, {"low": 0.1}, {"high": 0.3, "bandpass_padding": 4}]
+
+
+# CTF weighting: 2 um defocus puts a few CTF zeros below Nyquist at 2 A pixels.
+# The CTF spreads a point over ~ wavelength * defocus * Nyquist frequency, ~50
+# pixels, so subvolumes are reconstructed from 96 pixel crops that hold all of it
+CTF_TILT_ANGLES = [-30.0, -20.0, -10.0, 0.0, 10.0, 20.0, 30.0]
+CTF_PIXEL_SPACING = 2.0
+CTF_DEFOCUS = 2.0
+CTF_SIDELENGTH = 48
+
+
+def _ctf_tilt_series(device="cpu", **ctf):
+    n_tilts = len(CTF_TILT_ANGLES)
+    ctf = {
+        "defocus": torch.full((n_tilts,), CTF_DEFOCUS),
+        "voltage": 300.0,
+        "spherical_aberration": 2.7,
+        "amplitude_contrast": 0.07,
+    } | ctf
+    return TiltSeries(
+        tilt_angles=torch.tensor(CTF_TILT_ANGLES),
+        tilt_axis_angle=torch.tensor(0.0),
+        sample_translations=torch.zeros((n_tilts, 2)),
+        pixel_spacing=CTF_PIXEL_SPACING,
+        device=device,
+        **ctf,
+    )
+
+
+def _point_images(tilt_series, point_zyx, image_shape, defocus=None):
+    """Tilt images of a band-limited point at `point_zyx` (Angstroms).
+
+    With `defocus`, one value per tilt in micrometers, the point is modulated by
+    `torch_ctf.calculate_ctf_2d`, so a point of positive potential appears dark.
+    Without, the point is simply dark: the contrast a CTF-weighted
+    reconstruction keeps.
+    """
+    yx = project_points(tilt_series, point_zyx[None])[0].cpu()  # (n_tilts, 2) pixels
+    h, w = image_shape
+    ky = torch.fft.fftfreq(h)[:, None]  # cycles per pixel
+    kx = torch.fft.rfftfreq(w)[None, :]
+    phases = ky * yx[:, 0, None, None] + kx * yx[:, 1, None, None]
+    dft = torch.exp(-2j * torch.pi * phases)
+    if defocus is None:
+        dft = -dft
+    else:
+        dft = dft * calculate_ctf_2d(
+            defocus=defocus,
+            astigmatism=0.0,
+            astigmatism_angle=0.0,
+            voltage=300.0,
+            spherical_aberration=2.7,
+            amplitude_contrast=0.07,
+            phase_shift=0.0,
+            pixel_size=CTF_PIXEL_SPACING,
+            image_shape=image_shape,
+            rfft=True,
+            fftshift=False,
+        )
+    images = torch.fft.irfftn(dft, s=image_shape, dim=(-2, -1))
+    images = torch.fft.fftshift(images, dim=(-2, -1))
+    return images.float().to(tilt_series.device)
+
+
+def _correlation(a, b):
+    a, b = a - a.mean(), b - b.mean()
+    return float((a * b).sum() / (a.norm() * b.norm()))
+
+
+@pytest.mark.parametrize("function", ["subvolume", "tomogram"])
+def test_ctf_weighting_needs_the_ctf_parameters(function):
+    tilt_series = _ctf_tilt_series(defocus=None)
+    kwargs = {
+        "images": torch.zeros((len(CTF_TILT_ANGLES), 32, 32)),
+        "preprocess": False,
+        "ctf_weighting": True,
+    }
+    with pytest.raises(ValueError, match="CTF parameter"):
+        if function == "subvolume":
+            reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8, **kwargs)
+        else:
+            reconstruct_tomogram(tilt_series, (8, 8, 8), sidelength=8, **kwargs)
+
+
+def test_ctf_parameters_are_ignored_without_ctf_weighting():
+    generator = torch.Generator().manual_seed(0)
+    images = torch.randn((len(CTF_TILT_ANGLES), 32, 32), generator=generator)
+    with_ctf, without_ctf = (
+        reconstruct_subvolume(
+            tilt_series,
+            torch.zeros(3),
+            sidelength=8,
+            images=images,
+            preprocess=False,
+        )
+        for tilt_series in (_ctf_tilt_series(), _ctf_tilt_series(defocus=None))
+    )
+    torch.testing.assert_close(with_ctf, without_ctf)
+
+
+def test_ctf_weighting_clamps_the_interpolation_weights(monkeypatch):
+    """As without CTF weighting, a frequency inserted with total interpolation
+    weight w < 1 keeps that fraction of its value: the CTF-weighted average is
+    scaled by the interpolation weights clamped to 1, not by w / w."""
+    import torch_reconstruct_tomogram.reconstruct as reconstruct_module
+
+    real_insert = reconstruct_module.insert_central_slices_rfft_3d_multichannel
+
+    def reconstruct_with_weight(weight):
+        def uniform(*args, **kwargs):
+            volume_rfft, weights = real_insert(*args, **kwargs)
+            if kwargs.get("weights") is None:  # the interpolation weights alone
+                return torch.zeros_like(volume_rfft), torch.full_like(weights, weight)
+            # a CTF of -0.5 everywhere: data and |CTF| weights scale with w
+            return (
+                torch.full_like(volume_rfft, -0.5 * weight),
+                torch.full_like(weights, 0.5 * weight),
+            )
+
+        monkeypatch.setattr(
+            reconstruct_module, "insert_central_slices_rfft_3d_multichannel", uniform
+        )
+        return reconstruct_subvolume(
+            _ctf_tilt_series(),
+            torch.zeros(3),
+            sidelength=8,
+            images=torch.zeros((len(CTF_TILT_ANGLES), 32, 32)),
+            preprocess=False,
+            ctf_weighting=True,
+        )
+
+    fully_sampled = reconstruct_with_weight(1.0)
+    sparsely_sampled = reconstruct_with_weight(0.25)
+    assert fully_sampled.abs().max() > 0
+    assert torch.allclose(sparsely_sampled, 0.25 * fully_sampled, atol=1e-6)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_constant_ctf_only_contributes_its_sign(device):
+    """At zero defocus and Cs the CTF is a constant `c`, `-amplitude_contrast`.
+
+    The CTF-weighted average sum(c x w) / sum(|c| w) is then sign(c) times the
+    plain average, whatever |c|. A 180 degree phase shift flips the sign of c.
+    """
+    generator = torch.Generator().manual_seed(0)
+    images = torch.randn((len(CTF_TILT_ANGLES), 48, 48), generator=generator)
+
+    def reconstruct(amplitude_contrast, phase_shift):
+        tilt_series = _ctf_tilt_series(
+            device,
+            defocus=torch.zeros(len(CTF_TILT_ANGLES)),
+            spherical_aberration=0.0,
+            amplitude_contrast=amplitude_contrast,
+            phase_shift=phase_shift,
+        )
+        return reconstruct_subvolume(
+            tilt_series,
+            torch.zeros(3),
+            sidelength=16,
+            images=images.to(device),
+            preprocess=False,
+            ctf_weighting=True,
+        )
+
+    weak = reconstruct(amplitude_contrast=0.3, phase_shift=0.0)
+    strong = reconstruct(amplitude_contrast=0.9, phase_shift=0.0)
+    flipped = reconstruct(amplitude_contrast=0.3, phase_shift=180.0)
+
+    atol = 1e-5 * weak.abs().max().item()
+    torch.testing.assert_close(strong, weak, rtol=1e-4, atol=atol)
+    torch.testing.assert_close(flipped, -weak, rtol=1e-4, atol=atol)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_ctf_weighting_recovers_the_phases(device):
+    """CTF weighting turns a CTF-modulated point back into a (dark) point.
+
+    Without it the CTF's sign changes cancel the point out; with it the
+    reconstruction correlates with that of CTF-free images, short of 1 only
+    because the amplitudes stay modulated by |CTF|.
+    """
+    tilt_series = _ctf_tilt_series(device)
+    point = torch.zeros(3)
+    image_shape = (160, 160)
+    images = _point_images(
+        tilt_series, point, image_shape, defocus=tilt_series.defocus.cpu()
+    )
+
+    def reconstruct(images, ctf_weighting=False):
+        return reconstruct_subvolume(
+            tilt_series,
+            point,
+            sidelength=CTF_SIDELENGTH,
+            images=images,
+            preprocess=False,
+            ctf_weighting=ctf_weighting,
+        )
+
+    truth = reconstruct(_point_images(tilt_series, point, image_shape))
+    uncorrected = reconstruct(images)
+    corrected = reconstruct(images, ctf_weighting=True)
+
+    assert abs(_correlation(uncorrected, truth)) < 0.1
+    assert _correlation(corrected, truth) > 0.9
+    centre = CTF_SIDELENGTH // 2
+    assert corrected[centre, centre, centre] < 0  # dark, like the images
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_ctf_weighting_uses_the_defocus_at_the_subvolume(device):
+    """A point 1000 A above the tilt axis is only recovered at its own defocus.
+
+    Its height in each tilt is z cos(tilt), so its defocus is
+    `defocus - 1e-4 z cos(tilt)` (`calculate_defocus_at_points`); images
+    simulated with the gradient the other way round are not recovered.
+    """
+    tilt_series = _ctf_tilt_series(device)
+    height = 1000.0
+    point = torch.tensor([height, 0.0, 0.0])
+    image_shape = (160, 704)  # wide enough for the point's projections
+    gradient = 1e-4 * height * torch.cos(torch.deg2rad(torch.tensor(CTF_TILT_ANGLES)))
+    defocus = tilt_series.defocus.cpu()
+
+    def reconstruct(images, ctf_weighting=False):
+        return reconstruct_subvolume(
+            tilt_series,
+            point,
+            sidelength=CTF_SIDELENGTH,
+            images=images,
+            preprocess=False,
+            ctf_weighting=ctf_weighting,
+        )
+
+    truth = reconstruct(_point_images(tilt_series, point, image_shape))
+    right, wrong = (
+        reconstruct(_point_images(tilt_series, point, image_shape, defocus=d), True)
+        for d in (defocus - gradient, defocus + gradient)
+    )
+
+    assert _correlation(right, truth) > 0.9
+    assert _correlation(wrong, truth) < 0.3
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_reconstruct_tomogram_ctf_weighting(device):
+    """Every tiled patch is CTF-weighted: the point comes back dark, in place.
+
+    The point sits where 8 patches meet, so each patch holds it near its edge;
+    the blend margin makes the patches large enough to hold its CTF spread.
+    """
+    tilt_series = _ctf_tilt_series(device)
+    point = torch.zeros(3)
+    image_shape = (160, 160)
+    images = _point_images(
+        tilt_series, point, image_shape, defocus=tilt_series.defocus.cpu()
+    )
+
+    def reconstruct(images, ctf_weighting=False):
+        return reconstruct_tomogram(
+            tilt_series,
+            (32, 32, 32),
+            sidelength=16,
+            blend_margin=16,
+            images=images,
+            preprocess=False,
+            ctf_weighting=ctf_weighting,
+        ).cpu()
+
+    truth = reconstruct(_point_images(tilt_series, point, image_shape))
+    uncorrected = reconstruct(images)
+    corrected = reconstruct(images, ctf_weighting=True)
+
+    assert corrected.shape == (32, 32, 32)
+    assert torch.isfinite(corrected).all()
+    assert abs(_correlation(uncorrected, truth)) < 0.1
+    assert _correlation(corrected, truth) > 0.9
+    argmin = np.unravel_index(int(corrected.argmin()), corrected.shape)
+    assert argmin == (16, 16, 16)

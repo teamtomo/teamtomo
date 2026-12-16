@@ -22,6 +22,22 @@ By default (`preprocess=True`) the images are preprocessed with `torch_tilt_seri
 
 After preprocessing (and also with `preprocess=False`), the border of each image is faded to the image mean over `edge_taper=16` output voxels with a cosine, as Warp does. Without it, each tilt's field-of-view edge is backprojected along that tilt's direction and draws lines through the tomogram. The width is in output voxels, so it covers the same part of the tomogram at any `output_pixel_spacing`; `edge_taper=0` turns it off.
 
+## CTF weighting
+
+Pass `ctf_weighting=True` to `reconstruct_subvolume()` or `reconstruct_tomogram()` to weight the reconstruction by the CTF of the tilts, as Warp does. The CTF parameters come from the `TiltSeries` (`defocus`, `voltage`, `spherical_aberration`, `amplitude_contrast`, and optionally `astigmatism`, `astigmatism_angle` and `phase_shift`; `from_warp_xml` loads them). Each patch is reconstructed from its crops multiplied by their CTF at the patch center (`torch_tilt_series.calculate_ctf_at_points`, so at the defocus of the patch's height in each tilt), inserted with `|CTF|` as weights and divided by the summed `|CTF|`. Every frequency is then the `|CTF|`-weighted average of the phase-flipped tilts: the contrast of the images is kept and the CTF amplitude is not deconvolved (see `torch_fourier_filter.wiener.ctf_deconvolve()` for that).
+
+```python
+from torch_tilt_series import from_warp_xml
+from torch_reconstruct_tomogram import reconstruct_tomogram
+
+tilt_series = from_warp_xml("TS_01.xml")
+tomogram = reconstruct_tomogram(
+    tilt_series, (300, 1000, 1000), sidelength=64, ctf_weighting=True
+)
+```
+
+The CTF spreads the signal of a point over about `wavelength * defocus / resolution` (~100 Angstroms at 2 um defocus and 4 Angstroms), and only what falls inside a patch's crops is recovered: patches (`sidelength + 2 * blend_margin` voxels) should be at least that large. A larger `blend_margin` grows the patches without changing their spacing.
+
 ## Installation
 
 ```bash
@@ -44,6 +60,10 @@ See the [`examples/`](examples/) folder for scripts showing how to load a tilt s
 - `reconstruct_subvolume` returns `(s, s, s)` for odd `sidelength` (it returned
   `s + 1`), and `reconstruct_tomogram` no longer places odd-sized patches one voxel
   off.
+- `reconstruct_subvolume` and `reconstruct_tomogram` take `ctf_weighting` for
+  Warp-style CTF weighting with the CTF parameters of the `TiltSeries`, see
+  [CTF weighting](#ctf-weighting). Requires `torch-ctf>=0.7.0` and
+  `torch-tilt-series>=0.7.0`.
 
 ## License
 
