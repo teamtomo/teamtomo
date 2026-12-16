@@ -34,7 +34,9 @@ def model_membranes(
     band_halfwidth: float = 7.0,
     sigma: float = 2.5,
     grid_spacing: float = 12.0,
+    bin_width: float = 5.0,
     learning_rate: float = 0.05,
+    displacement_learning_rate: float = 0.5,
     signed: bool = True,
     volume_pixel_spacing: float | None = None,
     resolution: float | None = 20.0,
@@ -78,8 +80,13 @@ def model_membranes(
     grid_spacing: float
         Control point spacing of displacement and amplitude grids, in
         tomogram voxels.
+    bin_width: float
+        Width of the profile bins, in Angstroms.
     learning_rate: float
-        Adam learning rate.
+        Adam learning rate of the amplitude; the profiles use 0.2 times it.
+    displacement_learning_rate: float
+        Adam learning rate of the midsurface displacement, in Angstroms, so a
+        step moves the surface equally far at any pixel spacing.
     signed: bool
         Signed (asymmetric) profiles, along normals oriented consistently
         over each membrane; outward for closed membranes.
@@ -116,6 +123,7 @@ def model_membranes(
     model = MembraneModel(
         geometry,
         factor * band_halfwidth,
+        bin_width=bin_width / pixel_spacing,
         grid_spacing=factor * grid_spacing,
         signed=signed,
         field_step=factor,
@@ -140,11 +148,10 @@ def model_membranes(
         [
             {"params": [model.profiles], "lr": 0.2 * learning_rate},
             {
-                "params": [
-                    *model.displacement.parameters(),
-                    *model.amplitude.parameters(),
-                ]
+                "params": model.displacement.parameters(),
+                "lr": displacement_learning_rate / pixel_spacing,  # voxels
             },
+            {"params": model.amplitude.parameters()},
         ],
         lr=learning_rate,
     )
