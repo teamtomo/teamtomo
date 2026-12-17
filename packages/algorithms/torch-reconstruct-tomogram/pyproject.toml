@@ -49,7 +49,7 @@ dependencies = [
     "torch",
     "einops",
     "torch-fourier-slice>=0.7.0",
-    "torch-fourier-rescale",
+    "torch-fourier-rescale>=0.7.0",
     "torch-ctf",
     "torch-grid-utils>=0.0.8",
     "torch-subpixel-crop",
