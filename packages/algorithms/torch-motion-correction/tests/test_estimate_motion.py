@@ -1068,7 +1068,15 @@ def test_phase_shift_matches_fourier_shift(shape):
 
 
 @pytest.mark.parametrize("vertex", [(0.3, -0.4), (-0.45, 0.2), (12.2, -7.35)])
-def test_find_peaks_recovers_parabola_vertex(vertex):
+@pytest.mark.parametrize(
+    "peak",
+    [
+        lambda d2: -d2,  # not positive: a parabola through the values
+        lambda d2: torch.exp(-d2 / (2 * 1.5**2)),  # a parabola through their logs
+    ],
+    ids=["parabola", "gaussian"],
+)
+def test_find_peaks_recovers_vertex(vertex, peak):
 
     h, w = 32, 24
     y = torch.arange(h, dtype=torch.float64)[:, None]
@@ -1076,7 +1084,7 @@ def test_find_peaks_recovers_parabola_vertex(vertex):
     # periodic distance to the vertex: a peak at -0.4 sits at index 0 / w - 1
     dy = (y - vertex[0] + h / 2) % h - h / 2
     dx = (x - vertex[1] + w / 2) % w - w / 2
-    cross_corr = -(dy**2 + dx**2)
+    cross_corr = peak(dy**2 + dx**2)
     peak_y, peak_x = _find_peaks(cross_corr[None])
     shift_y = torch.where(peak_y <= h // 2, peak_y, peak_y - h)
     shift_x = torch.where(peak_x <= w // 2, peak_x, peak_x - w)
