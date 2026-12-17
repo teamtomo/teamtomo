@@ -165,7 +165,7 @@ _STRUCT |= {"i4": "i", "i8": "q"}
 
 
 def read_layout(path: str | os.PathLike) -> EERLayout:
-    """Parse the IFD chain of an EER file into an :class:`EERLayout`."""
+    """Parse the IFD chain of an EER file into an `EERLayout`."""
     path = os.fspath(path)
     with open(path, "rb") as fh:
         size = os.fstat(fh.fileno()).st_size

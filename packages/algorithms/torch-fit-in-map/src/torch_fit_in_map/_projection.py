@@ -62,40 +62,39 @@ def projection_align(
     """Projection-based alignment via Fourier-slice 2-D projections.
 
     The reference is projected along three fixed, mutually orthogonal views.
-    For each candidate rotation ``R`` the mobile is rotated back by ``R`` and
+    For each candidate rotation `R` the mobile is rotated back by `R` and
     projected along the same three views with
-    :func:`torch_fourier_slice.project_3d_to_2d`, then compared with the
+    `torch_fourier_slice.project_3d_to_2d`, then compared with the
     matching reference projection via 2-D normalized cross-correlation (NCC).
     The candidate with the highest NCC, averaged over the views, gives the
     rotation.  The CC-map peaks of the three views each give two components
     of the 3-D shift, which are combined by least squares into the
     translation.
 
-    .. note::
-        The translation comes from whole-pixel 2-D CC peaks, so it is accurate
-        to about a pixel and should be refined with :func:`gradient_refine`.
+    The translation comes from whole-pixel 2-D CC peaks, so it is accurate
+    to about a pixel and should be refined with `gradient_refine`.
 
     Parameters
     ----------
     reference : torch.Tensor
-        ``(d, h, w)`` reference volume.  Must be cubic (``d == h == w``).
+        `(d, h, w)` reference volume.  Must be cubic (`d == h == w`).
     mobile : torch.Tensor
-        ``(d, h, w)`` mobile volume at the same voxel size.
+        `(d, h, w)` mobile volume at the same voxel size.
     config : ProjectionAlignmentConfig or None
-        Alignment parameters.
+        Alignment parameters. Defaults are used when `None`.
     mask : torch.Tensor or None
-        Optional ``(d, h, w)`` soft mask applied before projection.
+        Optional `(d, h, w)` soft mask applied before projection.
 
     Returns
     -------
     AlignmentResult
-        ``rotation_matrix`` is the ``(3, 3)`` zyx matrix that brings the mobile
-        onto the reference, with the same meaning as for
-        :func:`exhaustive_search` and :func:`gradient_refine`: if *mobile* is
-        *reference* actively rotated by ``Q`` about the box centre, it
-        approximates ``Q``, and :func:`apply_alignment` rotates the mobile
-        back.  ``translation_pixels`` is the ``(3,)`` zyx shift in the same
-        convention, and ``score`` is the peak 2-D NCC averaged over the views.
+        `rotation_matrix` is the `(3, 3)` zyx matrix that brings the mobile
+        onto the reference, with the same meaning as for `exhaustive_search`
+        and `gradient_refine`: if *mobile* is *reference* actively rotated by
+        `Q` about the box centre, it approximates `Q`, and `apply_alignment`
+        rotates the mobile back.  `translation_pixels` is the `(3,)` zyx shift
+        in the same convention, and `score` is the peak 2-D NCC averaged over
+        the views.
     """
     if config is None:
         config = ProjectionAlignmentConfig()

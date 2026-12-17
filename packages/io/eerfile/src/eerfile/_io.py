@@ -1,7 +1,7 @@
 """Get the compressed frames of an EER file into memory, in one buffer.
 
 The decoders read a frame's bitstream with wide (up to 8-byte) loads, so the
-buffer they get must extend at least :data:`PAD` bytes past the last frame.
+buffer they get must extend at least `PAD` bytes past the last frame.
 Three ways to fill it:
 
 * ``"mmap"`` -- map the file and hand the decoder the mapping itself, with no
@@ -37,7 +37,7 @@ _PREAD_CHUNK = 8 * 1024 * 1024
 class FrameData:
     """Compressed frames in memory: ``buffer[offsets[i] : offsets[i] + nbytes[i]]``.
 
-    ``buffer`` is padded by at least :data:`PAD` readable bytes. ``keepalive``
+    ``buffer`` is padded by at least `PAD` readable bytes. ``keepalive``
     holds what the buffer's memory belongs to (a memory map).
     """
 

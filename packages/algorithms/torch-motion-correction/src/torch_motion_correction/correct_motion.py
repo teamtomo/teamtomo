@@ -27,8 +27,8 @@ def correct_motion(
     Pixel ``(y, x)`` of corrected frame ``i`` is frame ``i`` sampled (bicubic,
     zero outside the frame) at ``(y, x)`` plus the field's shift there at the
     frame's time, ``i / (t - 1)``, in pixels. The field is evaluated exactly at
-    every pixel, as :func:`correct_motion_slow` does, by
-    :func:`torch_image_interpolation.apply_deformation_field`, which runs a
+    every pixel, as `correct_motion_slow` does, by
+    `torch_image_interpolation.apply_deformation_field`, which runs a
     single fused Mojo kernel on the CPU and the GPU where it can.
 
     Up to torch-motion-correction 0.6 the field was evaluated on a grid of
@@ -39,23 +39,23 @@ def correct_motion(
 
     Parameters
     ----------
-    image: torch.Tensor
+    image : torch.Tensor
         (t, h, w) array of images to motion correct. May reside on different device than
         specified compute 'device' (e.g. large super-res movie stored on CPU), in
         which case the frames are moved to ``device`` one at a time.
-    deformation_field: DeformationField
+    deformation_field : DeformationField
         Spatiotemporal deformation field with shape (2, nt, nh, nw) in Angstroms.
-        The ``grid_type`` attribute of the
-        :class:`~torch_motion_correction.types.DeformationField` controls the
+        The `grid_type` attribute of the
+        `DeformationField` controls the
         interpolation method.
-    pixel_spacing: float
+    pixel_spacing : float
         Pixel spacing in Angstroms
-    grad: bool
+    grad : bool
         Whether to enable gradients. Default is False. When True, the frames are
         returned on ``device`` and keep their autograd history, with respect to
         the image and the field's control points. The Mojo kernels have the
         gradients too, so this does not change the backend.
-    device: torch.device, optional
+    device : torch.device, optional
         Device for computation. Default is None, which uses the device of the input
         image.
 
@@ -147,11 +147,11 @@ def get_pixel_shifts(
 
     Parameters
     ----------
-    frame: torch.Tensor
+    frame : torch.Tensor
         (h, w) frame to correct
-    pixel_spacing: float
+    pixel_spacing : float
         Pixel spacing in Angstroms
-    frame_deformation_grid: torch.Tensor
+    frame_deformation_grid : torch.Tensor
         (yx, h, w) deformation grid
 
     Returns
@@ -188,29 +188,29 @@ def correct_motion_two_grids(
     """Correct movie motion using the sum of two deformation fields.
 
     Both fields are evaluated exactly at every pixel, as in
-    :func:`correct_motion`. Up to torch-motion-correction 0.6 their sum was
+    `correct_motion`. Up to torch-motion-correction 0.6 their sum was
     upsampled from a coarser grid, as it was there.
 
     Two fields of the same grid type and spatial resolution (as
-    :meth:`DeformationField.from_initial_field` returns) are added up as control
+    `DeformationField.from_initial_field` returns) are added up as control
     points and corrected in a single pass. Others are evaluated one by one, which
     takes a dense shift field per frame.
 
     Parameters
     ----------
-    image: torch.Tensor
+    image : torch.Tensor
         (t, h, w) array of images to motion correct
-    new_deformation_field: DeformationField
+    new_deformation_field : DeformationField
         Optimizable deformation field with gradients, e.g. the new field from
-        :meth:`DeformationField.from_initial_field`. With ``grad`` it must already be
+        `DeformationField.from_initial_field`. With ``grad`` it must already be
         on ``device``, so the gradients reach its parameters.
-    base_deformation_field: DeformationField
+    base_deformation_field : DeformationField
         Frozen base deformation field.
-    pixel_spacing: float
+    pixel_spacing : float
         Pixel spacing in Angstroms
-    grad: bool
+    grad : bool
         Whether to enable gradients. Default is True.
-    device: torch.device, optional
+    device : torch.device, optional
         Device for computation. Default is None, which uses the device of the
         input image.
 
@@ -279,15 +279,15 @@ def correct_motion_slow(
 
     Parameters
     ----------
-    image: torch.Tensor
+    image : torch.Tensor
         (t, h, w) array of images to motion correct
-    deformation_field: DeformationField
+    deformation_field : DeformationField
         Spatiotemporal deformation field with shape (2, nt, nh, nw) in Angstroms.
-    pixel_spacing: float
+    pixel_spacing : float
         Pixel spacing in Angstroms
-    grad: bool
+    grad : bool
         Whether to enable gradients. Default is False.
-    device: torch.device, optional
+    device : torch.device, optional
         Device for computation. Default is None, which uses the device of the
         input image.
 
@@ -341,13 +341,13 @@ def _correct_frame_slow(
 
     Parameters
     ----------
-    frame: torch.Tensor
+    frame : torch.Tensor
         (h, w) frame to correct
-    deformation_field: DeformationField
+    deformation_field : DeformationField
         Deformation field with shifts in Angstroms.
-    t: float
+    t : float
         Timepoint to evaluate at [0, 1]
-    pixel_grid: torch.Tensor
+    pixel_grid : torch.Tensor
         (h, w, 2) yx pixel coordinate grid.
     pixel_spacing: float
         Pixel spacing in Angstroms
@@ -396,28 +396,28 @@ def correct_motion_fast(
     """Fast motion correction for single-patch deformation fields using FFT.
 
     Requires a single-patch deformation field (final two spatial dimensions are
-    both 1) and applies FFT-based whole-frame shifts via ``fourier_shift_dft_2d``.
-    As in :func:`correct_motion`, the field is evaluated at each frame's time, so
+    both 1) and applies FFT-based whole-frame shifts via `fourier_shift_dft_2d`.
+    As in `correct_motion`, the field is evaluated at each frame's time, so
     it may have any number of time points and either grid type.
 
     Parameters
     ----------
-    image: torch.Tensor
+    image : torch.Tensor
         (t, h, w) array of images to motion correct. May reside on a different
-        device than ``device`` (e.g. large super-res movie stored on CPU).
-    deformation_field: DeformationField
+        device than `device` (e.g. large super-res movie stored on CPU).
+    deformation_field : DeformationField
         Deformation field with shape (2, nt, 1, 1) in Angstroms.
-    pixel_spacing: float
-        Pixel spacing in Angstroms
-    device: torch.device, optional
+    pixel_spacing : float
+        Pixel spacing in Angstroms.
+    device : torch.device, optional
         Device for computation
-    verbose: bool
+    verbose : bool
         Whether to print progress information. Default is False.
 
     Returns
     -------
     corrected_frames: torch.Tensor
-        (t, h, w) corrected images, on the same device as the input ``image``.
+        (t, h, w) corrected images, on the same device as the input `image`.
     """
     if device is None:
         device = image.device

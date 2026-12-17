@@ -174,12 +174,12 @@ def unet_groupnorm_state_dict(
     Parameters
     ----------
     weights: dict[str, np.ndarray]
-        Datasets from :func:`read_h5_weights`.
+        Datasets from `read_h5_weights`.
 
     Returns
     -------
     state_dict: dict[str, torch.Tensor]
-        State dict for :class:`UNetGroupNorm`.
+        State dict for `UNetGroupNorm`.
     """
     levels: dict[tuple[str, int], dict[str, np.ndarray]] = {}
     sd: dict[str, torch.Tensor] = {}
@@ -245,12 +245,12 @@ def _gn_param(key: str) -> str:
 
 
 def load_unet_groupnorm(weights: dict[str, np.ndarray]) -> UNetGroupNorm:
-    """Build :class:`UNetGroupNorm` and load easymode sv3 weights (strict).
+    """Build `UNetGroupNorm` and load easymode sv3 weights (strict).
 
     Parameters
     ----------
     weights: dict[str, np.ndarray]
-        Datasets from :func:`read_h5_weights`.
+        Datasets from `read_h5_weights`.
 
     Returns
     -------

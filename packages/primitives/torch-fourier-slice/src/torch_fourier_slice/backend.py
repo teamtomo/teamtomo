@@ -13,7 +13,7 @@ backend when they can't be used, so every function keeps working: they are not
 installed, they failed to build or load, the process was forked after they were
 loaded, or an input belongs to a ``torch.func`` transform or to forward-mode
 autodiff, which the kernels don't support. Each of these warns a
-:class:`MojoFallbackWarning` once per process, saying why and how to fix it
+`MojoFallbackWarning` once per process, saying why and how to fix it
 (``TEAMTOMO_MOJO_QUIET=1`` silences it, ``TEAMTOMO_MOJO_STRICT=1`` makes it an
 error). ``"mojo"`` raises instead of falling back.
 
@@ -25,11 +25,11 @@ variable.
 >>> with tfs.use_backend("mojo"):  # for this block, in this thread
 ...     ...
 
-:mod:`torch_fourier_slice.reference` holds every function pinned to the
+`torch_fourier_slice.reference` holds every function pinned to the
 reference backend.
 
 ``"torch"``, the reference backend's name on ``main`` before the 0.7.0 release,
-is still accepted (in :func:`set_backend`, :func:`use_backend` and the
+is still accepted (in `set_backend`, `use_backend` and the
 environment variable) with a ``DeprecationWarning``.
 """
 
@@ -66,7 +66,7 @@ def _validated(name: str, source: str, stacklevel: int) -> str:
     """``name`` if valid, its new name if deprecated, else raise ``ValueError``.
 
     ``stacklevel`` counts from the caller of this function, as for
-    :func:`warnings.warn`.
+    `warnings.warn`.
     """
     if name in _DEPRECATED:
         new = _DEPRECATED[name]
@@ -97,7 +97,14 @@ def get_backend() -> str:
 def set_backend(name: Backend) -> None:
     """Set the backend for the whole process.
 
-    A surrounding :func:`use_backend` block still takes precedence.
+    A surrounding `use_backend` block still takes precedence.
+
+    Parameters
+    ----------
+    name : {"auto", "reference", "mojo"}
+        Backend to use: the Mojo kernels with a fallback to the reference
+        backend (``"auto"``), the plain-torch ``"reference"`` backend, or the
+        Mojo kernels only (``"mojo"``).
     """
     global _default
     _default = _validated(name, "backend", stacklevel=2)
@@ -109,6 +116,13 @@ def use_backend(name: Backend) -> Iterator[None]:
 
     Applies to the current thread (or async task) only, so concurrent blocks
     don't disturb each other.
+
+    Parameters
+    ----------
+    name : {"auto", "reference", "mojo"}
+        Backend to use: the Mojo kernels with a fallback to the reference
+        backend (``"auto"``), the plain-torch ``"reference"`` backend, or the
+        Mojo kernels only (``"mojo"``).
     """
     # from this generator, past contextlib's __enter__, to the `with` statement
     token = _override.set(_validated(name, "backend", stacklevel=3))

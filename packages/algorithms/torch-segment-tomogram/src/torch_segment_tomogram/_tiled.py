@@ -53,7 +53,7 @@ def forward_tta(x: torch.Tensor, k: int) -> torch.Tensor:
 
 
 def inverse_tta(x: torch.Tensor, k: int) -> torch.Tensor:
-    """Undo :func:`forward_tta`."""
+    """Undo `forward_tta`."""
     if _TURN_ZY[k]:
         x = x.flip(0, 1)
     if _FLIP_Y[k]:

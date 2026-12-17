@@ -22,7 +22,22 @@ def _safe_to_numeric(col: pd.Series) -> pd.Series:
 
 
 def read(table_file: str, table_map_file: str | None = None) -> pd.DataFrame:
-    """Read a dynamo table file into a pandas dataframe."""
+    """Read a dynamo table file into a pandas dataframe.
+
+    Parameters
+    ----------
+    table_file : str
+        Path of the ``.tbl`` table file.
+    table_map_file : str | None
+        Path of a table map file (``.doc``) mapping tomogram indices to
+        tomogram files. If given and the file exists, its ``tomo_file``
+        column is merged into the table.
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per particle, one column per Dynamo table column.
+    """
     # Read into dataframe
     df = pd.read_csv(table_file, header=None, sep=r"\s+")
 
@@ -42,7 +57,19 @@ def read(table_file: str, table_map_file: str | None = None) -> pd.DataFrame:
 
 
 def write(df: pd.DataFrame, filename: str) -> None:
-    """Write a dynamo table file from a pandas DataFrame."""
+    """Write a dynamo table file from a pandas DataFrame.
+
+    Dynamo table columns missing from ``df`` are filled with defaults. If ``df``
+    has a ``tomo_file`` column, a table map file (``.doc``) is written next to
+    the table.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Table to write, with columns named as Dynamo's table columns.
+    filename : str
+        Path of the table file to write; ``.tbl`` is appended if missing.
+    """
     # Get n rows
     n_rows = df.shape[0]
 

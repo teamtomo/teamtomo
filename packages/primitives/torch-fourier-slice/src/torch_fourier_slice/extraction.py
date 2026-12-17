@@ -21,7 +21,7 @@ Shared parameters (both forms):
   vectors. Each matrix rotates the slice's
   frequency coordinates (image frame) into the volume frame, a passive
   rotation: the slice extracted with R is that of the volume rotated by R^T.
-  The real-space :func:`.project_3d_to_2d` takes the active rotation R.
+  The real-space `project_3d_to_2d` takes the active rotation R.
 - ``shifts_3d``: optional ``(bp, 3)`` zyx shifts in the volume frame (before
   rotation); ``shifts_2d``: optional ``(bp, 2)`` yx shifts in the projection
   plane (after rotation). The multi-channel form also takes ``(bv, bp, 3)`` /
@@ -181,12 +181,59 @@ def extract_central_slices_rfft_3d(
 ) -> torch.Tensor:
     """Extract 2D central slices from one 3D rfft volume.
 
-    ``volume_rfft`` is a complex rfft volume ``(d, h, w)`` with DC at the origin
-    (``w = h//2+1``, cubic, any side); its device selects the CPU/GPU backend. See the
-    module docstring for the shared pose / sampling parameters.
+    The Fourier-slice theorem's forward direction. Differentiable w.r.t. the
+    volume, ``rotation_matrices``, both shifts and ``transform_matrix``.
 
-    Returns complex ``(bp, h, w)`` central slices (rfft, DC at origin) on the
-    input device.
+    Parameters
+    ----------
+    volume_rfft : torch.Tensor
+        Complex rfft volume ``(d, h, w)`` with DC at the origin (no fftshift),
+        ``w = h // 2 + 1``, cubic, of any side. Its device selects the CPU/GPU
+        backend.
+    rotation_matrices : torch.Tensor
+        Real ``(3, 3)`` or ``(bp, 3, 3)`` zyx rotation matrices. Each rotates the
+        slice's frequency coordinates from the image frame into the volume frame (a
+        passive rotation): the slice extracted with ``R`` is that of the volume rotated
+        by ``R.T``. `project_3d_to_2d` takes the active rotation ``R`` for the same
+        image.
+    shifts_3d : torch.Tensor | None
+        Optional ``(bp, 3)`` zyx shifts in the volume frame, applied before the
+        rotation.
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` yx shifts in the image plane, applied after the
+        rotation.
+    output_shape : tuple[int, int] | None
+        Real-space ``(h_out, h_out)`` shape of the slices, square, of any side;
+        defaults to ``(h, h)``. The volume and the slices share a pixel size,
+        so slice frequency index ``k`` samples the volume at ``k * h / h_out``:
+        a volume padded to twice the output's side is oversampled twofold.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to sample; output
+        pixels beyond it are zero. Defaults to ``0.5``; ``None`` keeps every
+        frequency, the slice corners included.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
+    transform_matrix : torch.Tensor | None
+        Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx):
+        the slice is the DFT of the image whose value at ``r`` is the
+        unmagnified projection's at ``A r``. Each pixel at frequency ``k``
+        samples ``(A^-1)^T k``, and its value carries the ``1 / |det A|`` of
+        that change of variables. Differentiable.
+    apply_ewald_curvature : bool
+        If True, bend the central slice onto an Ewald sphere. If False (default),
+        use a flat central slice.
+    ewald_voltage_kv : float
+        Acceleration voltage in kV (default 300.0); sets the wavelength.
+    ewald_flip_sign : bool
+        If True, flip the sign of the Ewald curvature.
+    ewald_px_size : float
+        Pixel size in Angstroms / pixel.
+
+    Returns
+    -------
+    slices : torch.Tensor
+        Complex ``(bp, h_out, h_out // 2 + 1)`` central slices (rfft, DC at
+        the origin), on the input device.
 
     Notes
     -----
@@ -234,12 +281,57 @@ def extract_central_slices_rfft_3d_multichannel(
 ) -> torch.Tensor:
     """Extract 2D central slices from a batch of 3D rfft volumes.
 
-    ``volume_rfft`` is ``(bv, d, h, w)`` (complex rfft, DC at origin). Poses are
-    shared across volumes (``rotation_matrices (bp, 3, 3)``) or per-volume
-    (``(bv, bp, 3, 3)``). See the module docstring for the shared parameters.
+    As `extract_central_slices_rfft_3d`, for ``bv`` volumes at once, with
+    poses shared across the volumes or given per volume.
 
-    Returns complex ``(bp, bv, h, w)`` central slices (pose-major) on the input
-    device.
+    Parameters
+    ----------
+    volume_rfft : torch.Tensor
+        Complex rfft volumes ``(bv, d, h, w)``, DC at the origin.
+    rotation_matrices : torch.Tensor
+        Real ``(bp, 3, 3)`` (shared) or ``(bv, bp, 3, 3)`` (per volume) zyx rotation
+        matrices. Each rotates the slice's frequency coordinates from the image frame
+        into the volume frame (a passive rotation): the slice extracted with ``R`` is
+        that of the volume rotated by ``R.T``. `project_3d_to_2d` takes the active
+        rotation ``R`` for the same image.
+    shifts_3d : torch.Tensor | None
+        Optional ``(bp, 3)`` or ``(bv, bp, 3)`` zyx shifts in the volume frame, applied
+        before the rotation.
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` or ``(bv, bp, 2)`` yx shifts in the image plane, applied
+        after the rotation.
+    output_shape : tuple[int, int] | None
+        Real-space ``(h_out, h_out)`` shape of the slices, square, of any side;
+        defaults to ``(h, h)``. The volume and the slices share a pixel size,
+        so slice frequency index ``k`` samples the volume at ``k * h / h_out``:
+        a volume padded to twice the output's side is oversampled twofold.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to sample; output
+        pixels beyond it are zero. Defaults to ``0.5``; ``None`` keeps every
+        frequency, the slice corners included.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
+    transform_matrix : torch.Tensor | None
+        Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx):
+        the slice is the DFT of the image whose value at ``r`` is the
+        unmagnified projection's at ``A r``. Each pixel at frequency ``k``
+        samples ``(A^-1)^T k``, and its value carries the ``1 / |det A|`` of
+        that change of variables. Differentiable.
+    apply_ewald_curvature : bool
+        If True, bend the central slice onto an Ewald sphere. If False (default),
+        use a flat central slice.
+    ewald_voltage_kv : float
+        Acceleration voltage in kV (default 300.0); sets the wavelength.
+    ewald_flip_sign : bool
+        If True, flip the sign of the Ewald curvature.
+    ewald_px_size : float
+        Pixel size in Angstroms / pixel.
+
+    Returns
+    -------
+    slices : torch.Tensor
+        Complex ``(bp, bv, h_out, h_out // 2 + 1)`` central slices
+        (pose-major), on the input device.
 
     Notes
     -----
@@ -298,28 +390,39 @@ def extract_central_lines_rfft_3d(
 ) -> torch.Tensor:
     """Extract 1D central lines from one 3D rfft volume.
 
+    A central line is the central slice collapsed to its DC row: a line
+    through the origin of the 3D transform. It needs only a direction, not a
+    rotation. Differentiable w.r.t. the volume, ``directions`` and
+    ``shifts_3d``.
+
     Parameters
     ----------
     volume_rfft : torch.Tensor
-        Complex rfft volume ``(d, h, w)`` (DC at origin, cubic). Its device
+        Complex rfft volume ``(d, h, w)``, DC at the origin, cubic. Its device
         selects the CPU/GPU backend.
     directions : torch.Tensor
-        Real ``(3,)`` / ``(bp, 3)`` zyx **unit** direction vectors on the sphere;
-        the line is sampled along ``k = s * u``. ``bp`` is the number of
-        lines. A non-unit ``u`` rescales the line's frequency sampling.
+        Real ``(3,)`` or ``(bp, 3)`` zyx unit vectors ``u``; each line is sampled along
+        ``k = s * u``. A direction poses a line in real and Fourier space
+        alike. A non-unit ``u`` rescales the line's frequency sampling.
     shifts_3d : torch.Tensor | None
-        Optional ``(bp, 3)`` zyx shifts in the volume frame; applied as the
+        Optional ``(bp, 3)`` zyx shifts in the volume frame, applied as the
         ``s * (u . t)`` phase ramp of each line.
     output_length : int | None
-        Box length ``L`` of the line, even or odd; the line is the rfft half-line of
-        length ``L//2+1``. Defaults to the volume side ``h``. Line frequency
-        index ``k`` samples the volume at ``k * h / L`` along the direction.
-    fftfreq_max, interpolation
-        As for the slice extraction (cutoff defaults to ``0.5``;
-        interpolation ``"linear"`` / ``"cubic"``).
+        Real-space length ``L`` of the lines, even or odd; each line is the
+        rfft half-line of length ``L // 2 + 1``. Defaults to the volume side
+        ``h``. Line frequency index ``k`` samples the volume at ``k * h / L``
+        along the direction.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to sample; samples
+        beyond it are zero. Defaults to ``0.5``.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
 
-    Returns complex ``(bp, w)`` lines (rfft half-line, DC at origin) on the input
-    device, where ``w = output_length//2 + 1``.
+    Returns
+    -------
+    lines : torch.Tensor
+        Complex ``(bp, L // 2 + 1)`` rfft half-lines, DC at the origin, on the
+        input device.
 
     Notes
     -----
@@ -355,10 +458,35 @@ def extract_central_lines_rfft_3d_multichannel(
 ) -> torch.Tensor:
     """Extract 1D central lines from a batch of 3D rfft volumes.
 
-    ``volume_rfft`` is ``(bv, d, h, w)``. Directions are shared across volumes
-    (``(bp, 3)``) or per-volume (``(bv, bp, 3)``).
+    As `extract_central_lines_rfft_3d`, for ``bv`` volumes at once.
 
-    Returns complex ``(bp, bv, w)`` lines (pose-major) on the input device.
+    Parameters
+    ----------
+    volume_rfft : torch.Tensor
+        Complex rfft volumes ``(bv, d, h, w)``, DC at the origin.
+    directions : torch.Tensor
+        Real ``(bp, 3)`` (shared) or ``(bv, bp, 3)`` (per volume) zyx unit vectors
+        ``u``; each line is sampled along ``k = s * u``. A direction poses a line in
+        real and Fourier space alike. A non-unit ``u`` rescales the line's frequency
+        sampling.
+    shifts_3d : torch.Tensor | None
+        Optional ``(bp, 3)`` or ``(bv, bp, 3)`` zyx shifts in the volume frame.
+    output_length : int | None
+        Real-space length ``L`` of the lines, even or odd; each line is the
+        rfft half-line of length ``L // 2 + 1``. Defaults to the volume side
+        ``h``. Line frequency index ``k`` samples the volume at ``k * h / L``
+        along the direction.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to sample; samples
+        beyond it are zero. Defaults to ``0.5``.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
+
+    Returns
+    -------
+    lines : torch.Tensor
+        Complex ``(bp, bv, L // 2 + 1)`` half-lines (pose-major), on the input
+        device.
 
     Notes
     -----
@@ -411,13 +539,36 @@ def extract_central_lines_rfft_2d(
 ) -> torch.Tensor:
     """Extract 1D central lines from one 2D rfft image.
 
-    ``image_rfft`` is complex ``(h, w)`` (DC at origin, ``w = h//2+1``).
-    ``directions`` are ``(2,)`` / ``(bp, 2)`` unit vectors; ``shifts_2d`` are
-    optional ``(bp, 2)`` image translations (phase ramp). Both are yx.
-    ``output_length`` is the line
-    length ``L`` (the image side ``h`` by default); line frequency index ``k``
-    samples the image at ``k * h / L`` along the direction. Returns complex
-    ``(bp, L // 2 + 1)`` half-lines on the input device.
+    ``line[s] = F(s * u)``: by the projection-slice theorem, the 1D DFT of the
+    image's projection onto the ``u`` axis (a row of its Radon transform).
+    Differentiable w.r.t. the image, ``directions`` and ``shifts_2d``.
+
+    Parameters
+    ----------
+    image_rfft : torch.Tensor
+        Complex rfft image ``(h, w)``, DC at the origin, ``w = h // 2 + 1``.
+        Its device selects the CPU/GPU backend.
+    directions : torch.Tensor
+        Real ``(2,)`` or ``(bp, 2)`` yx unit vectors ``u``; each line is sampled along
+        ``k = s * u``. A direction poses a line in real and Fourier space
+        alike.
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` yx translations of the image (a phase ramp).
+    output_length : int | None
+        Real-space length ``L`` of the lines, even or odd; each line is the
+        rfft half-line of length ``L // 2 + 1``. Defaults to the image side
+        ``h``. Line frequency index ``k`` samples the image at ``k * h / L``
+        along the direction.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to sample; samples
+        beyond it are zero. Defaults to ``0.5``.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
+
+    Returns
+    -------
+    lines : torch.Tensor
+        Complex ``(bp, L // 2 + 1)`` half-lines, on the input device.
 
     Notes
     -----
@@ -452,8 +603,34 @@ def extract_central_lines_rfft_2d_multichannel(
 ) -> torch.Tensor:
     """Extract 1D central lines from a batch of 2D rfft images.
 
-    ``image_rfft`` is ``(bv, h, w)``; directions shared ``(bp, 2)`` or per-image
-    ``(bv, bp, 2)``. Returns complex ``(bp, bv, w_out)`` (pose-major).
+    As `extract_central_lines_rfft_2d`, for ``bv`` images at once.
+
+    Parameters
+    ----------
+    image_rfft : torch.Tensor
+        Complex rfft images ``(bv, h, w)``, DC at the origin.
+    directions : torch.Tensor
+        Real ``(bp, 2)`` (shared) or ``(bv, bp, 2)`` (per image) yx unit vectors ``u``;
+        each line is sampled along ``k = s * u``. A direction poses a line in real and
+        Fourier space alike.
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` or ``(bv, bp, 2)`` yx translations of the images.
+    output_length : int | None
+        Real-space length ``L`` of the lines, even or odd; each line is the
+        rfft half-line of length ``L // 2 + 1``. Defaults to the image side
+        ``h``. Line frequency index ``k`` samples the image at ``k * h / L``
+        along the direction.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to sample; samples
+        beyond it are zero. Defaults to ``0.5``.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
+
+    Returns
+    -------
+    lines : torch.Tensor
+        Complex ``(bp, bv, L // 2 + 1)`` half-lines (pose-major), on the input
+        device.
 
     Notes
     -----

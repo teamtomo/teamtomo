@@ -1,5 +1,10 @@
 # torch-tsa-projection-matching
 
+[![License](https://img.shields.io/pypi/l/torch-tsa-projection-matching.svg?color=green)](https://github.com/teamtomo/teamtomo/blob/main/packages/algorithms/torch-tsa-projection-matching/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/torch-tsa-projection-matching.svg?color=green)](https://pypi.org/project/torch-tsa-projection-matching)
+[![Python Version](https://img.shields.io/pypi/pyversions/torch-tsa-projection-matching.svg?color=green)](https://python.org)
+[![CI](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml)
+
 Marker-free tilt-series alignment by projection matching in PyTorch.
 
 `torch-tsa-projection-matching` refines the per-tilt shifts of a

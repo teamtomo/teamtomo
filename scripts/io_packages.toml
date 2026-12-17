@@ -1,0 +1,49 @@
+# Groups and descriptions of the I/O packages on the documentation site's I/O
+# index page. Every package under packages/io/ must be listed here.
+#
+# `group` splits the I/O index page into sections.
+
+[[package]]
+name = "starfile"
+group = "Metadata"
+description = "Read and write STAR files as pandas DataFrames."
+
+[[package]]
+name = "imodmodel"
+group = "Metadata"
+description = "Read and write IMOD model files."
+
+[[package]]
+name = "mdocfile"
+group = "Metadata"
+description = "Read and write SerialEM mdoc metadata files."
+
+[[package]]
+name = "alnfile"
+group = "Metadata"
+description = "Read AreTomo alignment files."
+
+[[package]]
+name = "etomofiles"
+group = "Metadata"
+description = "Read IMOD etomo alignment files."
+
+[[package]]
+name = "dynamotable"
+group = "Metadata"
+description = "Read and write Dynamo table files."
+
+[[package]]
+name = "eerfile"
+group = "Images and models"
+description = "Read electron event representation (EER) files."
+
+[[package]]
+name = "emfile"
+group = "Images and models"
+description = "Read and write EM image files."
+
+[[package]]
+name = "mmdf"
+group = "Images and models"
+description = "Read and write macromolecular structure files (PDB, mmCIF) as DataFrames."

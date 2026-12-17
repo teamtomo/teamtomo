@@ -160,7 +160,7 @@ def count_directions(
     Parameters
     ----------
     directions : torch.Tensor
-        ``(..., 3)`` zyx vectors, e.g. from :func:`viewing_directions`. All
+        ``(..., 3)`` zyx vectors, e.g. from `viewing_directions`. All
         leading axes (particles, symmetry mates, ...) are pooled.
     resolution : int
         H3 resolution, 0 (coarsest) to 5.
@@ -231,7 +231,7 @@ def viewing_direction_density(
         H3 resolution, 0 (coarsest) to 5.
     symmetry_operators : torch.Tensor | None
         ``(n_operators, 3, 3)`` zyx point-group operators, e.g. from
-        :func:`torch_so3.point_group_operators`.
+        `torch_so3.point_group_operators`.
 
     Returns
     -------
@@ -364,7 +364,7 @@ def hemisphere_density(
     cells : torch.Tensor
         ``(n,)`` H3 cell indices at ``resolution``.
     values : torch.Tensor
-        ``(n,)`` value per cell, e.g. from :func:`viewing_direction_density`;
+        ``(n,)`` value per cell, e.g. from `viewing_direction_density`;
         cells not listed are 0.
     resolution : int
         H3 resolution of ``cells``.

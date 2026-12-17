@@ -1,14 +1,14 @@
 """Read electron event representation (EER) files in Python.
 
-- :func:`read` / :func:`read_frames` -- EER frames as numpy arrays.
-- :func:`render` -- frames summed to a target dose per output frame (numpy).
-- :func:`render_groups` -- the fast path: decode, render (optionally at 2x / 4x
+- `read` / `read_frames` -- EER frames as numpy arrays.
+- `render` -- frames summed to a target dose per output frame (numpy).
+- `render_groups` -- the fast path: decode, render (optionally at 2x / 4x
   super-resolution) and sum groups of frames into torch tensors, on CPU or
   GPU, yielded one group at a time.
-- :func:`read_header` -- the acquisition metadata (:class:`EERHeader`).
+- `read_header` -- the acquisition metadata (`EERHeader`).
 
 The decoder is native Mojo code where it is installed (Linux, Apple Silicon
-macOS), else ``tifffile`` + ``imagecodecs``; see :mod:`eerfile.backend`.
+macOS), else ``tifffile`` + ``imagecodecs``; see `eerfile.backend`.
 """
 
 import os
@@ -30,7 +30,18 @@ from .render_eer import render
 
 
 def read_header(file: str | os.PathLike) -> EERHeader:
-    """The acquisition metadata of an EER file (from its first page)."""
+    """The acquisition metadata of an EER file (from its first page).
+
+    Parameters
+    ----------
+    file: os.PathLike
+        The EER file.
+
+    Returns
+    -------
+    header: EERHeader
+        Parsed EER header.
+    """
     from ._tiff import read_layout
 
     return EERHeader.from_metadata(read_layout(file).metadata())

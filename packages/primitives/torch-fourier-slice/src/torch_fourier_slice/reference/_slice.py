@@ -111,7 +111,7 @@ def _select_pixels(x: torch.Tensor, keep: torch.Tensor | None) -> torch.Tensor:
 
 
 def _restore_index(keep: torch.Tensor | None, n_pixels: int) -> torch.Tensor | None:
-    """For :func:`_restore_pixels`: each pixel's position among the kept ones.
+    """For `_restore_pixels`: each pixel's position among the kept ones.
 
     The pixels that are not kept get ``n_kept``, one past the last.
     """
@@ -126,7 +126,7 @@ def _restore_index(keep: torch.Tensor | None, n_pixels: int) -> torch.Tensor | N
 def _restore_pixels(x: torch.Tensor, source: torch.Tensor | None) -> torch.Tensor:
     """``x (..., n_kept)`` back at its pixels in ``(..., n_pixels)``, 0 elsewhere.
 
-    ``source`` is the :func:`_restore_index` of the kept pixels; the others read
+    ``source`` is the `_restore_index` of the kept pixels; the others read
     a zero appended to ``x``.
     """
     if source is None:

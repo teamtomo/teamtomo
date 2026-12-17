@@ -13,15 +13,15 @@ Two backends:
 * **CUDA** -- ``tensor.data_ptr()`` is already a CUDA device VA, so it is
   passed straight through. Ordering between torch and the Mojo kernel is the
   stream's job: the launch is enqueued on torch's own current stream (see
-  :func:`stream_address`), so no device-wide synchronisation is needed.
+  `stream_address`), so no device-wide synchronisation is needed.
 * **Metal (MPS)** -- ``tensor.data_ptr()`` is the ``id<MTLBuffer>`` Obj-C
   object pointer, *not* a GPU VA (verified: ``object_getClassName`` reports
   ``AGXG...Buffer``). We recover the real VA the same way Mojo does
   internally: ``[MTLBuffer gpuAddress] + storage_offset_bytes`` (see
-  :func:`gpu_address`). Metal also evicts idle GPU heaps after ~1-1.5s, and
+  `gpu_address`). Metal also evicts idle GPU heaps after ~1-1.5s, and
   Mojo does not declare foreign (torch-owned) buffers to its compute encoder,
   so a kernel pointing at an evicted heap silently reads zeros and drops
-  writes. :func:`revive_heaps` touches each tensor with a tiny torch op right
+  writes. `revive_heaps` touches each tensor with a tiny torch op right
   before dispatch to force residency.
 
 Patterned on gabrieldemarmiesse/causal-conv1d-mojo's ``_mps.py``.

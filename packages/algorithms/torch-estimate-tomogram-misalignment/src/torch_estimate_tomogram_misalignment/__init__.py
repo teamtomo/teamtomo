@@ -3,7 +3,7 @@
 A PyTorch port of the misalignment scorer from easymode
 (https://github.com/mgflast/easymode): MissAlignment's patch-scoring network
 (https://github.com/warpem/miss-alignment) with weights pretrained by Mart
-So-Last on the easymode training collection. See :data:`CREDITS` for what to cite.
+So-Last on the easymode training collection. See `CREDITS` for what to cite.
 """
 
 from importlib.metadata import PackageNotFoundError, version

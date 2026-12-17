@@ -15,8 +15,8 @@ accumulation, for an insertion) on the real view of the array, and the first
 contraction with the weights.
 
 Two things keep those steps in the cache rather than in memory traffic. Callers
-process a chunk of poses at a time (:func:`pose_chunks`), and the samples of a
-chunk are cut into blocks (:func:`_blocked`) whose taps are adjacent, with the
+process a chunk of poses at a time (`pose_chunks`), and the samples of a
+chunk are cut into blocks (`_blocked`) whose taps are adjacent, with the
 tap axes before the sample axis of a block, so that every elementwise step
 runs along a long axis.
 """
@@ -58,10 +58,10 @@ def pose_chunks(
 ) -> Iterator[slice]:
     """Slices of the pose axis whose stencil taps fit the per-chunk budget.
 
-    Bounds the peak memory of :func:`gather` / :func:`scatter_add_` and, on the
+    Bounds the peak memory of `gather` / `scatter_add_` and, on the
     CPU, keeps their intermediates in the cache. At least one pose per chunk.
 
-    ``differentiated`` is the array a :func:`gather` reads, if it may get a
+    ``differentiated`` is the array a `gather` reads, if it may get a
     gradient: autograd then builds one gradient the size of the array per chunk,
     so a chunk has at least as many taps as the array has elements, which keeps
     that cost a fraction of the chunk's own.
@@ -159,7 +159,7 @@ def _stencil(
 
     ``k`` is ``(b, ..., n, ndim)`` and ``array_size`` the number of elements the
     indices must reach (every array of the batch together). Returns ``index (b,
-    ..., [t,] t, t, n)`` as :func:`_tap_indices` gives it, ``weights (b, ...,
+    ..., [t,] t, t, n)`` as `_tap_indices` gives it, ``weights (b, ...,
     ndim, t, n)``, differentiable in ``k``, and ``sign (b, ..., t, n)``: ``-1``
     where the x tap is read as a conjugate.
 
@@ -212,7 +212,7 @@ def _select_parts(array: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
 def _add_rows_(array: torch.Tensor, index: torch.Tensor, rows: torch.Tensor) -> None:
     """``array[index[i]] += rows[i]`` along dim 0, in place, repeats accumulated.
 
-    The device split of :func:`_select_parts`: the CPU's ``index_put_`` (with a
+    The device split of `_select_parts`: the CPU's ``index_put_`` (with a
     64-bit index) accumulates several times faster than its ``index_add_``.
     """
     if array.device.type == "cpu":
@@ -301,7 +301,7 @@ def new_arrays(
     ndim: int,
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Empty accumulators for :func:`scatter_add_`.
+    """Empty accumulators for `scatter_add_`.
 
     The real view ``(batch_size * size, 2)`` of the flattened data arrays and the
     flattened ``(weight_batch_size * size,)`` weight arrays: flat, so that the
@@ -326,9 +326,9 @@ def scatter_add_(
     sidelength: int,
     interpolation: str,
 ) -> None:
-    """Add the adjoint of :func:`gather` of ``values`` at ``k`` to ``data``.
+    """Add the adjoint of `gather` of ``values`` at ``k`` to ``data``.
 
-    ``data`` and ``weight_array`` are those of :func:`new_arrays`. ``values`` is
+    ``data`` and ``weight_array`` are those of `new_arrays`. ``values`` is
     complex ``(b, ...)``, ``k (b, ..., ndim)`` or ``(1, ..., ndim)`` (shared by
     the arrays) and the real ``weights`` broadcast to ``(b_w, ...)`` with ``k``'s
     samples, for the ``b_w`` weight arrays. Samples outside the Nyquist box are
@@ -369,7 +369,7 @@ def _symmetrise_(
     conjugate at the mirrored ``(-z, -y)`` point, which for a self-mirror point
     is the point itself (``_accumulate_3d`` / ``_accumulate_2d`` with
     ``friedel_double``); the real weights likewise. Applied to the accumulated
-    planes of the arrays of :func:`new_arrays`, which is the same sum: one read
+    planes of the arrays of `new_arrays`, which is the same sum: one read
     of the mirrored points, one accumulation.
     """
     size = math.prod(_array_shape(sidelength, ndim))
@@ -401,9 +401,9 @@ def finish_arrays(
     sidelength: int,
     ndim: int,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """The accumulated arrays of :func:`new_arrays` as the insertion returns them.
+    """The accumulated arrays of `new_arrays` as the insertion returns them.
 
-    Applies the Hermitian double-insert (:func:`_symmetrise_`). Returns the
+    Applies the Hermitian double-insert (`_symmetrise_`). Returns the
     complex ``(b, n, ..., n // 2 + 1)`` data and the real weight arrays of that
     shape, shared weights repeated for every array.
     """
@@ -426,7 +426,7 @@ def scatter(
     """Splat ``values (b, ...)`` and real ``weights`` into rfft arrays at ``k``.
 
     Returns the ``(b, n, ..., n // 2 + 1)`` data and weight arrays. The adjoint
-    of :func:`gather` (samples outside the Nyquist box are dropped), plus the
+    of `gather` (samples outside the Nyquist box are dropped), plus the
     reconstruction's Hermitian double-insert.
     """
     batch_size, ndim = values.shape[0], k.shape[-1]
