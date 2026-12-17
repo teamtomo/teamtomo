@@ -437,8 +437,11 @@ def estimate_motion_cross_correlation_patches(
 def _find_peaks(cross_corr: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """Peak position of each cross-correlation, to sub-pixel precision.
 
-    The whole-pixel maximum is refined with a parabola through it and its two
-    neighbors, separately in y and in x.
+    The whole-pixel maximum is refined with a Gaussian through it and its two
+    neighbors, separately in y and in x: a parabola through their logarithms. A
+    band-limited correlation peak is closer to a Gaussian than to a parabola, so
+    this has less bias than a parabola through the values themselves, which is
+    used where a neighbor is not positive.
 
     The cross-correlations come straight from an inverse FFT, so they are
     periodic: zero shift is at index 0 and a shift of -1 at the last index. The
@@ -468,7 +471,12 @@ def _find_peaks(cross_corr: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     center = cross_corr[batch, y, x]
 
     def offset(before: torch.Tensor, after: torch.Tensor) -> torch.Tensor:
-        curvature = before - 2 * center + after
+        positive = (before > 0) & (after > 0) & (center > 0)
+        tiny = torch.finfo(cross_corr.dtype).tiny
+        before = torch.where(positive, before.clamp(min=tiny).log(), before)
+        after = torch.where(positive, after.clamp(min=tiny).log(), after)
+        middle = torch.where(positive, center.clamp(min=tiny).log(), center)
+        curvature = before - 2 * middle + after
         safe = torch.where(curvature < 0, curvature, torch.ones_like(curvature))
         # the vertex of a parabola through a maximum lies within half a pixel
         vertex = (0.5 * (before - after) / safe).clamp(-0.5, 0.5)
