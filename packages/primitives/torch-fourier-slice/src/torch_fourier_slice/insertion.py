@@ -188,12 +188,63 @@ def insert_central_slices_rfft_3d(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 2D central slices into one 3D rfft volume.
 
-    ``image_rfft`` is ``(bp, h, w)`` complex rfft slices (DC at origin); its device
-    selects the backend. ``volume_shape`` is the real-space ``(d, d, d)`` shape of
-    the volume. See the module docstring for the pose / weight parameters.
+    The adjoint of `extract_central_slices_rfft_3d`: scatters the slices into
+    a Hermitian rfft volume and accumulates their weights alongside, for a
+    reconstruction as data / weights. Differentiable w.r.t. the slices,
+    ``weights``, ``rotation_matrices`` and both shifts.
 
-    Returns ``(volume, weight_volume)`` -- complex accumulated data and real
-    accumulated weights, both ``(d, d, d // 2 + 1)`` -- on the input device.
+    Parameters
+    ----------
+    image_rfft : torch.Tensor
+        Complex ``(bp, h, w)`` rfft slices, DC at the origin. Their device
+        selects the CPU/GPU backend.
+    volume_shape : tuple[int, int, int]
+        Real-space ``(d, d, d)`` shape of the volume, cubic, of any side. The
+        volume and the slices share a pixel size, so slice frequency
+        index ``k`` lands at ``k * d / h`` in the volume.
+    rotation_matrices : torch.Tensor
+        Real ``(3, 3)`` or ``(bp, 3, 3)`` zyx rotation matrices, as for
+        `extract_central_slices_rfft_3d` (passive): the transpose of the
+        matrices `backproject_2d_to_3d` takes for the same image.
+    shifts_3d : torch.Tensor | None
+        Optional ``(bp, 3)`` zyx shifts in the volume frame; the conjugate phase
+        ramp is applied (the adjoint of the forward shift).
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` yx shifts in the image plane; likewise conjugated.
+    weights : torch.Tensor | None
+        Optional real per-pixel weights matching ``image_rfft`` (e.g. CTF^2),
+        accumulated into the weight volume. Defaults to ones, which makes the
+        weight volume the sampling density.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to insert; input
+        samples beyond it are ignored. Defaults to ``0.5``; ``None`` keeps
+        every frequency.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
+    transform_matrix : torch.Tensor | None
+        Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx),
+        applied as in `extract_central_slices_rfft_3d`, with the same
+        ``1 / |det A|`` scale (the adjoint). On the weights the scale is the
+        area each magnified sample covers, so the weight volume stays the
+        unmagnified sampling density; on the data it cancels in data / weights,
+        which keeps the slices' own ``1 / |det A|``. Not differentiable: one
+        that requires grad raises.
+    apply_ewald_curvature : bool
+        If True, bend the central slice onto an Ewald sphere. If False (default),
+        use a flat central slice.
+    ewald_voltage_kv : float
+        Acceleration voltage in kV (default 300.0); sets the wavelength.
+    ewald_flip_sign : bool
+        If True, flip the sign of the Ewald curvature.
+    ewald_px_size : float
+        Pixel size in Angstroms / pixel.
+
+    Returns
+    -------
+    volume : torch.Tensor
+        Complex accumulated data ``(d, d, d // 2 + 1)``, on the input device.
+    weight_volume : torch.Tensor
+        Real accumulated weights, the same shape.
 
     Notes
     -----
@@ -243,12 +294,62 @@ def insert_central_slices_rfft_3d_multichannel(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 2D central slices into a batch of 3D rfft volumes.
 
-    ``image_rfft`` is ``(bp, bv, h, w)`` (pose-major); ``weights`` (if given)
-    matches it. Poses are shared (``rotation_matrices (bp, 3, 3)``) or per-volume
-    (``(bv, bp, 3, 3)``). See the module docstring for the shared parameters.
+    As `insert_central_slices_rfft_3d`, for ``bv`` volumes at once, with poses
+    shared across the volumes or given per volume.
 
-    Returns ``(volumes, weight_volumes)`` -- complex data and real weights, both
-    ``(bv, d, d, d // 2 + 1)`` -- on the input device.
+    Parameters
+    ----------
+    image_rfft : torch.Tensor
+        Complex ``(bp, bv, h, w)`` rfft slices (pose-major), DC at the origin.
+    volume_shape : tuple[int, int, int]
+        Real-space ``(d, d, d)`` shape of the volume, cubic, of any side. The
+        volume and the slices share a pixel size, so slice frequency
+        index ``k`` lands at ``k * d / h`` in the volume.
+    rotation_matrices : torch.Tensor
+        Real ``(bp, 3, 3)`` (shared) or ``(bv, bp, 3, 3)`` (per volume) zyx rotation
+        matrices, as for `extract_central_slices_rfft_3d` (passive): the transpose of
+        the matrices `backproject_2d_to_3d` takes for the same image.
+    shifts_3d : torch.Tensor | None
+        Optional ``(bp, 3)`` or ``(bv, bp, 3)`` zyx shifts in the volume frame; the
+        conjugate phase ramp is applied (the adjoint of the forward shift).
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` or ``(bv, bp, 2)`` yx shifts in the image plane; likewise
+        conjugated.
+    weights : torch.Tensor | None
+        Optional real per-pixel weights matching ``image_rfft`` (e.g. CTF^2),
+        accumulated into the weight volume. Defaults to ones, which makes the
+        weight volume the sampling density.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to insert; input
+        samples beyond it are ignored. Defaults to ``0.5``; ``None`` keeps
+        every frequency.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
+    transform_matrix : torch.Tensor | None
+        Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx),
+        applied as in `extract_central_slices_rfft_3d`, with the same
+        ``1 / |det A|`` scale (the adjoint). On the weights the scale is the
+        area each magnified sample covers, so the weight volume stays the
+        unmagnified sampling density; on the data it cancels in data / weights,
+        which keeps the slices' own ``1 / |det A|``. Not differentiable: one
+        that requires grad raises.
+    apply_ewald_curvature : bool
+        If True, bend the central slice onto an Ewald sphere. If False (default),
+        use a flat central slice.
+    ewald_voltage_kv : float
+        Acceleration voltage in kV (default 300.0); sets the wavelength.
+    ewald_flip_sign : bool
+        If True, flip the sign of the Ewald curvature.
+    ewald_px_size : float
+        Pixel size in Angstroms / pixel.
+
+    Returns
+    -------
+    volumes : torch.Tensor
+        Complex accumulated data ``(bv, d, d, d // 2 + 1)``, on the input
+        device.
+    weight_volumes : torch.Tensor
+        Real accumulated weights, the same shape.
 
     Notes
     -----
@@ -321,15 +422,48 @@ def insert_central_lines_rfft_3d(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 1D central lines into one 3D rfft volume.
 
-    ``lines`` is ``(bp, w)`` complex rfft half-lines (DC at origin); its device
-    selects the backend. ``directions`` are ``(3,)`` / ``(bp, 3)`` unit vectors
-    and ``shifts_3d`` volume-frame shifts, both zyx. ``volume_shape`` is the
-    real-space ``(d, d, d)`` shape of the volume. ``weights`` (optional, real,
-    matching ``lines``, ones by default) accumulate into a weight volume for
-    density compensation.
+    The adjoint of `extract_central_lines_rfft_3d`: scatters the lines into a
+    Hermitian rfft volume and accumulates their weights alongside, for density
+    compensation. Differentiable w.r.t. ``lines``, ``weights``, ``directions``
+    and ``shifts_3d``.
 
-    Returns ``(volume, weight_volume)`` -- complex accumulated data and real
-    accumulated weights, both ``(d, d, d // 2 + 1)`` -- on the input device.
+    Parameters
+    ----------
+    lines : torch.Tensor
+        Complex ``(bp, w)`` rfft half-lines, DC at the origin. Their device
+        selects the CPU/GPU backend.
+    volume_shape : tuple[int, int, int]
+        Real-space ``(d, d, d)`` shape of the volume, cubic, of any side. The
+        volume and the lines share a pixel size, so line frequency
+        index ``k`` lands at ``k * d / L`` in the volume.
+    directions : torch.Tensor
+        Real ``(3,)`` or ``(bp, 3)`` zyx unit vectors ``u``; each line is sampled along
+        ``k = s * u``. A direction poses a line in real and Fourier space
+        alike. A non-unit ``u`` rescales the line's frequency sampling.
+    shifts_3d : torch.Tensor | None
+        Optional ``(bp, 3)`` zyx shifts in the volume frame; the conjugate phase
+        ramp is applied (the adjoint of the forward shift).
+    weights : torch.Tensor | None
+        Optional real per-sample weights matching ``lines``, accumulated into
+        the weight volume. Defaults to ones, which makes it the sampling
+        density.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to insert; input
+        samples beyond it are ignored. Defaults to ``0.5``; ``None`` keeps
+        every frequency.
+    line_length : int | None
+        Real-space length ``L`` of the lines. Lengths ``2m`` and ``2m + 1``
+        give the same rfft width ``w``, so as for ``torch.fft.irfft`` it
+        defaults to the even ``2 * (w - 1)``; give it for odd lengths.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
+
+    Returns
+    -------
+    volume : torch.Tensor
+        Complex accumulated data ``(d, d, d // 2 + 1)``, on the input device.
+    weight_volume : torch.Tensor
+        Real accumulated weights, the same shape.
 
     Notes
     -----
@@ -369,11 +503,46 @@ def insert_central_lines_rfft_3d_multichannel(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 1D central lines into a batch of 3D rfft volumes.
 
-    ``lines`` is ``(bp, bv, w)`` (pose-major); ``weights`` (if given) matches it.
-    Directions are shared (``(bp, 3)``) or per-volume (``(bv, bp, 3)``).
+    As `insert_central_lines_rfft_3d`, for ``bv`` volumes at once.
 
-    Returns ``(volumes, weight_volumes)`` -- complex data and real weights, both
-    ``(bv, d, d, d // 2 + 1)`` -- on the input device.
+    Parameters
+    ----------
+    lines : torch.Tensor
+        Complex ``(bp, bv, w)`` rfft half-lines (pose-major), DC at the origin.
+    volume_shape : tuple[int, int, int]
+        Real-space ``(d, d, d)`` shape of the volume, cubic, of any side. The
+        volume and the lines share a pixel size, so line frequency
+        index ``k`` lands at ``k * d / L`` in the volume.
+    directions : torch.Tensor
+        Real ``(bp, 3)`` (shared) or ``(bv, bp, 3)`` (per volume) zyx unit vectors
+        ``u``; each line is sampled along ``k = s * u``. A direction poses a line in
+        real and Fourier space alike. A non-unit ``u`` rescales the line's frequency
+        sampling.
+    shifts_3d : torch.Tensor | None
+        Optional ``(bp, 3)`` or ``(bv, bp, 3)`` zyx shifts in the volume frame; the
+        conjugate phase ramp is applied (the adjoint of the forward shift).
+    weights : torch.Tensor | None
+        Optional real per-sample weights matching ``lines``, accumulated into
+        the weight volumes. Defaults to ones, which makes it the sampling
+        density.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to insert; input
+        samples beyond it are ignored. Defaults to ``0.5``; ``None`` keeps
+        every frequency.
+    line_length : int | None
+        Real-space length ``L`` of the lines. Lengths ``2m`` and ``2m + 1``
+        give the same rfft width ``w``, so as for ``torch.fft.irfft`` it
+        defaults to the even ``2 * (w - 1)``; give it for odd lengths.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
+
+    Returns
+    -------
+    volumes : torch.Tensor
+        Complex accumulated data ``(bv, d, d, d // 2 + 1)``, on the input
+        device.
+    weight_volumes : torch.Tensor
+        Real accumulated weights, the same shape.
 
     Notes
     -----
@@ -441,12 +610,46 @@ def insert_central_lines_rfft_2d(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 1D central lines into one 2D rfft image.
 
-    ``lines`` is complex ``(bp, w)``; ``directions`` are ``(2,)`` / ``(bp, 2)``
-    unit vectors; ``shifts_2d`` optional ``(bp, 2)`` translations (the
-    conjugate phase ramp is applied). Both are yx. ``image_shape`` is the
-    real-space ``(h, h)`` shape of the image. Returns ``(image, weight_image)``
-    -- complex data and real weights (ones by default), both
-    ``(h, h // 2 + 1)``.
+    The adjoint of `extract_central_lines_rfft_2d`: reconstructs an image from
+    its sinogram lines (2D direct Fourier inversion), accumulating the weights
+    alongside for density compensation. Differentiable w.r.t. ``lines``,
+    ``weights``, ``directions`` and ``shifts_2d``.
+
+    Parameters
+    ----------
+    lines : torch.Tensor
+        Complex ``(bp, w)`` rfft half-lines, DC at the origin. Their device
+        selects the CPU/GPU backend.
+    image_shape : tuple[int, int]
+        Real-space ``(h, h)`` shape of the image, square, of any side: line
+        frequency index ``k`` lands at ``k * h / L`` along the direction.
+    directions : torch.Tensor
+        Real ``(2,)`` or ``(bp, 2)`` yx unit vectors ``u``; each line is sampled along
+        ``k = s * u``. A direction poses a line in real and Fourier space
+        alike.
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` yx shifts in the image plane; likewise conjugated.
+    weights : torch.Tensor | None
+        Optional real per-sample weights matching ``lines``, accumulated into
+        the weight image. Defaults to ones, which makes it the sampling
+        density.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to insert; input
+        samples beyond it are ignored. Defaults to ``0.5``; ``None`` keeps
+        every frequency.
+    line_length : int | None
+        Real-space length ``L`` of the lines. Lengths ``2m`` and ``2m + 1``
+        give the same rfft width ``w``, so as for ``torch.fft.irfft`` it
+        defaults to the even ``2 * (w - 1)``; give it for odd lengths.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
+
+    Returns
+    -------
+    image : torch.Tensor
+        Complex accumulated data ``(h, h // 2 + 1)``, on the input device.
+    weight_image : torch.Tensor
+        Real accumulated weights, the same shape.
 
     Notes
     -----
@@ -485,9 +688,42 @@ def insert_central_lines_rfft_2d_multichannel(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Insert 1D central lines into a batch of 2D rfft images.
 
-    ``lines`` is ``(bp, bv, w)`` (pose-major); ``weights`` (if given) matches it.
-    Returns ``(images, weight_images)`` -- ``(bv, h, h // 2 + 1)`` -- on input
-    device.
+    As `insert_central_lines_rfft_2d`, for ``bv`` images at once.
+
+    Parameters
+    ----------
+    lines : torch.Tensor
+        Complex ``(bp, bv, w)`` rfft half-lines (pose-major), DC at the origin.
+    image_shape : tuple[int, int]
+        Real-space ``(h, h)`` shape of the images, square, of any side.
+    directions : torch.Tensor
+        Real ``(bp, 2)`` (shared) or ``(bv, bp, 2)`` (per image) yx unit vectors ``u``;
+        each line is sampled along ``k = s * u``. A direction poses a line in real and
+        Fourier space alike.
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` or ``(bv, bp, 2)`` yx shifts in the image plane; likewise
+        conjugated.
+    weights : torch.Tensor | None
+        Optional real per-sample weights matching ``lines``, accumulated into
+        the weight images. Defaults to ones, which makes it the sampling
+        density.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to insert; input
+        samples beyond it are ignored. Defaults to ``0.5``; ``None`` keeps
+        every frequency.
+    line_length : int | None
+        Real-space length ``L`` of the lines. Lengths ``2m`` and ``2m + 1``
+        give the same rfft width ``w``, so as for ``torch.fft.irfft`` it
+        defaults to the even ``2 * (w - 1)``; give it for odd lengths.
+    interpolation : str
+        ``"linear"`` (default) or ``"cubic"`` (Catmull-Rom).
+
+    Returns
+    -------
+    images : torch.Tensor
+        Complex accumulated data ``(bv, h, h // 2 + 1)``, on the input device.
+    weight_images : torch.Tensor
+        Real accumulated weights, the same shape.
 
     Notes
     -----

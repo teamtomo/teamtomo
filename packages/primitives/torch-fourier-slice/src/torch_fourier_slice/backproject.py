@@ -213,11 +213,54 @@ def backproject_2d_to_3d_multichannel(
 ) -> torch.Tensor:
     """Reconstruct a batch of real cubic volumes from real 2D images.
 
-    ``images`` is ``(bp, bv, d, d)`` (pose-major). Rotations are shared across
-    volumes (``(bp, 3, 3)``) or per-volume (``(bv, bp, 3, 3)``). See
-    `backproject_2d_to_3d` for the shared parameters.
+    As `backproject_2d_to_3d`, for ``bv`` volumes at once, with rotations
+    shared across the volumes or given per volume.
 
-    Returns real ``(bv, d, d, d)`` reconstructions on the input device.
+    Parameters
+    ----------
+    images : torch.Tensor
+        Real ``(bp, bv, d, d)`` square projection images (pose-major), centred
+        on pixel ``d // 2``.
+    rotation_matrices : torch.Tensor
+        Real ``(bp, 3, 3)`` (shared) or ``(bv, bp, 3, 3)`` (per volume) zyx
+        rotation matrices, as for `project_3d_to_2d_multichannel` (active).
+    shifts_3d : torch.Tensor | None
+        Optional ``(bp, 3)`` or ``(bv, bp, 3)`` zyx shifts in the volume frame; the
+        conjugate phase ramp is applied (the adjoint of the forward shift).
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` or ``(bv, bp, 2)`` yx shifts in the image plane; likewise
+        conjugated.
+    weights : torch.Tensor | None
+        Optional real per-pixel weights (e.g. CTF^2) on the *padded* rfft
+        slices, modulating each sample's contribution to the density.
+    pad_factor : float
+        Real-space padding applied before the transform; ``2.0`` (default)
+        doubles the box. Must be ``>= 1.0``.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to include; input
+        pixels beyond it are ignored. Defaults to ``0.5``; ``None`` keeps every
+        frequency.
+    interpolation : str
+        ``"linear"`` (trilinear, default) or ``"cubic"`` (tricubic Catmull-Rom).
+        The gridding correction follows this choice.
+    transform_matrix : torch.Tensor | None
+        Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx)
+        of the images, undone as in `backproject_2d_to_3d`. Not
+        differentiable: one that requires grad raises.
+    apply_ewald_curvature : bool
+        If True, bend the central slice onto an Ewald sphere. If False (default),
+        use a flat central slice.
+    ewald_voltage_kv : float
+        Acceleration voltage in kV (default 300.0); sets the wavelength.
+    ewald_flip_sign : bool
+        If True, flip the sign of the Ewald curvature.
+    ewald_px_size : float
+        Pixel size in Angstroms / pixel.
+
+    Returns
+    -------
+    volumes : torch.Tensor
+        Real ``(bv, d, d, d)`` reconstructions, on the input device.
 
     Notes
     -----
