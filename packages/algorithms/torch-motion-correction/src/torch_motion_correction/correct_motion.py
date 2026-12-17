@@ -94,7 +94,7 @@ def _spline(deformation_field: DeformationField) -> Literal["catmull_rom", "bspl
 
 
 def _frame_control_points(
-    deformation_field : DeformationField, n_frames: int
+    deformation_field: DeformationField, n_frames: int
 ) -> torch.Tensor:
     """The field's spatial control points at each frame's time, in Angstroms.
 

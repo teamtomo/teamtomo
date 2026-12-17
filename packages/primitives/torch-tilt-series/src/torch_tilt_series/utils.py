@@ -39,6 +39,7 @@ def subtract_plane(images: torch.Tensor) -> torch.Tensor:
     The fit uses coordinates centered on the image: on the full pixel grid
     the centered y, centered x and constant terms are orthogonal, so each
     coefficient is a sum over the image and no matrix is inverted.
+
     Parameters
     ----------
     images : torch.Tensor
