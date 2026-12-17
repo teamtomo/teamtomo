@@ -86,12 +86,11 @@ def fourier_rescale_3d(
     else:
         raise ValueError("Either target_spacing or target_shape must be specified")
 
-    # place image center at array indices [0, 0, 0] and compute centered rfft3
+    # place image center at array indices [0, 0, 0] and compute its rfft3
     # ifftshift moves the centre [n // 2] to [0]; fftshift would move [(n + 1) // 2]
     # there, one sample off along odd dimensions
     image = torch.fft.ifftshift(image, dim=(-3, -2, -1))
     dft = torch.fft.rfftn(image, dim=(-3, -2, -1))
-    dft = torch.fft.fftshift(dft, dim=(-3, -2))
 
     # Fourier pad/crop
     image_d, image_h, image_w = image.shape[-3:]
@@ -99,11 +98,11 @@ def fourier_rescale_3d(
         dft=dft,
         image_shape=(image_d, image_h, image_w),
         target_shape=target_shape,
+        fftshift=False,
     )
     new_shape = target_shape
 
     # transform back to real space and recenter
-    dft = torch.fft.ifftshift(dft, dim=(-3, -2))
     if preserve_mean:
         # we changed the number of elements in the FT so set norm='forward' to
         # deactivate default fft normalization by 1/n and normalize by correct factor
@@ -148,28 +147,38 @@ def fourier_rescale_rfft_3d(
     fftshift : bool
         Whether ``dft`` has its zero frequency in the centre of dims (-3, -2), as
         above. If False, it is at index 0, as ``torch.fft.rfftn`` returns it, and
-        so is the result's.
+        so is the result's. Either way the DFT is cropped or padded in place,
+        without shifting it.
 
     Returns
     -------
     torch.Tensor
-        The rescaled DFT
+        The rescaled DFT. When cropping it may be a (non-contiguous) view of
+        ``dft``: clone it before modifying either in place.
     """
-    if not fftshift:
-        dft = torch.fft.fftshift(dft, dim=(-3, -2))
     d, h, w = image_shape
     target_d, target_h, target_w = target_shape
 
     # Handle depth dimension (regular FFT dimension)
     if target_d != d:
         dft = fourier_rescale_dimension(
-            dft, dim=-3, source_dim_length=d, target_dim_length=target_d, is_rfft=False
+            dft,
+            dim=-3,
+            source_dim_length=d,
+            target_dim_length=target_d,
+            is_rfft=False,
+            fftshifted=fftshift,
         )
 
     # Handle height dimension (regular FFT dimension)
     if target_h != h:
         dft = fourier_rescale_dimension(
-            dft, dim=-2, source_dim_length=h, target_dim_length=target_h, is_rfft=False
+            dft,
+            dim=-2,
+            source_dim_length=h,
+            target_dim_length=target_h,
+            is_rfft=False,
+            fftshifted=fftshift,
         )
 
     # Handle width dimension (rfft dimension)
@@ -178,6 +187,4 @@ def fourier_rescale_rfft_3d(
             dft, dim=-1, source_dim_length=w, target_dim_length=target_w, is_rfft=True
         )
 
-    if not fftshift:
-        dft = torch.fft.ifftshift(dft, dim=(-3, -2))
     return dft
