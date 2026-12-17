@@ -5,6 +5,7 @@ import pytest
 import torch
 from torch_fourier_rescale import fourier_rescale_2d
 from torch_fourier_shift import fourier_shift_dft_2d
+from torch_grid_utils import next_fft_size
 from torch_grid_utils.patch_grid import patch_grid_lazy
 
 from torch_motion_correction.correct_motion import correct_motion
@@ -34,7 +35,6 @@ from torch_motion_correction.types import (
 )
 from torch_motion_correction.utils import (
     make_filtered_rfft,
-    next_fast_size,
     prepare_patch_filters,
 )
 
@@ -844,8 +844,8 @@ class TestFourierResolutionCropping:
         )
 
         assert working_shape == (
-            next_fast_size(round(shape[0] / 5)),
-            next_fast_size(round(shape[1] / 5)),
+            next_fft_size(round(shape[0] / 5)),
+            next_fft_size(round(shape[1] / 5)),
         )
         keep = torch.ones(expected.shape[-2:], dtype=torch.bool)
         if working_shape[0] % 2 == 0:

@@ -7,7 +7,11 @@ import torch
 from torch_fourier_filter.bandpass import bandpass_filter
 from torch_fourier_filter.envelopes import b_envelope
 from torch_fourier_rescale import fourier_rescale_rfft_2d
-from torch_grid_utils import soft_circle, spatial_frequency_to_fftfreq
+from torch_grid_utils import (
+    next_fft_size,
+    soft_circle,
+    spatial_frequency_to_fftfreq,
+)
 
 if TYPE_CHECKING:
     from torch_motion_correction.types import FourierFilterConfig
@@ -171,23 +175,6 @@ def prepare_patch_filters(
     return circle_mask, b_factor_envelope, bandpass
 
 
-def next_fast_size(n: int) -> int:
-    """Smallest size of at least ``n`` with no prime factor above 7.
-
-    FFTs of such sizes are several times faster than of sizes with a large prime
-    factor: on MPS, 441 = 3^2 7^2 takes a quarter of the time of 438 = 2 3 73.
-    """
-    size = max(n, 1)
-    while True:
-        remainder = size
-        for prime in (2, 3, 5, 7):
-            while remainder % prime == 0:
-                remainder //= prime
-        if remainder == 1:
-            return size
-        size += 1
-
-
 def make_filtered_rfft(
     shape: tuple[int, int],
     pixel_spacing: float,
@@ -200,12 +187,6 @@ def make_filtered_rfft(
 ]:
     """Return a function that masks, Fourier-crops and filters images of a shape.
 
-    The images (whole frames or patches) are masked and transformed at full
-    resolution. The rfft is then cropped to ``working_pixel_spacing`` and filtered
-    there, so the estimators cross-correlate or phase-shift the smaller array. The
-    crop loses nothing the band-pass keeps if ``working_pixel_spacing`` is at most
-    half the cutoff, ``fourier_filter.frequency_range[1] / 2``.
-
     Parameters
     ----------
     shape : tuple[int, int]
@@ -216,8 +197,9 @@ def make_filtered_rfft(
         B-factor and frequency-range parameters.
     working_pixel_spacing : float
         Pixel spacing in Angstroms to crop the rfft to, at most: the working size is
-        rounded up to a fast FFT size (``next_fast_size``), so the spacing returned
-        can be slightly finer. No crop if it is not coarser than ``pixel_spacing``.
+        rounded up to a fast FFT size (``torch_grid_utils.next_fft_size``), so the
+        spacing returned can be slightly finer. No crop if it is not coarser than
+        ``pixel_spacing``.
     mask_smoothing_fraction : float
         Circle-mask smoothing, see ``prepare_patch_filters``.
     device : torch.device, optional
@@ -236,8 +218,8 @@ def make_filtered_rfft(
     h, w = shape
     if working_pixel_spacing > pixel_spacing:
         # rounded up to a fast FFT size (a slightly finer spacing), never past h, w
-        hw = min(h, next_fast_size(round(h * pixel_spacing / working_pixel_spacing)))
-        ww = min(w, next_fast_size(round(w * pixel_spacing / working_pixel_spacing)))
+        hw = min(h, next_fft_size(round(h * pixel_spacing / working_pixel_spacing)))
+        ww = min(w, next_fft_size(round(w * pixel_spacing / working_pixel_spacing)))
     else:
         hw, ww = h, w
     mask, _, _ = prepare_patch_filters(
