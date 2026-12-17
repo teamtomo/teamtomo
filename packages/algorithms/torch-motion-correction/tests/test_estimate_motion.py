@@ -3,7 +3,9 @@
 import einops
 import pytest
 import torch
+from torch_fourier_rescale import fourier_rescale_2d
 from torch_fourier_shift import fourier_shift_dft_2d
+from torch_grid_utils import next_fft_size
 from torch_grid_utils.patch_grid import patch_grid_lazy
 
 from torch_motion_correction.correct_motion import correct_motion
@@ -31,7 +33,10 @@ from torch_motion_correction.types import (
     PatchSamplingConfig,
     XCRefinementConfig,
 )
-from torch_motion_correction.utils import prepare_patch_filters
+from torch_motion_correction.utils import (
+    make_filtered_rfft,
+    prepare_patch_filters,
+)
 
 
 @pytest.fixture
@@ -169,14 +174,40 @@ class TestEstimateGlobalMotion:
         )
         assert result.shape == (2, sample_image.shape[0], 1, 1)
 
-    def test_recovers_fractional_shifts(self):
+    def test_downsample_factor_is_deprecated(self, sample_image, pixel_spacing):
+        """downsample_factor still works, as a working pixel spacing."""
+        with pytest.warns(FutureWarning, match="downsample_factor is deprecated"):
+            deprecated = estimate_global_motion(
+                sample_image, pixel_spacing, downsample_factor=2
+            )
+        expected = estimate_global_motion(
+            sample_image, pixel_spacing, working_pixel_spacing=2 * pixel_spacing
+        )
+        torch.testing.assert_close(deprecated.data, expected.data)
+
+    def test_downsample_factor_and_working_pixel_spacing_conflict(
+        self, sample_image, pixel_spacing
+    ):
+        with pytest.raises(ValueError, match="not both"):
+            estimate_global_motion(
+                sample_image,
+                pixel_spacing,
+                downsample_factor=2,
+                working_pixel_spacing=3.0,
+            )
+
+    # a 2.5 A cutoff keeps 1 A/px, a 6 A one crops to the default 1.5 A/px
+    @pytest.mark.parametrize("cutoff", [2.5, 6.0])
+    def test_recovers_fractional_shifts(self, cutoff):
         """Peaks are refined to sub-pixel precision, also within a pixel of zero
         shift (where the periodic correlation's peak sits at its edges)."""
         movie, expected = _sub_pixel_movie()
         field = estimate_global_motion(
             movie,
             pixel_spacing=1.0,
-            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5)),
+            fourier_filter=FourierFilterConfig(
+                b_factor=0, frequency_range=(100, cutoff)
+            ),
         )
         estimated = field.data[:, :, 0, 0].T  # (t, 2) yx, pixels at 1 A/px
         assert (estimated - expected).abs().max() < 0.1  # whole-pixel: > 0.3
@@ -381,6 +412,7 @@ class TestEstimateMotionCrossCorrelationPatches:
             refinement=refinement,
             fourier_filter=fourier_filter,
             device=torch.device("cpu"),
+            working_pixel_spacing=pixel_spacing,  # no crop, as the naive version
         )
 
         # Independent naive re-implementation: re-sum the other t - 1 frames'
@@ -448,14 +480,17 @@ class TestEstimateMotionCrossCorrelationPatches:
             remove_mean(at_centers), remove_mean(expected_field), atol=1e-4, rtol=0
         )
 
-    def test_refines_shifts_below_a_pixel(self):
+    @pytest.mark.parametrize("cutoff", [2.5, 6.0])  # as for the global estimate
+    def test_refines_shifts_below_a_pixel(self, cutoff):
         movie, expected = _sub_pixel_movie()
         field, _ = estimate_motion_cross_correlation_patches(
             image=movie,
             pixel_spacing=1.0,
             patch_sampling=PatchSamplingConfig(patch_shape=(256, 256)),
             reference_strategy="middle_frame",
-            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5)),
+            fourier_filter=FourierFilterConfig(
+                b_factor=0, frequency_range=(100, cutoff)
+            ),
             refinement=XCRefinementConfig(
                 temporal_smoothing=False, outlier_rejection=False
             ),
@@ -787,6 +822,63 @@ class TestFourierResolutionCropping:
             device=torch.device("cpu"),
         )
         assert result.shape == (2, sample_image.shape[0], 2, 2)
+
+    @pytest.mark.parametrize("shape", [(32, 32), (33, 30)])
+    def test_crop_matches_rescaling_in_real_space(self, shape):
+        """Cropping the rfft gives the patches the optimizer cached when it
+        Fourier-rescaled them in real space, up to a phase ramp that is the same
+        for every frame (the rescale's centring), so the losses are the same."""
+        fourier_filter = FourierFilterConfig()  # 10 A cutoff, crops to 5 A/px
+        filtered_rfft, spacing, working_shape = make_filtered_rfft(
+            shape, 1.0, fourier_filter, working_pixel_spacing=5.0
+        )
+        images = torch.randn(3, *shape, generator=torch.Generator().manual_seed(0))
+
+        mask, _, _ = prepare_patch_filters(shape, 1.0, fourier_filter)
+        rescaled, _ = fourier_rescale_2d(images * mask, target_shape=working_shape)
+        _, b_factor_envelope, bandpass = prepare_patch_filters(
+            working_shape, spacing[0], fourier_filter
+        )
+        expected = (
+            torch.fft.rfftn(rescaled, dim=(-2, -1)) * bandpass * b_factor_envelope
+        )
+
+        assert working_shape == (
+            next_fft_size(round(shape[0] / 5)),
+            next_fft_size(round(shape[1] / 5)),
+        )
+        keep = torch.ones(expected.shape[-2:], dtype=torch.bool)
+        if working_shape[0] % 2 == 0:
+            keep[working_shape[0] // 2, :] = False
+        if working_shape[1] % 2 == 0:
+            keep[:, -1] = False
+        torch.testing.assert_close(
+            filtered_rfft(images).abs()[..., keep],
+            expected.abs()[..., keep],
+            atol=1e-4,
+            rtol=1e-4,
+        )
+
+    @pytest.mark.parametrize(
+        ("size", "working_pixel_spacing", "expected"),
+        [
+            (1024, 2.5, 441),  # 438 = 2 3 73 -> 3^2 7^2
+            (1024, 5.0, 224),  # 219 = 3 73 -> 2^5 7
+            (1024, 2.14, 512),  # already fast
+            (11, 1.08, 11),  # 10 would be fast, but rounds to 11 -> 12: no crop
+        ],
+    )
+    def test_working_size_is_a_fast_fft_size(
+        self, size, working_pixel_spacing, expected
+    ):
+        """The working size is rounded up to one with no prime factor above 7,
+        never past the image size, so the spacing is at most the one asked for."""
+        _, spacing, working_shape = make_filtered_rfft(
+            (size, size), 1.07, FourierFilterConfig(), working_pixel_spacing
+        )
+        assert working_shape == (expected, expected)
+        assert spacing[0] <= working_pixel_spacing
+        assert spacing == pytest.approx((1.07 * size / expected,) * 2)
 
     def test_cropped_and_uncropped_give_similar_final_field(
         self, sample_image, pixel_spacing
