@@ -8,6 +8,7 @@ from torch_tsa_projection_matching import (
     backproject,
     splat,
 )
+from torch_tsa_projection_matching import projection_matching as pm
 
 SIZE = 128
 SPACING = 20.0
@@ -105,3 +106,22 @@ def test_projection_matching_recovers_shifts(device):
     assert error < 5.0  # A, a quarter of a pixel
     assert result.correlation.min() > 0.2
     assert result.shift_updates.shape[1:] == (n, 2)
+
+
+@pytest.mark.parametrize("spacing", [20.0, 10.0, 5.0])
+def test_highpass_removes_the_mean_at_any_pixel_spacing(monkeypatch, spacing):
+    """The falloff below the high-pass cutoff must end at or above zero frequency."""
+    filters = []
+
+    def record(images, low, high, falloff):
+        filters.append((low, high, falloff))
+        return images
+
+    monkeypatch.setattr(pm, "preprocess_tilt_series_images", record)
+    geometry = geometry_with(torch.zeros(len(TILT_ANGLES), 2))
+    geometry.pixel_spacing = spacing
+    images = torch.randn(len(TILT_ANGLES), 32, 32)
+    align_by_projection_matching(images, geometry, thickness=200.0, n_iterations=1)
+    [(low, _, falloff)] = filters
+    assert low == pytest.approx(spacing / 800.0)
+    assert 0 < falloff <= low
