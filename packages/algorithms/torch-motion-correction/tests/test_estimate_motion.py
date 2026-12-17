@@ -827,7 +827,9 @@ class TestFourierResolutionCropping:
     def test_crop_matches_rescaling_in_real_space(self, shape):
         """Cropping the rfft gives the patches the optimizer cached when it
         Fourier-rescaled them in real space, up to a phase ramp that is the same
-        for every frame (the rescale's centring), so the losses are the same."""
+        for every frame (the rescale's centring), so the losses are the same.
+        Except on the Nyquist row and column of an even working size: the crop
+        keeps the source's complex value there, a real image's is real."""
         fourier_filter = FourierFilterConfig()  # 10 A cutoff, crops to 5 A/px
         filtered_rfft, spacing, working_shape = make_filtered_rfft(
             shape, 1.0, fourier_filter, working_pixel_spacing=5.0
@@ -847,8 +849,16 @@ class TestFourierResolutionCropping:
             next_fast_size(round(shape[0] / 5)),
             next_fast_size(round(shape[1] / 5)),
         )
+        keep = torch.ones(expected.shape[-2:], dtype=torch.bool)
+        if working_shape[0] % 2 == 0:
+            keep[working_shape[0] // 2, :] = False
+        if working_shape[1] % 2 == 0:
+            keep[:, -1] = False
         torch.testing.assert_close(
-            filtered_rfft(images).abs(), expected.abs(), atol=1e-4, rtol=1e-4
+            filtered_rfft(images).abs()[..., keep],
+            expected.abs()[..., keep],
+            atol=1e-4,
+            rtol=1e-4,
         )
 
     @pytest.mark.parametrize(

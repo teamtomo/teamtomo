@@ -258,9 +258,6 @@ def make_filtered_rfft(
                 dft, image_shape=(h, w), target_shape=(hw, ww)
             )
             dft = torch.fft.ifftshift(dft, dim=-2)
-            # the cropped Nyquist row and column are not those of a real image;
-            # a round trip at the (small) working size makes them so
-            dft = torch.fft.rfftn(torch.fft.irfftn(dft, s=(hw, ww)), dim=(-2, -1))
         return dft * combined_filter
 
     return filtered_rfft, spacing, (hw, ww)
