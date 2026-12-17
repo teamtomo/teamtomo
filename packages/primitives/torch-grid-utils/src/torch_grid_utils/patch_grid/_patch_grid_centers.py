@@ -152,7 +152,7 @@ def _patch_centers_2d(
             device=device,
         )
         for dim_length, patch_length, step in zip(
-            image_shape[-2:], patch_shape, patch_step
+            image_shape[-2:], patch_shape, patch_step, strict=False
         )
     )
     n_ph, n_pw = len(pc_h), len(pc_w)
@@ -202,7 +202,7 @@ def _patch_centers_3d(
             device=device,
         )
         for dim_length, patch_length, step in zip(
-            image_shape[-3:], patch_shape, patch_step
+            image_shape[-3:], patch_shape, patch_step, strict=False
         )
     )
     n_pd, n_ph, n_pw = len(pc_d), len(pc_h), len(pc_w)

@@ -9,6 +9,7 @@ from torch_grid_utils.patch_grid import patch_grid_lazy
 from torch_motion_correction.correct_motion import correct_motion, correct_motion_fast
 from torch_motion_correction.deformation_field import (
     DeformationField,
+    _fit_control_points,
     _subtract_mean_shift,
 )
 from torch_motion_correction.types import (
@@ -52,7 +53,8 @@ def estimate_global_motion(
         Integer factor to downsample (average pool) each frame before cross-correlation.
         The sub-pixel precision lost to downsampling may be acceptable in exchange for
         large reductions in per-frame compute and memory on very large movies. Default
-        is 1 (no downsampling).
+        is 1 (no downsampling). Each cross-correlation peak is refined to
+        sub-pixel precision with a parabola through it and its neighbors.
 
     Returns
     -------
@@ -121,15 +123,14 @@ def estimate_global_motion(
         cross_corr_fft = torch.conj(reference_fft) * frame_fft
         cross_corr = torch.fft.irfftn(cross_corr_fft, s=(h_ds, w_ds))
 
-        # Find peak position
-        peak_idx = torch.argmax(cross_corr.flatten())
-        peak_y, peak_x = divmod(peak_idx.item(), w_ds)
+        # Find peak position, refined to sub-pixel precision
+        peak_y, peak_x = _find_peaks(cross_corr[None])
 
         # Convert to shifts (handle wraparound)
-        shift_y = peak_y if peak_y <= h_ds // 2 else peak_y - h_ds
-        shift_x = peak_x if peak_x <= w_ds // 2 else peak_x - w_ds
+        shift_y = torch.where(peak_y <= h_ds // 2, peak_y, peak_y - h_ds)
+        shift_x = torch.where(peak_x <= w_ds // 2, peak_x, peak_x - w_ds)
 
-        shifts[frame_idx] = torch.tensor([shift_y, shift_x], device=device)
+        shifts[frame_idx] = torch.stack([shift_y[0], shift_x[0]])
 
     if verbose:
         print(
@@ -194,7 +195,9 @@ def estimate_motion_cross_correlation_patches(
     Returns
     -------
     DeformationField
-        Estimated deformation field with shape (2, t, gh, gw).
+        Estimated deformation field with shape (2, t, gh, gw). Its control points span
+        the whole image, and are fitted so the field passes through the shift measured
+        at each patch center.
     data_patch_positions: torch.Tensor
         (t, gh, gw, 3) patch center positions
     """
@@ -208,7 +211,6 @@ def estimate_motion_cross_correlation_patches(
     # frequency_range = fourier_filter.frequency_range
     ph, pw = patch_sampling.patch_shape
     step_h, step_w = patch_sampling.patch_step
-    sub_pixel_refinement = refinement.sub_pixel_refinement
     temporal_smoothing = refinement.temporal_smoothing
     smoothing_window_size = refinement.smoothing_window_size
     outlier_rejection = refinement.outlier_rejection
@@ -287,11 +289,20 @@ def estimate_motion_cross_correlation_patches(
     )
     combined_filter = bandpass * b_factor_envelope
 
-    # Initialize or update raw deformation field tensor
+    # Normalized (t, y, x) positions of the frames and patch centers, where the shifts
+    # are measured
+    frame_positions = torch.linspace(0, 1, steps=t, device=device)
+    patch_y = data_patch_positions[0, :, 0, 1].to(device, torch.float32) / (h - 1)
+    patch_x = data_patch_positions[0, 0, :, 2].to(device, torch.float32) / (w - 1)
+
+    # Shifts at the patch centers: zero, or those of the initial deformation field
     if initial_deformation_field is None:
         raw_field = torch.zeros((2, t, gh, gw), device=device)
     else:
-        raw_field = initial_deformation_field.resample((t, gh, gw)).data
+        tt, yy, xx = torch.meshgrid(frame_positions, patch_y, patch_x, indexing="ij")
+        with torch.no_grad():
+            raw_field = initial_deformation_field(torch.stack([tt, yy, xx], dim=-1))
+        raw_field = einops.rearrange(raw_field, "t gh gw yx -> yx t gh gw")
         if verbose:
             print(
                 "Using existing deformation field as base for cumulative motion "
@@ -308,15 +319,18 @@ def estimate_motion_cross_correlation_patches(
         patches = patches.to(device)
         return (patches - norm_mean) / norm_std
 
-    # For "mean_except_current", precompute the sum of every frame's patches once.
+    # For "mean_except_current", the sum of every frame's patches: the patches of
+    # the summed frames
     total_patches_sum = None
     if reference_strategy == "mean_except_current":
-        for other_frame_idx in range(t):
-            other_patches = _get_frame_patches(other_frame_idx)
-            if total_patches_sum is None:
-                total_patches_sum = other_patches.clone()
-            else:
-                total_patches_sum += other_patches
+        summed, _ = patch_grid_lazy(
+            images=image.sum(dim=0, keepdim=True),
+            patch_shape=(1, ph, pw),
+            patch_step=(1, step_h, step_w),
+            distribute_patches=patch_sampling.distribute_patches,
+        )
+        summed = einops.rearrange(summed[0], "1 gh gw 1 ph pw -> gh gw ph pw")
+        total_patches_sum = (summed.to(device) - t * norm_mean) / norm_std
     elif reference_strategy == "middle_frame":
         ref_patches_middle = _get_frame_patches(reference_frame) * mask
         ref_patches_fft_middle = (
@@ -354,20 +368,8 @@ def estimate_motion_cross_correlation_patches(
         cross_corr_fft = torch.conj(ref_patches_fft) * frame_patches_fft
         cross_corr = torch.fft.irfftn(cross_corr_fft, s=(ph, pw))
 
-        # Vectorized peak finding for all patches
-        # Reshape to (gh*gw, ph*pw) for vectorized argmax
-        cross_corr_flat = cross_corr.view(gh * gw, ph * pw)
-        peak_indices = torch.argmax(cross_corr_flat, dim=1)  # (gh*gw,)
-
-        if sub_pixel_refinement:
-            # Use sub-pixel peak finding
-            peak_y, peak_x = _apply_sub_pixel_refinement(
-                cross_corr_flat, peak_indices, ph, pw
-            )
-        else:
-            # Use integer peak finding (as floats, like the sub-pixel peaks)
-            peak_y = (peak_indices // pw).to(cross_corr.dtype)
-            peak_x = (peak_indices % pw).to(cross_corr.dtype)
+        # Vectorized sub-pixel peak finding for all patches, (gh*gw,) each
+        peak_y, peak_x = _find_peaks(cross_corr.reshape(gh * gw, ph, pw))
 
         # Convert to shifts (handle wraparound)
         shift_y = torch.where(peak_y <= ph // 2, peak_y, peak_y - ph)
@@ -382,7 +384,6 @@ def estimate_motion_cross_correlation_patches(
             shift_y, shift_x = _apply_outlier_rejection(
                 shift_y, shift_x, outlier_threshold, frame_idx, verbose=verbose
             )
-
         # Add shifts to existing deformation field (cumulative motion correction)
         # Convert pixels to Angstroms
         shift_y = shift_y * pixel_spacing
@@ -422,79 +423,72 @@ def estimate_motion_cross_correlation_patches(
         )
         print(f"Estimated deformation field shape: {deformation_field_tensor.shape}")
 
-    deformation_field_tensor = _subtract_mean_shift(deformation_field_tensor)
-    return DeformationField(data=deformation_field_tensor), data_patch_positions
+    # The control points span the whole image while the shifts were measured at the
+    # patch centers, so fit control points that reproduce them there
+    control_points = _fit_control_points(
+        deformation_field_tensor,
+        positions=(frame_positions, patch_y, patch_x),
+        grid_type="catmull_rom",
+    )
+    control_points = _subtract_mean_shift(control_points)
+    return DeformationField(data=control_points), data_patch_positions
 
 
-def _apply_sub_pixel_refinement(
-    cross_corr: torch.Tensor,
-    peak_indices: torch.Tensor,
-    patch_height: int,
-    patch_width: int,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Apply sub-pixel refinement to peak positions using parabolic fitting.
+def _find_peaks(cross_corr: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Peak position of each cross-correlation, to sub-pixel precision.
+
+    The whole-pixel maximum is refined with a Gaussian through it and its two
+    neighbors, separately in y and in x: a parabola through their logarithms. A
+    band-limited correlation peak is closer to a Gaussian than to a parabola, so
+    this has less bias than a parabola through the values themselves, which is
+    used where a neighbor is not positive.
+
+    The cross-correlations come straight from an inverse FFT, so they are
+    periodic: zero shift is at index 0 and a shift of -1 at the last index. The
+    parabolic refinement therefore takes the peak's neighbors with wraparound,
+    so that the small shifts that sit at the array edges are refined too.
 
     Parameters
     ----------
     cross_corr : torch.Tensor
-        Cross-correlation values (gh*gw, ph*pw)
-    peak_indices : torch.Tensor
-        Integer peak indices (gh*gw,)
-    patch_height : int
-        Height of patches
-    patch_width : int
-        Width of patches
+        (n, h, w) cross-correlations.
 
     Returns
     -------
     peak_y: torch.Tensor
-        Refined y coordinates (gh*gw,)
+        (n,) peak rows, in [-0.5, h - 0.5).
     peak_x: torch.Tensor
-        Refined x coordinates (gh*gw,)
+        (n,) peak columns, in [-0.5, w - 0.5).
     """
-    num_patches = cross_corr.shape[0]
+    n, h, w = cross_corr.shape
+    peak_indices = torch.argmax(cross_corr.reshape(n, h * w), dim=1)
+    y = peak_indices // w
+    x = peak_indices % w
+    peak_y = y.to(cross_corr.dtype)
+    peak_x = x.to(cross_corr.dtype)
 
-    # Convert flat indices to 2D coordinates
-    peak_y_int = peak_indices // patch_width
-    peak_x_int = peak_indices % patch_width
+    batch = torch.arange(n, device=cross_corr.device)
+    center = cross_corr[batch, y, x]
 
-    # Initialize refined coordinates
-    peak_y_refined = peak_y_int.float()
-    peak_x_refined = peak_x_int.float()
+    def offset(before: torch.Tensor, after: torch.Tensor) -> torch.Tensor:
+        positive = (before > 0) & (after > 0) & (center > 0)
+        tiny = torch.finfo(cross_corr.dtype).tiny
+        before = torch.where(positive, before.clamp(min=tiny).log(), before)
+        after = torch.where(positive, after.clamp(min=tiny).log(), after)
+        middle = torch.where(positive, center.clamp(min=tiny).log(), center)
+        curvature = before - 2 * middle + after
+        safe = torch.where(curvature < 0, curvature, torch.ones_like(curvature))
+        # the vertex of a parabola through a maximum lies within half a pixel
+        vertex = (0.5 * (before - after) / safe).clamp(-0.5, 0.5)
+        return torch.where(curvature < 0, vertex, torch.zeros_like(vertex))
 
-    # Reshape cross_corr to 3D for easier neighborhood access
-    cross_corr_3d = cross_corr.view(num_patches, patch_height, patch_width)
-
-    # Apply sub-pixel refinement to each patch using parabolic fitting
-    for i in range(num_patches):
-        y_int = peak_y_int[i].item()
-        x_int = peak_x_int[i].item()
-
-        # Check bounds for parabolic fit (need 3x3 neighborhood)
-        if 1 <= y_int < patch_height - 1 and 1 <= x_int < patch_width - 1:
-            # Extract 3x3 neighborhood around peak
-            y_vals = cross_corr_3d[i, y_int - 1 : y_int + 2, x_int]
-            x_vals = cross_corr_3d[i, y_int, x_int - 1 : x_int + 2]
-
-            # Parabolic fit for y direction
-            if y_vals[2] != y_vals[0]:
-                y_offset = (
-                    0.5
-                    * (y_vals[0] - y_vals[2])
-                    / (y_vals[0] - 2 * y_vals[1] + y_vals[2])
-                )
-                peak_y_refined[i] += y_offset
-
-            # Parabolic fit for x direction
-            if x_vals[2] != x_vals[0]:
-                x_offset = (
-                    0.5
-                    * (x_vals[0] - x_vals[2])
-                    / (x_vals[0] - 2 * x_vals[1] + x_vals[2])
-                )
-                peak_x_refined[i] += x_offset
-
-    return peak_y_refined, peak_x_refined
+    peak_y = peak_y + offset(
+        cross_corr[batch, (y - 1) % h, x], cross_corr[batch, (y + 1) % h, x]
+    )
+    peak_x = peak_x + offset(
+        cross_corr[batch, y, (x - 1) % w], cross_corr[batch, y, (x + 1) % w]
+    )
+    return peak_y, peak_x
 
 
 def _apply_temporal_smoothing(
@@ -526,26 +520,11 @@ def _apply_temporal_smoothing(
     if window_size < 3:
         return deformation_field  # No smoothing for very small windows
 
-    # Apply Savitzky-Golay smoothing to each patch independently
-    smoothed_field = deformation_field.clone()
-
-    # Process each patch position
-    for gy in range(deformation_field.shape[2]):
-        for gx in range(deformation_field.shape[3]):
-            # Extract time series for this patch
-            y_series = deformation_field[0, :, gy, gx].detach().cpu().numpy()
-            x_series = deformation_field[1, :, gy, gx].detach().cpu().numpy()
-
-            # Apply Savitzky-Golay smoothing
-            if len(y_series) >= window_size:
-                smoothed_y = savgol_filter(y_series, window_size, 1)
-                smoothed_x = savgol_filter(x_series, window_size, 1)
-
-                # Convert back to torch and update
-                smoothed_field[0, :, gy, gx] = torch.from_numpy(smoothed_y).to(device)
-                smoothed_field[1, :, gy, gx] = torch.from_numpy(smoothed_x).to(device)
-
-    return smoothed_field
+    # Savitzky-Golay smoothing of each patch's shifts over time, in one call
+    smoothed = savgol_filter(
+        deformation_field.detach().cpu().numpy(), window_size, 1, axis=1
+    )
+    return torch.from_numpy(smoothed).to(device=device, dtype=deformation_field.dtype)
 
 
 def _apply_outlier_rejection(
@@ -594,12 +573,12 @@ def _apply_outlier_rejection(
     shift_x_flat = shift_x.flatten()
 
     # Interpolated medians, so two patches that disagree are judged symmetrically
-    median_y = torch.quantile(shift_y_flat, 0.5)
-    median_x = torch.quantile(shift_x_flat, 0.5)
+    median_y = _median(shift_y_flat)
+    median_x = _median(shift_x_flat)
     deviation_y = torch.abs(shift_y_flat - median_y)
     deviation_x = torch.abs(shift_x_flat - median_x)
-    spread_y = 1.4826 * torch.quantile(deviation_y, 0.5)
-    spread_x = 1.4826 * torch.quantile(deviation_x, 0.5)
+    spread_y = 1.4826 * _median(deviation_y)
+    spread_x = 1.4826 * _median(deviation_x)
 
     # Identify outliers in either direction
     outliers_y = (deviation_y > outlier_threshold * spread_y) & (deviation_y > 1.0)
@@ -608,36 +587,36 @@ def _apply_outlier_rejection(
     # If either X or Y is an outlier, mark the entire patch as outlier
     outliers_combined = outliers_y | outliers_x
 
-    # Count outliers
-    num_outliers_y = outliers_y.sum().item()
-    num_outliers_x = outliers_x.sum().item()
-    num_outliers_combined = outliers_combined.sum().item()
-    total_patches = shift_y_flat.numel()
-
-    if verbose and num_outliers_combined > 0:
+    if verbose and outliers_combined.any():
         print(
-            f"Frame {frame_idx}: Found {num_outliers_y} Y outliers, "
-            f"{num_outliers_x} X outliers, {num_outliers_combined} patches "
-            f"rejected (either X or Y outlier) out of {total_patches} patches"
+            f"Frame {frame_idx}: Found {int(outliers_y.sum())} Y outliers, "
+            f"{int(outliers_x.sum())} X outliers, {int(outliers_combined.sum())} "
+            f"patches rejected (either X or Y outlier) out of "
+            f"{shift_y_flat.numel()} patches"
         )
 
-    # Calculate means for replacement (excluding patches that are outliers
-    # in either direction)
-    valid_y = shift_y_flat[~outliers_combined]
-    valid_x = shift_x_flat[~outliers_combined]
+    # Replace both X and Y of an outlier patch with the means of the valid patches
+    # (the medians if none is valid); masked sums keep this on the device, without
+    # waiting for the outlier count
+    valid = (~outliers_combined).to(shift_y_flat.dtype)
+    n_valid = valid.sum()
+    mean_y = torch.where(
+        n_valid > 0, (shift_y_flat * valid).sum() / n_valid.clamp(min=1), median_y
+    )
+    mean_x = torch.where(
+        n_valid > 0, (shift_x_flat * valid).sum() / n_valid.clamp(min=1), median_x
+    )
+    corrected_shift_y = torch.where(outliers_combined, mean_y, shift_y_flat)
+    corrected_shift_x = torch.where(outliers_combined, mean_x, shift_x_flat)
+    return corrected_shift_y.view(shift_y.shape), corrected_shift_x.view(shift_x.shape)
 
-    mean_y = torch.mean(valid_y) if len(valid_y) > 0 else median_y
-    mean_x = torch.mean(valid_x) if len(valid_x) > 0 else median_x
 
-    # Replace outliers with means (replace both X and Y if either is an outlier)
-    corrected_shift_y_flat = shift_y_flat.clone()
-    corrected_shift_x_flat = shift_x_flat.clone()
+def _median(values: torch.Tensor) -> torch.Tensor:
+    """Median of a 1D tensor, the mean of the middle two for an even length.
 
-    corrected_shift_y_flat[outliers_combined] = mean_y
-    corrected_shift_x_flat[outliers_combined] = mean_x
-
-    # Reshape back to grid
-    corrected_shift_y = corrected_shift_y_flat.view(shift_y.shape)
-    corrected_shift_x = corrected_shift_x_flat.view(shift_x.shape)
-
-    return corrected_shift_y, corrected_shift_x
+    As ``torch.quantile(values, 0.5)``, without its check for NaNs, which waits
+    for the device.
+    """
+    ordered = torch.sort(values).values
+    n = values.numel()
+    return (ordered[(n - 1) // 2] + ordered[n // 2]) / 2

@@ -539,12 +539,10 @@ ERROR: file not found: tests/
 
 **Solutions:**
 
-1. Check `[tool.pytest.ini_options]` in `pyproject.toml`:
-
-   ```toml
-   [tool.pytest.ini_options]
-   testpaths = ["tests"]  # Should be relative to package root
-   ```
+1. Remove `[tool.pytest.ini_options]` from the package's `pyproject.toml`.
+   Every package is tested with the root configuration (`-c pyproject.toml` in
+   CI and the release workflow), which holds the warning policy; scope any
+   ignore the package needs there by module.
 
 2. Verify dependencies installed:
 

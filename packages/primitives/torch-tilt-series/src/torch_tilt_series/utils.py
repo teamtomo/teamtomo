@@ -1,6 +1,5 @@
 """Normalization and background-subtraction helpers for tilt-series images."""
 
-import einops
 import torch
 
 
@@ -37,6 +36,9 @@ def subtract_plane(images: torch.Tensor) -> torch.Tensor:
     fitting a plane to each `(h, w)` image and subtracting it. Batched over
     any leading dimensions; the plane is fit independently per image.
 
+    The fit uses coordinates centered on the image: on the full pixel grid
+    the centered y, centered x and constant terms are orthogonal, so each
+    coefficient is a sum over the image and no matrix is inverted.
     Parameters
     ----------
     images : torch.Tensor
@@ -49,22 +51,12 @@ def subtract_plane(images: torch.Tensor) -> torch.Tensor:
     """
     h, w = images.shape[-2:]
     device, dtype = images.device, images.dtype
+    y = torch.arange(h, device=device, dtype=dtype) - (h - 1) / 2  # sums to 0
+    x = torch.arange(w, device=device, dtype=dtype) - (w - 1) / 2  # sums to 0
 
-    y, x = torch.meshgrid(
-        torch.arange(h, device=device, dtype=dtype),
-        torch.arange(w, device=device, dtype=dtype),
-        indexing="ij",
-    )
-    ones = torch.ones(h * w, device=device, dtype=dtype)
-    design = torch.stack([y.reshape(-1), x.reshape(-1), ones], dim=-1)  # (h*w, 3)
-    pinv = torch.linalg.pinv(design)  # (3, h*w)
-
-    images_flat, ps = einops.pack([images], "* h w")
-    n = images_flat.shape[0]
-    targets = images_flat.reshape(n, h * w)
-    coeffs = targets @ pinv.T  # (n, 3)
-    plane = (coeffs @ design.T).reshape(n, h, w)
-
-    result = images_flat - plane
-    [result] = einops.unpack(result, ps, "* h w")
-    return result
+    mean = images.mean(dim=(-2, -1), keepdim=True)
+    a = (images.sum(dim=-1) * y).sum(dim=-1) / (w * (y**2).sum())
+    b = (images.sum(dim=-2) * x).sum(dim=-1) / (h * (x**2).sum())
+    plane_y = a[..., None, None] * y[:, None]
+    plane_x = b[..., None, None] * x[None, :]
+    return images - mean - plane_y - plane_x

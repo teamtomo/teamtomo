@@ -29,7 +29,7 @@ name = "torch-tsa-projection-matching"
 dynamic = ["version"]
 description = "Marker-free tilt-series alignment by projection matching in PyTorch"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
 authors = [{ name = "Josh Dickerson", email = "jdickerson@mrc-lmb.cam.ac.uk" }]
 # https://pypi.org/classifiers/
@@ -37,7 +37,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -76,10 +75,8 @@ repository = "https://github.com/teamtomo/teamtomo"
 # [project.entry-points."some.group"]
 # tomatoes = "torch_tsa_projection_matching:main_tomatoes"
 
-
 [tool.ruff]
 line-length = 88
-target-version = "py311"
 src = ["src"]
 
 [tool.ruff.lint]
@@ -98,12 +95,6 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["D", "S"]
 "docs/**/*.py" = ["D", "A"]
-
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = ["error"]
 
 # https://coverage.readthedocs.io/
 [tool.coverage.report]

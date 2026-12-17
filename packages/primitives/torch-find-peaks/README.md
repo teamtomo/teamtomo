@@ -51,6 +51,15 @@ Peaks can be returned as tensors, NumPy arrays or pandas DataFrames
 modules used for fitting are exported too, for building synthetic test data as
 above.
 
+## Changed in 0.7.0
+
+- `refine_peaks_2d()` and `refine_peaks_3d()` return the fitted widths in the
+  same order as the coordinates: `[amplitude, y, x, sigma_y, sigma_x]` and
+  `[amplitude, z, y, x, sigma_z, sigma_y, sigma_x]` (and the DataFrame columns
+  likewise). They used to come back as `sigma_x, sigma_y(, sigma_z)`. Nothing
+  raises: index the sigmas by name with `return_as="dataframe"`, or reverse
+  the last two (three) columns of the old output.
+
 ## License
 
 This project is licensed under the BSD 3-Clause License - see the LICENSE file for details.

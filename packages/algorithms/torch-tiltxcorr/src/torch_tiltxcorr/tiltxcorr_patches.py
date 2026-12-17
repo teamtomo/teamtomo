@@ -110,7 +110,9 @@ def tiltxcorr_patches(
     order = torch.argsort(tilt_angles)
     position = int((order == reference).nonzero())
     for branch in (order[position:], order[: position + 1].flip(0)):
-        for previous, current in zip(branch[:-1].tolist(), branch[1:].tolist()):
+        for previous, current in zip(
+            branch[:-1].tolist(), branch[1:].tolist(), strict=False
+        ):
             tracks[:, current] = _track_to_next_tilt(
                 images=tilt_series,
                 positions=tracks[:, previous],
@@ -165,7 +167,7 @@ def chop_tracks(
     order = torch.argsort(torch.as_tensor(tilt_angles, device=tracks_yx.device))
     step = segment_length - segment_overlap
     pieces, pieces_observed = [], []
-    for track, seen in zip(tracks_yx, observed):
+    for track, seen in zip(tracks_yx, observed, strict=False):
         tilts = order[seen[order]]  # observed tilts in angle order
         n = len(tilts)
         if n == 0:
@@ -257,13 +259,9 @@ def _stretch_patches(
     patches: torch.Tensor, tilt_axis_angle: float, scale: float
 ) -> torch.Tensor:
     """`apply_stretch_perpendicular_to_tilt_axis` for a `(n, h, w)` batch."""
-    stretched = apply_stretch_perpendicular_to_tilt_axis(
+    return apply_stretch_perpendicular_to_tilt_axis(
         patches, tilt_axis_angle=tilt_axis_angle, scale_factor=scale
-    )
-    # a (n, h, w) batch is sampled as n channels and comes back as (h, w, n)
-    if stretched.shape != patches.shape:
-        stretched = stretched.permute(2, 0, 1)
-    return stretched.contiguous()
+    ).contiguous()
 
 
 def _stretch_matrix(
@@ -271,9 +269,9 @@ def _stretch_matrix(
 ) -> torch.Tensor:
     """2x2 yx matrix scaling by `factor` perpendicular to the tilt axis."""
     m = (
-        R(tilt_axis_angle, yx=True, device=device)
+        R(tilt_axis_angle, device=device)
         @ S((1.0, factor), device=device)
-        @ R(-tilt_axis_angle, yx=True, device=device)
+        @ R(-tilt_axis_angle, device=device)
     )
     return m[:2, :2]
 

@@ -1,10 +1,12 @@
 import pandas as pd
+import pytest
 
 from torch_structure_manipulation import (
     annotate_bonding_environments,
     classify_structure_composition,
     get_scattering_provider_keys,
 )
+from torch_structure_manipulation.bonding import _PROTEIN_BONDING, _RNA_BONDING
 
 
 def _atoms(rows):
@@ -58,6 +60,67 @@ def test_rna_inter_residue_and_terminal_bonds():
     assert result.loc[1, "bonded_environments"] == "O(CP)"
     assert result.loc[2, "bonded_environments"] == "P(OO)"
     assert result.loc[5, "bonded_environments"] == "O(HC)"
+
+
+@pytest.mark.parametrize("include_hydrogens", [True, False])
+def test_glycosidic_nitrogen_has_no_hydrogen(include_hydrogens):
+    # In a nucleotide the base N bonded to C1' (purine N9, pyrimidine N1)
+    # carries no hydrogen, with or without explicit hydrogens in the model.
+    rows = []
+    for residue_id, (residue, glycosidic_n, ring_atoms) in enumerate(
+        [
+            ("A", "N9", ("C4", "C8")),
+            ("G", "N9", ("C4", "C8")),
+            ("U", "N1", ("C2", "C6")),
+            ("C", "N1", ("C2", "C6")),
+            ("DA", "N9", ("C4", "C8")),
+            ("DG", "N9", ("C4", "C8")),
+            ("DT", "N1", ("C2", "C6")),
+            ("DC", "N1", ("C2", "C6")),
+        ],
+        start=1,
+    ):
+        rows.append(("R", residue_id, residue, "C1'", "C"))
+        rows.append(("R", residue_id, residue, glycosidic_n, "N"))
+        rows.extend(("R", residue_id, residue, atom, "C") for atom in ring_atoms)
+    result = annotate_bonding_environments(
+        _atoms(rows), include_hydrogens=include_hydrogens
+    )
+
+    nitrogens = result[result["element"] == "N"]
+    assert len(nitrogens) == 8
+    assert set(nitrogens["bonded_environments"]) == {"N(CCC)"}
+
+
+def test_deoxyribose_and_thymine_hydrogen_counts():
+    df = _atoms(
+        [
+            ("D", 1, "DT", "C1'", "C"),
+            ("D", 1, "DT", "C2'", "C"),
+            ("D", 1, "DT", "C3'", "C"),
+            ("D", 1, "DT", "C4", "C"),
+            ("D", 1, "DT", "C5", "C"),
+            ("D", 1, "DT", "C6", "C"),
+            ("D", 1, "DT", "C7", "C"),
+        ]
+    )
+    result = annotate_bonding_environments(df).set_index("atom")
+    assert result.loc["C2'", "bonded_environments"] == "C(HHCC)"
+    assert result.loc["C5", "bonded_environments"] == "C(CCC)"
+
+
+@pytest.mark.parametrize(
+    "templates", [_PROTEIN_BONDING, _RNA_BONDING], ids=["protein", "rna"]
+)
+def test_residue_templates_are_symmetric(templates):
+    one_way = [
+        (residue, atom, neighbour)
+        for residue, template in templates.items()
+        for atom, neighbours in template.items()
+        for neighbour in neighbours
+        if atom not in template.get(neighbour, ())
+    ]
+    assert one_way == []
 
 
 def test_hydrogen_inclusion_is_deterministic():

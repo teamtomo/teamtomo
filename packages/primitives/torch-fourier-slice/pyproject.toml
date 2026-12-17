@@ -22,6 +22,8 @@ git_describe_command = "git describe --dirty --tags --long --match 'torch-fourie
 [tool.hatch.build.targets.wheel]
 only-include = ["src"]
 sources = ["src"]
+# Mojo sources ship and compile on first use; never ship a local build cache.
+exclude = ["**/__mojocache__"]
 
 # https://peps.python.org/pep-0621/
 [project]
@@ -29,7 +31,7 @@ name = "torch-fourier-slice"
 dynamic = ["version"]
 description = "Fourier slice extraction/insertion in PyTorch."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
 authors = [{ name = "Alister Burt", email = "alisterburt@gmail.com" }]
 # https://pypi.org/classifiers/
@@ -37,7 +39,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -46,28 +47,30 @@ classifiers = [
 # add your package dependencies here
 dependencies = [
     "torch",
-    "numpy",
-    "einops",
-    "torch_image_interpolation",
     "torch-grid-utils>=0.7.0",
     "torch-ctf",
+    # the Mojo kernels, wherever wheels exist; elsewhere (Windows, Intel macOS)
+    # the package falls back to the torch reference
+    "max>=26.7.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    "mojo==1.2.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    # builds, loads and launches the Mojo kernels, and says why when they cannot
+    # be used; installed everywhere, so that a missing Mojo is reported too
+    "teamtomo-mojo-utils",
 ]
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
 
-[project.optional-dependencies]
-mojo = [
-    "max>=26.5.0",
-    "mojo==1.0.0",
-]
-
 # https://peps.python.org/pep-0735/
 [dependency-groups]
 test = [
     "pytest",
     "pytest-cov",
+    "teamtomo-mojo-utils",             # For its test helpers (teamtomo_mojo_utils.testing)
+    "numpy>=2.3",
+    "einops",
+    "torch_image_interpolation",       # For the classic implementation in tests/_classic
     "torch-fourier-shell-correlation",
     "matplotlib",
     "scipy",
@@ -96,7 +99,6 @@ dev = [
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py312"
 src = ["src"]
 
 # https://docs.astral.sh/ruff/rules
@@ -145,12 +147,6 @@ pretty = true
 # [[tool.mypy.overrides]]
 # module = ["numpy.*",]
 # ignore_errors = true
-
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = ["error"]
 
 # https://coverage.readthedocs.io/
 [tool.coverage.report]

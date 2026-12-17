@@ -8,7 +8,7 @@ authors = [
     { name = "Alister Burt", email = "alisterburt@gmail.com" },
     { name = "Matthew Giammar", email = "mdgiammar@gmail.com" },
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "torch-grid-utils",
     "torch-affine-utils",
@@ -30,18 +30,31 @@ dependencies = [
     "torch-motion-correction",
     "torch-cryoeraser",
     "torch-refine-tilt-axis-angle",
-    "torch-segment-fiducials-2d",
+    "torch-segment-micrograph",
     "torch-tiltxcorr",
     "torch-local-resolution",
     "torch-fit-in-map",
     "torch-reconstruct-tomogram",
     "torch-ctf-estimation",
     "teamtomo-basemodel",
+    "teamtomo-mojo-utils; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "torch-calculate-electrostatic-potential",
     "torch-structure-manipulation",
     "torch-tsa-fit-to-tracks",
     "torch-tsa-fiducial-tracking",
     "torch-tsa-projection-matching",
+    "eerfile",
+    "emfile",
+    "dynamotable",
+    "mmdf",
+    "etomofiles",
+    "alnfile",
+    "imodmodel",
+    "mdocfile",
+    "starfile",
+    "teamtomo-orientation-distribution",
+    "torch-segment-tomogram",
+    "torch-estimate-tomogram-misalignment",
 ]
 
 # Force uv to use workspace versions of packages (instead of PyPI versions)
@@ -69,18 +82,31 @@ torch-2dtm = { workspace = true }
 torch-motion-correction = { workspace = true }
 torch-cryoeraser = { workspace = true }
 torch-refine-tilt-axis-angle = { workspace = true }
-torch-segment-fiducials-2d = { workspace = true }
+torch-segment-micrograph = { workspace = true }
 torch-tiltxcorr = { workspace = true }
 torch-local-resolution = { workspace = true }
 torch-fit-in-map = { workspace = true }
 torch-reconstruct-tomogram = { workspace = true }
 torch-ctf-estimation = { workspace = true }
 teamtomo-basemodel = { workspace = true }
+teamtomo-mojo-utils = { workspace = true }
 torch-calculate-electrostatic-potential = { workspace = true }
 torch-structure-manipulation = { workspace = true }
 torch-tsa-fit-to-tracks = { workspace = true }
 torch-tsa-fiducial-tracking = { workspace = true }
 torch-tsa-projection-matching = { workspace = true }
+eerfile = { workspace = true }
+emfile = { workspace = true }
+dynamotable = { workspace = true }
+mmdf = { workspace = true }
+etomofiles = { workspace = true }
+alnfile = { workspace = true }
+imodmodel = { workspace = true }
+mdocfile = { workspace = true }
+starfile = { workspace = true }
+teamtomo-orientation-distribution = { workspace = true }
+torch-segment-tomogram = { workspace = true }
+torch-estimate-tomogram-misalignment = { workspace = true }
 
 [tool.uv.workspace]
 members = [
@@ -89,6 +115,7 @@ members = [
     "packages/algorithms/*",
     "packages/wip/*",
     "packages/utils/*",
+    "packages/viz/*",
 ]
 
 [build-system]
@@ -113,6 +140,7 @@ git_describe_command = "git describe --dirty --tags --long --match 'teamtomo@v[0
 test = [
     "pytest",
     "pytest-cov",
+    "scipy",          # package 'torch-so3' testing dependency
     "urllib3",        # package 'torch-fourier-slice' testing dependency
     "ttsim3d>=0.4.2", # package 'torch-fourier-slice' testing dependency
 ]
@@ -138,6 +166,8 @@ docs = [
     "nbconvert>=7.16",
 ]
 
+# The one pytest configuration for every package: CI and the release workflow both
+# run with it (`-c pyproject.toml`), so packages must not add their own.
 [tool.pytest.ini_options]
 addopts = "-m 'not slow'"
 # pytest's defaults, plus the docs build output and the I/O package clones that
@@ -146,4 +176,25 @@ norecursedirs = [
     "*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}",
     "external", "site",
 ]
-markers = ["slow: marks tests as slow (deselect with '-m \"not slow\"')"]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "network: tests that require network access",
+]
+# Every warning is an error. An ignore names the module the warning is attributed
+# to (a regex), so it can't hide the same warning from another package. A warning
+# that points at its caller can't be scoped that way: the package's
+# tests/conftest.py ignores it for that package's tests instead.
+filterwarnings = [
+    "error",
+    # deprecations inside torch itself, e.g. torch.compile importing the
+    # deprecated torch.jit.script_method
+    'ignore::DeprecationWarning:torch(\.|$)',
+    # torch on a machine whose CUDA driver can't initialise
+    'ignore:CUDA initialization:UserWarning:torch(\.|$)',
+    # torch-ctf-estimation tests degenerate defocus fits on purpose
+    'ignore:Linear defocus gradient:UserWarning:torch_ctf_estimation(\.|$)',
+    # mrcfile<=1.5.4 sets ndarray.dtype, deprecated in numpy>=2.5
+    'ignore:Setting the dtype on a NumPy array has been deprecated:DeprecationWarning:mrcfile(\.|$)',
+    # torch-so3 can't use healpy on Windows
+    'ignore:healpy cannot be installed on Windows systems:UserWarning:torch_so3(\.|$)',
+]

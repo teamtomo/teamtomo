@@ -22,14 +22,24 @@ except ImportError:
     torch_ctf_estimation = None  # type: ignore[assignment]
 
 try:
+    import torch_estimate_tomogram_misalignment
+except ImportError:
+    torch_estimate_tomogram_misalignment = None  # type: ignore[assignment]
+
+try:
     import torch_refine_tilt_axis_angle
 except ImportError:
     torch_refine_tilt_axis_angle = None  # type: ignore[assignment]
 
 try:
-    import torch_segment_fiducials_2d
+    import torch_segment_micrograph
 except ImportError:
-    torch_segment_fiducials_2d = None  # type: ignore[assignment]
+    torch_segment_micrograph = None  # type: ignore[assignment]
+
+try:
+    import torch_segment_tomogram
+except ImportError:
+    torch_segment_tomogram = None  # type: ignore[assignment]
 
 try:
     import torch_tiltxcorr
@@ -66,8 +76,10 @@ __all__ = [
     "torch_motion_correction",
     "torch_cryoeraser",
     "torch_ctf_estimation",
+    "torch_estimate_tomogram_misalignment",
     "torch_refine_tilt_axis_angle",
-    "torch_segment_fiducials_2d",
+    "torch_segment_micrograph",
+    "torch_segment_tomogram",
     "torch_tiltxcorr",
     "torch_local_resolution",
     "torch_reconstruct_tomogram",

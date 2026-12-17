@@ -11,6 +11,7 @@ from torch_grid_utils.fft_shape import (
 from torch_grid_utils.fftfreq_grid import (
     dft_center,
     fftfreq_grid,
+    fftfreq_norm,
     fftfreq_shell_centers,
     fftfreq_to_dft_coordinates,
     fftfreq_to_spatial_frequency,
@@ -36,7 +37,7 @@ from torch_grid_utils.polar_grid import (
     polar_grid,
     polar_to_cartesian,
 )
-from torch_grid_utils.shapes_2d import circle, rectangle, square, wedge
+from torch_grid_utils.shapes_2d import circle, rectangle, soft_circle, square, wedge
 from torch_grid_utils.shapes_3d import cone, cube, cuboid, sphere
 
 try:
@@ -56,6 +57,7 @@ __all__ = [
     "dft_center",
     "fftfreq_grid",
     "fftfreq_grid_polar",
+    "fftfreq_norm",
     "fftfreq_shell_centers",
     "fftfreq_to_dft_coordinates",
     "fftfreq_to_spatial_frequency",
@@ -77,6 +79,7 @@ __all__ = [
     "polar_to_cartesian",
     "rectangle",
     "rfft_shape",
+    "soft_circle",
     "spatial_frequency_to_fftfreq",
     "sphere",
     "square",

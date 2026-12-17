@@ -89,14 +89,13 @@ def _generate_shifted_tilt_series(
         tilt_angles_deg = torch.linspace(-60, 60, steps=41)
 
     # Setup scope2detector transformation
-    M_scope2detector = Rz(tilt_axis_angle, zyx=True) @ Ry(tilt_angles_deg, zyx=True)
+    M_scope2detector = Rz(tilt_axis_angle) @ Ry(tilt_angles_deg)
 
     # Generate tilt series
     M_scope2detector_rot = M_scope2detector[:, :3, :3]
     tilt_series = project_3d_to_2d(
         volume=volume_in_scope,
         rotation_matrices=M_scope2detector_rot,
-        zyx_matrices=True,
     )
 
     # Generate random shifts with 0-degree tilt at 0 shift (anchor)
@@ -116,9 +115,10 @@ def _generate_shifted_tilt_series(
     "shift_magnitude, max_error",
     [
         (0.0, 0.05),  # zero shift baseline
-        (2.0, 0.4),  # small shifts
-        (5.0, 1.2),  # medium shifts
-        (10.0, 1.6),  # large shifts
+        (2.0, 0.25),  # small shifts
+        (5.0, 0.25),  # medium shifts
+        (10.0, 0.25),  # large shifts
+        (20.0, 0.25),  # the error must not grow with the size of the shifts
     ],
 )
 def test_tiltxcorr_shift_estimation(shift_magnitude: float, max_error: float):

@@ -33,17 +33,17 @@ def preprocess_tilt_series_images(
     images : torch.Tensor
         `(..., h, w)` tilt images.
     low : float
-        High-pass cutoff frequency, in cycles/pixel (0-0.5, 0.5 = Nyquist).
+        High-pass cutoff frequency in cycles per pixel (0-0.5, Nyquist at 0.5).
         The comparison against `low` is strict, so the default 0.0 already
         excludes the DC (zero-frequency/mean) term.
     high : float
-        Low-pass cutoff frequency, in cycles/pixel (0-0.5, 0.5 = Nyquist).
+        Low-pass cutoff frequency in cycles per pixel (0-0.5, Nyquist at 0.5).
         Default 0.5 (Nyquist). Frequencies are radial (Euclidean norm of the
         per-axis frequencies), so this also clips the diagonal/corner
         frequencies above the axis-aligned Nyquist radius, rather than
         passing the full rfft grid.
     falloff : float
-        Width, in cycles/pixel, of the cosine falloff at each
+        Width in cycles per pixel of the cosine falloff at each
         cutoff. Default 0.0: hard edges, i.e. the filter is binary
         (0.0/1.0) with no soft transition.
     bandpass_padding : int

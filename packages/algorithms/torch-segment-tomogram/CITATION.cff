@@ -1,0 +1,37 @@
+cff-version: 1.2.0
+title: "torch-segment-tomogram"
+message: >-
+  If you use this software, please cite the networks it runs (see references):
+  easymode (So-Last et al. 2026) and, for sv2 models, Ais (Last et al. 2024).
+type: software
+license: BSD-3-Clause
+repository-code: "https://github.com/teamtomo/teamtomo"
+authors:
+  - name: TeamTomo Developers
+references:
+  - type: article
+    title: "easymode: general pretrained networks for cellular cryo-ET"
+    journal: bioRxiv
+    year: 2026
+    doi: 10.64898/2026.05.19.726344
+    authors:
+      - family-names: So-Last
+        given-names: Mart G. F.
+      - family-names: Hale
+      - family-names: Burt
+        given-names: Alister
+      - family-names: Allegretti
+  - type: software
+    title: easymode
+    url: "https://github.com/mgflast/easymode"
+    authors:
+      - family-names: So-Last
+        given-names: Mart G. F.
+  - type: article
+    title: "Ais: streamlining segmentation of cryo-electron tomography datasets"
+    journal: eLife
+    year: 2024
+    doi: 10.7554/eLife.98552
+    authors:
+      - family-names: Last
+        given-names: Mart G. F.

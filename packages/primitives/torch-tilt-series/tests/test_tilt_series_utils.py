@@ -54,3 +54,25 @@ def test_subtract_plane_output_has_near_zero_slope():
     row_means = corrected.mean(dim=1)
     slope = row_means[-1] - row_means[0]
     assert slope.abs() < 0.5
+
+
+def test_subtract_plane_removes_plane_with_large_offset_at_realistic_size():
+    # raw cryo-EM images have a large mean; at realistic sizes a float32
+    # least-squares fit on uncentered coordinates loses the constant term
+    # and adds ramps instead of removing them
+    h, w = 904, 1272
+    y, x = torch.meshgrid(
+        torch.arange(h, dtype=torch.float32),
+        torch.arange(w, dtype=torch.float32),
+        indexing="ij",
+    )
+    noise = torch.randn(h, w, generator=torch.Generator().manual_seed(0))
+    image = 100.0 + 3.0 * y / h - 2.0 * x / w + noise
+
+    corrected = subtract_plane(image)
+    expected = subtract_plane(image.double())  # float64: well-conditioned
+    assert corrected.mean().abs() < 1e-3
+    assert torch.allclose(corrected.double(), expected, atol=1e-3)
+    # leftover ramps across the image are at the noise level
+    assert (corrected[-50:].mean() - corrected[:50].mean()).abs() < 0.05
+    assert (corrected[:, -50:].mean() - corrected[:, :50].mean()).abs() < 0.05

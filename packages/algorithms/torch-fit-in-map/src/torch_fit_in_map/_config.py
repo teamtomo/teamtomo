@@ -67,10 +67,12 @@ class ExhaustiveSearchConfig(BaseModelTeamTomo):
         Number of rotation matrices processed per GPU batch.  Reduce if you
         run out of VRAM; increase for faster throughput. Default is 16.
     symmetry : str
-        Point-group symmetry of the *reference* map, e.g. `"C1"`, `"C4"`,
-        `"D2"`, `"T"`, `"O"`, `"I"`.  The SO(3) search is restricted to
-        the corresponding asymmetric unit, reducing runtime by the symmetry
-        order.  Default `"C1"` performs a full SO(3) search.
+        Point-group symmetry of the *reference* map, e.g. ``"C1"``, ``"C4"``,
+        ``"D2"``, ``"T"``, ``"O"``, ``"I1"``-``"I4"``, in the frames of
+        ``torch_so3.point_group_operators`` (``"I"`` covers ``"I1"`` and
+        ``"I2"``).  The SO(3) search is restricted to the corresponding
+        asymmetric unit, reducing runtime by up to the symmetry order.
+        Default ``"C1"`` performs a full SO(3) search.
     n_start : int
         Number of top-scoring poses from the exhaustive search to keep. When
         used through `fit_map_in_map`, each is refined independently and the

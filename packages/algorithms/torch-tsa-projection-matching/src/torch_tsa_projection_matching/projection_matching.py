@@ -128,11 +128,12 @@ def align_by_projection_matching(
         max_shift = 0.25 * min(h, w) * spacing
     lowpass = min(0.5, spacing / lowpass_angstroms)
     if preprocess:
+        highpass = min(0.25, spacing / highpass_angstroms)
         images = preprocess_tilt_series_images(
             images,
-            low=min(0.25, spacing / highpass_angstroms),
+            low=highpass,
             high=lowpass,
-            falloff=0.02,
+            falloff=min(0.02, highpass),  # wider would pass the mean and gradients
         )
     mask = _taper(h, w, device)
     weighted = _ramp_filter(images * mask, tilt_series, lowpass)
@@ -345,8 +346,9 @@ def _remove_tomogram_translation(
     shifts: torch.Tensor, matrices: torch.Tensor
 ) -> torch.Tensor:
     """Remove the part of per-tilt shifts that a tomogram translation explains."""
-    a = matrices.reshape(-1, 3).double().cpu()
-    b = shifts.reshape(-1, 1).double().cpu()
+    # to the CPU first: MPS has no float64
+    a = matrices.reshape(-1, 3).cpu().double()
+    b = shifts.reshape(-1, 1).cpu().double()
     t = torch.linalg.lstsq(a, b).solution
     rigid = (a @ t).reshape(shifts.shape)
     return shifts - rigid.to(shifts.dtype).to(shifts.device)

@@ -8,7 +8,7 @@ When nt > 1, defocus_0 / gradient / angle can be 1D splines in t; otherwise scal
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal, TypeAlias
+from typing import Any, Literal
 
 import einops
 import torch
@@ -49,8 +49,8 @@ from torch_ctf_estimation.utils.fitting_bounds import (
     resolve_phase_shift_bounds,
 )
 
-# Type for 1D spline params; use Any to avoid two TypeAlias assignments
-_Spline1D: TypeAlias = Any
+# Type for 1D spline params
+type _Spline1D = Any
 
 
 @dataclass

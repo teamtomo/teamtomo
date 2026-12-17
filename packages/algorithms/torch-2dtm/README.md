@@ -46,10 +46,9 @@ image_dft = torch.fft.rfftn(image, dim=(0, 1))  # Shape: (128, 65)
 template_size = (64, 64, 64)
 template = torch.randn(*template_size, dtype=torch.float32)
 # The template centre (index d // 2) is moved to the array origin before the FFT,
-# then the two non-rfft dimensions are fftshifted
+# and the rfft is left with DC at the array origin (not fftshifted)
 template_dft = torch.fft.ifftshift(template, dim=(0, 1, 2))
-template_dft = torch.fft.rfftn(template_dft, dim=(0, 1, 2))
-template_dft = torch.fft.fftshift(template_dft, dim=(0, 1))  # Shape: (64, 64, 33)
+template_dft = torch.fft.rfftn(template_dft, dim=(0, 1, 2))  # Shape: (64, 64, 33)
 
 # 3. Create a batch of random rotation matrices with shape (b, 3, 3)
 num_orientations = 10
@@ -73,6 +72,14 @@ cross_correlation = torch_2dtm.match_template_dft_2d(
 
 ## Changed in 0.7.0
 
+- Requires `torch-fourier-slice>=0.7.0` and `torch-grid-utils>=0.7.0`.
+- `rotation_matrices` are zyx: they act on zyx column vectors, ordered like the
+  template's axes, as torch-fourier-slice 0.7.0 takes them. They used to be
+  xyz. Nothing raises: flip xyz matrices with `torch.flip(R, dims=(-2, -1))`.
+- `match_template_dft_2d` takes the template's rfft with DC at the array origin,
+  as `torch.fft.rfftn` returns it, following torch-fourier-slice 0.7.0. Drop the
+  `fftshift` from the template's preparation: a template prepared the old way
+  gives wrong cross-correlations without an error.
 - `match_template_dft_2d` requires `image_shape`, the real-space `(h, w)` of the
   image, since rfft widths `2k` and `2k + 1` are the same.
 - Odd image and template sizes are supported. Templates must be cubic and

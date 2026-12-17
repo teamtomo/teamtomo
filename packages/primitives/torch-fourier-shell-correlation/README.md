@@ -22,23 +22,36 @@ pip install torch-fourier-shell-correlation
 
 ```python
 import torch
-from torch_fourier_shell_correlation import fsc
+from torch_fourier_shell_correlation import (
+    fourier_shell_correlation,
+    fsc_auc,
+    fsc_frequencies,
+    fsc_from_sums,
+    fsc_resolution,
+    fsc_sums,
+)
 
-half_map_1 = torch.rand(64, 64, 64)
-half_map_2 = half_map_1 + 0.5 * torch.rand(64, 64, 64)
+half1, half2 = torch.rand(2, 64, 64, 64).unbind(0)
+curve = fourier_shell_correlation(half1, half2)  # (33,), shell k at k / 64 cycles/px
 
-# one correlation value per Fourier shell, from DC to Nyquist
-correlation = fsc(half_map_1, half_map_2)  # (33,)
+frequencies = fsc_frequencies(64, pixel_spacing=1.5)  # (33,) cycles per Å
+resolution = fsc_resolution(curve, pixel_spacing=1.5, threshold=0.143)  # Å
+auc = fsc_auc(curve)  # mean of max(FSC, 0) over non-DC shells, in [0, 1]
 
-# the same function computes Fourier ring correlation for 2D images
-frc = fsc(torch.rand(128, 128), torch.rand(128, 128))
+# accumulate FSC over many batches, weighting each pair by its power per shell
+sums = None
+for a, b in [(half1[None], half2[None])] * 3:
+    batch_sums = fsc_sums(a, b)  # pooled over the batch dimension
+    sums = batch_sums if sums is None else sums + batch_sums
+pooled_curve = fsc_from_sums(sums)
 ```
 
-Shell `i` of the output is at frequency `i / n` cycles per pixel for a box of
-size `n`. Convert to resolution in Å with your pixel size, for example using
-`torch_grid_utils.fftfreq_to_spatial_frequency`. An optional `fft_mask` restricts
-which Fourier components contribute, and `fourier_correlation` takes
-pre-computed Fourier transforms.
+`fsc_resolution` returns the first crossing below the threshold after the DC shell,
+linearly interpolated in frequency between shells. A curve that never crosses returns
+the resolution of the last shell (Nyquist, `2 * pixel_spacing`, for even box sizes).
+
+`directional_fsc(a, b, weight)` restricts the FSC to Fourier components selected by a
+per-component weight or mask in rfft layout, e.g. measured vs missing-wedge directions.
 
 ## License
 

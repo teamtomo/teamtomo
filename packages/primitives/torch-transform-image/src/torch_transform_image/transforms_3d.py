@@ -15,50 +15,35 @@ def affine_transform_image_3d(
     matrices: torch.Tensor,
     interpolation: Literal["nearest", "trilinear"],
     output_shape: Optional[tuple] = None,
-    zyx_matrices: bool = False,
 ) -> torch.Tensor:
-    """Resample a 3D image on a grid of voxel coordinates transformed by an affine.
+    """Resample a 3D image at affine-transformed voxel coordinates.
 
-    A grid of output voxel coordinates `[z, y, x]` is built, made homogeneous
-    (`[z, y, x, 1]`), left-multiplied by `matrices`, and the input image is
-    sampled at the resulting positions. The matrices therefore map output voxel
-    coordinates to positions in the input image; use `torch.linalg.inv` on a
-    matrix to transform the image itself by that matrix.
+    ``output[p] = image[M @ p]`` (a pull transform): the content moves by
+    ``M^-1``.
 
     Parameters
     ----------
     image : torch.Tensor
-        `(d, h, w)` image or `(c, d, h, w)` multichannel image.
+        ``(d, h, w)`` volume.
     matrices : torch.Tensor
-        `(..., 4, 4)` affine matrices acting on homogeneous voxel coordinates.
-        Batch dimensions must broadcast against the `(d, h, w)` output grid,
-        e.g. a single `(4, 4)` matrix or a `(b, 1, 1, 1, 4, 4)` batch.
+        ``(..., 4, 4)`` affine matrices acting on homogeneous ``zyxw`` column
+        vectors, ordered like the array axes, e.g. from
+        ``torch_affine_utils.transforms_3d``.
     interpolation : Literal["nearest", "trilinear"]
-        Interpolation mode used to sample `image`.
-    output_shape : tuple | None, optional
-        `(d, h, w)` shape of the output grid. Defaults to the shape of `image`.
-    zyx_matrices : bool, optional
-        If `True`, `matrices` act on `[z, y, x, 1]` coordinates (array dimension
-        order). If `False` (the default), they act on `[x, y, z, 1]`
-        coordinates and are reordered to `zyx` internally; the input tensor is
-        not modified.
+        Interpolation method.
+    output_shape : tuple | None
+        ``(d, h, w)`` of the output; defaults to the image's shape.
 
     Returns
     -------
     torch.Tensor
-        `(..., d, h, w)` transformed image, or `(..., d, h, w, c)` for a
-        multichannel input, where `...` are the batch dimensions of `matrices`.
+        ``(..., d, h, w)`` transformed volumes.
     """
     # grab image dimensions
     if output_shape:
         d, h, w = output_shape
     else:
         d, h, w = image.shape[-3:]
-
-    if not zyx_matrices:
-        matrices = matrices.clone()  # dont modify the input tensor
-        matrices[..., :3, :3] = torch.flip(matrices[..., :3, :3], dims=(-2, -1))
-        matrices[..., :3, 3] = torch.flip(matrices[..., :3, 3], dims=(-1,))
 
     # generate grid of pixel coordinates
     grid = coordinate_grid(image_shape=(d, h, w), device=image.device)
@@ -139,7 +124,6 @@ def rotate_then_shift_image_3d(
         image=image,
         matrices=matrix,
         interpolation=interpolation,
-        zyx_matrices=True,
     )
 
 
@@ -207,7 +191,6 @@ def shift_then_rotate_image_3d(
         image=image,
         matrices=matrix,
         interpolation=interpolation,
-        zyx_matrices=True,
     )
 
 
@@ -226,9 +209,9 @@ def _build_rotate_shift_matrix_3d(
 
     device = image_center.device
     rotation_matrix = (
-        Rx(rotate_zyx[2], zyx=True, device=device)
-        @ Ry(rotate_zyx[1], zyx=True, device=device)
-        @ Rz(rotate_zyx[0], zyx=True, device=device)
+        Rx(rotate_zyx[2], device=device)
+        @ Ry(rotate_zyx[1], device=device)
+        @ Rz(rotate_zyx[0], device=device)
     )
     translation_matrix = T(shift_zyx, device=device)
 

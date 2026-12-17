@@ -73,6 +73,9 @@ def fit_tilt_series(
     With only shifts refined (the default) the problem is linear least
     squares. Refining the tilt-axis angle or the tilt angles makes it
     non-linear; all cases are solved with L-BFGS from the starting geometry.
+    The angles are optimized in units of the distance they move a point at
+    the RMS radius of the points, in Angstroms. This puts the gradients on the
+    same scale.
 
     Gauge: a rigid translation of the tomogram (moving every point and
     compensating with the per-tilt shifts) does not change the projections.
@@ -153,10 +156,15 @@ def fit_tilt_series(
     tilt_free[torch.argmin(tilt_angles0.abs())] = 0.0
     params = [points] + [p for p in (d_shifts, d_axis, d_tilt) if p.requires_grad]
 
+    # precondition: one unit of d_axis / d_tilt moves a point at the RMS
+    # radius of the points by about 1 A, like one unit of a shift or point
+    radius = float(points.detach().norm(dim=-1).pow(2).mean().sqrt())
+    angstroms_per_degree = torch.pi / 180 * max(radius, 1.0)
+
     def set_geometry() -> None:
         ts.sample_translations = shifts0 + d_shifts
-        ts.tilt_axis_angle = axis0 + d_axis
-        ts.tilt_angles = tilt_angles0 + d_tilt * tilt_free
+        ts.tilt_axis_angle = axis0 + d_axis / angstroms_per_degree
+        ts.tilt_angles = tilt_angles0 + d_tilt / angstroms_per_degree * tilt_free
 
     groups = _tilt_groups(ts.tilt_angles, n_weight_groups)
     weights = observed.float()

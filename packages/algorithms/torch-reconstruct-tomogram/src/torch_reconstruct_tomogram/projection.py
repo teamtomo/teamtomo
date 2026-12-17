@@ -15,24 +15,21 @@ from torch_tilt_series import (
 def project_points(tilt_series: TiltSeries, points_zyx: torch.Tensor) -> torch.Tensor:
     """Project 3D points to 2D image pixel coordinates.
 
-    Calls `tilt_series.project_points` (which works in Angstroms) and divides
-    the result by `tilt_series.pixel_spacing`.
-
     Parameters
     ----------
     tilt_series : TiltSeries
-        Supplies the projection geometry and `pixel_spacing` (accessing it
-        raises `ValueError` if unset), used to convert the projected
-        Angstrom positions to pixels.
+        Projection geometry. `tilt_series.project_points` works in Angstroms;
+        `tilt_series.pixel_spacing` (which must be set) converts the projected
+        positions to pixels.
     points_zyx : torch.Tensor
-        `(n_points, 3)` zyx coordinates in Angstroms, relative to the
-        tomogram center.
+        `(n, 3)` zyx coordinates in Angstroms, relative to the tomogram
+        center.
 
     Returns
     -------
-    projected_yx : torch.Tensor
-        `(n_points, n_tilts, 2)` yx positions in pixels, relative to the
-        center of each image.
+    torch.Tensor
+        `(n, n_tilts, 2)` yx positions in pixels, relative to the center of
+        each image.
     """
     return tilt_series.project_points(points_zyx) / tilt_series.pixel_spacing
 
@@ -68,44 +65,38 @@ def extract_particle_tilt_series(
 ) -> torch.Tensor:
     """Extract a subtilt-series at 3D location(s) in the sample.
 
-    Loads (and, by default, preprocesses) the raw tilt images matching
-    `tilt_series` via `tilt_series.image_path`/`image_indices`. Preprocessing
-    (see `torch_tilt_series.preprocess_tilt_series_images`) by default applies
-    plane subtraction, a DC-excluding bandpass with no low-pass (i.e. up to
-    Nyquist), and central-crop normalization. `**preprocessing_kwargs` are
-    forwarded to `preprocess_tilt_series_images`, overriding any of its
-    defaults (`low`, `high`, `falloff`, `bandpass_padding`,
-    `subtract_background`, `normalize`) - see that function's docstring for
-    details.
+    Loads the raw tilt images matching `tilt_series` via
+    `tilt_series.image_path` / `image_indices` and crops a square patch
+    around each point's projection in every tilt.
 
     Parameters
     ----------
     tilt_series : TiltSeries
-        Supplies the projection geometry, `pixel_spacing`, and the
-        `image_path`/`image_indices` used to load the raw images (loaded on
-        `tilt_series.device`).
+        Projection geometry, plus `image_path` / `image_indices` to load the
+        raw images and `pixel_spacing`.
     points_zyx : torch.Tensor
-        `(n_points, 3)` zyx coordinates in Angstroms, relative to the
-        tomogram center.
+        `(n, 3)` zyx coordinates in Angstroms, relative to the tomogram
+        center.
     sidelength : int
-        Sidelength of the square patches, in pixels of the raw images.
+        Patch sidelength in pixels.
     return_rfft : bool
-        If True (default), return the rfft of each patch, with the patch
-        center shifted to the real-space origin before the transform and the
-        Fourier origin at index (0, 0) (no fftshift). If False, return
-        real-space patches.
+        Return the rfft of each patch, with its real-space origin at the patch
+        center and DC at the array origin, instead of the patch.
     preprocess : bool
-        If True (default), apply `preprocess_tilt_series_images` to the
-        loaded images before extraction.
+        Preprocess the images with
+        `torch_tilt_series.preprocess_tilt_series_images` before cropping:
+        plane subtraction, a bandpass that by default only removes the mean,
+        and central-crop normalization.
     **preprocessing_kwargs : Any
-        Forwarded to `preprocess_tilt_series_images`.
+        Forwarded to `preprocess_tilt_series_images`, overriding its defaults
+        (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
+        `normalize`); see its docstring.
 
     Returns
     -------
-    patches : torch.Tensor
-        `(n_points, n_tilts, sidelength, sidelength)` real-space patches, or
-        `(n_points, n_tilts, sidelength, sidelength // 2 + 1)` complex rffts
-        if `return_rfft` is True.
+    torch.Tensor
+        `(n, n_tilts, sidelength, sidelength)` patches, or
+        `(n, n_tilts, sidelength, sidelength // 2 + 1)` with `return_rfft`.
     """
     images = load_tilt_series_images(tilt_series)
     if preprocess:

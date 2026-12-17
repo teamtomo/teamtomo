@@ -25,6 +25,7 @@ from torch_ctf_estimation.estimate_ctf_2d import (
     estimate_defocus_2d_at_1x1,
     estimate_thickness_2d,
     refine_defocus_and_thickness_2d,
+    search_astigmatism_2d,
 )
 from torch_ctf_estimation.models import (
     CTFFittingParams,
@@ -75,4 +76,5 @@ __all__ = [
     "prepare_image_for_ctf",
     "refine_defocus_and_thickness_1d",
     "refine_defocus_and_thickness_2d",
+    "search_astigmatism_2d",
 ]

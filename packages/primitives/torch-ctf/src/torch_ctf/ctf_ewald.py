@@ -318,7 +318,6 @@ def _get_fourier_angle(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,
-        norm=False,
         device=device,
     )
 
@@ -490,7 +489,6 @@ def get_ctf_weighting(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshift,
-        norm=False,
         device=device,
     )
     # Convert from cycles/pixel to cycles/Angstrom

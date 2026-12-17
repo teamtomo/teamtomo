@@ -1,7 +1,7 @@
 """Estimate local motion using a deformation field."""
 
-import random
-from collections.abc import Callable, Iterator
+import warnings
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -10,7 +10,6 @@ import torch
 import torch.utils.checkpoint as checkpoint
 import tqdm
 from torch_fourier_rescale import fourier_rescale_2d
-from torch_fourier_shift import fourier_shift_dft_2d
 
 from torch_motion_correction.deformation_field import (
     DeformationField,
@@ -31,17 +30,16 @@ class _PrecomputedPatchState:
 
     new_deformation_field: DeformationField
     base_deformation_field: DeformationField
-    cached_fft: torch.Tensor  # (n_patches, t, ph, pw//2+1)
+    cached_fft: torch.Tensor  # (n_patches, t, ph, pw//2+1), bandpass and B applied
     centers_norm: torch.Tensor  # (t, n_patches, 3)
     base_shifts_cache: torch.Tensor  # (t, n_patches, 2), detached
-    b_factor_envelope: torch.Tensor | None  # (ph, pw//2+1)
-    bandpass_filter: torch.Tensor | None  # (ph, pw//2+1)
-    pixel_spacing: float  # possibly Fourier-cropped
+    pixel_spacing: tuple[float, float]  # (y, x), possibly Fourier-cropped
     ph: int  # possibly Fourier-cropped
     pw: int  # possibly Fourier-cropped
 
 
-_PRECOMPUTE_CHUNK_SIZE = 8  # num patches processed per extract/mask/crop/rfft chunk
+# Patches per extract/mask/crop/rfft chunk when caching; small to bound peak memory
+_PRECOMPUTE_CHUNK_SIZE = 2
 
 
 def _prepare_patch_state(
@@ -61,8 +59,10 @@ def _prepare_patch_state(
     Move is static across entire optimization which means patch extraction plus any
     masking and filtering operations can happen once rather than within optimization
     loop. Additionally, band-pass filtering zeros many pixels in Fourier space. Can crop
-    down to new resolution (`fourier_filter.frequency_range[1]`) without losing any
-    information to dramatically speed up per-iteration work.
+    down to new resolution (``fourier_filter.frequency_range[1]``) without losing any
+    information to dramatically speed up per-iteration work. The bandpass and B-factor
+    are applied to the cached patches here too: they commute with the phase shifts
+    applied in the loop.
 
     Parameters
     ----------
@@ -125,10 +125,10 @@ def _prepare_patch_state(
     if will_crop:
         ph_eff = round(ph * pixel_spacing / crop_pixel_spacing)
         pw_eff = round(pw * pixel_spacing / crop_pixel_spacing)
-        pixel_spacing_eff = pixel_spacing * (ph / ph_eff)
     else:
         ph_eff, pw_eff = ph, pw
-        pixel_spacing_eff = pixel_spacing
+    # per axis, as the crop rounds each patch dimension on its own
+    pixel_spacing_eff = (pixel_spacing * ph / ph_eff, pixel_spacing * pw / pw_eff)
 
     fft_chunks = []
     centers_chunks = []
@@ -151,14 +151,16 @@ def _prepare_patch_state(
     cached_fft = torch.cat(fft_chunks, dim=0)  # (n_patches, t, ph_eff, pw_eff//2+1)
     all_centers_norm = torch.cat(centers_chunks, dim=1)  # (t, n_patches, 3)
 
-    # Fourier filters, rebuilt at the (possibly cropped) resolution/spacing.
+    # Fourier filters, rebuilt at the (possibly cropped) resolution/spacing. They
+    # take one spacing: the y one, within a few percent of x for small patches.
     _, b_factor_envelope, bandpass_filter = prepare_patch_filters(
         shape=(ph_eff, pw_eff),
-        pixel_spacing=pixel_spacing_eff,
+        pixel_spacing=pixel_spacing_eff[0],
         fourier_filter=fourier_filter,
         mask_smoothing_fraction=1.0,
         device=device,
     )
+    cached_fft *= bandpass_filter * b_factor_envelope
 
     with torch.no_grad():
         base_shifts_cache = base_deformation_field(all_centers_norm).detach()
@@ -169,8 +171,6 @@ def _prepare_patch_state(
         cached_fft=cached_fft,
         centers_norm=all_centers_norm,
         base_shifts_cache=base_shifts_cache,
-        b_factor_envelope=b_factor_envelope,
-        bandpass_filter=bandpass_filter,
         pixel_spacing=pixel_spacing_eff,
         ph=ph_eff,
         pw=pw_eff,
@@ -187,6 +187,7 @@ def estimate_local_motion(
     optimization: OptimizationConfig | None = None,
     device: torch.device | None = None,
     trajectory_kwargs: dict | None = None,
+    progress: bool = True,
 ) -> tuple[DeformationField, OptimizationTracker]:
     """Estimate local motion using a gradient-based deformation field optimization.
 
@@ -217,6 +218,8 @@ def estimate_local_motion(
     trajectory_kwargs : dict | None
         Additional keyword arguments for the trajectory tracking. If None, uses
         defaults.
+    progress: bool
+        Whether to show a progress bar of the optimization. Default is True.
 
     Returns
     -------
@@ -234,7 +237,10 @@ def estimate_local_motion(
     optimizer_type = optimization.optimizer_type
     loss_type = optimization.loss_type
     grid_type = optimization.grid_type
-    optimizer_kwargs = optimization.optimizer_kwargs
+    optimizer_kwargs = dict(optimization.optimizer_kwargs or {})
+    if optimizer_type.lower() == "lbfgs":
+        # one LBFGS call runs all iterations and stops when converged
+        optimizer_kwargs.setdefault("max_iter", max_iterations)
 
     device = device if device is not None else image.device
     t, _h, _w = image.shape
@@ -262,23 +268,32 @@ def estimate_local_motion(
     motion_optimizer = _setup_optimizer(
         optimizer_type=optimizer_type,
         parameters=list(new_deformation_field.parameters()),
-        **(optimizer_kwargs if optimizer_kwargs is not None else {}),
+        **optimizer_kwargs,
     )
 
-    # For LBFGS, optionally subsample patches per closure to reduce memory
-    lbfgs_patch_subsample = None
-    use_checkpointing = True
+    cached_fft = state.cached_fft
+    centers_norm = state.centers_norm
+    base_shifts_cache = state.base_shifts_cache
+
+    # LBFGS options: optionally fit a fixed subset of patches to reduce memory
+    use_checkpointing = False
     if optimizer_type.lower() == "lbfgs":
-        lbfgs_patch_subsample = (
-            optimizer_kwargs.get("lbfgs_patch_subsample", None)
-            if optimizer_kwargs
-            else None
-        )
-        use_checkpointing = (
-            optimizer_kwargs.get("use_gradient_checkpointing", True)
-            if optimizer_kwargs
-            else True
-        )
+        use_checkpointing = optimizer_kwargs.get("use_gradient_checkpointing", True)
+        n_subsample = optimizer_kwargs.get("lbfgs_patch_subsample", None)
+        if n_subsample is not None and n_subsample < cached_fft.shape[0]:
+            # The same patches every step, as the line search and curvature history
+            # need one objective; spread evenly over the image
+            idx = torch.linspace(0, cached_fft.shape[0] - 1, steps=n_subsample)
+            idx = idx.round().long().unique().to(cached_fft.device)
+            cached_fft = cached_fft[idx]
+            centers_norm = centers_norm[:, idx]
+            base_shifts_cache = base_shifts_cache[:, idx]
+
+    batch_loss_fn = (
+        torch.compile(_process_patch_batch)
+        if optimization.compile_loss
+        else _process_patch_batch
+    )
 
     # Helper inner function to to have all other arguments fixed
     def process_batch(
@@ -286,12 +301,10 @@ def estimate_local_motion(
         patch_batch_centers: torch.Tensor,
         base_shifts_batch: torch.Tensor,
     ) -> torch.Tensor:
-        return _process_patch_batch(
+        return batch_loss_fn(
             fft_batch=fft_batch,
             patch_batch_centers=patch_batch_centers,
             base_shifts_batch=base_shifts_batch,
-            b_factor_envelope=state.b_factor_envelope,
-            bandpass=state.bandpass_filter,
             new_deformation_field=new_deformation_field,
             pixel_spacing=state.pixel_spacing,
             ph=state.ph,
@@ -300,45 +313,59 @@ def estimate_local_motion(
             t=t,
         )
 
-    early_stopper = optimization.build_early_stopper()
+    def loss_and_backward() -> torch.Tensor:
+        return _accumulate_loss_and_gradients(
+            process_batch_fn=process_batch,
+            cached_fft=cached_fft,
+            centers_norm=centers_norm,
+            base_shifts_cache=base_shifts_cache,
+            patch_batch_size=optimization.patch_batch_size,
+            use_checkpointing=use_checkpointing,
+        )
 
-    pbar = tqdm.tqdm(range(max_iterations))
-    for iter_idx in pbar:
-        if optimizer_type.lower() == "lbfgs":
-            avg_loss = _run_lbfgs_step(
-                motion_optimizer=motion_optimizer,
-                cached_fft=state.cached_fft,
-                centers_norm=state.centers_norm,
-                base_shifts_cache=state.base_shifts_cache,
-                process_batch_fn=process_batch,
-                lbfgs_patch_subsample=lbfgs_patch_subsample,
-                use_checkpointing=use_checkpointing,
-                device=device,
-            )
-        else:
-            avg_loss = _run_standard_step(
-                motion_optimizer=motion_optimizer,
-                cached_fft=state.cached_fft,
-                centers_norm=state.centers_norm,
-                base_shifts_cache=state.base_shifts_cache,
-                process_batch_fn=process_batch,
-            )
+    # LBFGS reports every loss evaluation (line-search trials included), so its
+    # bar runs up to max_eval and ends early when the optimizer converges
+    is_lbfgs = optimizer_type.lower() == "lbfgs"
+    total = motion_optimizer.defaults["max_eval"] if is_lbfgs else max_iterations
+    pbar = tqdm.tqdm(total=total, disable=not progress)
 
-        pbar.set_postfix({"avg_batch_loss": f"{avg_loss:.6f}"})
-        if trajectory.sample_this_step(iter_idx):
+    def record(step: int, avg_loss: float) -> None:
+        pbar.update(1)
+        pbar.set_postfix({"avg_loss": f"{avg_loss:.6f}"})
+        if trajectory.sample_this_step(step):
+            # Record the field this step stands for: base plus increment, mean removed
             trajectory.add_checkpoint(
-                deformation_field=new_deformation_field.data.detach(),
+                deformation_field=_subtract_mean_shift(
+                    new_deformation_field.data.detach() + deformation_field.data
+                ),
                 loss=avg_loss,
-                step=iter_idx,
+                step=step,
             )
 
-        # Break loop if early stopping criterion is met
-        if early_stopper is not None and early_stopper(avg_loss):
-            pbar.write(f"Early stopping at iter {iter_idx}. avg_loss={avg_loss:.6f}")
-            break
+    if is_lbfgs:
+        if optimization.early_stopping:
+            warnings.warn(
+                'early_stopping is ignored for optimizer_type="lbfgs", which stops '
+                "on its own tolerances (optimizer_kwargs tolerance_change and "
+                "tolerance_grad).",
+                UserWarning,
+                stacklevel=2,
+            )
+        _run_lbfgs(motion_optimizer, loss_and_backward, record)
+    else:
+        early_stopper = optimization.build_early_stopper()
+        for iter_idx in range(max_iterations):
+            avg_loss = _run_standard_step(motion_optimizer, loss_and_backward)
+            record(iter_idx, avg_loss)
+            if early_stopper is not None and early_stopper(avg_loss):
+                pbar.write(
+                    f"Early stopping at iter {iter_idx}. avg_loss={avg_loss:.6f}"
+                )
+                break
+    pbar.close()
 
     # Return final deformation field
-    final_data = new_deformation_field.data.detach() + deformation_field.data
+    final_data = new_deformation_field.data.detach() + deformation_field.data.detach()
     final_data = _subtract_mean_shift(final_data)
 
     result = DeformationField(data=final_data, grid_type=grid_type)
@@ -346,39 +373,67 @@ def estimate_local_motion(
     return result, trajectory
 
 
+def _phase_shift_rfft_2d(
+    dft: torch.Tensor, shifts: torch.Tensor, image_shape: tuple[int, int]
+) -> torch.Tensor:
+    """Shift 2D images by multiplying their rFFTs with separable phase ramps.
+
+    Gives the same result as ``torch_fourier_shift.fourier_shift_dft_2d`` with
+    ``rfft=True, fftshifted=False``, without building a full 2D angle grid per image.
+
+    Parameters
+    ----------
+    dft : torch.Tensor
+        (..., h, w//2+1) rFFTs of images with shape ``image_shape``.
+    shifts : torch.Tensor
+        (..., 2) shifts in pixels along (h, w).
+    image_shape : tuple[int, int]
+        (h, w) of the images.
+
+    Returns
+    -------
+    torch.Tensor
+        (..., h, w//2+1) rFFTs of the shifted images.
+    """
+    h, w = image_shape
+    freq_y = torch.fft.fftfreq(h, device=dft.device)
+    freq_x = torch.fft.rfftfreq(w, device=dft.device)
+    phase_y = torch.polar(
+        torch.ones_like(freq_y), -2 * torch.pi * shifts[..., 0, None] * freq_y
+    )
+    phase_x = torch.polar(
+        torch.ones_like(freq_x), -2 * torch.pi * shifts[..., 1, None] * freq_x
+    )
+    return dft * phase_y[..., :, None] * phase_x[..., None, :]
+
+
 def _process_patch_batch(
     fft_batch: torch.Tensor,
     patch_batch_centers: torch.Tensor,
     base_shifts_batch: torch.Tensor,
-    b_factor_envelope: torch.Tensor,
-    bandpass: torch.Tensor,
     new_deformation_field: DeformationField,
-    pixel_spacing: float,
+    pixel_spacing: tuple[float, float],
     ph: int,
     pw: int,
     loss_type: str,
     t: int,
 ) -> torch.Tensor:
-    """Shift-predict, filter, assemble reference, and compute loss for a batch.
+    """Shift-predict, assemble reference, and compute loss for a batch.
 
     Parameters
     ----------
     fft_batch : torch.Tensor
         (b, t, ph, pw//2+1) rFFT of masked (and possibly resolution-cropped) patches,
-        precomputed once.
+        bandpass and B-factor applied, precomputed once.
     patch_batch_centers : torch.Tensor
         (t, b, 3) normalized (t, y, x) coordinates of each patch center.
     base_shifts_batch : torch.Tensor
         (t, b, 2) frozen base deformation field shifts in Angstroms, precomputed once
         and detached.
-    b_factor_envelope : torch.Tensor
-        (ph, pw//2+1) rFFT-space B-factor envelope.
-    bandpass : torch.Tensor
-        (ph, pw//2+1) rFFT-space bandpass filter.
     new_deformation_field : DeformationField
         Optimisable deformation field increment.
-    pixel_spacing : float
-        Pixel spacing in Angstroms (of the, possibly cropped, patches).
+    pixel_spacing : tuple[float, float]
+        (y, x) pixel spacing in Angstroms of the, possibly cropped, patches.
     ph : int
         Patch height in pixels (possibly cropped).
     pw : int
@@ -396,21 +451,12 @@ def _process_patch_batch(
     predicted_shifts = -1 * (
         new_deformation_field(patch_batch_centers) + base_shifts_batch
     )
-    predicted_shifts = einops.rearrange(predicted_shifts, "b t yx -> t b yx")
-    predicted_shifts_px = predicted_shifts / pixel_spacing
+    predicted_shifts = einops.rearrange(predicted_shifts, "t b yx -> b t yx")
+    predicted_shifts_px = predicted_shifts / predicted_shifts.new_tensor(pixel_spacing)
 
-    shifted_patches = fourier_shift_dft_2d(
-        dft=fft_batch,
-        image_shape=(ph, pw),
-        shifts=predicted_shifts_px,
-        rfft=True,
-        fftshifted=False,
+    shifted_patches = _phase_shift_rfft_2d(
+        dft=fft_batch, shifts=predicted_shifts_px, image_shape=(ph, pw)
     )  # (b, t, ph, pw//2 + 1)
-
-    if bandpass is not None:
-        shifted_patches = shifted_patches * bandpass
-    if b_factor_envelope is not None:
-        shifted_patches = shifted_patches * b_factor_envelope
 
     total_sum = torch.sum(shifted_patches, dim=1, keepdim=True)
     if t > 1:
@@ -423,170 +469,132 @@ def _process_patch_batch(
     )
 
 
-def _iterate_cached_batches(
-    cached_fft: torch.Tensor,
-    centers_norm: torch.Tensor,
-    base_shifts_cache: torch.Tensor,
-    batch_size: int,
-    randomized: bool = True,
-) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
-    """Yield mini-batches from precomputed, cached per-patch tensors.
-
-    Parameters
-    ----------
-    cached_fft : torch.Tensor
-        (n_patches, t, ph, pw//2+1) rFFT of masked (and possibly resolution-cropped)
-        patches.
-    centers_norm : torch.Tensor
-        (t, n_patches, 3) normalized (t, y, x) patch center coordinates.
-    base_shifts_cache : torch.Tensor
-        (t, n_patches, 2) frozen base deformation field shifts, detached.
-    batch_size : int
-        Number of patches per mini-batch.
-    randomized : bool
-        Whether to shuffle patch order. Default is True.
-
-    Yields
-    ------
-    tuple[torch.Tensor, torch.Tensor, torch.Tensor]
-        (fft_batch, centers_batch, base_shifts_batch) with shapes (b, t, ph, pw//2+1),
-        (t, b, 3), and (t, b, 2) respectively.
-    """
-    n_patches = cached_fft.shape[0]
-    indices = list(range(n_patches))
-    if randomized:
-        random.shuffle(indices)
-    for i in range(0, n_patches, batch_size):
-        idx = indices[i : i + batch_size]
-        yield cached_fft[idx], centers_norm[:, idx], base_shifts_cache[:, idx]
-
-
-def _run_lbfgs_step(
-    motion_optimizer: torch.optim.LBFGS,
-    cached_fft: torch.Tensor,
-    centers_norm: torch.Tensor,
-    base_shifts_cache: torch.Tensor,
+def _accumulate_loss_and_gradients(
     process_batch_fn: Callable,
-    lbfgs_patch_subsample: int | None,
-    use_checkpointing: bool,
-    device: torch.device,
-) -> float:
-    """Execute one LBFGS step over all (or a subset of) patches.
+    cached_fft: torch.Tensor,
+    centers_norm: torch.Tensor,
+    base_shifts_cache: torch.Tensor,
+    patch_batch_size: int | None,
+    use_checkpointing: bool = False,
+) -> torch.Tensor:
+    """Accumulate the gradient of the mean loss over all patches, batch by batch.
+
+    Each batch's mean loss is weighted by its share of the patches, so every patch
+    counts the same whatever the batch size, including a short last batch.
 
     Parameters
     ----------
-    motion_optimizer : torch.optim.LBFGS
-        The LBFGS optimizer.
+    process_batch_fn : Callable
+        Partially-applied ``_process_patch_batch`` with all frozen args bound.
     cached_fft : torch.Tensor
         (n_patches, t, ph, pw//2+1) precomputed rFFT of masked patches.
     centers_norm : torch.Tensor
         (t, n_patches, 3) normalized patch center coordinates.
     base_shifts_cache : torch.Tensor
         (t, n_patches, 2) frozen base deformation field shifts, detached.
-    process_batch_fn : Callable
-        Partially-applied `_process_patch_batch` with all frozen args bound.
-    lbfgs_patch_subsample : int | None
-        If set, only the first `lbfgs_patch_subsample` batches are used per
-        closure call to reduce memory usage.
+    patch_batch_size : int | None
+        Number of patches per batch. None processes all patches in one batch.
     use_checkpointing : bool
-        Whether to apply gradient checkpointing inside the closure.
-    device : torch.device
-        Device used to construct the zero-loss fallback tensor.
+        Whether to recompute each batch's activations in the backward pass instead
+        of keeping them, to save memory. Default is False.
 
     Returns
     -------
-    float
-        Average per-batch loss for this step.
+    torch.Tensor
+        Detached scalar mean loss over all patches.
     """
+    n_patches = cached_fft.shape[0]
+    batch_size = n_patches if patch_batch_size is None else patch_batch_size
+    total_loss = torch.zeros((), device=cached_fft.device)
+    for start in range(0, n_patches, batch_size):
+        stop = min(start + batch_size, n_patches)
+        batch = (
+            cached_fft[start:stop],
+            centers_norm[:, start:stop],
+            base_shifts_cache[:, start:stop],
+        )
+        if use_checkpointing:
+            loss = checkpoint.checkpoint(process_batch_fn, *batch, use_reentrant=False)
+        else:
+            loss = process_batch_fn(*batch)
+        loss = loss * ((stop - start) / n_patches)
+        loss.backward()
+        total_loss += loss.detach()
+    return total_loss
+
+
+def _run_lbfgs(
+    motion_optimizer: torch.optim.LBFGS,
+    loss_and_backward: Callable[[], torch.Tensor],
+    on_evaluation: Callable[[int, float], None],
+) -> None:
+    """Run LBFGS to convergence in one optimizer call.
+
+    The loss and its gradient are scaled by ``1 / |g|_1`` of the first gradient.
+    torch's LBFGS takes its first step along ``-g`` with multiplier
+    ``min(1, 1 / |g|_1) * lr``, so its L1 length is ``min(|g|_1, 1) * lr``. With
+    the small gradients of these losses (``|g|_1`` about 1e-5 per Angstrom of
+    shift) it barely moved; scaled to ``|g|_1 = 1``, the first step is ``lr``
+    Angstrom (L1 over all shifts) and the stopping tolerances are in units of
+    that step. LBFGS's curvature estimate does not depend on the scale.
+
+    Parameters
+    ----------
+    motion_optimizer : torch.optim.LBFGS
+        The LBFGS optimizer; its ``max_iter`` bounds the iterations.
+    loss_and_backward : Callable[[], torch.Tensor]
+        Computes the mean loss over the patches, accumulates its gradient, and
+        returns the detached loss.
+    on_evaluation : Callable[[int, float], None]
+        Called after each loss evaluation (line-search trials included) with
+        its index and the unscaled loss.
+    """
+    parameters = [p for group in motion_optimizer.param_groups for p in group["params"]]
+    n_evaluations = 0
+    scale: float | None = None
 
     def closure() -> torch.Tensor:
+        nonlocal n_evaluations, scale
         motion_optimizer.zero_grad()
-        weighted_loss_sum = None
-        n_batches = 0
-        iterator = _iterate_cached_batches(
-            cached_fft, centers_norm, base_shifts_cache, batch_size=1, randomized=True
-        )
-        for idx, (fft_batch, centers_batch, base_shifts_batch) in enumerate(iterator):
-            if lbfgs_patch_subsample is not None and idx >= lbfgs_patch_subsample:
-                break
-            if use_checkpointing:
-                batch_loss = checkpoint.checkpoint(
-                    process_batch_fn,
-                    fft_batch,
-                    centers_batch,
-                    base_shifts_batch,
-                    use_reentrant=False,
-                )
-            else:
-                batch_loss = process_batch_fn(
-                    fft_batch, centers_batch, base_shifts_batch
-                )
-
-            weighted_loss_sum = (
-                batch_loss
-                if weighted_loss_sum is None
-                else weighted_loss_sum + batch_loss
+        loss = loss_and_backward()
+        on_evaluation(n_evaluations, float(loss))
+        n_evaluations += 1
+        if scale is None:
+            gradient_l1 = sum(
+                float(p.grad.abs().sum()) for p in parameters if p.grad is not None
             )
-            n_batches += 1
+            scale = 1.0 / gradient_l1 if gradient_l1 > 0 else 1.0
+        for p in parameters:
+            if p.grad is not None:
+                p.grad.mul_(scale)
+        return loss * scale
 
-        if n_batches == 0:
-            return torch.tensor(0.0, device=device, requires_grad=True)
-        assert weighted_loss_sum is not None
-        avg_loss = weighted_loss_sum / n_batches
-        avg_loss.backward()
-        return avg_loss
-
-    avg_loss_tensor = motion_optimizer.step(closure)
-    return (
-        float(avg_loss_tensor.detach())
-        if isinstance(avg_loss_tensor, torch.Tensor)
-        else float(avg_loss_tensor)
-    )
+    motion_optimizer.step(closure)
 
 
 def _run_standard_step(
     motion_optimizer: torch.optim.Optimizer,
-    cached_fft: torch.Tensor,
-    centers_norm: torch.Tensor,
-    base_shifts_cache: torch.Tensor,
-    process_batch_fn: Callable,
+    loss_and_backward: Callable[[], torch.Tensor],
 ) -> float:
-    """Execute one gradient-accumulation step for Adam/SGD/RMSprop.
+    """Execute one gradient step for Adam/SGD/RMSprop.
 
     Parameters
     ----------
     motion_optimizer : torch.optim.Optimizer
         The optimizer (Adam, SGD, or RMSprop).
-    cached_fft : torch.Tensor
-        (n_patches, t, ph, pw//2+1) precomputed rFFT of masked patches.
-    centers_norm : torch.Tensor
-        (t, n_patches, 3) normalized patch center coordinates.
-    base_shifts_cache : torch.Tensor
-        (t, n_patches, 2) frozen base deformation field shifts, detached.
-    process_batch_fn : Callable
-        Partially-applied `_process_patch_batch` with all frozen args bound.
+    loss_and_backward : Callable[[], torch.Tensor]
+        Computes the mean loss over the patches, accumulates its gradient, and
+        returns the detached loss.
 
     Returns
     -------
     float
-        Average per-batch loss for this step.
+        Mean loss over the patches at the start of this step.
     """
-    patch_iter = _iterate_cached_batches(
-        cached_fft,
-        centers_norm,
-        base_shifts_cache,
-        batch_size=8,  # TODO: expose
-    )
-    total_loss = 0.0
-    n_batches = 0
-    for fft_batch, centers_batch, base_shifts_batch in patch_iter:
-        loss = process_batch_fn(fft_batch, centers_batch, base_shifts_batch)
-        loss.backward()
-        total_loss += loss.item()
-        n_batches += 1
+    loss = loss_and_backward()
     motion_optimizer.step()
     motion_optimizer.zero_grad()
-    return total_loss / n_batches if n_batches > 0 else 0.0
+    return float(loss)
 
 
 def _setup_optimizer(
@@ -656,19 +664,19 @@ def _setup_optimizer(
             centered=centered,
         )
     elif optimizer_type.lower() == "lbfgs":
+        # _run_lbfgs scales the loss so the first step is lr A (L1 over all
+        # shifts; best left at 1): the tolerances are in A of shift and in loss
+        # units of that first step
         lr = kwargs.get("lr", 1)
-        max_iter = cast(
-            "int", kwargs.get("max_iter", 1)
-        )  # Minimal line search to reduce memory usage
+        max_iter = cast("int", kwargs.get("max_iter", 100))
         max_eval = cast("int | None", kwargs.get("max_eval", None))
-        tolerance_grad = kwargs.get("tolerance_grad", 1e-11)
-        tolerance_change = kwargs.get("tolerance_change", 1e-11)
+        tolerance_grad = kwargs.get("tolerance_grad", 1e-7)
+        tolerance_change = kwargs.get("tolerance_change", 1e-6)
         history_size = kwargs.get(
             "history_size", 5
         )  # Reduced from default 100 to save memory
-        # Limit max_eval to prevent excessive closure calls (defaults to max_iter * 2)
         if max_eval is None:
-            max_eval = max(1, int(max_iter * 1.25))  # Minimal evaluations
+            max_eval = max(1, int(max_iter * 1.25))
         line_search_fn = kwargs.get("line_search_fn", "strong_wolfe")
         return torch.optim.LBFGS(
             params=parameters,
@@ -718,7 +726,9 @@ def _compute_loss(
         falls back to irfft-ing `reference_patches` directly.
     """
     if loss_type == "mse":
-        return torch.mean((shifted_patches - reference_patches).abs() ** 2) / (ph * pw)
+        difference = shifted_patches - reference_patches
+        squared_magnitude = difference.real.square() + difference.imag.square()
+        return torch.mean(squared_magnitude) / (ph * pw)
     elif loss_type in ("ncc", "cc"):
         # Inputs are in rFFT space with shapes:
         # shifted_patches: (b, t, ph, pw//2 + 1)

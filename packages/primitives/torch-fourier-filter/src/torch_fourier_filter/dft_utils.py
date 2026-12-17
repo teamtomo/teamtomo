@@ -3,7 +3,7 @@
 import einops
 import torch
 import torch.nn.functional as F
-from torch_grid_utils import fftfreq_grid, fftfreq_shell_centers, rfft_shape
+from torch_grid_utils import fftfreq_norm, fftfreq_shell_centers, rfft_shape
 from torch_grid_utils.coordinate_grid import coordinate_grid
 
 
@@ -248,11 +248,10 @@ def _split_into_frequency_bins_2d(
     list[torch.Tensor]
         List of tensors containing the DFT values in each frequency bin
     """
-    frequency_grid = fftfreq_grid(
+    frequency_grid = fftfreq_norm(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshifted,
-        norm=True,
         device=dft.device,
     )
     frequency_grid = einops.rearrange(frequency_grid, "h w -> (h w)")
@@ -292,11 +291,10 @@ def _split_into_frequency_bins_3d(
     list[torch.Tensor]
         List of tensors containing the DFT values in each frequency bin
     """
-    frequency_grid = fftfreq_grid(
+    frequency_grid = fftfreq_norm(
         image_shape=image_shape,
         rfft=rfft,
         fftshift=fftshifted,
-        norm=True,
         device=dft.device,
     )
     frequency_grid = einops.rearrange(frequency_grid, "d h w -> (d h w)")
@@ -334,18 +332,16 @@ def _1d_to_rotational_average_2d_dft(
     """
     # construct output tensor
     real_h, real_w = image_shape[-2:]
-    h, w = rfft_shape((real_h, real_w)) if rfft is True else (real_h, real_w)
-    result_shape = (*image_shape[:-2], h, w)
+    result_shape = rfft_shape(image_shape) if rfft is True else image_shape
     average_2d = torch.zeros(
         size=result_shape, dtype=values.dtype, device=values.device
     )
 
     # construct 2d grid of frequencies and find 2d indices for elements in each bin
-    grid = fftfreq_grid(
+    grid = fftfreq_norm(
         image_shape=(real_h, real_w),
         rfft=rfft,
         fftshift=fftshifted,
-        norm=True,
         device=values.device,
     )
     bin_centers = fftfreq_shell_centers(min(real_h, real_w), device=values.device)
@@ -389,22 +385,16 @@ def _1d_to_rotational_average_3d_dft(
     """
     # construct output tensor
     real_d, real_h, real_w = image_shape[-3:]
-    d, h, w = (
-        rfft_shape((real_d, real_h, real_w))
-        if rfft is True
-        else (real_d, real_h, real_w)
-    )
-    result_shape = (*image_shape[:-3], d, h, w)
+    result_shape = rfft_shape(image_shape) if rfft is True else image_shape
     average_3d = torch.zeros(
         size=result_shape, dtype=values.dtype, device=values.device
     )
 
     # construct 3d grid of frequencies and find 3d indices for elements in each bin
-    grid = fftfreq_grid(
+    grid = fftfreq_norm(
         image_shape=(real_d, real_h, real_w),
         rfft=rfft,
         fftshift=fftshifted,
-        norm=True,
         device=values.device,
     )
     bin_centers = fftfreq_shell_centers(min(real_h, real_w), device=values.device)

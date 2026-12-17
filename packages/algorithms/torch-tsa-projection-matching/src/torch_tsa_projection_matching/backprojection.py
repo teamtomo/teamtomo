@@ -150,8 +150,11 @@ def splat(
         (1, 0, wy * (1 - wx)),
         (1, 1, wy * wx),
     ):
-        yy = (y0 + dy).long()
-        xx = (x0 + dx).long()
+        yy = y0 + dy
+        xx = x0 + dx
         valid = (yy >= 0) & (yy < hi) & (xx >= 0) & (xx < wi)
-        image.index_add_(0, (yy * wi + xx)[valid], (values * weight)[valid])
+        # voxels outside the image are added with zero weight, not masked out:
+        # boolean-mask indexing of large tensors is unreliable on MPS
+        index = yy.clamp(0, hi - 1).long() * wi + xx.clamp(0, wi - 1).long()
+        image.index_add_(0, index, values * weight * valid)
     return image.reshape(hi, wi)

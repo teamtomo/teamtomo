@@ -102,7 +102,11 @@ class OptimizationConfig:
     Attributes
     ----------
     max_iterations : int
-        Maximum number of optimization iterations. Default is 100.
+        Maximum number of optimization iterations. Default is 100. With "lbfgs"
+        this bounds the iterations of a single LBFGS call, which stops once
+        converged (its tolerances are settable through ``optimizer_kwargs``); the
+        trajectory then records each loss evaluation, line-search trials
+        included.
     optimizer_type : str
         Optimizer to use. One of "adam", "sgd", "rmsprop", "lbfgs".
         Default is "adam".
@@ -112,9 +116,13 @@ class OptimizationConfig:
         Cubic spline interpolation type for the deformation field being optimized.
         Either "catmull_rom" or "bspline". Default is "catmull_rom".
     optimizer_kwargs : dict, optional
-        Additional keyword arguments forwarded to the optimizer constructor.
+        Additional keyword arguments forwarded to the optimizer constructor. For
+        "lbfgs", ``lr`` is the L1 length in Angstrom of the first step (the loss
+        is scaled to make it so) and is best left at its default of 1: larger
+        values, such as an Adam learning rate, cost more loss evaluations.
     early_stopping : bool
-        Whether to enable early stopping. Default is False.
+        Whether to enable early stopping. Not used by "lbfgs", which stops on its
+        own tolerances. Default is False.
     early_stopping_patience : int
         Number of steps without significant improvement before stopping. Default is 5.
     early_stopping_window_size : int
@@ -122,6 +130,15 @@ class OptimizationConfig:
     early_stopping_tolerance : float
         Minimum relative improvement in the smoothed loss to reset the patience
         counter. Default is 1e-5.
+    patch_batch_size : int | None
+        Number of patches processed together when computing the loss. Every patch
+        counts the same whatever the batch size, so this only trades speed for
+        memory. None processes all patches in one batch. Default is 64.
+    compile_loss : bool
+        Whether to compile the per-batch loss with ``torch.compile``. Each iteration
+        is faster but the first call in a process compiles for tens of seconds, so
+        this pays off when aligning many movies of the same size in one process.
+        Default is False.
     """
 
     max_iterations: int = 100
@@ -133,6 +150,8 @@ class OptimizationConfig:
     early_stopping_window_size: int = 3
     early_stopping_tolerance: float = 1e-5
     early_stopping: bool = False
+    patch_batch_size: int | None = 64
+    compile_loss: bool = False
 
     def build_early_stopper(self) -> Callable[[float], bool] | None:
         """Return a stateful early-stopping callable, or None if disabled."""
@@ -150,11 +169,10 @@ class OptimizationConfig:
 class XCRefinementConfig:
     """Post-processing configuration for cross-correlation motion estimation.
 
+    Cross-correlation peaks are always refined to sub-pixel precision.
+
     Attributes
     ----------
-    sub_pixel_refinement : bool
-        Whether to apply parabolic sub-pixel refinement to cross-correlation
-        peaks. Default is True.
     temporal_smoothing : bool
         Whether to apply Savitzky-Golay temporal smoothing across frames for
         each patch position. Default is True.
@@ -170,7 +188,6 @@ class XCRefinementConfig:
         Default is 3.0.
     """
 
-    sub_pixel_refinement: bool = True
     temporal_smoothing: bool = True
     smoothing_window_size: int = 5
     outlier_rejection: bool = True

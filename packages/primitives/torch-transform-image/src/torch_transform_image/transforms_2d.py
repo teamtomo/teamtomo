@@ -15,49 +15,35 @@ def affine_transform_image_2d(
     matrices: torch.Tensor,
     interpolation: Literal["nearest", "bilinear", "bicubic"],
     output_shape: Optional[tuple] = None,
-    yx_matrices: bool = False,
 ) -> torch.Tensor:
-    """Resample a 2D image on a grid of pixel coordinates transformed by an affine.
+    """Resample a 2D image at affine-transformed pixel coordinates.
 
-    A grid of output pixel coordinates `[y, x]` is built, made homogeneous
-    (`[y, x, 1]`), left-multiplied by `matrices`, and the input image is sampled
-    at the resulting positions. The matrices therefore map output pixel
-    coordinates to positions in the input image; use `torch.linalg.inv` on a
-    matrix to transform the image itself by that matrix.
+    ``output[p] = image[M @ p]`` (a pull transform): the content moves by
+    ``M^-1``.
 
     Parameters
     ----------
     image : torch.Tensor
-        `(h, w)` image or `(c, h, w)` multichannel image.
+        ``(h, w)`` image.
     matrices : torch.Tensor
-        `(..., 3, 3)` affine matrices acting on homogeneous pixel coordinates.
-        Batch dimensions must broadcast against the `(h, w)` output grid, e.g. a
-        single `(3, 3)` matrix or a `(b, 1, 1, 3, 3)` batch.
+        ``(..., 3, 3)`` affine matrices acting on homogeneous ``yxw`` column
+        vectors, ordered like the array axes, e.g. from
+        ``torch_affine_utils.transforms_2d``.
     interpolation : Literal["nearest", "bilinear", "bicubic"]
-        Interpolation mode used to sample `image`.
-    output_shape : tuple | None, optional
-        `(h, w)` shape of the output grid. Defaults to the shape of `image`.
-    yx_matrices : bool, optional
-        If `True`, `matrices` act on `[y, x, 1]` coordinates (array dimension
-        order). If `False` (the default), they act on `[x, y, 1]` coordinates
-        and are reordered to `yx` internally; the input tensor is not modified.
+        Interpolation method.
+    output_shape : tuple | None
+        ``(h, w)`` of the output; defaults to the image's shape.
 
     Returns
     -------
     torch.Tensor
-        `(..., h, w)` transformed image, or `(..., h, w, c)` for a multichannel
-        input, where `...` are the batch dimensions of `matrices`.
+        ``(..., h, w)`` transformed images.
     """
     # grab image dimensions
     if output_shape:
         h, w = output_shape
     else:
         h, w = image.shape[-2:]
-
-    if not yx_matrices:
-        matrices = matrices.clone()  # dont modify the input tensor
-        matrices[..., :2, :2] = torch.flip(matrices[..., :2, :2], dims=(-2, -1))
-        matrices[..., :2, 2] = torch.flip(matrices[..., :2, 2], dims=(-1,))
 
     # generate grid of pixel coordinates
     grid = coordinate_grid(image_shape=(h, w), device=image.device)
@@ -129,7 +115,6 @@ def rotate_then_shift_image_2d(
         image=image,
         matrices=matrix,
         interpolation=interpolation,
-        yx_matrices=True,
     )
 
 
@@ -187,7 +172,6 @@ def shift_then_rotate_image_2d(
         image=image,
         matrices=matrix,
         interpolation=interpolation,
-        yx_matrices=True,
     )
 
 
@@ -203,7 +187,7 @@ def _build_rotate_shift_matrix_2d(
         raise ValueError(e)
 
     device = center_tensor.device
-    rotation_matrix = R([rotate], yx=True, device=device)
+    rotation_matrix = R([rotate], device=device)
     translation_matrix = T(shift_yx, device=device)
 
     if rotate_first:
