@@ -45,7 +45,14 @@ def bandpass_filter(
     -------
     band_float: torch.Tensor
         Bandpass filter.
+
+    Raises
+    ------
+    ValueError
+        If ``low`` is not below ``high``: the band would be empty.
     """
+    if low >= high:
+        raise ValueError(f"low ({low}) must be below high ({high}): the band is empty")
     # get the frequency grid
     frequency_grid = fftfreq_norm(
         image_shape=image_shape,
