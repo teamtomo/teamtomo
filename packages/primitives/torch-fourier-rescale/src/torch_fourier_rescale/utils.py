@@ -102,7 +102,7 @@ def fourier_rescale_dimension(
     elif not fftshifted:
         # DC at index 0: frequencies 0 .. (n - 1) // 2 come first and the n // 2
         # negative ones last, so the highest frequencies are in the middle: crop
-        # them out, or pad zeros in there. The same frequencies as the fftshifted
+        # them out, or pad zeros in there.
         # path below.
         n, target = current_dft_size, target_dim_length
         if target < n:
