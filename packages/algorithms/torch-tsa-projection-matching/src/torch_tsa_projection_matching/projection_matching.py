@@ -128,12 +128,12 @@ def align_by_projection_matching(
         max_shift = 0.25 * min(h, w) * spacing
     lowpass = min(0.5, spacing / lowpass_angstroms)
     if preprocess:
-        low = min(0.25, spacing / highpass_angstroms)
+        highpass = min(0.25, spacing / highpass_angstroms)
         images = preprocess_tilt_series_images(
             images,
-            low=low,
+            low=highpass,
             high=lowpass,
-            falloff=min(0.02, low),  # wider would pass the mean and gradients
+            falloff=min(0.02, highpass),  # wider would pass the mean and gradients
         )
     mask = _taper(h, w, device)
     weighted = _ramp_filter(images * mask, tilt_series, lowpass)
