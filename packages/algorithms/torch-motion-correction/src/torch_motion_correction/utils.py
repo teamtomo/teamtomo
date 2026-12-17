@@ -171,6 +171,23 @@ def prepare_patch_filters(
     return circle_mask, b_factor_envelope, bandpass
 
 
+def next_fast_size(n: int) -> int:
+    """Smallest size of at least ``n`` with no prime factor above 7.
+
+    FFTs of such sizes are several times faster than of sizes with a large prime
+    factor: on MPS, 441 = 3^2 7^2 takes a quarter of the time of 438 = 2 3 73.
+    """
+    size = max(n, 1)
+    while True:
+        remainder = size
+        for prime in (2, 3, 5, 7):
+            while remainder % prime == 0:
+                remainder //= prime
+        if remainder == 1:
+            return size
+        size += 1
+
+
 def make_filtered_rfft(
     shape: tuple[int, int],
     pixel_spacing: float,
@@ -198,8 +215,9 @@ def make_filtered_rfft(
     fourier_filter : FourierFilterConfig
         B-factor and frequency-range parameters.
     working_pixel_spacing : float
-        Pixel spacing in Angstroms to crop the rfft to. No crop if it is not
-        coarser than ``pixel_spacing``.
+        Pixel spacing in Angstroms to crop the rfft to, at most: the working size is
+        rounded up to a fast FFT size (``next_fast_size``), so the spacing returned
+        can be slightly finer. No crop if it is not coarser than ``pixel_spacing``.
     mask_smoothing_fraction : float
         Circle-mask smoothing, see ``prepare_patch_filters``.
     device : torch.device, optional
@@ -217,8 +235,9 @@ def make_filtered_rfft(
     """
     h, w = shape
     if working_pixel_spacing > pixel_spacing:
-        hw = round(h * pixel_spacing / working_pixel_spacing)
-        ww = round(w * pixel_spacing / working_pixel_spacing)
+        # rounded up to a fast FFT size (a slightly finer spacing), never past h, w
+        hw = min(h, next_fast_size(round(h * pixel_spacing / working_pixel_spacing)))
+        ww = min(w, next_fast_size(round(w * pixel_spacing / working_pixel_spacing)))
     else:
         hw, ww = h, w
     mask, _, _ = prepare_patch_filters(

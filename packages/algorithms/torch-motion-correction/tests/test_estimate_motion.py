@@ -32,7 +32,11 @@ from torch_motion_correction.types import (
     PatchSamplingConfig,
     XCRefinementConfig,
 )
-from torch_motion_correction.utils import make_filtered_rfft, prepare_patch_filters
+from torch_motion_correction.utils import (
+    make_filtered_rfft,
+    next_fast_size,
+    prepare_patch_filters,
+)
 
 
 @pytest.fixture
@@ -839,10 +843,34 @@ class TestFourierResolutionCropping:
             torch.fft.rfftn(rescaled, dim=(-2, -1)) * bandpass * b_factor_envelope
         )
 
-        assert working_shape == (round(shape[0] / 5), round(shape[1] / 5))
+        assert working_shape == (
+            next_fast_size(round(shape[0] / 5)),
+            next_fast_size(round(shape[1] / 5)),
+        )
         torch.testing.assert_close(
             filtered_rfft(images).abs(), expected.abs(), atol=1e-4, rtol=1e-4
         )
+
+    @pytest.mark.parametrize(
+        ("size", "working_pixel_spacing", "expected"),
+        [
+            (1024, 2.5, 441),  # 438 = 2 3 73 -> 3^2 7^2
+            (1024, 5.0, 224),  # 219 = 3 73 -> 2^5 7
+            (1024, 2.14, 512),  # already fast
+            (11, 1.08, 11),  # 10 would be fast, but rounds to 11 -> 12: no crop
+        ],
+    )
+    def test_working_size_is_a_fast_fft_size(
+        self, size, working_pixel_spacing, expected
+    ):
+        """The working size is rounded up to one with no prime factor above 7,
+        never past the image size, so the spacing is at most the one asked for."""
+        _, spacing, working_shape = make_filtered_rfft(
+            (size, size), 1.07, FourierFilterConfig(), working_pixel_spacing
+        )
+        assert working_shape == (expected, expected)
+        assert spacing[0] <= working_pixel_spacing
+        assert spacing == pytest.approx((1.07 * size / expected,) * 2)
 
     def test_cropped_and_uncropped_give_similar_final_field(
         self, sample_image, pixel_spacing
