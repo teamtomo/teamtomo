@@ -30,17 +30,22 @@ computing it by hand.
 ## Transformation matrices
 
 Affine transforms are matrices that left-multiply homogeneous column vectors, so
-in `A @ B @ x` the transform `B` is applied first. `torch-affine-utils` builds them:
+in `A @ B @ x` the transform `B` is applied first. Like coordinates, their rows
+and columns are ordered like the array axes: 4x4 matrices act on `[z, y, x, 1]`
+and 3x3 matrices on `[y, x, 1]`, and rotation matrices are 3x3 (2x2) blocks
+acting on `zyx` (`yx`) vectors. Every package that takes or returns matrices
+uses this order; there is no `xyz` option.
 
-- `torch_affine_utils.transforms_3d` returns 4x4 matrices and
-  `torch_affine_utils.transforms_2d` returns 3x3 matrices.
-- They default to `xyzw` (`xyw`) coordinates. Pass `zyx=True` (`yx=True` in 2D) to
-  get matrices that act on `zyxw` (`yxw`) coordinates instead, matching array
-  indexing.
+`torch_affine_utils.transforms_3d` and `torch_affine_utils.transforms_2d` build
+them. Their rotations are active and right-handed: `Rz` turns x towards y, `Ry`
+turns z towards x and `Rx` turns y towards z, so a positive angle is
+anticlockwise when viewed from the positive end of the axis, looking towards the
+origin.
 
-Functions that consume matrices, for example in `torch-fourier-slice` and
-`torch-transform-image`, say which ordering they expect, usually with a
-`zyx_matrices` argument.
+Most other libraries, scipy included, order matrices for `xyz` vectors. Reverse
+both axes of such a matrix to get the same transform of `zyx` vectors,
+`torch.flip(R_xyz, dims=(-2, -1))`, and reverse the vectors themselves with
+`v.flip(-1)`.
 
 ## Rotations and Euler angles
 
@@ -54,8 +59,15 @@ Fourier-space functions (`extract_central_slices_rfft_3d`,
 needs `R` in one and `R.mT` in the other. See its
 [rotation convention](../primitives/torch-fourier-slice/index.md#rotation-convention).
 
-Where Euler angles are used, for example by `torch-so3`, they are proper ZYZ Euler
-angles given in degrees in the order $(\phi, \theta, \psi)$.
+Where Euler angles are used, for example by `torch-so3`, they are intrinsic,
+proper ZYZ Euler angles given in degrees in the order $(\phi, \theta, \psi)$.
+They stand for the rotation matrix
+$R = R_z(\phi)\,R_y(\theta)\,R_z(\psi)$, built from the right-handed rotations
+of `torch_affine_utils.transforms_3d` above (scipy's
+`Rotation.from_euler("ZYZ", (phi, theta, psi), degrees=True)`, with both axes
+reversed). The sense of rotation (anticlockwise for positive angles) and whether
+`R` is active or passive are separate questions: the angles fix the matrix, and
+the function that consumes it says whether it rotates the object or the frame.
 
 ## CTF sign
 
@@ -74,11 +86,13 @@ Multiply images by -1 for white particles on a dark background. See the
   Convert to and from cycles per Å with
   `torch_grid_utils.fftfreq_to_spatial_frequency` and
   `torch_grid_utils.spatial_frequency_to_fftfreq`.
-- **`rfft` and `fftshift` are explicit.** Functions that build Fourier-space
-  arrays (filters, CTFs, frequency grids) take `rfft: bool` and `fftshift: bool`
-  so the output matches the transform you will multiply it with. An `rfft` of an
-  `(h, w)` image has shape `(h, w // 2 + 1)`; `torch_grid_utils.rfft_shape`
-  computes it.
+- **Each function documents its Fourier layout.** A function that takes or
+  returns a Fourier-space array says whether it is a full DFT or an `rfft`, and
+  whether it is `fftshift`ed (DC at the centre) or not (DC at index 0). Many
+  that build Fourier-space arrays (filters, CTFs, frequency grids) take
+  `rfft: bool` and `fftshift: bool` so the output matches the transform you will
+  multiply it with; others work on one fixed layout. An `rfft` of an `(h, w)`
+  image has shape `(h, w // 2 + 1)`; `torch_grid_utils.rfft_shape` computes it.
 - **The real-space shape travels with a DFT.** Widths `2k` and `2k + 1` give
   the same number of rfft columns, so the real-space shape cannot be recovered
   from an rfft. Functions that need the frequencies of a DFT also take
