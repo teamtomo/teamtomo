@@ -1,6 +1,6 @@
 """Real-space projection: 3D volume -> 2D images, 2D image -> 1D lines.
 
-The real-space layer over :mod:`.extraction`: subtract the edge mean, pad,
+The real-space layer over `extraction`: subtract the edge mean, pad,
 correct for the interpolation kernel, ``rfftn`` over the spatial dims, extract
 central slices (or lines), ``irfftn`` back, unpad, add the
 edge mean's projection back. Callers work entirely in real space; the rfft
@@ -13,7 +13,7 @@ would ring. It comes back afterwards as the projection of that constant through
 the box, ``mean * d``, exact for projections along an axis (and unchanged by a
 magnification).
 
-The backend is chosen per call (see :mod:`.backend`). The Mojo kernels follow
+The backend is chosen per call (see `backend`). The Mojo kernels follow
 the input tensor's device: a CPU tensor runs the multithreaded CPU kernel, an
 ``mps`` / ``cuda`` tensor the GPU kernel on that device.
 """
@@ -147,8 +147,8 @@ def project_3d_to_2d(
         Real ``(3, 3)`` or ``(bp, 3, 3)`` zyx rotation matrices.
         Each image is a projection along z of the volume rotated by its matrix
         (an active rotation), the same convention as
-        :func:`torch_fourier_slice.project_3d_to_2d`. These are the transpose of
-        the matrices :func:`.extract_central_slices_rfft_3d` takes for the same
+        `torch_fourier_slice.project_3d_to_2d`. These are the transpose of
+        the matrices `extract_central_slices_rfft_3d` takes for the same
         image.
     shifts_3d : torch.Tensor | None
         Optional ``(bp, 3)`` zyx shifts in the volume frame, applied before
@@ -167,10 +167,10 @@ def project_3d_to_2d(
         The gridding correction follows this choice.
     transform_matrix : torch.Tensor | None
         Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx),
-        as in :func:`torch_fourier_slice.project_3d_to_2d`: the image at ``r`` is
+        as in `torch_fourier_slice.project_3d_to_2d`: the image at ``r`` is
         the projection at ``A r``. The kernel applies it to each pixel's sample
         position, so it costs no extra interpolation. Differentiable, as in
-        :func:`.extract_central_slices_rfft_3d`, so it can be refined.
+        `extract_central_slices_rfft_3d`, so it can be refined.
     apply_ewald_curvature : bool
         If True, bend the central slice onto an Ewald sphere. If False (default),
         use a flat central slice.
@@ -189,7 +189,7 @@ def project_3d_to_2d(
     Notes
     -----
     Implementation: ``project.py::_project``,
-    which calls :func:`.extract_central_slices_rfft_3d`.
+    which calls `extract_central_slices_rfft_3d`.
     """
     if volume.dim() != 3:
         raise ValueError(
@@ -232,14 +232,14 @@ def project_3d_to_2d_multichannel(
 
     ``volume`` is ``(bv, d, d, d)``. Rotations are shared across volumes
     (``(bp, 3, 3)``) or per-volume (``(bv, bp, 3, 3)``). See
-    :func:`project_3d_to_2d` for the shared parameters.
+    `project_3d_to_2d` for the shared parameters.
 
     Returns real ``(bp, bv, d, d)`` images (pose-major) on the input device.
 
     Notes
     -----
     Implementation: ``project.py::_project``,
-    which calls :func:`.extract_central_slices_rfft_3d_multichannel`.
+    which calls `extract_central_slices_rfft_3d_multichannel`.
     """
     if volume.dim() != 4:
         raise ValueError("volume must be (bv, d, d, d) for multi-channel")
@@ -329,7 +329,7 @@ def project_2d_to_1d(
     directions : torch.Tensor
         Real ``(2,)`` or ``(bp, 2)`` yx unit vectors ``u``. A
         direction poses a line in real and Fourier space
-        alike, so these are the directions :func:`.extract_central_lines_rfft_2d`
+        alike, so these are the directions `extract_central_lines_rfft_2d`
         takes for the same lines. For the 2D rotation matrix ``R`` (xy) that
         ``project_2d_to_1d`` took before 0.7.0, ``u`` is the first row of ``R``,
         reversed to yx.
@@ -353,7 +353,7 @@ def project_2d_to_1d(
     Notes
     -----
     Implementation: ``project.py::_project_2d``,
-    which calls :func:`.extract_central_lines_rfft_2d`.
+    which calls `extract_central_lines_rfft_2d`.
     """
     if image.dim() != 2:
         raise ValueError(
@@ -382,7 +382,7 @@ def project_2d_to_1d_multichannel(
     """Project a batch of real square images onto lines.
 
     ``image`` is ``(bv, d, d)``. Directions are shared across images
-    (``(bp, 2)``) or per-image (``(bv, bp, 2)``). See :func:`project_2d_to_1d`
+    (``(bp, 2)``) or per-image (``(bv, bp, 2)``). See `project_2d_to_1d`
     for the shared parameters.
 
     Returns real ``(bp, bv, d)`` lines (pose-major) on the input device.
@@ -390,7 +390,7 @@ def project_2d_to_1d_multichannel(
     Notes
     -----
     Implementation: ``project.py::_project_2d``,
-    which calls :func:`.extract_central_lines_rfft_2d_multichannel`.
+    which calls `extract_central_lines_rfft_2d_multichannel`.
     """
     if image.dim() != 3:
         raise ValueError("image must be (bv, d, d) for multi-channel")

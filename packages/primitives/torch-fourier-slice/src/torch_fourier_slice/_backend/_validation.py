@@ -49,7 +49,7 @@ def real_buffer(x: torch.Tensor, device: torch.device | str) -> torch.Tensor:
     """``x`` as the buffer a kernel reads: contiguous float32 on ``device``.
 
     A lazy negation (``z.conj().imag`` is one) is resolved, as the kernels read
-    the tensor's memory through its raw address (see :func:`complex_buffer`).
+    the tensor's memory through its raw address (see `complex_buffer`).
     """
     return x.to(device=device, dtype=torch.float32).resolve_neg().contiguous()
 

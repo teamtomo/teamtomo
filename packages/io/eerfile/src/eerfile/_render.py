@@ -1,12 +1,12 @@
 """Decode, render and group-sum EER frames into a torch tensor.
 
-:class:`_Plan` is the engine behind every public reading function. It reads
+`_Plan` is the engine behind every public reading function. It reads
 the frame layout from the TIFF structure (``_tiff``), gets the compressed
 frames into memory (``_io``) and hands them to the Mojo decoder, or to the
 reference decoder (tifffile + imagecodecs) when that can't run.
-:func:`render_groups` streams its groups, ``batch_size`` per launch;
+`render_groups` streams its groups, ``batch_size`` per launch;
 ``read``, ``read_frames`` and ``render`` render all of theirs in one launch
-(:func:`render_groups_from_layout`).
+(`render_groups_from_layout`).
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ def _use_mojo(name: str, layout: EERLayout, device: torch.device) -> bool:
 class _Plan:
     """A validated render of ``frames`` grouped by ``offsets``.
 
-    It settles which decoder runs, where, and into what shape; :meth:`render`
+    It settles which decoder runs, where, and into what shape; `render`
     runs it for some of the groups.
 
     Everything that can fail on the arguments, or warn about a fallback, does
@@ -203,7 +203,7 @@ def render_groups_from_layout(
     """All groups in one launch, into ``out`` or a new tensor.
 
     Group ``g`` = sum of ``frames[offsets[g]:offsets[g + 1]]`` (frame
-    indices); ``kwargs`` as :class:`_Plan`.
+    indices); ``kwargs`` as `_Plan`.
     """
     plan = _Plan(layout, frames, offsets, **kwargs)
     return plan.render(0, plan.n_groups, out)
@@ -554,7 +554,7 @@ def render_groups(
         Device of the output. On a GPU the frames are decoded there by default.
     backend: str
         ``"auto"``, ``"mojo"`` or ``"reference"``; overrides
-        :func:`eerfile.set_backend` for this call (it is resolved when you call
+        `eerfile.set_backend` for this call (it is resolved when you call
         this function, not as you iterate).
     io: str
         How the compressed frames are read: ``"auto"``, ``"mmap"``, ``"read"``
@@ -625,7 +625,7 @@ def render_frame_groups(
     threads: int | None = None,
     out: torch.Tensor | None = None,
 ) -> GroupIterator:
-    """Like :func:`render_groups`, with explicit frame indices per group."""
+    """Like `render_groups`, with explicit frame indices per group."""
     frames, offsets = frame_group_offsets(groups)
     plan = _Plan(
         read_layout(file),

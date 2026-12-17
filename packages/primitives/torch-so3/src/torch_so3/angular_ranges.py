@@ -42,7 +42,7 @@ def get_symmetry_ranges(
     Generate Euler angle ranges based on symmetry group.
 
     The (phi, theta) ranges contain at least one symmetry-equivalent copy of
-    every direction, for the frames of :func:`~torch_so3.point_group_operators`.
+    every direction, for the frames of `torch_so3.point_group_operators`.
 
     Parameters
     ----------

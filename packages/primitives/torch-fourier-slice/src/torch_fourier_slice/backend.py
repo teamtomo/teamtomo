@@ -13,7 +13,7 @@ backend when they can't be used, so every function keeps working: they are not
 installed, they failed to build or load, the process was forked after they were
 loaded, or an input belongs to a ``torch.func`` transform or to forward-mode
 autodiff, which the kernels don't support. Each of these warns a
-:class:`MojoFallbackWarning` once per process, saying why and how to fix it
+`MojoFallbackWarning` once per process, saying why and how to fix it
 (``TEAMTOMO_MOJO_QUIET=1`` silences it, ``TEAMTOMO_MOJO_STRICT=1`` makes it an
 error). ``"mojo"`` raises instead of falling back.
 
@@ -25,11 +25,11 @@ variable.
 >>> with tfs.use_backend("mojo"):  # for this block, in this thread
 ...     ...
 
-:mod:`torch_fourier_slice.reference` holds every function pinned to the
+`torch_fourier_slice.reference` holds every function pinned to the
 reference backend.
 
 ``"torch"``, the reference backend's name on ``main`` before the 0.7.0 release,
-is still accepted (in :func:`set_backend`, :func:`use_backend` and the
+is still accepted (in `set_backend`, `use_backend` and the
 environment variable) with a ``DeprecationWarning``.
 """
 
@@ -66,7 +66,7 @@ def _validated(name: str, source: str, stacklevel: int) -> str:
     """``name`` if valid, its new name if deprecated, else raise ``ValueError``.
 
     ``stacklevel`` counts from the caller of this function, as for
-    :func:`warnings.warn`.
+    `warnings.warn`.
     """
     if name in _DEPRECATED:
         new = _DEPRECATED[name]
@@ -97,7 +97,7 @@ def get_backend() -> str:
 def set_backend(name: Backend) -> None:
     """Set the backend for the whole process.
 
-    A surrounding :func:`use_backend` block still takes precedence.
+    A surrounding `use_backend` block still takes precedence.
     """
     global _default
     _default = _validated(name, "backend", stacklevel=2)

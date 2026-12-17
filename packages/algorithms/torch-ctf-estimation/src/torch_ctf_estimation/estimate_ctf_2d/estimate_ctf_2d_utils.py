@@ -322,7 +322,7 @@ def estimate_defocus_2d_at_1x1(
         match the rfft width.
     initial_astigmatism : float, optional
         Start for torch-ctf's astigmatism (half of ``defocus_u - defocus_v``) in
-        micrometers, for example from :func:`search_astigmatism_2d`. 0 means the
+        micrometers, for example from `search_astigmatism_2d`. 0 means the
         grid fit's default start (0.05 um). Default 0.
     initial_astigmatism_angle : float, optional
         Start for the astigmatism angle in degrees. Default 0.

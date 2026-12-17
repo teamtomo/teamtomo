@@ -24,7 +24,7 @@ set with the ``TORCH_IMAGE_INTERPOLATION_BACKEND`` environment variable.
 ...     ...
 
 ``"torch"``, the reference backend's name up to 0.6.0, is still accepted (in
-:func:`set_backend`, :func:`use_backend` and the environment variable) with a
+`set_backend`, `use_backend` and the environment variable) with a
 ``DeprecationWarning``.
 """
 
@@ -52,7 +52,7 @@ def _validated(name: str, source: str, stacklevel: int) -> str:
     """``name`` if valid, its new name if deprecated, else raise ``ValueError``.
 
     ``stacklevel`` counts from the caller of this function, as for
-    :func:`warnings.warn`.
+    `warnings.warn`.
     """
     if name in _DEPRECATED:
         new = _DEPRECATED[name]
@@ -84,7 +84,7 @@ def set_backend(name: Backend) -> None:
     """Set the backend for the whole process.
 
     ``"mojo"`` raises at call time if the kernels are unavailable or an input
-    is unsupported, instead of falling back. A surrounding :func:`use_backend`
+    is unsupported, instead of falling back. A surrounding `use_backend`
     block still takes precedence.
     """
     global _default

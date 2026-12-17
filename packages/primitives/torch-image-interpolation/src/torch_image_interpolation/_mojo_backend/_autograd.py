@@ -12,15 +12,15 @@ independent of the interpolation stencil size.
 
 The Functions are differentiable ONCE: the backward kernels are not themselves
 differentiable, and asking for a higher-order gradient through them raises
-(see :func:`_first_order_only`) instead of silently dropping the term.
+(see `_first_order_only`) instead of silently dropping the term.
 
 Insertion accumulates into its image and weights IN PLACE, like the pure-torch
-``index_put_`` implementation. :class:`InsertFunction` updates both in one fused
+``index_put_`` implementation. `InsertFunction` updates both in one fused
 launch and returns both; autograd only permits that when neither input is a
-view of another tensor, so for views :mod:`._api` falls back to
-:class:`InsertImageFunction` + :class:`InsertWeightsFunction`, each returning the
+view of another tensor, so for views `_api` falls back to
+`InsertImageFunction` + `InsertWeightsFunction`, each returning the
 single (view) tensor it modified. When the weights are not part of the graph at
-all (``nearest``, or coordinates that need no gradient) :class:`InsertImageFunction`
+all (``nearest``, or coordinates that need no gradient) `InsertImageFunction`
 updates them on the side, in the same launch.
 """
 

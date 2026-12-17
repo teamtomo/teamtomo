@@ -1,7 +1,7 @@
 """Segment features in cryo-ET tomograms with the best available pretrained network.
 
 Each feature is segmented by one network, chosen by hand; see
-:func:`list_features` for which network segments which feature and what to
+`list_features` for which network segments which feature and what to
 cite.
 
 The networks, their training and their weights are the work of the easymode

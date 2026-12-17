@@ -33,7 +33,7 @@ def _kernel_transform(frequency: torch.Tensor, interpolation: str) -> torch.Tens
     """Continuous Fourier transform of the interpolation kernel, ``K(v)``.
 
     ``frequency`` is a normalised real-space coordinate in ``[-0.5, 0.5)``. Both
-    forms are written via :func:`torch.sinc` so they need no division and are
+    forms are written via `torch.sinc` so they need no division and are
     exactly 1 at the origin.
     """
     sinc = torch.sinc(frequency)

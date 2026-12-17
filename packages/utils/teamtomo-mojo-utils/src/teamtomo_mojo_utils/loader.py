@@ -3,22 +3,22 @@
 A Mojo-backed package builds two extension modules from its Mojo sources: one
 with the CPU kernels and one with the GPU kernels, plus the ``DeviceSession``
 holding a device's ``DeviceContext`` (see ``teamtomo_device_session.mojo``).
-:class:`KernelLoader` compiles, caches and loads each on its first use, not at
-import (see :mod:`teamtomo_mojo_utils.build` for where a build is cached and
+`KernelLoader` compiles, caches and loads each on its first use, not at
+import (see `teamtomo_mojo_utils.build` for where a build is cached and
 what it is keyed on). The two are separate builds, so that a broken GPU
 compiler leaves the CPU kernels usable, and a machine that never puts a tensor
 on a GPU never builds the GPU module.
 
 When a module can't be had -- the ``mojo`` package is not installed, the build
 fails, the built library can't be loaded -- the error is kept and returned by
-:meth:`KernelLoader.load_error`, so that the package can fall back to its torch
-implementation. :meth:`KernelLoader.report_fallback` says so loudly, with the
+`KernelLoader.load_error`, so that the package can fall back to its torch
+implementation. `KernelLoader.report_fallback` says so loudly, with the
 cause and a fix, once per process, package and kind of kernels (see
-:mod:`teamtomo_mojo_utils.fallback`).
+`teamtomo_mojo_utils.fallback`).
 
 A process forked after a module was loaded can't use it: the Mojo runtime's
 worker threads don't exist in the child, and a kernel call would wait for them
-forever. The module counts as unavailable there (:class:`MojoForkedError`). A
+forever. The module counts as unavailable there (`MojoForkedError`). A
 child forked *before* the first use loads its own runtime and is fine, as is
 one started with the ``spawn`` or ``forkserver`` method.
 """
@@ -63,10 +63,10 @@ class KernelLoader:
     module_names
         The root file (without ``.mojo``) of each kind of kernels, e.g.
         ``{"cpu": "fourier_slice_cpu", "gpu": "fourier_slice_gpu"}``. The GPU
-        module must register ``DeviceSession`` (see :meth:`device_session`).
+        module must register ``DeviceSession`` (see `device_session`).
     include_dirs
         Directories the sources import Mojo modules from (``mojo build -I``).
-        Defaults to :data:`~teamtomo_mojo_utils.build.MOJO_INCLUDE_DIR`, the
+        Defaults to `teamtomo_mojo_utils.build.MOJO_INCLUDE_DIR`, the
         Mojo sources of this package.
     package
         The distribution name of the package, e.g. ``"torch-fourier-slice"``,
@@ -166,12 +166,12 @@ class KernelLoader:
     ) -> None:
         """Report that the package runs on torch because the ``kind`` kernels failed.
 
-        A :class:`~teamtomo_mojo_utils.fallback.MojoFallbackWarning` naming the
+        A `teamtomo_mojo_utils.fallback.MojoFallbackWarning` naming the
         cause and a fix, once per process and ``kind``; see
-        :func:`teamtomo_mojo_utils.fallback.report_fallback` (which also covers
+        `teamtomo_mojo_utils.fallback.report_fallback` (which also covers
         ``TEAMTOMO_MOJO_QUIET`` and ``TEAMTOMO_MOJO_STRICT``, and where the
         warning points by default). An explicit ``stacklevel`` counts from the
-        caller, as for :func:`warnings.warn`. ``instead`` names what runs in
+        caller, as for `warnings.warn`. ``instead`` names what runs in
         place of the kernels, if not the package's pure-torch backend.
         """
         name = self.module_names.get(kind, "")

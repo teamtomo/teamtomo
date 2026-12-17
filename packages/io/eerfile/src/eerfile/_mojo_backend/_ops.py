@@ -127,7 +127,7 @@ def render_cpu(
 ) -> np.ndarray:
     """Decode on CPU into ``out`` (contiguous, CPU); returns per-frame event counts.
 
-    ``p.band`` is chosen by the caller (see :func:`params`).
+    ``p.band`` is chosen by the caller (see `params`).
     """
     table = np.ascontiguousarray(table, dtype=np.int64)
     group_offsets = np.ascontiguousarray(group_offsets, dtype=np.int64)
@@ -191,7 +191,7 @@ def render_gpu(
 ) -> None:
     """The render pass on ``out.device`` (CUDA / MPS); all tensors there.
 
-    ``out`` (int32 or float32, see :data:`GPU_DTYPES`) must be zeroed.
+    ``out`` (int32 or float32, see `GPU_DTYPES`) must be zeroed.
     """
     from ._gpu import device_index, prepare_launch
 

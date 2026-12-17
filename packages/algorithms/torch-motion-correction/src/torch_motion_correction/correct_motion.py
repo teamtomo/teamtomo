@@ -27,8 +27,8 @@ def correct_motion(
     Pixel ``(y, x)`` of corrected frame ``i`` is frame ``i`` sampled (bicubic,
     zero outside the frame) at ``(y, x)`` plus the field's shift there at the
     frame's time, ``i / (t - 1)``, in pixels. The field is evaluated exactly at
-    every pixel, as :func:`correct_motion_slow` does, by
-    :func:`torch_image_interpolation.apply_deformation_field`, which runs a
+    every pixel, as `correct_motion_slow` does, by
+    `torch_image_interpolation.apply_deformation_field`, which runs a
     single fused Mojo kernel on the CPU and the GPU where it can.
 
     Up to torch-motion-correction 0.6 the field was evaluated on a grid of
@@ -188,11 +188,11 @@ def correct_motion_two_grids(
     """Correct movie motion using the sum of two deformation fields.
 
     Both fields are evaluated exactly at every pixel, as in
-    :func:`correct_motion`. Up to torch-motion-correction 0.6 their sum was
+    `correct_motion`. Up to torch-motion-correction 0.6 their sum was
     upsampled from a coarser grid, as it was there.
 
     Two fields of the same grid type and spatial resolution (as
-    :meth:`DeformationField.from_initial_field` returns) are added up as control
+    `DeformationField.from_initial_field` returns) are added up as control
     points and corrected in a single pass. Others are evaluated one by one, which
     takes a dense shift field per frame.
 
@@ -202,7 +202,7 @@ def correct_motion_two_grids(
         (t, h, w) array of images to motion correct
     new_deformation_field : DeformationField
         Optimizable deformation field with gradients, e.g. the new field from
-        :meth:`DeformationField.from_initial_field`. With ``grad`` it must already be
+        `DeformationField.from_initial_field`. With ``grad`` it must already be
         on ``device``, so the gradients reach its parameters.
     base_deformation_field : DeformationField
         Frozen base deformation field.

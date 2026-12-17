@@ -21,7 +21,7 @@ Shared parameters (both forms):
   vectors. Each matrix rotates the slice's
   frequency coordinates (image frame) into the volume frame, a passive
   rotation: the slice extracted with R is that of the volume rotated by R^T.
-  The real-space :func:`.project_3d_to_2d` takes the active rotation R.
+  The real-space `project_3d_to_2d` takes the active rotation R.
 - ``shifts_3d``: optional ``(bp, 3)`` zyx shifts in the volume frame (before
   rotation); ``shifts_2d``: optional ``(bp, 2)`` yx shifts in the projection
   plane (after rotation). The multi-channel form also takes ``(bv, bp, 3)`` /

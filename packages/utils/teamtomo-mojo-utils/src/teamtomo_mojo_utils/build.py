@@ -1,10 +1,10 @@
 """Build, cache and load a Mojo Python-extension module.
 
-:func:`load_extension` compiles a ``<name>.mojo`` root file to a shared library
+`load_extension` compiles a ``<name>.mojo`` root file to a shared library
 with the ``mojo`` compiler the ``mojo`` / ``max`` wheels bring, caches it, and
 loads it as a Python extension module. The root file may import Mojo modules
 from extra include directories (``mojo build -I``), such as
-:data:`MOJO_INCLUDE_DIR`, the Mojo sources this package shares. It replaces
+`MOJO_INCLUDE_DIR`, the Mojo sources this package shares. It replaces
 ``mojo.importer`` (the import hook Mojo ships) for the TeamTomo packages,
 because that hook:
 
@@ -20,7 +20,7 @@ because that hook:
 * needs the Mojo source directory on ``sys.path`` and adds a meta-path finder.
 
 Here the cache key covers all of the above, the sources of the include
-directories included (see :func:`build_key`), a build is
+directories included (see `build_key`), a build is
 written to a temporary file and moved into place atomically, and nothing is
 added to ``sys.path`` or ``sys.meta_path``.
 
@@ -28,7 +28,7 @@ Loading the Mojo runtime also overwrites ``PYTHONEXECUTABLE`` and
 ``PYTHONPATH`` in the process environment (it looks for a ``python3`` on
 ``PATH``), which every child Python process then inherits: one started from
 another interpreter than that ``python3`` crashes or runs in the wrong
-environment. :func:`load_extension` puts both variables back.
+environment. `load_extension` puts both variables back.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ if TYPE_CHECKING:
 
 #: The Mojo sources shared by the TeamTomo packages, e.g. ``DeviceSession`` in
 #: ``teamtomo_device_session.mojo``. Pass it in ``include_dirs`` to
-#: :func:`load_extension` to import them from a package's Mojo root file.
+#: `load_extension` to import them from a package's Mojo root file.
 MOJO_INCLUDE_DIR = pathlib.Path(__file__).resolve().parent / "mojo"
 
 #: Set to a directory to keep every compiled kernel there instead of next to
@@ -378,8 +378,8 @@ def load_extension(
     sources, this toolchain, this Python environment and this machine is
     cached. Loaded once per process.
 
-    Raises :class:`MojoNotInstalledError`, :class:`MojoBuildError` or
-    :class:`MojoLoadError` (all ``ImportError``), each saying what went wrong.
+    Raises `MojoNotInstalledError`, `MojoBuildError` or
+    `MojoLoadError` (all ``ImportError``), each saying what went wrong.
     """
     source_dir = pathlib.Path(source_dir).resolve()
     includes = tuple(pathlib.Path(d).resolve() for d in include_dirs)

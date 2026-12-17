@@ -17,7 +17,7 @@ from eerfile.read_eer import read_frames
 def frames_per_output_frame(
     header: EERHeader, dose_per_output_frame: float, total_fluence: float | None
 ) -> tuple[int, int]:
-    """(EER frames per output frame, number of output frames), as :func:`render`."""
+    """(EER frames per output frame, number of output frames), as `render`."""
     if total_fluence is None:
         dose_per_eer_frame = header.dose_per_frame_electrons_per_square_angstrom
     else:
@@ -60,7 +60,7 @@ def render(
         1 (default) renders on the sensor pixels; 2 or 4 also use the sub-pixel
         position of each event, for a 2x or 4x larger image along each axis.
     backend: str
-        ``"auto"``, ``"mojo"`` or ``"reference"`` (see :mod:`eerfile.backend`).
+        ``"auto"``, ``"mojo"`` or ``"reference"`` (see `eerfile.backend`).
 
     Returns
     -------

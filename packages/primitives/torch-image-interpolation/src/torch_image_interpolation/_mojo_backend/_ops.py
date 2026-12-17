@@ -12,7 +12,7 @@ A complex64 tensor is handed over as is: its memory is interleaved (re, im)
 float32 pairs, which is exactly the trailing ``inner = 2`` axis the kernels
 index -- no ``view_as_real`` views are materialised (each such view is a torch
 dispatcher call, and the host path of a small launch is dispatcher-bound).
-Scalars cross the boundary once, as a :class:`KernelParams` read by field name
+Scalars cross the boundary once, as a `KernelParams` read by field name
 on the Mojo side.
 """
 
@@ -107,7 +107,7 @@ def _launch(name: str, bufs: tuple[torch.Tensor, ...], params: KernelParams) -> 
     """Run kernel ``name`` on ``bufs``.
 
     The callers guarantee that every buffer is contiguous, float32 or
-    complex64, holds its actual values (see :func:`materialized`), has the
+    complex64, holds its actual values (see `materialized`), has the
     shape the ``params`` imply, and is on ``bufs[0]``'s device: the kernels
     only ever see raw addresses, so nothing is re-checked here.
     """
@@ -187,7 +187,7 @@ def sample_backward(
     need_grad_image: bool,
     need_grad_coords: bool,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Adjoint of :func:`sample_forward`; returns ``(grad_image, grad_coords)``."""
+    """Adjoint of `sample_forward`; returns ``(grad_image, grad_coords)``."""
     dev = image.device
     if need_grad_image and dev.type != "cpu":
         _check_deterministic("the image gradient of a sample")
@@ -253,7 +253,7 @@ def insert_backward(
     need_grad_values: bool,
     need_grad_coords: bool,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Adjoint of :func:`insert_forward`; returns ``(grad_values, grad_coords)``."""
+    """Adjoint of `insert_forward`; returns ``(grad_values, grad_coords)``."""
     params = _params(
         grad_image,
         coords,
@@ -377,7 +377,7 @@ def apply_deformation_field_backward(
     need_grad_frames: bool,
     need_grad_shifts: bool,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Adjoint of :func:`apply_deformation_field`: ``(grad_frames, grad_shifts)``.
+    """Adjoint of `apply_deformation_field`: ``(grad_frames, grad_shifts)``.
 
     ``shape`` is the frames' ``(t, h, w)``. ``grad`` is the gradient of the
     output: of the frames, or of their sum with ``sum``.

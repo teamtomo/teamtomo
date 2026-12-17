@@ -16,13 +16,13 @@ Two rank forms share one Mojo kernel; the Python layer only squeezes / transpose
   ``rotation_matrices (bv, bp, 3, 3)``).
 
 ``rotation_matrices``/``shifts_3d``/``shifts_2d``, ``transform_matrix`` and the
-Ewald arguments follow the slice extraction in :mod:`.extraction`; the insertion
+Ewald arguments follow the slice extraction in `extraction`; the insertion
 applies the *conjugate* shift phase ramps and the same magnification and
 ``1 / |det A|`` scale (the forward adjoint). On the weights the scale is the area
 each magnified sample covers, so the weight volume stays the unmagnified sampling
 density. On the data it cancels in a reconstruction (data / weights), which keeps
 the input slices' own ``1 / |det A|``: multiply it by ``|det A|`` to recover the
-unmagnified volume, as :func:`.backproject.backproject_2d_to_3d` does. Unlike the
+unmagnified volume, as `backproject.backproject_2d_to_3d` does. Unlike the
 extraction, the insertion gets no gradient w.r.t. ``transform_matrix``: one that
 requires grad raises.
 
@@ -38,7 +38,7 @@ volume. It defaults to ones, which makes the weight volume the sampling density.
 Central lines: 1D lines -> 3D volume
 ------------------------------------
 
-The rfft-level adjoint of :func:`extract_central_lines_rfft_3d`: scatter 1D
+The rfft-level adjoint of `extract_central_lines_rfft_3d`: scatter 1D
 central lines into a 3D rfft volume (Hermitian, DC at origin), accumulating
 per-sample weights (ones by default) into a weight volume for density
 compensation.
@@ -67,7 +67,7 @@ lengths.
 Central lines: 1D lines -> 2D image
 -----------------------------------
 
-The adjoint of :func:`extract_central_lines_rfft_2d`: scatter 1D central lines into
+The adjoint of `extract_central_lines_rfft_2d`: scatter 1D central lines into
 a 2D rfft image (Hermitian, DC at origin), accumulating per-sample weights (ones
 by default) into a weight image for density compensation. Reconstructs an image
 from its sinogram lines (2D direct Fourier inversion). Differentiable w.r.t. the

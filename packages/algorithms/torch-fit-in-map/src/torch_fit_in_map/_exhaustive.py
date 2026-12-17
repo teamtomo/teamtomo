@@ -91,7 +91,7 @@ def _exhaustive_topk(
 ) -> list[AlignmentResult]:
     """Run the exhaustive search and return the top-k results sorted best-first.
 
-    Internal helper; use :func:`exhaustive_search` for the public API.
+    Internal helper; use `exhaustive_search` for the public API.
     """
     devices = config.devices
     if devices is None:

@@ -1,6 +1,6 @@
 """Plot the distribution of viewing directions of a set of poses.
 
-One public function, :func:`plot_orientation_distribution`: zyx rotation
+One public function, `plot_orientation_distribution`: zyx rotation
 matrices in, a matplotlib figure and polar axes out.
 """
 

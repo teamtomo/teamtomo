@@ -1,4 +1,4 @@
-"""Select the decoder behind :func:`eerfile.read`, :func:`eerfile.render` etc.
+"""Select the decoder behind `eerfile.read`, `eerfile.render` etc.
 
 Two decoders exist:
 
@@ -64,7 +64,7 @@ def set_backend(name: Backend) -> None:
     """Set the backend for the whole process.
 
     ``"mojo"`` raises at call time if the Mojo decoder is unavailable or can't
-    read the file, instead of falling back. A surrounding :func:`use_backend`
+    read the file, instead of falling back. A surrounding `use_backend`
     block still takes precedence.
     """
     global _default
