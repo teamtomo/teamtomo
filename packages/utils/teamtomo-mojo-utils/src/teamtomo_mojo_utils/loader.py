@@ -99,7 +99,19 @@ class KernelLoader:
         )
 
     def load(self, kind: Kind) -> ModuleType | ImportError:
-        """The ``kind`` kernels module, or the reason there is none (computed once)."""
+        """The ``kind`` kernels module, or the reason there is none (computed once).
+
+        Parameters
+        ----------
+        kind : {"cpu", "gpu"}
+            Which kernels: the CPU or the GPU (CUDA and Metal) module.
+
+        Returns
+        -------
+        ModuleType | ImportError
+            The loaded module, or the error that stopped it building or
+            loading (a `MojoForkedError` in a process forked after loading).
+        """
         state = self._state.get(kind)
         if state is None:
             with self._lock:
@@ -122,7 +134,18 @@ class KernelLoader:
         return result
 
     def load_error(self, kind: Kind) -> ImportError | None:
-        """Why the ``kind`` kernels can't be used in this process, or None."""
+        """Why the ``kind`` kernels can't be used in this process, or None.
+
+        Parameters
+        ----------
+        kind : {"cpu", "gpu"}
+            Which kernels: the CPU or the GPU (CUDA and Metal) module.
+
+        Returns
+        -------
+        ImportError | None
+            The error from `load`, or None if the kernels loaded.
+        """
         result = self.load(kind)
         return result if isinstance(result, ImportError) else None
 
@@ -130,6 +153,16 @@ class KernelLoader:
         """The loaded ``kind`` kernels module; raises the ``ImportError`` if none.
 
         Builds and loads it on the first call.
+
+        Parameters
+        ----------
+        kind : {"cpu", "gpu"}
+            Which kernels: the CPU or the GPU (CUDA and Metal) module.
+
+        Returns
+        -------
+        ModuleType
+            The kernels module.
         """
         result = self.load(kind)
         if isinstance(result, ImportError):
@@ -146,6 +179,16 @@ class KernelLoader:
         context. Sessions are cached because constructing a ``DeviceContext``
         per call leaked Metal command queues and crashed long training loops
         after ~1000 steps.
+
+        Parameters
+        ----------
+        index : int
+            Index of the GPU, as in ``torch.device("cuda", index)``.
+
+        Returns
+        -------
+        object
+            The GPU kernels module's ``DeviceSession`` for that device.
         """
         session = self._sessions.get(index)
         if session is None:
@@ -173,6 +216,18 @@ class KernelLoader:
         warning points by default). An explicit ``stacklevel`` counts from the
         caller, as for `warnings.warn`. ``instead`` names what runs in
         place of the kernels, if not the package's pure-torch backend.
+
+        Parameters
+        ----------
+        kind : {"cpu", "gpu"}
+            Which kernels: the CPU or the GPU (CUDA and Metal) module.
+        error : ImportError
+            Why the kernels can't be used, e.g. from `load_error`.
+        stacklevel : int | None
+            Frame the warning points at, counted from the caller; by default
+            the user's call.
+        instead : str
+            What runs in place of the kernels.
         """
         name = self.module_names.get(kind, "")
         fallback.report_fallback(

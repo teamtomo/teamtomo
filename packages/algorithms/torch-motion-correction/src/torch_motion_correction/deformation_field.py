@@ -168,6 +168,16 @@ class DeformationField:
 
         Returns ``self`` when already there, so gradients still reach the original
         field's parameters. Otherwise returns a copy, which has its own parameters.
+
+        Parameters
+        ----------
+        device : torch.device or str
+            Target device, e.g. `"cpu"` or `"cuda:0"`.
+
+        Returns
+        -------
+        DeformationField
+            The field on `device`, with the same `grid_type`.
         """
         # Resolve e.g. "cuda" to "cuda:0" before comparing
         if torch.empty(0, device=device).device == self.device:

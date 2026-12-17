@@ -439,6 +439,18 @@ class GroupIterator(Iterator[torch.Tensor]):
     ``out``, each launch renders straight into its slice of ``out`` and the
     iterator yields views of ``out``. ``len()`` is the number of groups,
     ``shape`` that of the whole stack.
+
+    Made by `render_groups` and `render_frame_groups`, not constructed
+    directly.
+
+    Parameters
+    ----------
+    plan: _Plan
+        The groups to render, and how.
+    batch_size: int or None
+        Groups each launch renders; ``None`` renders all at once.
+    out: torch.Tensor or None
+        Optional tensor of the iterator's ``shape`` to render every group into.
     """
 
     def __init__(
@@ -625,7 +637,56 @@ def render_frame_groups(
     threads: int | None = None,
     out: torch.Tensor | None = None,
 ) -> GroupIterator:
-    """Like `render_groups`, with explicit frame indices per group."""
+    """Like `render_groups`, with explicit frame indices per group.
+
+    Parameters
+    ----------
+    file: os.PathLike
+        The EER file.
+    groups: Sequence[Sequence[int]]
+        EER frame indices summed into each output image, one sequence per
+        group. Groups may differ in size.
+    super_resolution: int
+        1 renders on the sensor pixels; 2 or 4 also use the sub-pixel position
+        of each event (output 2x or 4x larger along each axis). Capped per axis
+        at the sub-pixel resolution of the file (4 for Falcon 4 / 4i).
+    batch_size: int or None
+        Groups each launch renders (default 8); ``None`` renders all at once.
+        Larger batches are faster on a GPU at 1x (up to 1.4x on an M4 Pro),
+        barely on the CPU, and hold ``batch_size`` groups (two launches' worth
+        while the next launch runs, if you keep the last group).
+    dtype: torch.dtype
+        Output dtype: ``torch.float32`` (default), ``float16``, ``int32``,
+        ``int16``, ``uint16``, ``uint8`` or any other torch dtype; the counts
+        are converted as torch converts integers. Integer outputs wrap on
+        overflow, as the reference does; ``float16`` is exact up to 2048 counts
+        per pixel and rounds above.
+    device: torch.device or str
+        Device of the output. On a GPU the frames are decoded there by default.
+    backend: str
+        ``"auto"``, ``"mojo"`` or ``"reference"``; overrides
+        `eerfile.set_backend` for this call (it is resolved when you call
+        this function, not as you iterate).
+    io: str
+        How the compressed frames are read: ``"auto"``, ``"mmap"``, ``"read"``
+        or ``"pread"`` (see ``eerfile._io``).
+    decode_on: str
+        For a GPU ``device``: ``"auto"`` / ``"device"`` decode on the GPU from
+        the uploaded compressed frames, ``"cpu"`` decodes on the CPU and copies
+        the output to the GPU.
+    threads: int
+        Most CPU threads to use (default: ``torch.get_num_threads()``).
+    out: torch.Tensor
+        Optional tensor to render every group into: contiguous, of the
+        iterator's ``shape``, ``dtype`` and ``device``. The iterator then
+        yields views of it, each filled when it is yielded.
+
+    Returns
+    -------
+    groups: GroupIterator
+        ``len(groups)`` tensors of shape ``(height * s, width * s)``, with
+        ``s = super_resolution``; ``groups.shape`` is that of the whole stack.
+    """
     frames, offsets = frame_group_offsets(groups)
     plan = _Plan(
         read_layout(file),

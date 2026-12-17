@@ -574,6 +574,28 @@ def report_fallback(
     `warnings.warn`; by default the warning points at the first frame
     outside teamtomo-mojo-utils and the calling package: the user's call.
     ``instead`` names what runs in place of the kernels.
+
+    Parameters
+    ----------
+    package : str
+        Distribution name of the package, e.g. ``"torch-fourier-slice"``.
+    kind : {"cpu", "gpu"}
+        Which kernels failed.
+    error : BaseException
+        Why they can't be used; the message names its cause and a fix.
+    cache_dirs : Iterable[pathlib.Path]
+        Build cache directories of the kernels, listed in the message so they
+        can be cleared.
+    stacklevel : int | None
+        Frame the warning points at, counted from the caller; by default the
+        user's call.
+    instead : str
+        What runs in place of the kernels.
+
+    Raises
+    ------
+    MojoFallbackError
+        With ``TEAMTOMO_MOJO_STRICT`` set.
     """
     if strict():
         raise MojoFallbackError(
@@ -611,6 +633,25 @@ def report_slow_call(
     nothing with ``TEAMTOMO_MOJO_QUIET`` set; raises `MojoFallbackError`
     with ``TEAMTOMO_MOJO_STRICT`` set. ``stacklevel`` as for
     `report_fallback`.
+
+    Parameters
+    ----------
+    package : str
+        Distribution name of the package, e.g. ``"torch-fourier-slice"``.
+    key : str
+        Kind of reason, so each is warned about once per process.
+    reason : str
+        Why the kernels can't serve the call, completing "because ...".
+    fix : str
+        How the caller can avoid the slow path.
+    stacklevel : int | None
+        Frame the warning points at, counted from the caller; by default the
+        user's call.
+
+    Raises
+    ------
+    MojoFallbackError
+        With ``TEAMTOMO_MOJO_STRICT`` set.
     """
     if strict():
         raise MojoFallbackError(slow_call_message(package, reason, fix))

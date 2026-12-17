@@ -378,8 +378,25 @@ def load_extension(
     sources, this toolchain, this Python environment and this machine is
     cached. Loaded once per process.
 
-    Raises `MojoNotInstalledError`, `MojoBuildError` or
-    `MojoLoadError` (all ``ImportError``), each saying what went wrong.
+    Parameters
+    ----------
+    name : str
+        Root file of the extension, without ``.mojo``; also the module name.
+    source_dir : pathlib.Path
+        Directory holding ``<name>.mojo``.
+    include_dirs : Iterable[pathlib.Path]
+        Extra directories the sources import Mojo modules from.
+
+    Returns
+    -------
+    ModuleType
+        The loaded extension module.
+
+    Raises
+    ------
+    ImportError
+        A `MojoNotInstalledError`, `MojoBuildError` or `MojoLoadError`, each
+        saying what went wrong.
     """
     source_dir = pathlib.Path(source_dir).resolve()
     includes = tuple(pathlib.Path(d).resolve() for d in include_dirs)

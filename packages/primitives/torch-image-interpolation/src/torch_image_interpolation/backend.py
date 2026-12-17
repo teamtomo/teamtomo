@@ -86,6 +86,13 @@ def set_backend(name: Backend) -> None:
     ``"mojo"`` raises at call time if the kernels are unavailable or an input
     is unsupported, instead of falling back. A surrounding `use_backend`
     block still takes precedence.
+
+    Parameters
+    ----------
+    name : {"auto", "reference", "mojo"}
+        Backend to use: the Mojo kernels with a fallback to the reference
+        backend (``"auto"``), the plain-torch ``"reference"`` backend, or the
+        Mojo kernels only (``"mojo"``).
     """
     global _default
     _default = _validated(name, "backend", stacklevel=2)
@@ -97,6 +104,13 @@ def use_backend(name: Backend) -> Iterator[None]:
 
     Applies to the current thread (or async task) only, so concurrent blocks
     don't disturb each other.
+
+    Parameters
+    ----------
+    name : {"auto", "reference", "mojo"}
+        Backend to use: the Mojo kernels with a fallback to the reference
+        backend (``"auto"``), the plain-torch ``"reference"`` backend, or the
+        Mojo kernels only (``"mojo"``).
     """
     # from this generator, past contextlib's __enter__, to the `with` statement
     token = _override.set(_validated(name, "backend", stacklevel=3))
@@ -111,6 +125,17 @@ def mojo_available(device: str | torch.device = "cpu") -> bool:
 
     The first call for a device kind triggers the (cached) compile. ``cuda`` and
     ``mps`` share the GPU kernels.
+
+    Parameters
+    ----------
+    device : str | torch.device
+        Device whose kernels to check, e.g. ``"cpu"``, ``"cuda:0"`` or
+        ``"mps"``.
+
+    Returns
+    -------
+    bool
+        Whether the kernels for ``device`` can be used.
     """
     from ._mojo_backend import kernels_available
 
