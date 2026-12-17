@@ -253,11 +253,9 @@ def make_filtered_rfft(
     def filtered_rfft(images: torch.Tensor) -> torch.Tensor:
         dft = torch.fft.rfftn(images * mask, dim=(-2, -1))
         if (hw, ww) != (h, w):
-            dft = torch.fft.fftshift(dft, dim=-2)
             dft = fourier_rescale_rfft_2d(
-                dft, image_shape=(h, w), target_shape=(hw, ww)
+                dft, image_shape=(h, w), target_shape=(hw, ww), fftshift=False
             )
-            dft = torch.fft.ifftshift(dft, dim=-2)
         return dft * combined_filter
 
     return filtered_rfft, spacing, (hw, ww)
