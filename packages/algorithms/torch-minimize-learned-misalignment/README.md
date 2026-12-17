@@ -65,6 +65,26 @@ Deviations from upstream:
 - **Recentring:** solved exactly in the series' projection geometry.
 - **Scope:** spline and volume-warp modes are not ported.
 
+## Known limitation: steep tilts
+
+The steepest tilts are only weakly constrained by the score, so where they end
+up depends on the starting alignment. On one 41-tilt series (10 Å/px), we ran
+the schedule from the original alignment and from the same alignment with
+20 Å (2 px) random shifts per tilt, then compared the two results after
+removing the overall 3D shift, which the score cannot see:
+
+| after step | RMS difference, all tilts | without the +57° and +60° tilts |
+|---|---|---|
+| start | 25.2 Å | 25.5 Å |
+| 4 | 16.9 Å | 0.7 Å |
+| 8 | 20.3 Å | 4.3 Å |
+
+So most of the remaining difference of about 2 px comes from two tilts. This is
+the behaviour of the method, not of the port: from the original alignment,
+MissAlignment's own code moves the +60° tilt by about 95 Å over steps 1-2, as
+this package does. Check the steepest tilts after refinement, and consider
+excluding them if they have moved far.
+
 ## Credits
 
 - **Method and scoring network:** MissAlignment, Marten Chaillet *et al.*
