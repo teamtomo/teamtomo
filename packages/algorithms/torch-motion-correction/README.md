@@ -34,7 +34,9 @@ Movie motion estimation and correction using PyTorch. Implements a spline-based 
   cross-correlate at `working_pixel_spacing`, by default
   `frequency_range[1] / 4`: each image's rfft is cropped to it after masking,
   as `estimate_local_motion` already did at `frequency_range[1] / 2`.
-  `downsample_factor` (average pooling) is deprecated, with a `FutureWarning`.
+  `downsample_factor` (average pooling) is deprecated, with a `FutureWarning`:
+  it now sets `working_pixel_spacing` to `downsample_factor * pixel_spacing`,
+  and passing both raises a `ValueError`.
 
 ## Authors
 

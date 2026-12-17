@@ -54,7 +54,8 @@ def estimate_global_motion(
         Whether to print progress information. Default is False.
     downsample_factor: int
         Deprecated: sets ``working_pixel_spacing`` to ``downsample_factor`` times
-        ``pixel_spacing``, with a ``FutureWarning``.
+        ``pixel_spacing``, with a ``FutureWarning``. Passing both raises a
+        ``ValueError``.
     working_pixel_spacing: float, optional
         Pixel spacing in Angstroms to cross-correlate at. Each frame's rfft is
         cropped to it after masking, which loses nothing below the band-pass cutoff.
@@ -86,6 +87,11 @@ def estimate_global_motion(
         )
 
     if downsample_factor != 1:
+        if working_pixel_spacing is not None:
+            raise ValueError(
+                "Pass working_pixel_spacing or the deprecated downsample_factor, "
+                "not both"
+            )
         warnings.warn(
             "downsample_factor is deprecated, use working_pixel_spacing",
             FutureWarning,

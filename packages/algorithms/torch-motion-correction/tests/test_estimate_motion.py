@@ -170,7 +170,29 @@ class TestEstimateGlobalMotion:
         )
         assert result.shape == (2, sample_image.shape[0], 1, 1)
 
-    # a 2.5 A cutoff keeps 1 A/px, a 6 A one crops to the default 2 A/px
+    def test_downsample_factor_is_deprecated(self, sample_image, pixel_spacing):
+        """downsample_factor still works, as a working pixel spacing."""
+        with pytest.warns(FutureWarning, match="downsample_factor is deprecated"):
+            deprecated = estimate_global_motion(
+                sample_image, pixel_spacing, downsample_factor=2
+            )
+        expected = estimate_global_motion(
+            sample_image, pixel_spacing, working_pixel_spacing=2 * pixel_spacing
+        )
+        torch.testing.assert_close(deprecated.data, expected.data)
+
+    def test_downsample_factor_and_working_pixel_spacing_conflict(
+        self, sample_image, pixel_spacing
+    ):
+        with pytest.raises(ValueError, match="not both"):
+            estimate_global_motion(
+                sample_image,
+                pixel_spacing,
+                downsample_factor=2,
+                working_pixel_spacing=3.0,
+            )
+
+    # a 2.5 A cutoff keeps 1 A/px, a 6 A one crops to the default 1.5 A/px
     @pytest.mark.parametrize("cutoff", [2.5, 6.0])
     def test_recovers_fractional_shifts(self, cutoff):
         """Peaks are refined to sub-pixel precision, also within a pixel of zero
