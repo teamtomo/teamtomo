@@ -13,6 +13,10 @@ model = model_membranes(tilt_series, images, tomogram, probabilities, pixel_spac
 subtracted, membranes, transfer = subtract_membranes(tilt_series, images, model, 10.0)
 ```
 
+Work at about 10 Å/px. On the one tilt series tested so far, modelling at 5 Å/px
+removed about the same membrane density up to 30 Å resolution and took about
+four times longer.
+
 ## Method
 
 1. **Geometry** (`membrane_geometry`). Smooth the membrane probabilities with a
