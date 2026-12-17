@@ -147,7 +147,8 @@ def fourier_rescale_rfft_2d(
     Returns
     -------
     torch.Tensor
-        The rescaled DFT
+        The rescaled DFT. When cropping it may be a (non-contiguous) view of
+        ``dft``: clone it before modifying either in place.
     """
     h, w = image_shape
     target_h, target_w = target_shape
