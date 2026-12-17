@@ -17,7 +17,7 @@ docstring; dataclass and pydantic fields go in an ``Attributes`` section.
 
 Usage::
 
-    uv run --isolated --only-group docs python scripts/check_docstrings.py [--io] [package ...]
+    uv run --isolated --only-group docs python scripts/check_docstrings.py [package ...]
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ import griffe
 
 sys.path.insert(0, str(Path(__file__).parent))
 from generate_docs import (  # noqa: E402
-    discover_io_packages,
     discover_packages,
     export_targets,
 )
@@ -163,11 +162,7 @@ def check_module(module: griffe.Module, label: str) -> list[str]:
 def main() -> None:
     logging.getLogger("griffe").setLevel(logging.ERROR)
     args = sys.argv[1:]
-    # The I/O packages live in other repositories, so CI does not check them here.
     candidates = discover_packages()
-    if "--io" in args:
-        args.remove("--io")
-        candidates += discover_io_packages(update=False)
     wanted = set(args)
     packages = [p for p in candidates if not wanted or p.name in wanted]
     search = [str(p.src) for p in candidates]

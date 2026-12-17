@@ -72,7 +72,7 @@ nav = [
     { "torch-fourier-slice" = [
       { "Overview" = "primitives/torch-fourier-slice/index.md" },
       { "API reference" = "primitives/torch-fourier-slice/api.md" },
-      { "Examples" = [{ "Project the 4v6x ribosome and reconstruct it back from those projections" = "primitives/torch-fourier-slice/examples/ribosome_reconstruction_demo.md" }] },
+      { "Examples" = [{ "Read 3D central lines of a volume straight out of a tilt series" = "primitives/torch-fourier-slice/examples/lines_from_tilt_series.md" }, { "Project the 4v6x ribosome and reconstruct it back from those projections" = "primitives/torch-fourier-slice/examples/ribosome_reconstruction_demo.md" }] },
     ] },
     { "torch-grid-utils" = [
       { "Overview" = "primitives/torch-grid-utils/index.md" },
@@ -123,6 +123,10 @@ nav = [
       { "Overview" = "algorithms/torch-ctf-estimation/index.md" },
       { "API reference" = "algorithms/torch-ctf-estimation/api.md" },
     ] },
+    { "torch-estimate-tomogram-misalignment" = [
+      { "Overview" = "algorithms/torch-estimate-tomogram-misalignment/index.md" },
+      { "API reference" = "algorithms/torch-estimate-tomogram-misalignment/api.md" },
+    ] },
     { "torch-fit-in-map" = [
       { "Overview" = "algorithms/torch-fit-in-map/index.md" },
       { "API reference" = "algorithms/torch-fit-in-map/api.md" },
@@ -144,9 +148,13 @@ nav = [
       { "Overview" = "algorithms/torch-refine-tilt-axis-angle/index.md" },
       { "API reference" = "algorithms/torch-refine-tilt-axis-angle/api.md" },
     ] },
-    { "torch-segment-fiducials-2d" = [
-      { "Overview" = "algorithms/torch-segment-fiducials-2d/index.md" },
-      { "API reference" = "algorithms/torch-segment-fiducials-2d/api.md" },
+    { "torch-segment-micrograph" = [
+      { "Overview" = "algorithms/torch-segment-micrograph/index.md" },
+      { "API reference" = "algorithms/torch-segment-micrograph/api.md" },
+    ] },
+    { "torch-segment-tomogram" = [
+      { "Overview" = "algorithms/torch-segment-tomogram/index.md" },
+      { "API reference" = "algorithms/torch-segment-tomogram/api.md" },
     ] },
     { "torch-tiltxcorr" = [
       { "Overview" = "algorithms/torch-tiltxcorr/index.md" },
@@ -167,10 +175,25 @@ nav = [
   ] },
   { "I/O" = [
     "io/index.md",
-    { "starfile" = [
-      { "Overview" = "io/starfile/index.md" },
-      { "API reference" = "io/starfile/api.md" },
-      { "Examples" = [{ "merging data across tables" = "io/starfile/examples/merging.md" }, { "multiple data block example" = "io/starfile/examples/multi_block.md" }, { "single data block example" = "io/starfile/examples/single_block.md" }] },
+    { "alnfile" = [
+      { "Overview" = "io/alnfile/index.md" },
+      { "API reference" = "io/alnfile/api.md" },
+    ] },
+    { "dynamotable" = [
+      { "Overview" = "io/dynamotable/index.md" },
+      { "API reference" = "io/dynamotable/api.md" },
+    ] },
+    { "eerfile" = [
+      { "Overview" = "io/eerfile/index.md" },
+      { "API reference" = "io/eerfile/api.md" },
+    ] },
+    { "emfile" = [
+      { "Overview" = "io/emfile/index.md" },
+      { "API reference" = "io/emfile/api.md" },
+    ] },
+    { "etomofiles" = [
+      { "Overview" = "io/etomofiles/index.md" },
+      { "API reference" = "io/etomofiles/api.md" },
     ] },
     { "imodmodel" = [
       { "Overview" = "io/imodmodel/index.md" },
@@ -185,29 +208,14 @@ nav = [
       { "Writing mdoc files" = "io/mdocfile/writing.md" },
       { "API reference" = "io/mdocfile/api.md" },
     ] },
-    { "alnfile" = [
-      { "Overview" = "io/alnfile/index.md" },
-      { "API reference" = "io/alnfile/api.md" },
-    ] },
-    { "etomofiles" = [
-      { "Overview" = "io/etomofiles/index.md" },
-      { "API reference" = "io/etomofiles/api.md" },
-    ] },
-    { "dynamotable" = [
-      { "Overview" = "io/dynamotable/index.md" },
-      { "API reference" = "io/dynamotable/api.md" },
-    ] },
-    { "eerfile" = [
-      { "Overview" = "io/eerfile/index.md" },
-      { "API reference" = "io/eerfile/api.md" },
-    ] },
-    { "emfile" = [
-      { "Overview" = "io/emfile/index.md" },
-      { "API reference" = "io/emfile/api.md" },
-    ] },
     { "mmdf" = [
       { "Overview" = "io/mmdf/index.md" },
       { "API reference" = "io/mmdf/api.md" },
+    ] },
+    { "starfile" = [
+      { "Overview" = "io/starfile/index.md" },
+      { "API reference" = "io/starfile/api.md" },
+      { "Examples" = [{ "merging data across tables" = "io/starfile/examples/merging.md" }, { "multiple data block example" = "io/starfile/examples/multi_block.md" }, { "single data block example" = "io/starfile/examples/single_block.md" }] },
     ] },
   ] },
   { "Utilities" = [
@@ -215,6 +223,10 @@ nav = [
     { "teamtomo-basemodel" = [
       { "Overview" = "utils/teamtomo-basemodel/index.md" },
       { "API reference" = "utils/teamtomo-basemodel/api.md" },
+    ] },
+    { "teamtomo-mojo-utils" = [
+      { "Overview" = "utils/teamtomo-mojo-utils/index.md" },
+      { "API reference" = "utils/teamtomo-mojo-utils/api.md" },
     ] },
   ] },
   { "Examples" = "examples/index.md" },

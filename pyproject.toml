@@ -170,11 +170,10 @@ docs = [
 # run with it (`-c pyproject.toml`), so packages must not add their own.
 [tool.pytest.ini_options]
 addopts = "-m 'not slow'"
-# pytest's defaults, plus the docs build output and the I/O package clones that
-# scripts/generate_docs.py makes (their tests need packages not installed here).
+# pytest's defaults, plus the docs build output.
 norecursedirs = [
     "*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}",
-    "external", "site",
+    "site",
 ]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",

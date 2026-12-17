@@ -14,10 +14,8 @@ package already owns, so nothing is written twice:
 
 The default API reference renders the package's top-level ``__all__``.
 
-The I/O packages live in their own repositories. They are listed in
-``scripts/io_packages.toml``, cloned into ``external/`` (git-ignored) when missing,
-and generated under ``docs/io/`` by the same rules. ``--update`` pulls the latest
-default branch of each clone.
+The I/O index page splits its packages into the groups listed in
+``scripts/io_packages.toml``, which also gives their descriptions there.
 
 Contributor documentation is generated from ``CONTRIBUTING.md`` and ``notes/``,
 leaving out the notes on migrating the old repositories (``NOTES_UNPUBLISHED``).
@@ -41,7 +39,6 @@ import argparse
 import ast
 import re
 import shutil
-import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -50,7 +47,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 REPO_URL = "https://github.com/teamtomo/teamtomo"
-EXTERNAL = ROOT / "external"
 IO_PACKAGES = ROOT / "scripts" / "io_packages.toml"
 CATEGORIES = {
     "primitives": "Primitives",
@@ -68,10 +64,7 @@ NOTES_UNPUBLISHED = {
     "migration-progress.md",
 }
 WARNINGS: list[str] = []
-# Local checkout root -> GitHub URL prefix (with a {kind} of blob or tree). The
-# deepest matching root wins, so clones under external/ map to their own repo.
-SOURCE_ROOTS: dict[Path, str] = {ROOT: f"{REPO_URL}/{{kind}}/main"}
-# Package name -> checkout, for links to the old per-package sites.
+# Package name -> package directory, for links to the old per-package sites.
 LEGACY_SITES: dict[str, Path] = {}
 
 
@@ -116,27 +109,20 @@ class Package:
 
 
 def github_url(path: Path) -> str | None:
-    """GitHub URL of a file or directory in the monorepo or an external clone."""
-    for root in sorted(SOURCE_ROOTS, key=lambda r: len(r.parts), reverse=True):
-        try:
-            rel = path.relative_to(root)
-        except ValueError:
-            continue
-        kind = "tree" if path.is_dir() else "blob"
-        return f"{SOURCE_ROOTS[root].format(kind=kind)}/{rel.as_posix()}"
-    return None
+    """GitHub URL of a file or directory in the monorepo."""
+    if not path.is_relative_to(ROOT):
+        return None
+    kind = "tree" if path.is_dir() else "blob"
+    return f"{REPO_URL}/{kind}/main/{path.relative_to(ROOT).as_posix()}"
 
 
 def source_label(path: Path) -> str:
-    """Path of a file within its own repository, prefixed for external ones."""
-    for root in sorted(SOURCE_ROOTS, key=lambda r: len(r.parts), reverse=True):
-        if path.is_relative_to(root):
-            rel = path.relative_to(root).as_posix()
-            return rel if root == ROOT else f"{root.name}/{rel}"
-    return path.name
+    """Path of a file within the monorepo."""
+    return path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.name
 
 
 def discover_packages() -> list[Package]:
+    io = {p["name"]: p for p in tomllib.loads(IO_PACKAGES.read_text())["package"]}
     packages = []
     for category in CATEGORIES:
         for pyproject in sorted(
@@ -146,59 +132,23 @@ def discover_packages() -> list[Package]:
             inits = sorted((pyproject.parent / "src").glob("*/__init__.py"))
             if not inits:
                 sys.exit(f"{pyproject.parent}: no src/<module>/__init__.py")
+            listed = io.get(meta["name"], {}) if category == "io" else {}
+            if category == "io":
+                if not listed:
+                    sys.exit(f"{pyproject.parent}: not listed in {IO_PACKAGES.name}")
+                LEGACY_SITES[meta["name"]] = pyproject.parent
             packages.append(
                 Package(
                     name=meta["name"],
                     category=category,
                     path=pyproject.parent,
                     module=inits[0].parent.name,
-                    description=meta.get("description", "").strip(),
+                    description=listed.get(
+                        "description", meta.get("description", "").strip()
+                    ),
+                    group=listed.get("group", ""),
                 )
             )
-    return packages
-
-
-def git(*args: str, cwd: Path | None = None) -> str:
-    result = subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, text=True, check=False
-    )
-    if result.returncode:
-        sys.exit(f"git {' '.join(args)} failed:\n{result.stderr}")
-    return result.stdout.strip()
-
-
-def discover_io_packages(update: bool) -> list[Package]:
-    """Clone (or with ``update``, refresh) the I/O repositories and describe them."""
-    packages = []
-    for entry in tomllib.loads(IO_PACKAGES.read_text())["package"]:
-        name, repo = entry["name"], entry["repo"]
-        checkout = EXTERNAL / name
-        if not checkout.exists():
-            print(f"cloning {repo}", file=sys.stderr)
-            EXTERNAL.mkdir(exist_ok=True)
-            git("clone", "--quiet", "--depth", "1", repo, str(checkout))
-        elif update:
-            git("fetch", "--quiet", "--depth", "1", "origin", "HEAD", cwd=checkout)
-            git("reset", "--quiet", "--hard", "FETCH_HEAD", cwd=checkout)
-        branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=checkout)
-        SOURCE_ROOTS[checkout] = f"{repo}/{{kind}}/{branch}"
-        LEGACY_SITES[name] = checkout
-        # src/ layout, or the module at the top of the repository.
-        src = checkout / "src" if (checkout / "src").is_dir() else checkout
-        module = name.replace("-", "_")
-        if not (src / module / "__init__.py").exists():
-            sys.exit(f"{checkout}: no {module}/__init__.py under {src}")
-        packages.append(
-            Package(
-                name=name,
-                category="io",
-                path=checkout,
-                module=module,
-                description=entry["description"],
-                src=src,
-                group=entry.get("group", ""),
-            )
-        )
     return packages
 
 
@@ -714,17 +664,12 @@ def main() -> None:
     parser.add_argument(
         "--strict", action="store_true", help="treat warnings as errors"
     )
-    parser.add_argument(
-        "--update",
-        action="store_true",
-        help="pull the latest default branch of each I/O package clone",
-    )
     args = parser.parse_args()
 
     for name in GENERATED_DIRS:
         shutil.rmtree(DOCS / name, ignore_errors=True)
 
-    packages = discover_packages() + discover_io_packages(args.update)
+    packages = discover_packages()
     # Source files that become pages, so links between them survive.
     page_map: dict[Path, Path] = {
         (ROOT / "CONTRIBUTING.md").resolve(): DOCS / "developer" / "index.md",

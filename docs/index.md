@@ -79,6 +79,4 @@ installing from source.
 ## Citing
 
 If TeamTomo packages are useful in your work, please cite the
-[Zenodo record](https://doi.org/10.5281/zenodo.18405652). File I/O packages
-(`mrcfile`, `starfile`, ...) live in their own repositories and are listed on
-[teamtomo.org](https://teamtomo.org).
+[Zenodo record](https://doi.org/10.5281/zenodo.18405652).
