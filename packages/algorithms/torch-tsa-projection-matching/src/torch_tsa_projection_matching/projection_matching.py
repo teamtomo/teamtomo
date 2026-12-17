@@ -345,8 +345,9 @@ def _remove_tomogram_translation(
     shifts: torch.Tensor, matrices: torch.Tensor
 ) -> torch.Tensor:
     """Remove the part of per-tilt shifts that a tomogram translation explains."""
-    a = matrices.reshape(-1, 3).double().cpu()
-    b = shifts.reshape(-1, 1).double().cpu()
+    # to the CPU first: MPS has no float64
+    a = matrices.reshape(-1, 3).cpu().double()
+    b = shifts.reshape(-1, 1).cpu().double()
     t = torch.linalg.lstsq(a, b).solution
     rigid = (a @ t).reshape(shifts.shape)
     return shifts - rigid.to(shifts.dtype).to(shifts.device)
