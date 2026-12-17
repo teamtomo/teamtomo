@@ -827,9 +827,7 @@ class TestFourierResolutionCropping:
     def test_crop_matches_rescaling_in_real_space(self, shape):
         """Cropping the rfft gives the patches the optimizer cached when it
         Fourier-rescaled them in real space, up to a phase ramp that is the same
-        for every frame (the rescale's centring), so the losses are the same.
-        Except on the Nyquist row and column of an even working size: the crop
-        keeps the source's complex value there, a real image's is real."""
+        for every frame (the rescale's centring), so the losses are the same."""
         fourier_filter = FourierFilterConfig()  # 10 A cutoff, crops to 5 A/px
         filtered_rfft, spacing, working_shape = make_filtered_rfft(
             shape, 1.0, fourier_filter, working_pixel_spacing=5.0
