@@ -459,3 +459,27 @@ def test_preprocessing_defaults_and_kwargs(tmp_path, monkeypatch):
     # no preprocessing: not called
     reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8, preprocess=False)
     assert calls == [{}, {}, {"low": 0.1}, {"high": 0.3, "bandpass_padding": 4}]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_gridding_correction_divides_by_sinc2(device, tmp_path):
+    """On by default; the corrected result is the uncorrected one over sinc^2."""
+    import torch_reconstruct_tomogram.reconstruct as reconstruct_module
+
+    tilt_series = make_tilt_series(tmp_path, device)
+    point = torch.zeros(3, device=device)
+    corrected = reconstruct_subvolume(tilt_series, point, sidelength=8)
+    uncorrected = reconstruct_subvolume(
+        tilt_series, point, sidelength=8, gridding_correction=False
+    )
+    sinc2 = reconstruct_module._sinc2_crop(16, 8, torch.device(device))
+    assert not torch.allclose(corrected, uncorrected)
+    torch.testing.assert_close(corrected, uncorrected / sinc2)
+
+
+def test_reconstruct_tomogram_forwards_gridding_correction(tmp_path):
+    tilt_series = make_tilt_series(tmp_path)
+    kwargs = {"volume_shape": (8, 8, 8), "sidelength": 8}
+    corrected = reconstruct_tomogram(tilt_series, **kwargs)
+    uncorrected = reconstruct_tomogram(tilt_series, gridding_correction=False, **kwargs)
+    assert not torch.allclose(corrected, uncorrected)
