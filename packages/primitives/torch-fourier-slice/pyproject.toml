@@ -75,7 +75,6 @@ test = [
     "matplotlib",
     "scipy",
     "ttsim3d",                         # For simulating test volume data
-    "urllib3",                         # For downloading test PDB data
 ]
 dev = [
     { include-group = "test" },
