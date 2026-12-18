@@ -105,7 +105,7 @@ def interpolate_pieces_3d(
 
     # separate u into components along depth and (height, width) dimensions
     t_d = t[:, 0]
-    t_hw = t[:, [1, 2]]
+    t_hw = t[:, 1:3]
 
     # 2d interpolation on each (height, width) plane at each depth
     p0 = interpolate_pieces_2d(control_points=d0, t=t_hw, matrix=matrix)
@@ -145,7 +145,7 @@ def interpolate_pieces_4d(
 
     # separate u into components along time and (depth, height, width) dimensions
     t_t = t[:, 0]
-    t_dhw = t[:, [1, 2, 3]]
+    t_dhw = t[:, 1:4]
 
     # 3D interpolation on each 3D grid along time dimension
     p0 = interpolate_pieces_3d(control_points=t0, t=t_dhw, matrix=matrix)

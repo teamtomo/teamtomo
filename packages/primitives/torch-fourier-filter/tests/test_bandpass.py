@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from torch_fourier_filter.bandpass import bandpass_filter, bandpass_filter_hyptan
@@ -24,6 +25,19 @@ def test_bandpass_filter():
     assert torch.all(bp_filter[in_band_idx] == 1)
     assert torch.allclose(bp_filter[lower_idx], lower_falloff.view((-1, 1)), atol=1e-6)
     assert torch.allclose(bp_filter[upper_idx], upper_falloff.view((-1, 1)), atol=1e-6)
+
+
+@pytest.mark.parametrize("low,high", [(0.3, 0.2), (0.2, 0.2)])
+def test_bandpass_filter_rejects_an_empty_band(low, high):
+    with pytest.raises(ValueError, match="band is empty"):
+        bandpass_filter(
+            low=low,
+            high=high,
+            falloff=0.0,
+            image_shape=(20, 1),
+            rfft=False,
+            fftshift=False,
+        )
 
 
 def test_bandpass_filter_hyptan():

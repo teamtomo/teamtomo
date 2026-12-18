@@ -17,7 +17,7 @@ The library supports:
 - 2D transformations (rotation, translation, scaling)
 - 3D transformations (rotation around X, Y, Z axes, translation, scaling)
 - Batched operations for efficient processing
-- Support for different coordinate conventions (xyw/yxw for 2D, xyzw/zyxw for 3D)
+- Coordinates ordered like the array axes: `yxw` for 2D, `zyxw` for 3D
 
 ## Installation
 
@@ -48,10 +48,10 @@ transform = translation @ rotation @ scaling
 
 # Apply to a batch of 2D coordinates
 coords = torch.tensor([
-    [1.0, 1.0, 1.0],  # Homogeneous coordinates (x, y, w)
+    [1.0, 1.0, 1.0],  # Homogeneous coordinates (y, x, w)
     [1.0, 0.0, 1.0]
-])  
-coords = einops.rearrange(coords, 'b xyw -> b xyw 1')
+])
+coords = einops.rearrange(coords, 'b yxw -> b yxw 1')
 transformed_coords = transform @ coords
 ```
 
@@ -76,10 +76,10 @@ transform = translation @ rot_z @ rot_y @ rot_x @ scaling
 
 # Apply to a batch of 3D coordinates
 coords = torch.tensor([
-    [1.0, 1.0, 1.0, 1.0],  # Homogeneous coordinates (x, y, z, w)
+    [1.0, 1.0, 1.0, 1.0],  # Homogeneous coordinates (z, y, x, w)
     [1.0, 0.0, 0.0, 1.0]
 ])
-coords = einops.rearrange(coords, 'b xyzw -> b xyzw 1')
+coords = einops.rearrange(coords, 'b zyxw -> b zyxw 1')
 transformed_coords = transform @ coords
 ```
 
@@ -139,15 +139,23 @@ homogeneous_batched = homogenise_coordinates(points_batched)
 
 ## Coordinate Systems
 
-The library supports multiple coordinate conventions:
+Matrices act on coordinates ordered like the axes of an array: `yxw` for a 2D
+`(h, w)` image and `zyxw` for a 3D `(d, h, w)` volume. Translations and scale
+factors take the same order, `[y, x]` / `[z, y, x]`. There is no option to
+change it.
 
-- For 2D:
-  - `xyw` (default): Standard Cartesian coordinates
-  - `yxw`: Alternative ordering (useful for 2D image coordinates)
+Rotations are active and right-handed, by `+angle` degrees: `R` and `Rz` turn
+x towards y, `Ry` turns z towards x and `Rx` turns y towards z.
 
-- For 3D:
-  - `xyzw` (default): Standard right-handed Cartesian coordinates
-  - `zyxw`: Alternative ordering (useful for 3D image coordinates)
+## Changed in 0.7.0
+
+- **Matrices are zyx (3D) / yx (2D) only.** The `zyx` option of `Rx()`, `Ry()`
+  and `Rz()` and the `yx` option of `R()` are removed; passing one raises a
+  `TypeError`. They used to default to xyz/xy matrices, so **calls without the
+  option now return different matrices**. Callers that passed `zyx=True` /
+  `yx=True` just drop it. xyz users: flip `R` with
+  `torch.flip(R, dims=(-2, -1))` (the 3×3 / 2×2 rotation part) and reverse
+  their vectors, e.g. `torch.flip(v, dims=(-1,))`.
 
 ## License
 

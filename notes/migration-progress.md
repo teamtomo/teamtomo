@@ -35,7 +35,7 @@ _Note: File i/o packages remain separate from the monorepo_
 - [x] `torch-cryoeraser`                  - erase regions in cryo-EM images
 - [x] `torch-motion-correction`           - correct local motion in cryo-EM images
 - [x] `torch-refine-tilt-axis-angle`      - tilt axis angle refinement for cryo-ET tilt series
-- [x] `torch-segment-fiducials-2d`        - segment gold fiducials in cryo-EM images
+- [x] `torch-segment-fiducials-2d`        - segment gold fiducials in cryo-EM images (since merged into `torch-segment-micrograph` and removed)
 - [ ] `torch-segment-tomogram-boundaries` - detect boundaries of cryo-ET volumes
 - [x] `torch-tiltxcorr`                   - coarse tilt series alignment for cryo-ET tilt series
 

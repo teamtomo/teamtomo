@@ -157,16 +157,21 @@ class TestRotation:
         assert torch.allclose(R, expected, atol=1e-6)
 
     def test_apply_rotation_to_coords_zyx(self):
-        """Test rotation application to zyx coordinates."""
-        # Create 90-degree rotation around z-axis
+        """With zyx coordinates the rotation matrix is zyx too."""
+        # 90-degree rotation around the z-axis (roma builds xyz matrices)
         angles = torch.tensor([0.0, 0.0, 90.0])
-        R = roma.euler_to_rotmat("ZYZ", angles, degrees=True)
-        # Point at [0, 1, 0] in zyx (z=0, y=1, x=0)
-        # In xyz: [0, 1, 0], after 90 deg z rotation: [-1, 0, 0]
-        # Back to zyx: [0, 0, -1]
+        R_xyz = roma.euler_to_rotmat("ZYZ", angles, degrees=True)
+        R_zyx = torch.flip(R_xyz, dims=(-2, -1))
+        # Point at y=1 (zyx [0, 1, 0]); a 90 deg z rotation sends +y to -x
         coords = torch.tensor([[0.0, 1.0, 0.0]])
-        rotated = apply_rotation_to_coords(coords, R, zyx=True)
+        rotated = apply_rotation_to_coords(coords, R_zyx, zyx=True)
         expected = torch.tensor([[0.0, 0.0, -1.0]])
+        assert torch.allclose(rotated, expected, atol=1e-5)
+        # and is applied as given: read as zyx, the xyz matrix sends +y to -z
+        rotated = apply_rotation_to_coords(coords, R_xyz, zyx=True)
+        assert torch.allclose(rotated, torch.tensor([[-1.0, 0.0, 0.0]]), atol=1e-5)
+        # zyx is the default
+        rotated = apply_rotation_to_coords(coords, R_zyx)
         assert torch.allclose(rotated, expected, atol=1e-5)
 
     def test_apply_rotation_to_coords_xyz(self):
@@ -183,14 +188,16 @@ class TestRotation:
     def test_apply_rotation_with_center_zyx(self):
         """Test rotation around a center point with zyx coordinates."""
         angles = torch.tensor([0.0, 0.0, 90.0])
-        R = roma.euler_to_rotmat("ZYZ", angles, degrees=True)
-        coords = torch.tensor([[1.0, 1.0, 0.0]])
-        center_point = (1.0, 1.0, 0.0)  # Rotate around itself (z, y, x)
+        R = torch.flip(roma.euler_to_rotmat("ZYZ", angles, degrees=True), (-2, -1))
+        center_point = (1.0, 2.0, 3.0)  # (z, y, x)
+        # the centre itself, and a point at +y from it
+        coords = torch.tensor([[1.0, 2.0, 3.0], [1.0, 3.0, 3.0]])
         rotated = apply_rotation_to_coords(
             coords, R, center_point=center_point, zyx=True
         )
-        # Should return to original position
-        assert torch.allclose(rotated, coords, atol=1e-5)
+        # the centre stays and +y -> -x about it
+        expected = torch.tensor([[1.0, 2.0, 3.0], [1.0, 2.0, 2.0]])
+        assert torch.allclose(rotated, expected, atol=1e-5)
 
     def test_apply_rotation_with_center_xyz(self):
         """Test rotation around a center point with xyz coordinates."""
@@ -214,12 +221,11 @@ class TestRotation:
             }
         )
         angles = torch.tensor([0.0, 0.0, 90.0])
-        R = roma.euler_to_rotmat("ZYZ", angles, degrees=True)
+        R = torch.flip(roma.euler_to_rotmat("ZYZ", angles, degrees=True), (-2, -1))
         result = apply_rotation(df, R, zyx=True)
-        # Check that coordinates changed
-        original_coords = df[["z", "y", "x"]].values
+        # +y -> -x and +z stays
         rotated_coords = result[["z", "y", "x"]].values
-        assert not np.allclose(rotated_coords, original_coords)
+        assert np.allclose(rotated_coords, [[0.0, 0.0, -1.0], [1.0, 0.0, 0.0]])
 
     def test_apply_rotation_dataframe_xyz(self):
         """Test rotation on DataFrame with xyz coordinates."""

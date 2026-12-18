@@ -62,6 +62,45 @@ def test_apply_astigmatism_to_defocus_direct():
     assert not torch.allclose(adjusted[1], torch.full((h, w), 3.0), atol=1e-6)
 
 
+def test_negative_astigmatism_equals_positive_at_angle_plus_90():
+    """Negative astigmatism is valid: the same CTF as +|astig| at angle + 90."""
+    common = {
+        "defocus": 2.0,
+        "voltage": 300.0,
+        "spherical_aberration": 2.7,
+        "amplitude_contrast": 0.07,
+        "phase_shift": 0.0,
+        "pixel_size": 2.0,
+        "image_shape": (32, 32),
+        "rfft": True,
+        "fftshift": False,
+    }
+    negative = calculate_ctf_2d(astigmatism=-0.3, astigmatism_angle=20.0, **common)
+    positive = calculate_ctf_2d(astigmatism=0.3, astigmatism_angle=110.0, **common)
+    assert torch.all(torch.isfinite(negative))
+    assert torch.allclose(negative, positive, atol=1e-4)
+
+
+def test_astigmatism_gradient_finite_at_zero():
+    """The CTF is differentiable in astigmatism at zero astigmatism."""
+    astigmatism = torch.tensor(0.0, requires_grad=True)
+    ctf = calculate_ctf_2d(
+        defocus=2.0,
+        astigmatism=astigmatism,
+        astigmatism_angle=20.0,
+        voltage=300.0,
+        spherical_aberration=2.7,
+        amplitude_contrast=0.07,
+        phase_shift=0.0,
+        pixel_size=2.0,
+        image_shape=(32, 32),
+        rfft=True,
+        fftshift=False,
+    )
+    ctf.sum().backward()
+    assert torch.isfinite(astigmatism.grad)
+
+
 def test_resolve_odd_zernikes_beam_tilt_only():
     """Test resolve_odd_zernikes with only beam tilt."""
     beam_tilt_mrad = torch.tensor([[1.0, 2.0]])

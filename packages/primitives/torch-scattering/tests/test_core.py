@@ -4,7 +4,7 @@ import pytest
 import torch
 from scipy import constants as C
 from torch_ctf import calculate_relativistic_electron_wavelength
-from torch_grid_utils import fftfreq_grid
+from torch_grid_utils import fftfreq_norm
 
 from torch_scattering._core import (
     chunk_slices,
@@ -106,9 +106,9 @@ def test_fresnel_propagator_matches_exact_angular_spectrum():
     """
     wavelength = 0.019687  # 300 kV
     dz = 1.0e4
-    frequency_grid = fftfreq_grid(
-        image_shape=(64, 64), rfft=False, spacing=4.0, norm=True
-    ).to(torch.float64)
+    frequency_grid = fftfreq_norm(image_shape=(64, 64), rfft=False, spacing=4.0).to(
+        torch.float64
+    )
     exact = torch.exp(
         2j
         * C.pi
@@ -134,9 +134,9 @@ def test_forward_propagation_focuses_positive_phase_object():
     r2 = coords[:, None] ** 2 + coords[None, :] ** 2
     potential_slice = torch.exp(-r2 / (2 * 8.0**2))
     wave = transmission_function(potential_slice, sigma=0.05, dz=1.0)
-    frequency_grid = fftfreq_grid(
-        image_shape=(size, size), rfft=False, spacing=1.0, norm=True
-    ).to(torch.float64)
+    frequency_grid = fftfreq_norm(image_shape=(size, size), rfft=False, spacing=1.0).to(
+        torch.float64
+    )
     propagator = fresnel_propagator(frequency_grid, wavelength=wavelength, dz=1.0e4)
 
     intensity = torch.fft.ifft2(torch.fft.fft2(wave) * propagator).abs() ** 2
@@ -216,9 +216,7 @@ def test_multislice_step_conserves_energy_for_real_potential():
     potential_slice = torch.randn(8, 8)  # real -> non-absorbing
     wavelength = 0.019687
     dz = 2.0
-    frequency_grid = fftfreq_grid(
-        image_shape=(8, 8), rfft=False, spacing=1.0, norm=True
-    )
+    frequency_grid = fftfreq_norm(image_shape=(8, 8), rfft=False, spacing=1.0)
     propagator = fresnel_propagator(frequency_grid, wavelength=wavelength, dz=dz)
     sigma = interaction_parameter(voltage=300.0)
 

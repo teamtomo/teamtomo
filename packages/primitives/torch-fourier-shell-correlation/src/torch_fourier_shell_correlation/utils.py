@@ -1,7 +1,5 @@
 """Utility functions for fourier shell correlation computation."""
 
-from typing import Sequence
-
 import einops
 import torch
 
@@ -83,109 +81,72 @@ def _frequency_to_bin_coordinates(
     return bin_coords
 
 
-def _calculate_interpolation_weights(
-    bin_coords: torch.Tensor, target_bin: int
-) -> torch.Tensor:
-    """Calculate linear interpolation weights for a target bin.
-
-    Args:
-        bin_coords: Continuous bin coordinates for each frequency
-        target_bin: Target bin index
-
-    Returns
-    -------
-        Interpolation weights for the target bin
-    """
-    # Distance from each frequency to the target bin
-    distances = torch.abs(bin_coords - target_bin)
-
-    # Linear interpolation: weight = max(0, 1 - distance)
-    weights = torch.clamp(1.0 - distances, min=0.0)
-
-    return weights
-
-
-def _compute_shell_correlations_weighted(
+def _compute_shell_sums(
     a_fft: torch.Tensor,
     b_fft: torch.Tensor,
     frequencies: torch.Tensor,
     bin_centers: torch.Tensor,
-    batch_dims: Sequence[int],
+    voxel_weights: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Compute weighted normalized cross correlation for each shell using interpolation.
+    """Per-shell sums of the cross term and powers of two flattened FFTs.
+
+    Each Fourier component contributes to its two nearest shells with linear
+    interpolation weights ``max(0, 1 - |bin_coordinate - shell|)``.
 
     Args:
-        a_fft: Flattened FFT data for first tensor
-        b_fft: Flattened FFT data for second tensor
-        frequencies: Flattened frequency magnitudes
-        bin_centers: Frequency bin centers
-        batch_dims: Batch dimensions shape
+        a_fft: Flattened FFT data for first tensor (..., n_freqs)
+        b_fft: Flattened FFT data for second tensor (..., n_freqs)
+        frequencies: Flattened frequency magnitudes (n_freqs,)
+        bin_centers: Frequency bin centers (n_shells,)
+        voxel_weights: Optional non-negative per-component weights (n_freqs,)
 
     Returns
     -------
-        Correlation values for each shell with shape (*batch_dims, n_shells)
+        (..., 3, n_shells) tensor holding, per shell, ``sum w Re(a conj(b))``,
+        ``sum w |a|^2`` and ``sum w |b|^2``. Batch dimensions are broadcast.
     """
     n_bins = len(bin_centers)
-    correlation_results = []
+    a_fft, b_fft = torch.broadcast_tensors(a_fft, b_fft)
 
-    # Convert frequencies to continuous bin coordinates
+    # per-component terms, stacked so one scatter handles all three sums
+    terms = torch.stack(
+        [
+            a_fft.real * b_fft.real + a_fft.imag * b_fft.imag,
+            a_fft.real**2 + a_fft.imag**2,
+            b_fft.real**2 + b_fft.imag**2,
+        ],
+        dim=-2,
+    )  # (..., 3, n_freqs)
+    if voxel_weights is not None:
+        terms = terms * voxel_weights.to(terms.dtype)
+
+    # split each component between the shells either side of it, components
+    # beyond the last shell land in a discarded overflow bin at index n_bins
     bin_coords = _frequency_to_bin_coordinates(frequencies, bin_centers)
-
-    # Process each shell using weighted interpolation
-    for bin_idx in range(n_bins):
-        if bin_idx == 0:
-            # DC component always has FSC = 1.0
-            correlation_results.append(torch.ones(batch_dims, device=a_fft.device))
-        else:
-            # Calculate weights for this bin
-            weights = _calculate_interpolation_weights(bin_coords, bin_idx)
-
-            # Only include components with non-zero weights
-            mask = weights > 0
-            if mask.sum() > 0:
-                # Get weighted FFT values for all batch items
-                a_masked = a_fft[..., mask]  # (..., n_nonzero_weights)
-                b_masked = b_fft[..., mask]
-                weights_nonzero = weights[mask]
-
-                # Weighted normalized cross correlation
-                correlation = _weighted_normalized_cc_complex(
-                    a_masked, b_masked, weights_nonzero
-                )
-                correlation_results.append(correlation)
-            else:
-                # Empty shell
-                correlation_results.append(torch.zeros(batch_dims, device=a_fft.device))
-
-    # Stack results along last dimension
-    return torch.stack(correlation_results, dim=-1)  # (..., n_shells)
-
-
-def _weighted_normalized_cc_complex(
-    a: torch.Tensor, b: torch.Tensor, weights: torch.Tensor
-) -> torch.Tensor:
-    """Calculate weighted normalized cross correlation for batched tensors.
-
-    Args:
-        a: Complex tensor (..., n_freqs)
-        b: Complex tensor (..., n_freqs)
-        weights: Weight values (n_freqs,)
-
-    Returns
-    -------
-        Weighted normalized correlation for each batch item
-    """
-    # Weighted correlation (sum over frequency dimension)
-    correlation = torch.sum(weights * a * torch.conj(b), dim=-1)
-
-    # Weighted norms
-    norm_a = torch.sqrt(torch.sum(weights * torch.abs(a) ** 2, dim=-1))
-    norm_b = torch.sqrt(torch.sum(weights * torch.abs(b) ** 2, dim=-1))
-
-    # Normalize, handling potential division by zero
-    denominator = norm_a * norm_b
-    correlation = torch.where(
-        denominator > 0, correlation / denominator, torch.zeros_like(correlation)
+    lower = torch.floor(bin_coords)
+    upper_weight = (bin_coords - lower).to(terms.dtype)
+    lower = lower.long()
+    sums = torch.zeros(
+        (*terms.shape[:-1], n_bins + 1), dtype=terms.dtype, device=terms.device
     )
+    sums.index_add_(-1, lower.clamp(max=n_bins), terms * (1 - upper_weight))
+    sums.index_add_(-1, (lower + 1).clamp(max=n_bins), terms * upper_weight)
+    return sums[..., :n_bins]
 
+
+def _correlation_from_shell_sums(
+    cross: torch.Tensor, power_a: torch.Tensor, power_b: torch.Tensor
+) -> torch.Tensor:
+    """Normalised correlation per shell from summed terms (DC shell set to 1).
+
+    Shells with no power in either input have correlation 0.
+    """
+    denominator = torch.sqrt(power_a * power_b)
+    correlation = torch.where(
+        denominator > 0,
+        cross / torch.where(denominator > 0, denominator, 1),
+        torch.zeros_like(cross),
+    )
+    # DC component always has FSC = 1.0
+    correlation[..., 0] = 1
     return correlation

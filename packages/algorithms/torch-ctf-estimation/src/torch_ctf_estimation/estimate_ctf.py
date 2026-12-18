@@ -6,6 +6,9 @@ tests, and downstream tools. They do not write files.
 Chaining choices:
 
 - Always fit 1D defocus on the mean spectrum first, then 2D (grid or linear).
+- ``astigmatism_search`` (default True): grid-search astigmatism and angle on the
+  patch-mean spectrum at the 1D defocus and start every 2D fit there with small
+  steps, instead of at 1,000 A with 1,000 A steps.
 - ``use_1d_defocus_for_spatial``: build the 2D field from per-patch 1D fits
   (useful for linear tilt or a spatial grid) instead of one 2D optimisation.
 - ``patch_sidelength < 0``: whole-image mode (requires ``nh=nw=1``).
@@ -37,6 +40,10 @@ from torch_ctf_estimation.estimate_ctf_2d.estimate_background_2d import (
 from torch_ctf_estimation.estimate_ctf_2d.estimate_ctf_2d_utils import (
     _principal_defocus,
 )
+from torch_ctf_estimation.estimate_ctf_2d.search_astigmatism_2d import (
+    search_astigmatism_2d,
+    start_astigmatism_um,
+)
 from torch_ctf_estimation.models import (
     CTFFittingParams,
     Defocus1DResults,
@@ -61,6 +68,76 @@ from torch_ctf_estimation.utils.patches import (
 )
 from torch_ctf_estimation.utils.prepare_image import prepare_image_for_ctf
 from torch_ctf_estimation.utils.tilt_corrected_ps import tilt_corrected_mean_ps_2d
+
+# torch-ctf's astigmatism (um) is half of defocus_u - defocus_v; the search settings
+# are in Angstroms of defocus_u - defocus_v.
+_ASTIG_UM_TO_UV_A = 2.0e4
+
+
+class _AstigmatismStart(NamedTuple):
+    """Start and Adam steps for the 2D fits' astigmatism (torch-ctf units)."""
+
+    astigmatism_um: float
+    angle_deg: float
+    astigmatism_lr: float
+    astigmatism_angle_lr: float
+
+
+def _search_astigmatism_start(
+    *,
+    patch_ps: torch.Tensor,
+    fitting_params: CTFFittingParams,
+    optical_params: OpticalParams,
+    laser_params: LaserParams | None,
+    new_spacing: float,
+    initial_defocus_2d: float,
+    initial_phase_shift_2d: float,
+    initial_envelope_B_2d: float,
+    axis_mask: torch.Tensor | None,
+    patch_shape: tuple[int, int],
+) -> _AstigmatismStart | None:
+    """Search the astigmatism start, or None when the search is off."""
+    if not (fitting_params.optimize_astigmatism and fitting_params.astigmatism_search):
+        return None
+    astig_um, angle_deg, _cc = search_astigmatism_2d(
+        patch_power_spectra=patch_ps,
+        defocus_um=initial_defocus_2d,
+        phase_shift_deg=initial_phase_shift_2d,
+        frequency_fit_range_angstroms=fitting_params.frequency_fit_range_angstroms,
+        pixel_spacing_angstroms=new_spacing,
+        voltage_kev=optical_params.voltage_kev,
+        spherical_aberration_mm=optical_params.spherical_aberration_mm,
+        amplitude_contrast_fraction=optical_params.amplitude_contrast_fraction,
+        max_astigmatism_um=(
+            fitting_params.astigmatism_search_max_angstroms / _ASTIG_UM_TO_UV_A
+        ),
+        astigmatism_step_um=(
+            fitting_params.astigmatism_search_step_angstroms / _ASTIG_UM_TO_UV_A
+        ),
+        envelope_B=initial_envelope_B_2d,
+        laser_params=laser_params,
+        axis_mask=axis_mask,
+        use_amplitude=fitting_params.use_amplitude_2d,
+        image_shape=patch_shape,
+    )
+    return _AstigmatismStart(
+        astigmatism_um=start_astigmatism_um(astig_um),
+        angle_deg=angle_deg,
+        astigmatism_lr=fitting_params.astigmatism_lr_angstroms / _ASTIG_UM_TO_UV_A,
+        astigmatism_angle_lr=fitting_params.astigmatism_angle_lr,
+    )
+
+
+def _astigmatism_kwargs(start: _AstigmatismStart | None) -> dict[str, float]:
+    """Keyword arguments for the 2D fits from a search start (empty if none)."""
+    if start is None:
+        return {}
+    return {
+        "initial_astigmatism": start.astigmatism_um,
+        "initial_astigmatism_angle": start.angle_deg,
+        "astigmatism_lr": start.astigmatism_lr,
+        "astigmatism_angle_lr": start.astigmatism_angle_lr,
+    }
 
 
 def _scalar(value: Any) -> float:
@@ -196,6 +273,19 @@ def _estimate_defocus(
     if optimize_phase_1d and result1d.ctf_model.phase_shift_degrees is not None:
         initial_phase_shift_2d = _scalar(result1d.ctf_model.phase_shift_degrees)
 
+    astig_start = _search_astigmatism_start(
+        patch_ps=patch_ps_2d,
+        fitting_params=fitting_params,
+        optical_params=optical_params,
+        laser_params=laser_params,
+        new_spacing=new_spacing,
+        initial_defocus_2d=initial_defocus_2d,
+        initial_phase_shift_2d=initial_phase_shift_2d,
+        initial_envelope_B_2d=initial_envelope_B_2d,
+        axis_mask=axis_mask,
+        patch_shape=patch_shape,
+    )
+
     result2d = _run_defocus_2d(
         patch_ps=patch_ps_2d,
         positions=positions,
@@ -215,6 +305,7 @@ def _estimate_defocus(
         initial_phase_shift_2d=initial_phase_shift_2d,
         axis_mask=axis_mask,
         patch_shape=patch_shape,
+        astig_start=astig_start,
     )
 
     return _DefocusPipeline(
@@ -251,9 +342,15 @@ def _run_defocus_2d(
     initial_phase_shift_2d: float,
     axis_mask: torch.Tensor | None,
     patch_shape: tuple[int, int],
+    astig_start: _AstigmatismStart | None = None,
 ) -> Defocus2DResults:
-    """2D defocus branch (1D-spatial or full 2D fit)."""
+    """2D defocus branch (1D-spatial or full 2D fit).
+
+    ``astig_start`` (from the astigmatism search) sets the astigmatism start and
+    Adam steps of every 2D fit here; None keeps the fits' own defaults.
+    """
     h, w = image_hw
+    astig_kwargs = _astigmatism_kwargs(astig_start)
     if use_1d_spatial:
         result_1x1 = estimate_defocus_2d_at_1x1(
             patch_power_spectra=patch_ps,
@@ -282,6 +379,7 @@ def _run_defocus_2d(
             early_stopper=fitting_params.build_early_stopper(),
             use_amplitude=fitting_params.use_amplitude_2d,
             image_shape=patch_shape,
+            **astig_kwargs,
         )
         result2d = defocus_field_from_1d_fits(
             patch_power_spectra=patch_ps,
@@ -339,8 +437,13 @@ def _run_defocus_2d(
         return result2d
 
     fix_defocus_0_val = None
-    initial_astigmatism_2d = 0.0
-    initial_astigmatism_angle_2d = 0.0
+    initial_astigmatism_2d = astig_kwargs.get("initial_astigmatism", 0.0)
+    initial_astigmatism_angle_2d = astig_kwargs.get("initial_astigmatism_angle", 0.0)
+    astig_lr_kwargs = {
+        k: v
+        for k, v in astig_kwargs.items()
+        if k in ("astigmatism_lr", "astigmatism_angle_lr")
+    }
     initial_phase_shift_for_2d = initial_phase_shift_2d
     if (
         fitting_params.defocus_model == "linear"
@@ -373,10 +476,15 @@ def _run_defocus_2d(
             early_stopper=fitting_params.build_early_stopper(),
             use_amplitude=fitting_params.use_amplitude_2d,
             image_shape=patch_shape,
+            **astig_kwargs,
         )
         fix_defocus_0_val = float(result_1x1.defocus_model.data.mean().cpu().item())
         if result_1x1.astigmatism is not None:
-            initial_astigmatism_2d = result_1x1.astigmatism
+            initial_astigmatism_2d = (
+                start_astigmatism_um(result_1x1.astigmatism)
+                if astig_start is not None
+                else result_1x1.astigmatism
+            )
         if result_1x1.astigmatism_angle is not None:
             initial_astigmatism_angle_2d = result_1x1.astigmatism_angle
         if optimize_phase_1d and result_1x1.phase_shift_degrees is not None:
@@ -395,6 +503,7 @@ def _run_defocus_2d(
         initial_envelope_B=initial_envelope_B_2d,
         initial_astigmatism=initial_astigmatism_2d,
         initial_astigmatism_angle=initial_astigmatism_angle_2d,
+        **astig_lr_kwargs,
         fix_defocus_0=fix_defocus_0_val,
         n_iterations=fitting_params.n_iterations_2d,
         optimize_phase_shift=optimize_phase_1d,

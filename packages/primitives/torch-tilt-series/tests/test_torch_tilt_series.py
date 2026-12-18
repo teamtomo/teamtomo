@@ -174,7 +174,7 @@ def test_tomo2sample_is_inverse_of_sample2tomo():
     )
 
     levelled2tomo = T(torch.tensor([1.0, -2.0, 3.0]), device="cpu") @ Rz(
-        torch.tensor(40.0), zyx=True, device="cpu"
+        torch.tensor(40.0), device="cpu"
     )
     ts = TiltSeries(
         tilt_angles=torch.tensor([0.0]),
@@ -227,7 +227,7 @@ def test_sample2tomo_pure_translation_shifts_projection():
 def test_sample2tomo_pure_rotation_matches_manual_transform():
     # A 90 degree Rz sample2tomo: points_tomo -> tomo2sample -> points_sample
     # should equal applying tomo2sample directly, computed independently.
-    levelled2tomo = Rz(torch.tensor(90.0), zyx=True, device="cpu")
+    levelled2tomo = Rz(torch.tensor(90.0), device="cpu")
     ts_notomo = make_tilt_series()
     ts_tomo = TiltSeries(
         tilt_angles=torch.tensor([-30.0, 0.0, 30.0]),
@@ -247,9 +247,9 @@ def test_sample2tomo_pure_rotation_matches_manual_transform():
 
 
 def test_sample2tomo_is_composition_of_sample2levelled_and_levelled2tomo():
-    sample2levelled = Rz(torch.tensor(15.0), zyx=True, device="cpu")
+    sample2levelled = Rz(torch.tensor(15.0), device="cpu")
     levelled2tomo = T(torch.tensor([1.0, -2.0, 3.0]), device="cpu") @ Rz(
-        torch.tensor(40.0), zyx=True, device="cpu"
+        torch.tensor(40.0), device="cpu"
     )
     ts = TiltSeries(
         tilt_angles=torch.tensor([0.0]),
@@ -272,7 +272,7 @@ def test_levelled2sample_is_inverse_of_sample2levelled():
         atol=1e-6,
     )
 
-    sample2levelled = Rz(torch.tensor(15.0), zyx=True, device="cpu")
+    sample2levelled = Rz(torch.tensor(15.0), device="cpu")
     ts = TiltSeries(
         tilt_angles=torch.tensor([0.0]),
         tilt_axis_angle=torch.tensor(0.0),
@@ -304,7 +304,7 @@ def test_sample2levelled_is_protected_from_levelled2tomo_reassignment():
     # The whole point of the split: reassigning levelled2tomo (an arbitrary,
     # user-owned reframing choice) must never touch sample2levelled (a fixed,
     # data-derived correction).
-    sample2levelled = Rz(torch.tensor(15.0), zyx=True, device="cpu")
+    sample2levelled = Rz(torch.tensor(15.0), device="cpu")
     ts = TiltSeries(
         tilt_angles=torch.tensor([0.0]),
         tilt_axis_angle=torch.tensor(0.0),

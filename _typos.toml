@@ -17,3 +17,7 @@ THR = "THR"
 
 # Bonded-environment labels in elastic_scattering_bonding_*.json, e.g. "C(NOO)".
 NOO = "NOO"
+
+# MissAlignment's spelling, used in easymode's weight file names
+# (missalignment/easymode_missalignment.zip).
+missalignment = "missalignment"

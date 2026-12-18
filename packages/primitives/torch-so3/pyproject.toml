@@ -29,7 +29,7 @@ name = "torch-so3"
 dynamic = ["version"]
 description = "Generate uniform 3D euler angles (ZYZ)"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
 authors = [{ name = "Josh Dickerson", email = "jdickerson@berkeley.edu" }]
 # https://pypi.org/classifiers/
@@ -37,14 +37,19 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
 ]
 # add your package dependencies here
-dependencies = ["torch", "numpy", "healpy; platform_system != 'Windows'"]
+dependencies = [
+    "torch",
+    "numpy>=2.3",
+    "scipy",
+    "h3>=4",
+    "healpy; platform_system != 'Windows'",
+]
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
@@ -75,7 +80,6 @@ dev = [
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py39"
 src = ["src"]
 
 # https://docs.astral.sh/ruff/rules
@@ -117,20 +121,15 @@ disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
 
+# scipy doesn't ship a py.typed marker
+[[tool.mypy.overrides]]
+module = ["scipy", "scipy.*"]
+ignore_missing_imports = true
+
 # # module specific overrides
 # [[tool.mypy.overrides]]
 # module = ["numpy.*",]
 # ignore_errors = true
-
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = [
-    "error",
-    "ignore:healpy cannot be installed on Windows systems.:UserWarning",
-]
-
 
 # https://coverage.readthedocs.io/
 [tool.coverage.report]

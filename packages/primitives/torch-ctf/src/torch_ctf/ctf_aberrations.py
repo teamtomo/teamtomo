@@ -98,7 +98,9 @@ def apply_astigmatism_to_defocus(
     defocus : torch.Tensor
         Mean defocus in micrometers with shape ``(..., 1, 1)``.
     astigmatism : torch.Tensor
-        Astigmatism magnitude in micrometers with shape ``(...)``.
+        Astigmatism in micrometers, ``(defocus_u - defocus_v) / 2``, with shape
+        ``(...)``. Negative values are allowed and equal the positive value with
+        the angle rotated by 90 degrees.
     astigmatism_angle : torch.Tensor
         Astigmatism angle in degrees with shape ``(...)``.
     fft_freq_grid : torch.Tensor
@@ -116,23 +118,23 @@ def apply_astigmatism_to_defocus(
     unit_astigmatism_vector_yx = einops.rearrange(
         [sin_theta, cos_theta], "yx ... -> ... yx"
     )
-    astigmatism = einops.rearrange(astigmatism, "... -> ... 1")
-
-    astigmatism_vector = torch.sqrt(astigmatism) * unit_astigmatism_vector_yx
     fft_freq_grid_norm = torch.sqrt(
         einops.rearrange(fft_freq_grid_squared, "... -> ... 1")
         + torch.finfo(torch.float32).eps
     )
     direction_unitvector = fft_freq_grid / fft_freq_grid_norm
 
-    astigmatism_adjustment = einops.einsum(
+    # cos(phi - angle) between each frequency direction and the defocus_u axis.
+    # defocus + astigmatism * cos(2 (phi - angle)) is written as
+    # defocus - astigmatism + 2 * astigmatism * cos^2(phi - angle), which is
+    # linear in astigmatism: any sign, and finite gradients at zero.
+    cos_phi = einops.einsum(
         direction_unitvector,
-        astigmatism_vector,
+        unit_astigmatism_vector_yx,
         "... h w f, ... f -> ... h w",
     )
-    astigmatism_adjustment = (astigmatism_adjustment**2) * 2
-    defocus = defocus - einops.rearrange(astigmatism, "... -> ... 1")
-    return defocus + astigmatism_adjustment
+    astigmatism = einops.rearrange(astigmatism, "... -> ... 1 1")
+    return defocus - astigmatism + 2 * astigmatism * cos_phi**2
 
 
 def beam_tilt_to_zernike_coeffs(

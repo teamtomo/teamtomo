@@ -26,7 +26,7 @@ Two alignment modes are supported:
 ## Features
 
 - Exhaustive SO(3) grid search with per-rotation FFT-based optimal translation
-- Symmetry-aware search (`C1`, `C4`, `D2`, `T`, `O`, `I`, …) to restrict to the asymmetric unit
+- Symmetry-aware search (`C1`, `C4`, `D2`, `T`, `O`, `I1`-`I4`, …) to restrict to the asymmetric unit
 - Gradient-based local refinement (L-BFGS or Adam) using PyTorch autograd
 - Multi-start refinement to escape local minima
 - Optional soft masking and multi-GPU support
@@ -168,6 +168,10 @@ The `torch-fit-in-map`, `torch-fit-in-atomic-model` and `torch-simulate-density`
 commands (with MRC/PDB file handling) live in
 [`torch-fit-in-map-cli`](https://github.com/rsanchezgarc/torch-fit-in-map-cli).
 They use the same `DEFAULT_POTENTIAL_SIMULATOR` path as the Python API.
+
+## Changed in 0.7.0
+
+- Requires `torch-fourier-slice>=0.7.0`.
 
 ## License
 

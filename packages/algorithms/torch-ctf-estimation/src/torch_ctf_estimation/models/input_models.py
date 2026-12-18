@@ -70,6 +70,45 @@ class CTFFittingParams(_EarlyStoppingMixin):
     patch_sidelength: int = 256
     debug: bool = False
     optimize_astigmatism: bool = True
+    astigmatism_search: bool = Field(
+        default=True,
+        description=(
+            "Grid-search astigmatism and angle on the patch-mean spectrum (defocus "
+            "fixed at the 1D estimate) and start every 2D fit there, with the small "
+            "steps below. If False, the 2D fits start at 1,000 A of "
+            "defocus_u - defocus_v with 1,000 A steps, which collapses onto the "
+            "astigmatism floor whenever the true value is smaller."
+        ),
+    )
+    astigmatism_search_max_angstroms: float = Field(
+        default=5000.0,
+        gt=0.0,
+        description="Largest defocus_u - defocus_v (A) the search covers.",
+    )
+    astigmatism_search_step_angstroms: float = Field(
+        default=50.0,
+        gt=0.0,
+        description=(
+            "Coarse search step for defocus_u - defocus_v (A); the fine pass uses a "
+            "fifth of it."
+        ),
+    )
+    astigmatism_lr_angstroms: float = Field(
+        default=20.0,
+        gt=0.0,
+        description=(
+            "Adam step on defocus_u - defocus_v (A) in the 2D fits that start from "
+            "the search."
+        ),
+    )
+    astigmatism_angle_lr: float = Field(
+        default=0.01,
+        gt=0.0,
+        description=(
+            "Adam step on the astigmatism direction (unit-vector components; 0.01 is "
+            "about 0.6 degrees) in the 2D fits that start from the search."
+        ),
+    )
     defocus_model: Literal["grid", "linear"] = "grid"
     use_1d_defocus_for_spatial: bool = False
     spatial_1d_defocus_window_microns: float = Field(

@@ -1,0 +1,58 @@
+cff-version: 1.2.0
+title: torch-estimate-tomogram-misalignment
+message: >-
+  If you use this software, please cite MissAlignment (the method and network)
+  and easymode (the pretrained weights), listed under references.
+type: software
+authors:
+  - family-names: Burt
+    given-names: Alister
+    orcid: https://orcid.org/0000-0002-9341-2295
+repository-code: https://github.com/teamtomo/teamtomo
+license: BSD-3-Clause
+keywords:
+  - cryo-ET
+  - tomography
+  - tilt-series alignment
+  - MissAlignment
+  - easymode
+references:
+  - type: article
+    title: "MissAlignment Teaches Itself Better Cryo-ET Tilt-Series Alignment by Making It Worse"
+    authors:
+      - family-names: Chaillet
+        given-names: Marten L.
+      - family-names: van Loenhout
+        given-names: Joyce
+      - family-names: Leung
+        given-names: Miguel R.
+      - family-names: Burt
+        given-names: Alister
+      - family-names: Tegunov
+        given-names: Dimitry
+    journal: bioRxiv
+    year: 2026
+    doi: 10.64898/2026.04.29.721716
+  - type: article
+    title: "easymode: general pretrained networks for cellular cryo-ET"
+    authors:
+      - family-names: So-Last
+        given-names: Mart G. F.
+      - family-names: Hale
+      - family-names: Burt
+        given-names: Alister
+      - family-names: Allegretti
+    journal: bioRxiv
+    year: 2026
+    doi: 10.64898/2026.05.19.726344
+  - type: software
+    title: miss-alignment
+    repository-code: https://github.com/warpem/miss-alignment
+    license: BSD-3-Clause
+  - type: software
+    title: easymode
+    authors:
+      - family-names: So-Last
+        given-names: Mart G. F.
+    repository-code: https://github.com/mgflast/easymode
+    license: GPL-3.0

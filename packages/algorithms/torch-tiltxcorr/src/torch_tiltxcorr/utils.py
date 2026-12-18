@@ -32,7 +32,25 @@ def apply_stretch_perpendicular_to_tilt_axis(
     tilt_axis_angle: float,
     scale_factor: float,
 ) -> torch.Tensor:
+    """Stretch image(s) perpendicular to the tilt axis, about the image center.
+
+    Parameters
+    ----------
+    image : torch.Tensor
+        `(h, w)` image or `(..., h, w)` batch of images; every image gets the
+        same stretch.
+    tilt_axis_angle : float
+        Tilt axis angle in degrees.
+    scale_factor : float
+        Stretch factor perpendicular to the tilt axis.
+
+    Returns
+    -------
+    torch.Tensor
+        Stretched image(s), always the same shape as `image`.
+    """
     # grab image dimensions and calculate center
+    batch_shape = image.shape[:-2]
     h, w = image.shape[-2:]
     device = image.device
     center = torch.tensor((h // 2, w // 2), device=device, dtype=image.dtype)
@@ -40,23 +58,30 @@ def apply_stretch_perpendicular_to_tilt_axis(
     # construct transforms
     T0 = T(-1 * center, device=device)  # origin from array [0, 0] to center of image
     R0 = R(
-        -1 * tilt_axis_angle, yx=True, device=device
+        -1 * tilt_axis_angle, device=device
     )  # rotate coords so tilt axis is aligned along image Y
     S0 = S(
         (1, 1 / scale_factor), device=device
     )  # scale coords in X (perpendicular to tilt axis)
     R1 = R(
-        tilt_axis_angle, yx=True, device=device
+        tilt_axis_angle, device=device
     )  # rotate coords to align current Y with tilt axis in image
     T1 = T(center, device=device)  # origin back to [0, 0]
 
     M = T1 @ R1 @ S0 @ R0 @ T0
 
     # apply transform
-    image = affine_transform_image_2d(
-        image, matrices=M, interpolation="bicubic", yx_matrices=True
-    )
-    return image
+    # affine_transform_image_2d reads leading dimensions as channels and puts
+    # them last: a (n, h, w) batch comes back as (h, w, n). Flatten the batch
+    # to one channel dimension and move it back to the front explicitly, so
+    # the output shape never depends on n (a caller cannot tell (h, w, n)
+    # from (n, h, w) by shape when n == h == w).
+    if not batch_shape:
+        return affine_transform_image_2d(image, matrices=M, interpolation="bicubic")
+    stretched = affine_transform_image_2d(
+        image.reshape(-1, h, w), matrices=M, interpolation="bicubic"
+    )  # (h, w, n)
+    return stretched.movedim(-1, 0).reshape(*batch_shape, h, w)
 
 
 def calculate_cross_correlation(
@@ -171,8 +196,8 @@ def transform_shifts_from_stretched_images(
     shift_yxw = homogenise_coordinates(shift)  # (3,)
 
     # Compose transforms
-    R0 = R(-1 * tilt_axis_angle, yx=True, device=device)  # (3, 3)
-    R1 = R(tilt_axis_angle, yx=True, device=device)  # (3, 3)
+    R0 = R(-1 * tilt_axis_angle, device=device)  # (3, 3)
+    R1 = R(tilt_axis_angle, device=device)  # (3, 3)
     # S expects (y_scale, x_scale), and we scale x by 1/scale_factor
     S0 = S((1.0, 1.0 / scale_factor), device=device)  # (3, 3)
 
@@ -181,3 +206,46 @@ def transform_shifts_from_stretched_images(
 
     transformed_shift = M @ shift_yxw  # (3, 3) @ (3,) = (3,)
     return transformed_shift[:2]
+
+
+def accumulate_shifts_from_stretched_images(
+    pairwise_shifts: torch.Tensor,  # (b, 2)
+    tilt_angles: torch.Tensor,  # (b, )
+    tilt_axis_angle: float,
+) -> torch.Tensor:  # (b, 2)
+    """Chain shifts between adjacent tilts into shifts relative to the first image.
+
+    `pairwise_shifts[i]` aligns image `i` to image `i - 1` and is expressed in
+    the pixels of image `i`. Relative to image `i - 1`, image `i` is
+    foreshortened perpendicular to the tilt axis by
+    `cos(tilt_angles[i]) / cos(tilt_angles[i - 1])`, so the shift accumulated up
+    to image `i - 1` is foreshortened by the same factor before the pairwise
+    shift is added. A plain cumulative sum skips this and leaves an error that
+    grows with the size of the shifts.
+
+    Parameters
+    ----------
+    pairwise_shifts : torch.Tensor
+        `(b, 2)` yx shifts between adjacent images, ordered by increasing
+        absolute tilt angle. The first entry belongs to the reference image and
+        is ignored.
+    tilt_angles : torch.Tensor
+        `(b, )` tilt angles in degrees, in the same order.
+    tilt_axis_angle : float
+        Tilt axis angle in degrees.
+
+    Returns
+    -------
+    shifts : torch.Tensor
+        `(b, 2)` yx shifts relative to the first image.
+    """
+    cosines = torch.cos(torch.deg2rad(tilt_angles))
+    shifts = torch.zeros_like(pairwise_shifts)
+    for i in range(1, len(shifts)):
+        carried_shift = transform_shifts_from_stretched_images(
+            shift=shifts[i - 1],
+            tilt_axis_angle=tilt_axis_angle,
+            scale_factor=float(cosines[i - 1] / cosines[i]),
+        )
+        shifts[i] = carried_shift + pairwise_shifts[i]
+    return shifts

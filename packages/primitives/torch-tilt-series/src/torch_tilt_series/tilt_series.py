@@ -191,8 +191,8 @@ class TiltSeries:
         """Rotation from sample space to microscope space, per tilt."""
         # X-axis tilt is an intrinsic property of the specimen, so it is applied
         # to sample points first (innermost), before the per-view stage tilt.
-        rx = Rx(self.x_tilts, zyx=True, device=self.device)
-        r0 = Ry(self.tilt_angles, zyx=True, device=self.device)
+        rx = Rx(self.x_tilts, device=self.device)
+        r0 = Ry(self.tilt_angles, device=self.device)
         return r0 @ rx
 
     @property
@@ -215,7 +215,7 @@ class TiltSeries:
         as `project_points` does.
         """
         shifts_3d = F.pad(self.sample_translations, (1, 0), value=0)
-        r1 = Rz(self.tilt_axis_angle, zyx=True, device=self.device)
+        r1 = Rz(self.tilt_axis_angle, device=self.device)
         t2 = T(shifts_3d, device=self.device)
         return t2 @ r1
 
