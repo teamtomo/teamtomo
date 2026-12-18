@@ -9,7 +9,7 @@
 
 `torch-fit-in-map` is a PyTorch package for rigid-body volume alignment in
 cryo-EM. It finds the rotation and translation that best superimposes a *mobile*
-volume onto a *reference* volume using normalised cross-correlation (NCC).
+volume onto a *reference* volume using normalized cross-correlation (NCC).
 
 The public API operates purely on **`torch.Tensor`** potential maps and
 **`pandas.DataFrame`** atom tables — it does no file I/O. Reading/writing MRC and
@@ -26,7 +26,7 @@ Two alignment modes are supported:
 ## Features
 
 - Exhaustive SO(3) grid search with per-rotation FFT-based optimal translation
-- Symmetry-aware search (`C1`, `C4`, `D2`, `T`, `O`, `I`, …) to restrict to the asymmetric unit
+- Symmetry-aware search (`C1`, `C4`, `D2`, `T`, `O`, `I1`-`I4`, …) to restrict to the asymmetric unit
 - Gradient-based local refinement (L-BFGS or Adam) using PyTorch autograd
 - Multi-start refinement to escape local minima
 - Optional soft masking and multi-GPU support
@@ -65,7 +65,7 @@ aligned = apply_alignment(mobile, result)
 ```
 
 If the two maps have different voxel sizes, resample first with
-`normalise_voxel_sizes(reference, mobile, ref_px, mob_px)`.
+`normalize_voxel_sizes(reference, mobile, ref_px, mob_px)`.
 
 ### Atoms <-> map alignment
 
@@ -168,6 +168,10 @@ The `torch-fit-in-map`, `torch-fit-in-atomic-model` and `torch-simulate-density`
 commands (with MRC/PDB file handling) live in
 [`torch-fit-in-map-cli`](https://github.com/rsanchezgarc/torch-fit-in-map-cli).
 They use the same `DEFAULT_POTENTIAL_SIMULATOR` path as the Python API.
+
+## Changed in 0.7.0
+
+- Requires `torch-fourier-slice>=0.7.0`.
 
 ## License
 

@@ -18,15 +18,15 @@ class AlignmentResult:
     rotation_matrix : torch.Tensor
         ``(3, 3)`` rotation matrix in zyx convention.  This is the matrix M to
         pass as ``matrices`` to
-        ``affine_transform_image_3d(mobile, T(c) @ M_4x4 @ T(-c), ...,
-        zyx_matrices=True)`` to rotate the mobile volume onto the reference.
+        ``affine_transform_image_3d(mobile, T(c) @ M_4x4 @ T(-c), ...)`` to
+        rotate the mobile volume onto the reference.
     translation_pixels : torch.Tensor
         ``(3,)`` translation vector in zyx pixels.  After applying the rotation,
         translate the mobile by ``-translation_pixels`` to align it with the
         reference (pull convention: pass ``T(-translation_pixels)`` to
         ``affine_transform_image_3d``).
     score : float
-        Peak normalised cross-correlation score (higher is better, max 1.0 for
+        Peak normalized cross-correlation score (higher is better, max 1.0 for
         identical volumes).
     simulated_potential : torch.Tensor or None
         ``(d, h, w)`` simulated potential volume generated during

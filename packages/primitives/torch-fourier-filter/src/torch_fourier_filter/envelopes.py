@@ -2,7 +2,7 @@
 
 import torch
 from torch_ctf import calculate_relativistic_electron_wavelength
-from torch_grid_utils.fftfreq_grid import fftfreq_grid
+from torch_grid_utils.fftfreq_grid import fftfreq_norm
 
 from torch_fourier_filter.dose_weight import _check_frame_bfactors
 
@@ -15,7 +15,7 @@ def _b_envelope(frequency_grid_px: torch.Tensor, B: float) -> torch.Tensor:
     ----------
     frequency_grid_px: torch.Tensor
         Frequency grid in Å⁻¹, e.g.
-        ``fftfreq_grid(image_shape, norm=True) / pixel_size``.
+        ``fftfreq_norm(image_shape) / pixel_size``.
     B: float
         The B-factor value.
 
@@ -61,11 +61,10 @@ def b_envelope(
         B-factor envelope
     """
     frequency_grid_px = (
-        fftfreq_grid(
+        fftfreq_norm(
             image_shape=image_shape,
             rfft=rfft,
             fftshift=fftshift,
-            norm=True,
             device=device,
         )
         / pixel_size
@@ -87,7 +86,7 @@ def _dose_envelope(
     ----------
     frequency_grid_px: torch.Tensor
         Frequency grid in Å⁻¹, e.g.
-        ``fftfreq_grid(image_shape, norm=True) / pixel_size``.
+        ``fftfreq_norm(image_shape) / pixel_size``.
     fluence: float
         The fluence of the electron beam in e-/A^2.
     a: float
@@ -148,11 +147,10 @@ def dose_envelope(
         Dose envelope
     """
     frequency_grid_px = (
-        fftfreq_grid(
+        fftfreq_norm(
             image_shape=image_shape,
             rfft=rfft,
             fftshift=fftshift,
-            norm=True,
             device=device,
         )
         / pixel_size
@@ -174,7 +172,7 @@ def _Cs_envelope(
     ----------
     frequency_grid_px: torch.Tensor
         Frequency grid in Å⁻¹, e.g.
-        ``fftfreq_grid(image_shape, norm=True) / pixel_size``.
+        ``fftfreq_norm(image_shape) / pixel_size``.
     spherical_aberration: float
         The Cs value in mm
     defocus: float
@@ -245,11 +243,10 @@ def Cs_envelope(
         Cs envelope
     """
     frequency_grid_px = (
-        fftfreq_grid(
+        fftfreq_norm(
             image_shape=image_shape,
             rfft=rfft,
             fftshift=fftshift,
-            norm=True,
             device=device,
         )
         / pixel_size
@@ -274,7 +271,7 @@ def _Cc_envelope(
     ----------
     frequency_grid_px: torch.Tensor
         Frequency grid in Å⁻¹, e.g.
-        ``fftfreq_grid(image_shape, norm=True) / pixel_size``.
+        ``fftfreq_norm(image_shape) / pixel_size``.
     chromatic_aberration: float
         The Cc value in mm
     voltage: float
@@ -349,11 +346,10 @@ def Cc_envelope(
         Cc envelope
     """
     frequency_grid_px = (
-        fftfreq_grid(
+        fftfreq_norm(
             image_shape=image_shape,
             rfft=rfft,
             fftshift=fftshift,
-            norm=True,
             device=device,
         )
         / pixel_size

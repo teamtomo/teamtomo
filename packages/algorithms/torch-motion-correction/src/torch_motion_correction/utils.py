@@ -6,7 +6,12 @@ from typing import TYPE_CHECKING
 import torch
 from torch_fourier_filter.bandpass import bandpass_filter
 from torch_fourier_filter.envelopes import b_envelope
-from torch_grid_utils import circle, spatial_frequency_to_fftfreq
+from torch_fourier_rescale import fourier_rescale_rfft_2d
+from torch_grid_utils import (
+    next_fft_size,
+    soft_circle,
+    spatial_frequency_to_fftfreq,
+)
 
 if TYPE_CHECKING:
     from torch_motion_correction.types import FourierFilterConfig
@@ -147,7 +152,7 @@ def prepare_patch_filters(
     radius = min(h, w) / 4
     smoothing_radius = radius * mask_smoothing_fraction
 
-    circle_mask = circle(
+    circle_mask = soft_circle(
         radius=radius,
         image_shape=shape,
         smoothing_radius=smoothing_radius,
@@ -168,6 +173,74 @@ def prepare_patch_filters(
         device=device,
     )
     return circle_mask, b_factor_envelope, bandpass
+
+
+def make_filtered_rfft(
+    shape: tuple[int, int],
+    pixel_spacing: float,
+    fourier_filter: "FourierFilterConfig",
+    working_pixel_spacing: float,
+    mask_smoothing_fraction: float = 0.5,
+    device: torch.device | None = None,
+) -> tuple[
+    Callable[[torch.Tensor], torch.Tensor], tuple[float, float], tuple[int, int]
+]:
+    """Return a function that masks, Fourier-crops and filters images of a shape.
+
+    Parameters
+    ----------
+    shape : tuple[int, int]
+        (h, w) of the images.
+    pixel_spacing : float
+        Pixel spacing of the images in Angstroms.
+    fourier_filter : FourierFilterConfig
+        B-factor and frequency-range parameters.
+    working_pixel_spacing : float
+        Pixel spacing in Angstroms to crop the rfft to, at most: the working size is
+        rounded up to a fast FFT size (``torch_grid_utils.next_fft_size``), so the
+        spacing returned can be slightly finer. No crop if it is not coarser than
+        ``pixel_spacing``.
+    mask_smoothing_fraction : float
+        Circle-mask smoothing, see ``prepare_patch_filters``.
+    device : torch.device, optional
+        Device for the mask and filters.
+
+    Returns
+    -------
+    filtered_rfft : Callable[[torch.Tensor], torch.Tensor]
+        Takes (..., h, w) normalized images, returns their masked, cropped and
+        filtered rfft, (..., h', w' // 2 + 1). Linear in the images.
+    spacing : tuple[float, float]
+        (y, x) pixel spacing in Angstroms at the working size.
+    working_shape : tuple[int, int]
+        (h', w') working size.
+    """
+    h, w = shape
+    if working_pixel_spacing > pixel_spacing:
+        # rounded up to a fast FFT size (a slightly finer spacing), never past h, w
+        hw = min(h, next_fft_size(round(h * pixel_spacing / working_pixel_spacing)))
+        ww = min(w, next_fft_size(round(w * pixel_spacing / working_pixel_spacing)))
+    else:
+        hw, ww = h, w
+    mask, _, _ = prepare_patch_filters(
+        shape, pixel_spacing, fourier_filter, mask_smoothing_fraction, device
+    )
+    spacing = (pixel_spacing * h / hw, pixel_spacing * w / ww)
+    _, b_factor_envelope, bandpass = prepare_patch_filters(
+        (hw, ww), spacing[0], fourier_filter, mask_smoothing_fraction, device
+    )
+    # the crop keeps the image's mean (DC / number of pixels), as fourier_rescale_2d
+    combined_filter = bandpass * b_factor_envelope * (hw * ww / (h * w))
+
+    def filtered_rfft(images: torch.Tensor) -> torch.Tensor:
+        dft = torch.fft.rfftn(images * mask, dim=(-2, -1))
+        if (hw, ww) != (h, w):
+            dft = fourier_rescale_rfft_2d(
+                dft, image_shape=(h, w), target_shape=(hw, ww), fftshift=False
+            )
+        return dft * combined_filter
+
+    return filtered_rfft, spacing, (hw, ww)
 
 
 def prepare_bandpass_filter(

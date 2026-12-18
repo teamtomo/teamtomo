@@ -21,7 +21,7 @@ volume = torch.tensor(
 volume -= torch.mean(volume)
 volume /= torch.std(volume)
 
-# rotation matrices for projection (operate on xyz column vectors)
+# rotation matrices for projection (operate on zyx column vectors)
 rotations = torch.tensor(
     special_ortho_group.rvs(dim=3, size=N_IMAGES, random_state=42), device=device
 ).float()

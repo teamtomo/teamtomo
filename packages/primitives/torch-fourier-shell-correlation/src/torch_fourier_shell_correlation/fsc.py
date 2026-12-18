@@ -1,12 +1,13 @@
 """Fourier shell correlation between two 2D or 3D images."""
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import torch
-from torch_grid_utils import fftfreq_grid, fftfreq_shell_centers
+from torch_grid_utils import fftfreq_norm, fftfreq_shell_centers
 
 from .utils import (
-    _compute_shell_correlations_weighted,
+    _compute_shell_sums,
+    _correlation_from_shell_sums,
     _prepare_fft_data,
 )
 
@@ -112,17 +113,40 @@ def fourier_correlation(
     -------
         Fourier correlation values with shape (..., n_shells)
     """
+    sums = _fourier_shell_sums(a_fft, b_fft, image_shape, fft_mask, rfft)
+    return _correlation_from_shell_sums(
+        sums[..., 0, :], sums[..., 1, :], sums[..., 2, :]
+    )
+
+
+def _fourier_shell_sums(
+    a_fft: torch.Tensor,
+    b_fft: torch.Tensor,
+    image_shape: Sequence[int],
+    fft_mask: torch.Tensor | None = None,
+    rfft: bool = True,
+    weight: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Per-shell cross and power sums from FFT data, shape (..., 3, n_shells).
+
+    See ``utils._compute_shell_sums``; ``weight`` has the same shape as the FFT
+    spatial dimensions and multiplies each Fourier component's contribution.
+    """
     # Input validation - check that FFT tensors can be broadcast together
     try:
-        # This will raise an error if tensors can't be broadcast
         torch.broadcast_shapes(a_fft.shape, b_fft.shape)
     except RuntimeError as e:
         raise ValueError(f"FFT tensors must be broadcastable: {e}") from e
 
-    # Validate fft_mask
+    # Validate fft_mask and weight
     fft_shape = a_fft.shape[-len(image_shape) :]
     if fft_mask is not None and fft_mask.shape != fft_shape:
         raise ValueError("fft_mask must have same shape as fft output.")
+    if weight is not None and weight.shape != fft_shape:
+        raise ValueError(
+            f"weight must have the shape of the fft output {tuple(fft_shape)}, "
+            f"got {tuple(weight.shape)}."
+        )
 
     # Compute frequency grid and prepare FFT data
     if len(image_shape) == 2:
@@ -136,11 +160,10 @@ def fourier_correlation(
         raise ValueError(
             f"fourier_correlation only supports 2D or 3D image_shape, got {image_shape}"
         )
-    frequency_grid = fftfreq_grid(
+    frequency_grid = fftfreq_norm(
         image_shape=grid_shape,
         rfft=rfft,
         fftshift=False,
-        norm=True,
         device=a_fft.device,
     )
 
@@ -148,25 +171,17 @@ def fourier_correlation(
     a_fft_flat, b_fft_flat, frequencies = _prepare_fft_data(
         a_fft, b_fft, frequency_grid, fft_mask, len(image_shape)
     )
+    voxel_weights = None
+    if weight is not None:
+        weight = weight.to(a_fft.device)
+        voxel_weights = weight[fft_mask] if fft_mask is not None else weight.flatten()
 
-    # Compute frequency bins using weighted approach
     # shells 1 / n apart for the smallest dimension n (see fftfreq_shell_centers)
     bin_centers = fftfreq_shell_centers(min(image_shape), device=a_fft.device)
 
-    # Compute broadcast batch dimensions for correlation computation
-    broadcast_shape = torch.broadcast_shapes(a_fft.shape, b_fft.shape)
-    batch_dims = broadcast_shape[: -len(image_shape)]
-
-    # Compute correlations using weighted interpolation
-    correlations = _compute_shell_correlations_weighted(
-        a_fft_flat,
-        b_fft_flat,
-        frequencies,
-        bin_centers,
-        batch_dims,
+    return _compute_shell_sums(
+        a_fft_flat, b_fft_flat, frequencies, bin_centers, voxel_weights
     )
-
-    return torch.real(correlations)
 
 
 def fsc(

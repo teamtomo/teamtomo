@@ -39,7 +39,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "numpy>=2.2.6",
+    "numpy>=2.3",
     "pydantic>=2.0,<3",
     "torch",
     "torch-fourier-filter>=0.3.7",

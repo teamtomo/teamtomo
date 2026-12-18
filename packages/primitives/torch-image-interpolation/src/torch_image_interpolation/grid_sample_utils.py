@@ -1,6 +1,6 @@
 """Helpers converting array coordinates to ``grid_sample`` coordinates."""
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import torch
 

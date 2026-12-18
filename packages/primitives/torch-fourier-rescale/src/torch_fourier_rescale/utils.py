@@ -23,7 +23,9 @@ def calculate_target_shape_from_spacing(
     """Calculate target shape from source shape and spacing ratio."""
     return tuple(
         int(np.round(src_sh * (src_sp / tgt_sp)))
-        for src_sh, src_sp, tgt_sp in zip(source_shape, source_spacing, target_spacing)
+        for src_sh, src_sp, tgt_sp in zip(
+            source_shape, source_spacing, target_spacing, strict=False
+        )
     )
 
 
@@ -35,7 +37,9 @@ def calculate_new_spacing(
     """Calculate the actual spacing after rescaling."""
     return tuple(
         src_sp * (src_sh / tgt_sh)
-        for src_sp, src_sh, tgt_sh in zip(source_spacing, source_shape, target_shape)
+        for src_sp, src_sh, tgt_sh in zip(
+            source_spacing, source_shape, target_shape, strict=False
+        )
     )
 
 
@@ -45,6 +49,7 @@ def fourier_rescale_dimension(
     source_dim_length: int,
     target_dim_length: int,
     is_rfft: bool = False,
+    fftshifted: bool = True,
 ) -> torch.Tensor:
     """Resize a single dimension of a DFT by padding or cropping.
 
@@ -60,6 +65,11 @@ def fourier_rescale_dimension(
         The target size of the dimension in real space
     is_rfft : bool
         Whether this is the rfft dimension (positive frequencies only)
+    fftshifted : bool
+        Whether the zero frequency of a full (not rfft) dimension is in the centre,
+        at index ``N // 2``. If False, it is at index 0, as ``torch.fft.fftn``
+        returns it, and so is the result's: the dimension is cropped or padded
+        without shifting it.
 
     Returns
     -------
@@ -89,6 +99,21 @@ def fourier_rescale_dimension(
             pad_size = target_dft_size - current_dft_size
             pad_spec = [0, 0] * (dft.ndim - dim - 1) + [0, pad_size] + [0, 0] * dim
             return F.pad(dft, pad_spec, mode="constant", value=0)
+    elif not fftshifted:
+        # DC at index 0: frequencies 0 .. (n - 1) // 2 come first and the n // 2
+        # negative ones last, so the highest frequencies are in the middle: crop
+        # them out, or pad zeros in there.
+        n, target = current_dft_size, target_dim_length
+        if target < n:
+            positive = dft.narrow(dim, 0, (target + 1) // 2)
+            negative = dft.narrow(dim, n - target // 2, target // 2)
+            return torch.cat([positive, negative], dim=dim)
+        zeros_shape = list(dft.shape)
+        zeros_shape[dim] = target - n
+        zeros = dft.new_zeros(zeros_shape)
+        positive = dft.narrow(dim, 0, (n + 1) // 2)
+        negative = dft.narrow(dim, (n + 1) // 2, n // 2)
+        return torch.cat([positive, zeros, negative], dim=dim)
     else:
         # For regular FFT dimensions (full frequency spectrum)
         # NOTE: DC bin for fftshift'd array expected at index `N // 2`. Cropping and

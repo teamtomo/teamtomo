@@ -28,7 +28,7 @@ name = "torch-tilt-series"
 dynamic = ["version"]
 description = "Tilt series data structure, projection and subtilt extraction for cryo-ET."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
 authors = [
     { name = "Marten Chaillet", email = "martenchaillet@gmail.com" },
@@ -39,7 +39,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -47,7 +46,7 @@ classifiers = [
 ]
 # add your package dependencies here
 dependencies = [
-    "numpy",
+    "numpy>=2.3",
     "einops",
     "torch",
     "torch-affine-utils",
@@ -101,7 +100,6 @@ torch-cubic-spline-grids = { workspace = true }
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
-target-version = "py311"
 src = ["src"]
 fix = true
 # unsafe-fixes = true
@@ -135,17 +133,6 @@ ignore = [
 [tool.ruff.format]
 docstring-code-format = true
 skip-magic-trailing-comma = false  # default is false
-
-# https://docs.pytest.org/
-[tool.pytest.ini_options]
-minversion = "7.0"
-addopts = ["--color=yes"]
-testpaths = ["tests"]
-filterwarnings = [
-    "error",
-    # mrcfile 1.5.x triggers this when reading MRC headers with NumPy >= 2.5
-    "ignore:Setting the dtype on a NumPy array has been deprecated:DeprecationWarning",
-]
 
 # https://mypy.readthedocs.io/en/stable/config_file.html
 [tool.mypy]

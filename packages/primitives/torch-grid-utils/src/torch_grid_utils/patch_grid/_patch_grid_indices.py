@@ -138,7 +138,7 @@ def _patch_indices_2d(
             device=device,
         )
         for _dim_length, _patch_length, _patch_step in zip(
-            image_shape[-2:], patch_shape, patch_step
+            image_shape[-2:], patch_shape, patch_step, strict=False
         )
     ]
     idx_h, idx_w = (
@@ -147,7 +147,7 @@ def _patch_indices_2d(
             patch_length=patch_length,
             device=device,
         )
-        for per_dim_centers, patch_length in zip(centers, patch_shape)
+        for per_dim_centers, patch_length in zip(centers, patch_shape, strict=False)
     )
     idx_h = einops.rearrange(idx_h, "ph h -> ph 1 h 1")
     idx_w = einops.rearrange(idx_w, "pw w -> 1 pw 1 w")
@@ -194,7 +194,7 @@ def _patch_indices_3d(
             device=device,
         )
         for _dim_length, _patch_length, _patch_step in zip(
-            image_shape[-3:], patch_shape, patch_step
+            image_shape[-3:], patch_shape, patch_step, strict=False
         )
     ]
     idx_d, idx_h, idx_w = (
@@ -203,7 +203,7 @@ def _patch_indices_3d(
             patch_length=patch_length,
             device=device,
         )
-        for per_dim_centers, patch_length in zip(centers, patch_shape)
+        for per_dim_centers, patch_length in zip(centers, patch_shape, strict=False)
     )
     idx_d = einops.rearrange(idx_d, "pd d -> pd 1 1 d 1 1")
     idx_h = einops.rearrange(idx_h, "ph h -> 1 ph 1 1 h 1")

@@ -1,0 +1,4 @@
+# https://github.com/crate-ci/typos/blob/master/docs/reference.md
+[files]
+# PDB/mmCIF test structures contain protein names and residue codes
+extend-exclude = ["test_data/"]

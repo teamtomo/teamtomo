@@ -167,14 +167,14 @@ recurrence:
 
 ```python
 import torch
-from torch_grid_utils import fftfreq_grid
+from torch_grid_utils import fftfreq_norm
 from torch_scattering import (
     fresnel_propagator,
     interaction_parameter,
     multislice_step,
 )
 
-frequency_grid = fftfreq_grid(image_shape=(64, 64), rfft=False, spacing=1.0, norm=True)
+frequency_grid = fftfreq_norm(image_shape=(64, 64), rfft=False, spacing=1.0)
 propagator = fresnel_propagator(frequency_grid, wavelength=0.01969, dz=1.0)
 sigma = interaction_parameter(voltage=300)
 

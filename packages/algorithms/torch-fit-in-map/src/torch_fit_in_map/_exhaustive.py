@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import heapq
 import math
 from concurrent.futures import ThreadPoolExecutor
 
@@ -15,33 +14,8 @@ from torch_so3 import get_symmetry_ranges, get_uniform_euler_angles
 from tqdm import tqdm
 
 from ._config import ExhaustiveSearchConfig
-from ._preprocess import _normalise_volume
+from ._preprocess import _normalize_volume
 from ._result import AlignmentResult
-
-
-def _parse_symmetry(sym: str) -> tuple[str, int]:
-    """Parse a point-group string into a ``(group, order)`` pair.
-
-    Raises ``ValueError`` for unrecognised strings.
-    """
-    sym = sym.strip().upper()
-    if sym in {"T", "O", "I"}:
-        return sym, 1
-    if len(sym) < 2 or sym[0] not in {"C", "D"}:
-        raise ValueError(
-            f"Unrecognised symmetry '{sym}'.  "
-            "Expected 'C<n>', 'D<n>', 'T', 'O', or 'I' (e.g. 'C1', 'C4', 'D2')."
-        )
-    try:
-        order = int(sym[1:])
-    except ValueError:
-        raise ValueError(
-            f"Unrecognised symmetry '{sym}'.  "
-            "Expected 'C<n>' or 'D<n>' where <n> is a positive integer."
-        ) from None
-    if order < 1:
-        raise ValueError(f"Symmetry order must be >= 1, got {order}.")
-    return sym[0], order
 
 
 def _euler_zyz_to_4x4_zyx(
@@ -63,7 +37,7 @@ def _euler_zyz_to_4x4_zyx(
     theta = euler_angles[:, 1]
     psi = euler_angles[:, 2]
     # ZYZ intrinsic: R = Rz(phi) @ Ry(theta) @ Rz(psi) in zyx convention
-    return Rz(phi, zyx=True) @ Ry(theta, zyx=True) @ Rz(psi, zyx=True)
+    return Rz(phi) @ Ry(theta) @ Rz(psi)
 
 
 def _batch_rotate_volume(
@@ -102,14 +76,10 @@ def _batch_rotate_volume(
 def _argmax_to_shift(
     flat_idx: torch.Tensor, shape: tuple[int, int, int]
 ) -> torch.Tensor:
-    """Convert CC-map flat argmax index to a centred zyx shift vector."""
-    idx = torch.unravel_index(flat_idx, shape)
-    shifts = []
-    for k in range(3):
-        i = idx[k].item()
-        s = shape[k]
-        shifts.append(float(i if i <= s // 2 else i - s))
-    return torch.tensor(shifts, dtype=torch.float32)
+    """Convert ``(...)`` CC-map flat argmax indices to ``(..., 3)`` zyx shifts."""
+    idx = torch.stack(torch.unravel_index(flat_idx, shape), dim=-1)
+    size = torch.tensor(shape, device=flat_idx.device)
+    return torch.where(idx <= size // 2, idx, idx - size).float()
 
 
 def _exhaustive_topk(
@@ -131,8 +101,7 @@ def _exhaustive_topk(
     n_start = config.n_start
 
     # Common orientation grid generation
-    sym_group, sym_order = _parse_symmetry(config.symmetry)
-    sym_ranges = get_symmetry_ranges(symmetry_group=sym_group, symmetry_order=sym_order)
+    sym_ranges = get_symmetry_ranges(config.symmetry)
     euler_angles = get_uniform_euler_angles(
         psi_step=config.angular_step_degrees,
         theta_step=config.angular_step_degrees,
@@ -144,7 +113,10 @@ def _exhaustive_topk(
         psi_min=sym_ranges.psi_min,
         psi_max=sym_ranges.psi_max,
     )  # Keep on CPU for splitting
-    R_4x4_all = _euler_zyz_to_4x4_zyx(euler_angles)
+    # The ranges restrict phi, which picks one rotation per coset {S R} (the
+    # mobile map's symmetry). A symmetric reference makes R and R S equivalent,
+    # so invert the grid: R^T = Rz(-psi) Ry(-theta) Rz(-phi) restricts psi.
+    R_4x4_all = _euler_zyz_to_4x4_zyx(euler_angles).transpose(-1, -2).contiguous()
     n_rotations = R_4x4_all.shape[0]
 
     centre = torch.tensor(
@@ -160,10 +132,10 @@ def _exhaustive_topk(
         M_rot_chunk: torch.Tensor,
         R3_chunk: torch.Tensor,
         pbar_shared: tqdm | None = None,
-    ) -> list[tuple[float, int, torch.Tensor, torch.Tensor]]:
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         dev = torch.device(device_str)
-        ref_norm_dev = _normalise_volume(reference.float(), mask).to(dev)
-        mob_norm_dev = _normalise_volume(mobile.float(), mask).to(dev)
+        ref_norm_dev = _normalize_volume(reference.float(), mask).to(dev)
+        mob_norm_dev = _normalize_volume(mobile.float(), mask).to(dev)
         mask_dev = mask.to(dev) if mask is not None else None
 
         if mask_dev is not None:
@@ -177,13 +149,13 @@ def _exhaustive_topk(
         M_rot_chunk = M_rot_chunk.to(dev)
         R3_chunk = R3_chunk.to(dev)
 
-        heap: list[tuple[float, int, torch.Tensor, torch.Tensor]] = []
-        _ctr = 0
+        # Per-rotation peaks stay on the device until the search is done: reading
+        # them back in the loop would cost a device sync per rotation.
+        peak_vals, peak_idxs = [], []
         batch_size = config.rotation_batch_size
 
         for batch_start in range(0, M_rot_chunk.shape[0], batch_size):
             batch_M = M_rot_chunk[batch_start : batch_start + batch_size]
-            batch_R3 = R3_chunk[batch_start : batch_start + batch_size]
 
             rotated_batch = _batch_rotate_volume(
                 mob_norm_dev, batch_M, grid_flat_dev, (d, h, w)
@@ -198,28 +170,17 @@ def _exhaustive_topk(
                 dim=(-3, -2, -1),
             )
 
-            b = cc_batch.shape[0]
-            cc_flat = cc_batch.view(b, -1)
-            peak_vals, peak_idxs = cc_flat.max(dim=-1)
-
-            for i in range(b):
-                score = float(peak_vals[i].item())
-                if len(heap) < n_start or score > heap[0][0]:
-                    t_i = _argmax_to_shift(peak_idxs[i], (d, h, w)).to(dev)
-                    entry = (score, _ctr, batch_R3[i].clone(), t_i)
-                    _ctr += 1
-                    if len(heap) < n_start:
-                        heapq.heappush(heap, entry)
-                    else:
-                        heapq.heapreplace(heap, entry)
+            vals, idxs = cc_batch.flatten(start_dim=1).max(dim=-1)
+            peak_vals.append(vals)
+            peak_idxs.append(idxs)
             if pbar_shared is not None:
                 pbar_shared.update(1)
 
-        # Move tensors back to reference device or CPU before returning
-        return [
-            (s, c, r.to(reference.device), t.to(reference.device))
-            for s, c, r, t in heap
-        ]
+        scores = torch.cat(peak_vals)
+        scores, top = torch.topk(scores, k=min(n_start, len(scores)))
+        shifts = _argmax_to_shift(torch.cat(peak_idxs)[top], (d, h, w))
+        out = reference.device
+        return scores.to(out), R3_chunk[top].to(out), shifts.to(out)
 
     n_batches = math.ceil(n_rotations / config.rotation_batch_size)
     pbar = tqdm(
@@ -236,34 +197,23 @@ def _exhaustive_topk(
     chunks_M = torch.chunk(M_rot_all, len(devices))
     chunks_R3 = torch.chunk(R3_all, len(devices))
 
-    all_heaps = []
     with ThreadPoolExecutor(max_workers=len(devices)) as executor:
         futures = [
             executor.submit(_worker, devices[i], chunks_M[i], chunks_R3[i], pbar)
             for i in range(len(devices))
         ]
-        for f in futures:
-            all_heaps.append(f.result())
+        per_device = [f.result() for f in futures]
 
     pbar.close()
 
-    # Merge results from all heaps
-    final_heap: list[tuple[float, int, torch.Tensor, torch.Tensor]] = []
-    _ctr = 0
-    for h_i in all_heaps:
-        for score, _, r, t in h_i:
-            entry = (score, _ctr, r, t)
-            _ctr += 1
-            if len(final_heap) < n_start:
-                heapq.heappush(final_heap, entry)
-            elif score > final_heap[0][0]:
-                heapq.heapreplace(final_heap, entry)
-
-    # Sort by score descending
-    final_heap.sort(key=lambda x: x[0], reverse=True)
+    # Merge the best poses of all devices, best first
+    scores, rotations, shifts = (torch.cat(x) for x in zip(*per_device, strict=True))
+    scores, top = torch.topk(scores, k=min(n_start, len(scores)))
 
     results = []
-    for score, _c, R3_i, t_i in final_heap:
+    for score, R3_i, t_i in zip(
+        scores.tolist(), rotations[top], shifts[top], strict=True
+    ):
         t_ang = (
             t_i * config.pixel_size_angstroms if config.pixel_size_angstroms else None
         )
@@ -288,10 +238,10 @@ def exhaustive_search(
     """Exhaustive SO(3) search with per-rotation FFT translation optimisation.
 
     For each candidate orientation the mobile volume is rotated and the
-    optimal translation is found as the ``argmax`` of the 3-D normalised
+    optimal translation is found as the ``argmax`` of the 3-D normalized
     cross-correlation map, computed via a single FFT pair.  Both volumes must
     already share the same voxel size; call
-    :func:`~torch_fit_in_map._preprocess.normalise_voxel_sizes` first if
+    :func:`~torch_fit_in_map._preprocess.normalize_voxel_sizes` first if
     needed.
 
     Parameters

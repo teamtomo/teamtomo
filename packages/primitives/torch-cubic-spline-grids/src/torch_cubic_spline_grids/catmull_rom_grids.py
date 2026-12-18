@@ -1,4 +1,4 @@
-from typing import Callable, Optional, Sequence, Tuple, Union
+from collections.abc import Callable, Sequence
 
 import torch
 
@@ -12,7 +12,7 @@ from torch_cubic_spline_grids.interpolate_grids import (
 )
 from torch_cubic_spline_grids.utils import MonotonicityType
 
-CoordinateLike = Union[float, Sequence[float], torch.Tensor]
+CoordinateLike = float | Sequence[float] | torch.Tensor
 
 
 class _CubicCatmullRomGrid(CubicSplineGrid):
@@ -27,10 +27,10 @@ class CubicCatmullRomGrid1d(_CubicCatmullRomGrid):
 
     def __init__(
         self,
-        resolution: Optional[Union[int, Tuple[int]]] = None,
+        resolution: int | tuple[int] | None = None,
         n_channels: int = 1,
         minibatch_size: int = 1_000_000,
-        monotonicity: Optional[MonotonicityType] = None,
+        monotonicity: MonotonicityType | None = None,
     ):
         if isinstance(resolution, int):
             resolution = (resolution,)

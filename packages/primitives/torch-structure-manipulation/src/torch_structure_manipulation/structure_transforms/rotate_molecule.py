@@ -22,15 +22,16 @@ def apply_rotation(
         - If zyx=True: DataFrame must have z, y, x columns
         - If zyx=False: DataFrame must have x, y, z columns
     rotation_matrix : np.ndarray | torch.Tensor
-        3x3 rotation matrix designed for (x, y, z) coordinates
+        3x3 rotation matrix that left-multiplies column vectors in the same order
+        as the coordinates: zyx if zyx=True (the default), xyz if zyx=False.
     center_point : tuple[float, float, float] | None
         Point to rotate around. Order depends on zyx parameter:
         - If zyx=True: (z, y, x) order
         - If zyx=False: (x, y, z) order
         If None, rotates around origin
     zyx : bool, default=True
-        If True, coordinates are in (z, y, x) order. If False, in (x, y, z) order.
-        Coordinates are used as-is without reordering.
+        If True, coordinates and the rotation matrix are in (z, y, x) order. If
+        False, in (x, y, z) order.
 
     Returns
     -------
@@ -65,17 +66,19 @@ def apply_rotation_to_coords(
     Parameters
     ----------
     coordinates : torch.Tensor
-        Tensor of shape (n_atoms, 3) containing coordinates in any order
-        (e.g., z, y, x or x, y, z)
+        Tensor of shape (n_atoms, 3) containing coordinates in (z, y, x) order,
+        or (x, y, z) if zyx=False
     rotation_matrix : np.ndarray | torch.Tensor
-        3x3 rotation matrix designed for (x, y, z) coordinates
+        3x3 rotation matrix that left-multiplies column vectors in the same order
+        as the coordinates: zyx if zyx=True (the default), xyz if zyx=False.
     center_point : tuple[float, float, float] | None
         Point to rotate around. Order depends on zyx parameter:
         - If zyx=True: (z, y, x) order
         - If zyx=False: (x, y, z) order
         If None, rotates around origin
     zyx : bool, default=True
-        If True, coordinates are in (z, y, x) order. If False, in (x, y, z) order.
+        If True, coordinates, center and matrix are in (z, y, x) order. If False,
+        in (x, y, z) order.
 
     Returns
     -------
@@ -96,20 +99,8 @@ def apply_rotation_to_coords(
         )
         coordinates = coordinates - center
 
-    if zyx:
-        # Convert zyx coordinates to xyz for rotation
-        # zyx: [z, y, x] -> xyz: [x, y, z]
-        coords_xyz = coordinates[:, [2, 1, 0]]
-
-        # Apply rotation (rotation_matrix is designed for xyz)
-        rotated_xyz = torch.matmul(coords_xyz, rotation_matrix.T)
-
-        # Convert back from xyz to zyx
-        # xyz: [x, y, z] -> zyx: [z, y, x]
-        rotated_coords = rotated_xyz[:, [2, 1, 0]]
-    else:
-        # Coordinates are already in xyz, apply rotation directly
-        rotated_coords = torch.matmul(coordinates, rotation_matrix.T)
+    # the matrix is in the same order as the coordinates (zyx or xyz)
+    rotated_coords = torch.matmul(coordinates, rotation_matrix.T)
 
     # Translate back if centered
     if center_point is not None:
