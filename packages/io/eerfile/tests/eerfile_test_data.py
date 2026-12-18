@@ -51,8 +51,8 @@ def _sha256(path: Path) -> str:
 
 
 def _data_dir() -> Path:
-    """Where the movie is cached: ``$TEAMTOMO_TEST_DATA/eerfile`` (CI caches
-    it), else ``~/.cache/eerfile-test-data/empiar-10973`` -- never the repo."""
+    """Where the movie is cached: ``$TEAMTOMO_TEST_DATA/eerfile``, else
+    ``~/.cache/eerfile-test-data/empiar-10973`` -- never the repo."""
     if os.environ.get("TEAMTOMO_TEST_DATA"):
         return Path(os.environ["TEAMTOMO_TEST_DATA"]) / "eerfile"
     return Path.home() / ".cache" / "eerfile-test-data" / "empiar-10973"
