@@ -23,14 +23,13 @@ name = "torch-simulate-image"
 dynamic = ["version"]
 description = "Cryo-EM micrograph simulation from exit waves in PyTorch"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
 authors = [{ name = "TeamTomo contributors" }]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Typing :: Typed",
@@ -111,7 +110,6 @@ dev = [
 
 [tool.ruff]
 line-length = 88
-target-version = "py311"
 src = ["src"]
 
 [tool.ruff.lint]
@@ -160,13 +158,6 @@ module = [
     "torch_grid_utils.*",
 ]
 ignore_missing_imports = true
-
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-filterwarnings = ["error"]
-markers = ["slow: marks tests as slow (deselect with '-m \"not slow\"')"]
-addopts = "-m 'not slow'"
 
 [tool.coverage.report]
 show_missing = true
