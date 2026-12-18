@@ -15,18 +15,35 @@ def affine_transform_image_3d(
     matrices: torch.Tensor,
     interpolation: Literal["nearest", "trilinear"],
     output_shape: Optional[tuple] = None,
-    zyx_matrices: bool = False,
 ) -> torch.Tensor:
+    """Resample a 3D image at affine-transformed voxel coordinates.
+
+    ``output[p] = image[M @ p]`` (a pull transform): the content moves by
+    ``M^-1``.
+
+    Parameters
+    ----------
+    image : torch.Tensor
+        ``(d, h, w)`` volume.
+    matrices : torch.Tensor
+        ``(..., 4, 4)`` affine matrices acting on homogeneous ``zyxw`` column
+        vectors, ordered like the array axes, e.g. from
+        ``torch_affine_utils.transforms_3d``.
+    interpolation : Literal["nearest", "trilinear"]
+        Interpolation method.
+    output_shape : tuple | None
+        ``(d, h, w)`` of the output; defaults to the image's shape.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(..., d, h, w)`` transformed volumes.
+    """
     # grab image dimensions
     if output_shape:
         d, h, w = output_shape
     else:
         d, h, w = image.shape[-3:]
-
-    if not zyx_matrices:
-        matrices = matrices.clone()  # dont modify the input tensor
-        matrices[..., :3, :3] = torch.flip(matrices[..., :3, :3], dims=(-2, -1))
-        matrices[..., :3, 3] = torch.flip(matrices[..., :3, 3], dims=(-1,))
 
     # generate grid of pixel coordinates
     grid = coordinate_grid(image_shape=(d, h, w), device=image.device)
@@ -108,7 +125,6 @@ def rotate_then_shift_image_3d(
         image=image,
         matrices=matrix,
         interpolation=interpolation,
-        zyx_matrices=True,
     )
 
 
@@ -177,7 +193,6 @@ def shift_then_rotate_image_3d(
         image=image,
         matrices=matrix,
         interpolation=interpolation,
-        zyx_matrices=True,
     )
 
 
@@ -196,9 +211,9 @@ def _build_rotate_shift_matrix_3d(
 
     device = image_center.device
     rotation_matrix = (
-        Rx(rotate_zyx[2], zyx=True, device=device)
-        @ Ry(rotate_zyx[1], zyx=True, device=device)
-        @ Rz(rotate_zyx[0], zyx=True, device=device)
+        Rx(rotate_zyx[2], device=device)
+        @ Ry(rotate_zyx[1], device=device)
+        @ Rz(rotate_zyx[0], device=device)
     )
     translation_matrix = T(shift_zyx, device=device)
 

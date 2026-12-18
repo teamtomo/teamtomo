@@ -1,6 +1,6 @@
 """Coordinate grids for images and volumes."""
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import einops
 import numpy as np

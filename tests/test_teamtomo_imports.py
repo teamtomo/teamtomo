@@ -80,3 +80,36 @@ def test_wip_packages_available():
     from teamtomo import wip
 
     assert hasattr(wip, "torch_tilt_series")
+
+
+IO_PACKAGES = [
+    "alnfile",
+    "dynamotable",
+    "eerfile",
+    "emfile",
+    "etomofiles",
+    "imodmodel",
+    "mdocfile",
+    "mmdf",
+    "starfile",
+]
+
+
+def test_io_imports():
+    """Ensure teamtomo.io and each of its packages can be imported."""
+    import importlib
+
+    from teamtomo import io
+
+    for pkg in IO_PACKAGES:
+        module = getattr(io, pkg)
+        assert module is importlib.import_module(pkg), f"Missing package: {pkg}"
+    assert hasattr(io.eerfile, "render_groups")
+    assert sorted(io.__all__) == IO_PACKAGES
+
+
+def test_viz_packages_available():
+    """Verify the viz packages are in the teamtomo.viz namespace."""
+    from teamtomo import viz
+
+    assert viz.teamtomo_orientation_distribution is not None

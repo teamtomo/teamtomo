@@ -7,3 +7,38 @@
 [![codecov](https://codecov.io/gh/alisterburt/torch-fourier-shell-correlation/branch/main/graph/badge.svg)](https://codecov.io/gh/alisterburt/torch-fourier-shell-correlation)
 
 Compute the Fourier shell correlation in PyTorch
+
+## Usage
+
+```python
+import torch
+from torch_fourier_shell_correlation import (
+    fourier_shell_correlation,
+    fsc_auc,
+    fsc_frequencies,
+    fsc_from_sums,
+    fsc_resolution,
+    fsc_sums,
+)
+
+half1, half2 = torch.rand(2, 64, 64, 64).unbind(0)
+curve = fourier_shell_correlation(half1, half2)  # (33,), shell k at k / 64 cycles/px
+
+frequencies = fsc_frequencies(64, pixel_spacing=1.5)  # (33,) cycles per Å
+resolution = fsc_resolution(curve, pixel_spacing=1.5, threshold=0.143)  # Å
+auc = fsc_auc(curve)  # mean of max(FSC, 0) over non-DC shells, in [0, 1]
+
+# accumulate FSC over many batches, weighting each pair by its power per shell
+sums = None
+for a, b in [(half1[None], half2[None])] * 3:
+    batch_sums = fsc_sums(a, b)  # pooled over the batch dimension
+    sums = batch_sums if sums is None else sums + batch_sums
+pooled_curve = fsc_from_sums(sums)
+```
+
+`fsc_resolution` returns the first crossing below the threshold after the DC shell,
+linearly interpolated in frequency between shells. A curve that never crosses returns
+the resolution of the last shell (Nyquist, `2 * pixel_spacing`, for even box sizes).
+
+`directional_fsc(a, b, weight)` restricts the FSC to Fourier components selected by a
+per-component weight or mask in rfft layout, e.g. measured vs missing-wedge directions.

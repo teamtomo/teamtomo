@@ -99,8 +99,10 @@ jobs:
         id: package
         run: echo "dir=$(python3 .github/scripts/get_all_packages.py '${{ matrix.package }}')" >> "$GITHUB_OUTPUT"
 
+      # With the root pytest configuration, as ci.yml runs them: it holds the one
+      # warning policy for every package.
       - name: Test
-        run: uv run pytest "${{ steps.package.outputs.dir }}"
+        run: uv run pytest -c pyproject.toml "${{ steps.package.outputs.dir }}"
 
       # The version comes from the tag. Pinning it keeps the build independent of the
       # working tree: otherwise hatch-vcs emits a dev version that PyPI rejects.

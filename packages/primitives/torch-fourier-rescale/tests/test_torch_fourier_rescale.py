@@ -11,6 +11,7 @@ from torch_fourier_rescale import (
     fourier_rescale_rfft_2d,
     fourier_rescale_rfft_3d,
 )
+from torch_fourier_rescale.utils import fourier_rescale_dimension
 
 
 def test_fourier_upscale_2d(circle):
@@ -311,6 +312,12 @@ def test_preserve_mean_with_target_shape_2d(circle):
         ((8, 8), (15, 15)),
         # odd -> even upscale
         ((7, 7), (16, 16)),
+        # one dimension cropped while the other is padded
+        ((16, 9), (7, 12)),
+        ((9, 16), (12, 7)),
+        # only one dimension changes
+        ((15, 8), (15, 5)),
+        ((8, 15), (11, 15)),
     ],
 )
 def test_fourier_rescale_rfft_2d_with_even_odd_arrays(source_shape, target_shape):
@@ -336,6 +343,16 @@ def test_fourier_rescale_rfft_2d_with_even_odd_arrays(source_shape, target_shape
     expected_shape = (target_shape[-2], expected_rfft_width)
     assert dft_rescaled.shape[-2:] == expected_shape
 
+    # The same rfft with DC at index 0, as rfftn returns it, gives the same result
+    # with DC at index 0
+    unshifted = fourier_rescale_rfft_2d(
+        dft=dft,
+        image_shape=source_shape,
+        target_shape=target_shape,
+        fftshift=False,
+    )
+    torch.testing.assert_close(unshifted, torch.fft.ifftshift(dft_rescaled, dim=(-2,)))
+
 
 @pytest.mark.parametrize(
     "source_shape,target_shape",
@@ -352,6 +369,9 @@ def test_fourier_rescale_rfft_2d_with_even_odd_arrays(source_shape, target_shape
         ((7, 7, 7), (16, 16, 16)),
         # upscale: even -> odd
         ((8, 8, 8), (15, 15, 15)),
+        # cropped and padded dimensions together, one unchanged
+        ((16, 9, 8), (7, 12, 8)),
+        ((9, 16, 15), (12, 16, 20)),
     ],
 )
 def test_fourier_rescale_rfft_3d_with_even_odd_arrays(source_shape, target_shape):
@@ -376,3 +396,54 @@ def test_fourier_rescale_rfft_3d_with_even_odd_arrays(source_shape, target_shape
     expected_rfft_width = target_shape[-1] // 2 + 1
     expected_shape = (target_shape[-3], target_shape[-2], expected_rfft_width)
     assert dft_rescaled.shape[-3:] == expected_shape
+
+    # The same rfft with DC at index 0, as rfftn returns it, gives the same result
+    # with DC at index 0
+    unshifted = fourier_rescale_rfft_3d(
+        dft=dft,
+        image_shape=source_shape,
+        target_shape=target_shape,
+        fftshift=False,
+    )
+    torch.testing.assert_close(
+        unshifted, torch.fft.ifftshift(dft_rescaled, dim=(-3, -2))
+    )
+
+
+def _integer_frequencies(n: int, size: int, is_rfft: bool, fftshifted: bool):
+    """Integer frequency of each DFT index along one dimension of real length n."""
+    if is_rfft:
+        return torch.arange(size)
+    frequencies = torch.fft.fftfreq(n).mul(n).round().long()
+    return torch.fft.fftshift(frequencies) if fftshifted else frequencies
+
+
+@pytest.mark.parametrize("fftshifted", [True, False])
+@pytest.mark.parametrize("is_rfft", [False, True])
+def test_fourier_rescale_dimension_keeps_each_frequency(is_rfft, fftshifted):
+    """Every output index holds the input's value at the same frequency, or zero
+    where the input has no such frequency, for all lengths and parities, along a
+    middle dimension of a batch."""
+    for n in range(1, 10):
+        for target in range(1, 10):
+            size = n // 2 + 1 if is_rfft else n
+            dft = torch.randn(2, size, 3, dtype=torch.complex64)
+            rescaled = fourier_rescale_dimension(
+                dft,
+                dim=1,
+                source_dim_length=n,
+                target_dim_length=target,
+                is_rfft=is_rfft,
+                fftshifted=fftshifted,
+            )
+            source = _integer_frequencies(n, size, is_rfft, fftshifted).tolist()
+            target_size = target // 2 + 1 if is_rfft else target
+            expected = torch.zeros(2, target_size, 3, dtype=torch.complex64)
+            for j, f in enumerate(
+                _integer_frequencies(target, target_size, is_rfft, fftshifted).tolist()
+            ):
+                if f in source:
+                    expected[:, j] = dft[:, source.index(f)]
+            torch.testing.assert_close(
+                rescaled, expected, msg=f"source {n}, target {target}"
+            )

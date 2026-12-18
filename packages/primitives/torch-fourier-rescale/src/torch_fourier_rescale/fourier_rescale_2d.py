@@ -84,12 +84,11 @@ def fourier_rescale_2d(
     else:
         raise ValueError("Either target_spacing or target_shape must be specified")
 
-    # place image center at array indices [0, 0] and compute centered rfft2
+    # place image center at array indices [0, 0] and compute its rfft2
     # ifftshift moves the centre [n // 2] to [0]; fftshift would move [(n + 1) // 2]
     # there, one sample off along odd dimensions
     image = torch.fft.ifftshift(image, dim=(-2, -1))
     dft = torch.fft.rfftn(image, dim=(-2, -1))
-    dft = torch.fft.fftshift(dft, dim=(-2,))
 
     # Fourier pad/crop
     image_h, image_w = image.shape[-2:]
@@ -97,11 +96,11 @@ def fourier_rescale_2d(
         dft=dft,
         image_shape=(image_h, image_w),
         target_shape=target_shape,
+        fftshift=False,
     )
     new_shape = target_shape
 
     # transform back to real space and recenter
-    dft = torch.fft.ifftshift(dft, dim=(-2,))
     if preserve_mean:
         # we changed the number of elements in the FT so set norm='forward' to
         # deactivate default fft normalization by 1/n and normalize by correct factor
@@ -127,6 +126,7 @@ def fourier_rescale_rfft_2d(
     dft: torch.Tensor,
     image_shape: tuple[int, int],
     target_shape: tuple[int, int],
+    fftshift: bool = True,
 ) -> torch.Tensor:
     """Rescale a 2D rfft by padding or cropping to achieve target shape.
 
@@ -138,11 +138,17 @@ def fourier_rescale_rfft_2d(
         Original image shape (h, w)
     target_shape : tuple[int, int]
         Target image shape (h, w)
+    fftshift : bool
+        Whether ``dft`` has its zero frequency in the centre of dims (-2,), as
+        above. If False, it is at index 0, as ``torch.fft.rfftn`` returns it, and
+        so is the result's. Either way the DFT is cropped or padded in place,
+        without shifting it.
 
     Returns
     -------
     torch.Tensor
-        The rescaled DFT
+        The rescaled DFT. When cropping it may be a (non-contiguous) view of
+        ``dft``: clone it before modifying either in place.
     """
     h, w = image_shape
     target_h, target_w = target_shape
@@ -150,7 +156,12 @@ def fourier_rescale_rfft_2d(
     # Handle height dimension (regular FFT dimension)
     if target_h != h:
         dft = fourier_rescale_dimension(
-            dft, dim=-2, source_dim_length=h, target_dim_length=target_h, is_rfft=False
+            dft,
+            dim=-2,
+            source_dim_length=h,
+            target_dim_length=target_h,
+            is_rfft=False,
+            fftshifted=fftshift,
         )
 
     # Handle width dimension (rfft dimension)

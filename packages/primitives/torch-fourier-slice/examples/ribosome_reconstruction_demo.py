@@ -1,6 +1,6 @@
 """Project the 4v6x ribosome and reconstruct it back from those projections.
 
-An end-to-end tour of the experimental real-space API:
+An end-to-end tour of the real-space API:
 
 1. **Simulate** a density map for the 80S ribosome (PDB ``4v6x``) straight from
    the RCSB entry with ``ttsim3d``.
@@ -23,7 +23,7 @@ Run twice over, to make two different points:
 Prerequisites::
 
     uv sync --group test                                 # ttsim3d, FSC, matplotlib
-    uv pip install 'mojo==1.0.0b2' --prerelease allow    # the Mojo kernels
+    uv pip install 'mojo==1.2.0' 'max>=26.7.0'   # the Mojo kernels
 
 Run::
 
@@ -50,7 +50,7 @@ from scipy.spatial.transform import Rotation
 from torch_fourier_shell_correlation import fourier_shell_correlation
 from ttsim3d.models import Simulator, SimulatorConfig
 
-from torch_fourier_slice.experimental import (
+from torch_fourier_slice import (
     backproject_2d_to_3d,
     mojo_kernels_available,
     project_3d_to_2d,
@@ -100,16 +100,11 @@ def simulate_ribosome() -> torch.Tensor:
 
 
 def random_rotations(n: int, seed: int = 0) -> torch.Tensor:
-    """``(n, 3, 3)`` uniformly random rotation matrices in the kernels' convention.
-
-    The experimental API multiplies **zyx**-ordered coordinate vectors, while
-    ``scipy`` hands back matrices for xyz-ordered ones. Reversing both the rows
-    and the columns re-expresses the same physical rotation in zyx.
-    """
+    """``(n, 3, 3)`` uniformly random (zyx) rotation matrices."""
     xyz = torch.tensor(
         Rotation.random(n, random_state=seed).as_matrix(), dtype=torch.float32
     )
-    return torch.flip(xyz, dims=(-2, -1)).contiguous()
+    return torch.flip(xyz, dims=(-2, -1))  # scipy's matrices are xyz
 
 
 def add_noise(images: torch.Tensor, snr: float, seed: int = 0) -> torch.Tensor:
@@ -176,8 +171,8 @@ def main() -> None:
     """Simulate, project, reconstruct, score, and plot."""
     if not mojo_kernels_available():
         raise SystemExit(
-            "experimental Mojo kernels unavailable -- "
-            "uv pip install 'mojo==1.0.0b2' --prerelease allow"
+            "Mojo kernels unavailable -- torch-fourier-slice installs mojo and max "
+            "on Linux and Apple Silicon macOS"
         )
     device = os.environ.get("DEMO_DEVICE", "cpu")
 

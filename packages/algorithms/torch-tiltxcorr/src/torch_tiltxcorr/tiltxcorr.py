@@ -6,6 +6,7 @@ import torch.nn.functional as F
 from torch_tilt_series import preprocess_tilt_series_images
 
 from torch_tiltxcorr.utils import (
+    accumulate_shifts_from_stretched_images,
     apply_stretch_perpendicular_to_tilt_axis,
     calculate_cross_correlation,
     get_shift_from_correlation_image,
@@ -79,9 +80,17 @@ def tiltxcorr(
         tilt_axis_angle=tilt_axis_angle,
     )
 
-    # cumsum to get absolute shifts from reference (first image in each branch)
-    positive_branch_shifts = torch.cumsum(positive_branch_shifts, dim=0)
-    negative_branch_shifts = torch.cumsum(negative_branch_shifts, dim=0)
+    # accumulate to get absolute shifts from reference (first image in each branch)
+    positive_branch_shifts = accumulate_shifts_from_stretched_images(
+        pairwise_shifts=positive_branch_shifts,
+        tilt_angles=sorted_tilt_angles[idx_positive],
+        tilt_axis_angle=tilt_axis_angle,
+    )
+    negative_branch_shifts = accumulate_shifts_from_stretched_images(
+        pairwise_shifts=negative_branch_shifts,
+        tilt_angles=sorted_tilt_angles[idx_negative_reversed],
+        tilt_axis_angle=tilt_axis_angle,
+    )
 
     # assemble shifts for sorted tilt series
     sorted_shifts = torch.zeros(size=(b, 2), device=tilt_series.device)

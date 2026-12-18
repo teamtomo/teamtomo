@@ -29,7 +29,6 @@ def test_affine_transform_image_2d():
         image,
         M,
         interpolation="bicubic",
-        yx_matrices=True,
     )
 
     # sanity check, array center which was 4 voxels below the dot should now be 1
@@ -49,7 +48,7 @@ def test_affine_transform_image_2d_scaling():
 
     # sample
     result = affine_transform_image_2d(
-        image, M, interpolation="bicubic", yx_matrices=True, output_shape=(56, 56)
+        image, M, interpolation="bicubic", output_shape=(56, 56)
     )
 
     # sanity check, array center which was 4 pixels below the dot should now be 1
@@ -111,7 +110,6 @@ def test_affine_transform_image_3d():
         image,
         M,
         interpolation="trilinear",
-        zyx_matrices=True,
     )
 
     # sanity check, array center which was 4 voxels below the dot should now be 1
@@ -134,7 +132,6 @@ def test_affine_transform_image_3d_scaling():
         image,
         M,
         interpolation="trilinear",
-        zyx_matrices=True,
         output_shape=(56, 56, 56),
     )
 
@@ -191,3 +188,42 @@ def test_rotate_then_shift_image_3d_cuda_device():
     assert result.device.type == "cuda"
     assert result.shape == image.shape
     assert torch.isfinite(result).all()
+
+
+DEVICES = [
+    "cpu",
+    pytest.param(
+        "mps",
+        marks=pytest.mark.skipif(
+            not torch.backends.mps.is_available(), reason="no MPS device"
+        ),
+    ),
+]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_affine_transform_image_2d_matrices_are_yx(device):
+    """A shear whose yx and xy readings differ: (y, x) is read from (y + x/2, x)."""
+    image = torch.zeros((16, 16), device=device)
+    image[10, 4] = 1  # (y, x)
+    M = torch.tensor([[1.0, 0.5, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], device=device)
+    result = affine_transform_image_2d(image, M, interpolation="nearest")
+    # output (8, 4) reads input (8 + 4 / 2, 4) = (10, 4)
+    assert torch.nonzero(result).tolist() == [[8, 4]]
+    with pytest.raises(TypeError):
+        affine_transform_image_2d(image, M, interpolation="nearest", yx_matrices=True)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_affine_transform_image_3d_matrices_are_zyx(device):
+    """A shear and a shift whose zyx and xyz readings differ."""
+    image = torch.zeros((16, 16, 16), device=device)
+    image[10, 3, 4] = 1  # (z, y, x)
+    M = torch.eye(4, device=device)
+    M[0, 2] = 0.5  # z is read from z + x / 2
+    M[1, 3] = 1.0  # and y from y + 1
+    result = affine_transform_image_3d(image, M, interpolation="nearest")
+    # output (8, 2, 4) reads input (8 + 4 / 2, 2 + 1, 4) = (10, 3, 4)
+    assert torch.nonzero(result).tolist() == [[8, 2, 4]]
+    with pytest.raises(TypeError):
+        affine_transform_image_3d(image, M, interpolation="nearest", zyx_matrices=True)

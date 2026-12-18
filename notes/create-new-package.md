@@ -7,7 +7,7 @@ If you're looking to contribute a new package to TeamTomo, please first read thr
 New code is integrated into TeamTomo through pull requests. The general workflow for integrating a package looks like:
 
 1. Creating a new branch (on your fork)
-2. Copy over the `packages/skel/` directory into one of the packages directories (primitives/algorithms/utils/wip)
+2. Copy over the `packages/skel/` directory into one of the packages directories (primitives/algorithms/utils/viz/wip)
 3. Edit the example files and add any code/tests for the new package
 4. Commit your changes on this new branch (can be multiple commits)
 5. Open a pull request into the teamtomo/teamtomo repo and request a review from the Core Developers group
@@ -28,7 +28,7 @@ All of these files, except for the license, need to be edited to reflect the new
 
 ### Copying over the skeleton
 
-First, navigate to the root of the TeamTomo repository. Then, copy the `packages/skel/` into one of `packages/{primitives/algorithms/utils/wip}` directories. For example
+First, navigate to the root of the TeamTomo repository. Then, copy the `packages/skel/` into one of `packages/{primitives/algorithms/utils/viz/wip}` directories. For example
 
 ```bash
 cp -r packages/skel/ packages/primitives/my_new_package

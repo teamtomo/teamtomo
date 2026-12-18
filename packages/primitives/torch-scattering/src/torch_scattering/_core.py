@@ -6,7 +6,7 @@ from numbers import Real
 import torch
 from scipy import constants as C
 from torch_ctf import calculate_relativistic_electron_wavelength
-from torch_grid_utils import fftfreq_grid
+from torch_grid_utils import fftfreq_norm
 
 _SUPPORTED_POTENTIAL_DTYPES = {
     torch.float32,
@@ -76,7 +76,7 @@ def fresnel_propagator(
     ----------
     frequency_grid : torch.Tensor
         Real-valued grid of spatial frequency magnitudes (1/Angstrom), e.g.
-        from ``torch_grid_utils.fftfreq_grid(..., norm=True)``.
+        from ``torch_grid_utils.fftfreq_norm(...)``.
     wavelength : float | torch.Tensor
         Relativistic electron wavelength in Angstroms.
     dz : float | torch.Tensor
@@ -307,11 +307,10 @@ def _prepare_propagation_parameters(
         if isinstance(pixel_size, torch.Tensor)
         else float(pixel_size)
     )
-    frequency_grid = fftfreq_grid(
+    frequency_grid = fftfreq_norm(
         image_shape=(height, width),
         rfft=False,
         spacing=spacing,
-        norm=True,
         device=potential.device,
     ).to(dtype=potential.real.dtype)
     return wavelength, sigma, frequency_grid

@@ -6,6 +6,7 @@ import einops
 import torch
 import torch.nn.functional as F
 
+from torch_image_interpolation import _mojo_backend as _mojo
 from torch_image_interpolation import utils
 from torch_image_interpolation.grid_sample_utils import array_to_grid_sample
 
@@ -32,9 +33,21 @@ def sample_image_1d(
     -------
     samples: torch.Tensor
         `(..., )` or `(..., c)` array of samples from `image`.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: the body of this function (``grid_sample``)
+    - Mojo: ``_mojo/_interp.mojo::_sample_one``
     """
     if image.ndim not in (1, 2):
         raise ValueError(f"image should have shape (w, ) or (c, w), got {image.shape}")
+
+    if _mojo.should_use_mojo("sample", image, coordinates, interpolation, ndim=1):
+        return _mojo.sample_image(
+            image, coordinates, ndim=1, interpolation=interpolation
+        )
 
     # keep track of a few image properties
     input_image_is_complex = torch.is_complex(image)
@@ -98,7 +111,8 @@ def sample_image_1d(
 
     # Set samples from outside of image to zero explicitly
     inside = torch.logical_and(coordinates >= 0, coordinates <= w - 1)
-    samples[~inside] *= 0
+    # (elementwise, not boolean-mask indexing: that fails on MPS for large inputs)
+    samples = torch.where(inside[:, None], samples, 0)
 
     # Pack samples back into the expected shape
     # (b, c) -> (..., c)
@@ -141,6 +155,13 @@ def insert_into_image_1d(
     -------
     image, weights: tuple[torch.Tensor, torch.Tensor]
         The image and weights after updating with data from `data` at `coordinates`.
+
+    Notes
+    -----
+    Implementation:
+
+    - torch: ``_insert_nearest_1d`` / ``_insert_linear_1d`` in this module
+    - Mojo: ``_mojo/_interp.mojo::_insert_one``
     """
     # keep track of a few properties of the inputs
     input_image_is_multichannel = image.ndim == 2
@@ -153,6 +174,23 @@ def insert_into_image_1d(
         raise ValueError("One coordinate is required for each value in data.")
     if image.dtype != values.dtype:
         raise ValueError("Image and values must have the same dtype.")
+    if interpolation not in ("nearest", "linear"):
+        raise ValueError(
+            f"interpolation must be 'nearest' or 'linear', got {interpolation!r}"
+        )
+
+    if _mojo.should_use_mojo(
+        "insert",
+        image,
+        coordinates,
+        interpolation,
+        values=values,
+        weights=weights,
+        ndim=1,
+    ):
+        return _mojo.insert_into_image(
+            values, coordinates, image, weights, ndim=1, interpolation=interpolation
+        )
 
     if weights is None:
         weights = torch.zeros(size=(w,), dtype=torch.float32, device=image.device)
@@ -167,15 +205,23 @@ def insert_into_image_1d(
     coordinates, _ = einops.pack([coordinates], pattern="*")  # (b, )
     coordinates = coordinates.float()
 
-    # only keep data and coordinates inside the image
+    # find the points that lie inside the image
     idx_inside = (coordinates >= 0) & (coordinates <= w - 1)
-    values, coordinates = torch.atleast_2d(values[idx_inside]), coordinates[idx_inside]
+    # points outside are kept but contribute nothing: their values and weights
+    # are zeroed and their coordinates moved to the origin so indices stay valid
+    # (elementwise, not boolean-mask indexing: that fails on MPS for large inputs)
+    values = torch.where(idx_inside[:, None], values, 0)
+    coordinates = torch.where(idx_inside, coordinates, 0)
 
     # splat data onto grid
     if interpolation == "nearest":
-        image, weights = _insert_nearest_1d(values, coordinates, image, weights)
+        image, weights = _insert_nearest_1d(
+            values, coordinates, image, weights, idx_inside
+        )
     if interpolation == "linear":
-        image, weights = _insert_linear_1d(values, coordinates, image, weights)
+        image, weights = _insert_linear_1d(
+            values, coordinates, image, weights, idx_inside
+        )
 
     # ensure correct output image shape
     # single channel input -> (w)
@@ -191,15 +237,16 @@ def _insert_nearest_1d(
     coordinates,  # (b,)
     image,  # (c, w)
     weights,  # (w)
+    inside,  # (b,) bool, False for points that must not contribute
 ):
-    # b is number of data points to insert per channel, c is number of channels
-    b, c = data.shape
+    # c is the number of channels
+    c = data.shape[1]
 
     # find nearest voxel for each coordinate
     coordinates = torch.round(coordinates).long()
 
-    # insert ones into weights image (w) at each position
-    w = torch.ones(size=(b, 1), device=weights.device, dtype=weights.dtype)
+    # insert ones (zeros for points outside) into weights image (w)
+    w = einops.rearrange(inside, "b -> b 1").to(weights.dtype)
 
     # setup indices for insertion
     idx_c = torch.arange(c, device=coordinates.device, dtype=torch.long)
@@ -217,6 +264,7 @@ def _insert_linear_1d(
     coordinates,  # (b,)
     image,  # (c, w)
     weights,  # (w)
+    inside,  # (b,) bool, False for points that must not contribute
 ):
     # b is number of data points to insert per channel, c is number of channels
     b, c = data.shape
@@ -231,6 +279,7 @@ def _insert_linear_1d(
     w = torch.empty(size=(b, 2), device=image.device, dtype=weights.dtype)
     w[:, 0] = 1 - tx  # C0
     w[:, 1] = tx  # C1
+    w = w * einops.rearrange(inside, "b -> b 1").to(w.dtype)
 
     # Set up indices for both corners
     idx_x = torch.stack([x0, x1], dim=1)  # (b, 2)
