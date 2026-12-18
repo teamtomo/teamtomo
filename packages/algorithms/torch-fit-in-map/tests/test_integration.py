@@ -1,4 +1,4 @@
-"""Download EMD-39549 + 8YRQ, perturb, recover to 0.5 Angstroms / 0.5°.
+"""Perturb EMD-39549 / 8YRQ (in ``tests/data``), recover to 0.5 Angstroms / 0.5°.
 
 Convention note
 ---------------
@@ -12,11 +12,7 @@ So ``fit_map_in_map(apply_alignment(ref, (R_p, t_p)), ref)`` returns
 
 from __future__ import annotations
 
-import gzip
 import math
-import os
-import shutil
-import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,7 +27,6 @@ from torch_fit_in_map import (
     ExhaustiveSearchConfig,
     GradientRefinementConfig,
     apply_alignment,
-    crop_or_pad_to_shape,
     fit_map_in_map,
     fit_structure_in_map,
 )
@@ -39,15 +34,15 @@ from torch_fit_in_map import (
 if TYPE_CHECKING:
     import pandas as pd
 
-# ── download targets ──────────────────────────────────────────────────────────
-# EBI first, then the wwPDB mirror of the same file (EBI's server is sometimes down)
-_EMD_URLS = (
-    "https://ftp.ebi.ac.uk/pub/databases/emdb/structures/EMD-39549/map/emd_39549.map.gz",
-    "https://files.wwpdb.org/pub/emdb/structures/EMD-39549/map/emd_39549.map.gz",
-)
-_PDB_URLS = ("https://files.rcsb.org/download/8YRQ.pdb",)
+# ── test data ─────────────────────────────────────────────────────────────────
+# In the repository (both CC0), so the tests need no network
+_DATA = Path(__file__).parent / "data"
+# EMD-39549's centre 64³ (crop_or_pad_to_shape), its voxel size kept (0.93 A)
+_EMD_MAP = _DATA / "emd_39549_crop64.mrc"
+# PDB 8YRQ as RCSB serves it, gzipped
+_PDB_8YRQ = _DATA / "8yrq.pdb.gz"
 
-# Cap box size for test speed (voxels per side)
+# Box size of the simulated 8YRQ density, small for test speed (voxels per side)
 _MAX_BOX = 64
 
 
@@ -127,58 +122,10 @@ class _GaussianCaSimulator:
         return density.to(device or torch.device("cpu"))
 
 
-# ── fixtures ──────────────────────────────────────────────────────────────────
-
-
-def _download(name: str, urls: tuple[str, ...], tmp_path_factory) -> Path:
-    """Download ``name`` from the first of ``urls`` that works, or reuse it.
-
-    Reused from ``$TEAMTOMO_TEST_DATA`` (CI caches it). The file is stored as
-    ``name`` whichever URL it came from.
-    """
-    data_dir = os.environ.get("TEAMTOMO_TEST_DATA")
-    directory = Path(data_dir) if data_dir else tmp_path_factory.mktemp("downloads")
-    path = directory / name
-    if path.exists():
-        return path
-    directory.mkdir(parents=True, exist_ok=True)
-    # via a temporary name, so an interrupted download is never reused
-    partial = path.with_name(name + ".part")
-    for i, url in enumerate(urls):
-        try:
-            # a timeout, so a server that hangs moves on to the next URL
-            with urllib.request.urlopen(url, timeout=30) as response:
-                with open(partial, "wb") as f:
-                    shutil.copyfileobj(response, f)
-            break
-        except OSError:  # URLError, refused or timed-out connections
-            if i == len(urls) - 1:
-                raise
-    partial.replace(path)
-    return path
-
-
-@pytest.fixture(scope="module")
-def emdb_map(tmp_path_factory):
-    """Download EMD-39549 once per test module, and decompress it into /tmp."""
-    gz_path = _download("emd_39549.map.gz", _EMD_URLS, tmp_path_factory)
-    map_path = tmp_path_factory.mktemp("emdb") / "emd_39549.map"
-    with gzip.open(gz_path, "rb") as f_in, open(map_path, "wb") as f_out:
-        shutil.copyfileobj(f_in, f_out)
-    return map_path
-
-
-@pytest.fixture(scope="module")
-def pdb_8yrq(tmp_path_factory):
-    """Download 8YRQ once per test module."""
-    return _download("8yrq.pdb", _PDB_URLS, tmp_path_factory)
-
-
 # ── tests ─────────────────────────────────────────────────────────────────────
 
 
 def _run_map_alignment_recovery(
-    emdb_map: Path,
     angle_deg: float,
     shift_A: float,
     angular_step_degrees: float = 5.0,
@@ -194,12 +141,7 @@ def _run_map_alignment_recovery(
     a mobile whose true inverse is R_p^T / -R_p@t_p.
     """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    ref, pixel_size = _load_mrc(emdb_map)
-
-    if max(ref.shape) > _MAX_BOX:
-        target = tuple(min(s, _MAX_BOX) for s in ref.shape[-3:])
-        ref = crop_or_pad_to_shape(ref, target)  # type: ignore[arg-type]
-
+    ref, pixel_size = _load_mrc(_EMD_MAP)
     ref = ref.to(device)
 
     R_perturb = _rotation_z_zyx(angle_deg).to(device)
@@ -236,10 +178,9 @@ def _run_map_alignment_recovery(
     assert t_err_A < 0.5, f"Translation error {t_err_A:.3f} Angstroms > 0.5 Angstroms"
 
 
-def test_map_alignment_translation_only(emdb_map):
+def test_map_alignment_translation_only():
     """CI-fast: pure translation (4 Angstroms), 90° angular step (~24 orientations)."""
     _run_map_alignment_recovery(
-        emdb_map,
         angle_deg=0.0,
         shift_A=4.0,
         angular_step_degrees=90.0,
@@ -247,10 +188,9 @@ def test_map_alignment_translation_only(emdb_map):
     )
 
 
-def test_map_alignment_90deg_rotation(emdb_map):
+def test_map_alignment_90deg_rotation():
     """CI-fast: 90° Z-rotation + 2 Angstroms shift, 90° angular step (rot on grid)."""
     _run_map_alignment_recovery(
-        emdb_map,
         angle_deg=90.0,
         shift_A=2.0,
         angular_step_degrees=90.0,
@@ -259,28 +199,28 @@ def test_map_alignment_90deg_rotation(emdb_map):
 
 
 @pytest.mark.slow
-def test_map_alignment_recovery(emdb_map):
+def test_map_alignment_recovery():
     """Perturb EMD-39549 with known rigid transform and recover wi 0.5 Angstroms / 0.5°.
 
     Perturbation: 5° rotation around Z, 2 Angstroms translation along Z.
     """
-    _run_map_alignment_recovery(emdb_map, angle_deg=5.0, shift_A=2.0)
+    _run_map_alignment_recovery(angle_deg=5.0, shift_A=2.0)
 
 
 @pytest.mark.slow
-def test_map_alignment_large_rotation(emdb_map):
+def test_map_alignment_large_rotation():
     """Large rotation (25°) with a moderate shift (4 Angstroms) within 0.5°/0.5 A."""
-    _run_map_alignment_recovery(emdb_map, angle_deg=25.0, shift_A=4.0)
+    _run_map_alignment_recovery(angle_deg=25.0, shift_A=4.0)
 
 
 @pytest.mark.slow
-def test_map_alignment_large_shift(emdb_map):
+def test_map_alignment_large_shift():
     """Small rotation (8°) with a large shift (12 Angstroms) within 0.5°/0.5 A."""
-    _run_map_alignment_recovery(emdb_map, angle_deg=8.0, shift_A=12.0)
+    _run_map_alignment_recovery(angle_deg=8.0, shift_A=12.0)
 
 
 @pytest.mark.slow
-def test_structure_in_map_recovery(pdb_8yrq):
+def test_structure_in_map_recovery():
     """Simulate 8YRQ and recover placement within 0.5 Angstroms / 0.5°.
 
     Uses ``fit_structure_in_map`` with a custom Gaussian CA-atom simulator. The
@@ -296,7 +236,7 @@ def test_structure_in_map_recovery(pdb_8yrq):
     pixel_size = 2.0
     box_size = _MAX_BOX
 
-    atoms = mmdf.read(str(pdb_8yrq))
+    atoms = mmdf.read(_PDB_8YRQ)
 
     # Base density (unperturbed)
     ref_density = sim.simulate(atoms, pixel_size, box_size, device=device)
