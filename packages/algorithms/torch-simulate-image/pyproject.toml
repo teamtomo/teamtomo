@@ -39,11 +39,11 @@ dependencies = [
     "torch",
     "pydantic>=2.0,<3",
     "teamtomo-basemodel",
-    "torch-affine-utils",
+    "torch-affine-utils>=0.7.0",
     "torch-ctf>=0.7.0",
     "torch-fourier-filter>=0.7.0",
-    "torch-grid-utils",
-    "torch-transform-image",
+    "torch-grid-utils>=0.7.0",
+    "torch-transform-image>=0.7.0",
 ]
 
 [tool.uv.sources]

@@ -49,21 +49,21 @@ def test_composition_is_rz_ry():
     """The matrix really is Rz(detector) @ Ry(tilt), not a conjugation."""
     for tilt in (-45.0, 12.0, 60.0):
         for det in (-30.0, 0.0, 5.0):
-            expected = (Rz(det) @ Ry(tilt))[:3, :3]
+            expected = (Rz(det) @ Ry(tilt))[:3, :3]  # acts on zyx vectors
             # recover the applied rotation by tilting a basis-vector delta volume
             n = 16
             c = n // 2
             got = []
             for axis in range(3):
                 vol = torch.zeros(n, n, n)
-                # a point 4 voxels along one axis, in zyx indexing
+                # a point 4 voxels along one zyx axis
                 idx = [c, c, c]
-                idx[2 - axis] += 4
+                idx[axis] += 4
                 vol[tuple(idx)] = 1.0
                 out = tilt_volume(vol, tilt_deg=tilt, detector_rotation_deg=det)
                 flat = out.flatten().argmax().item()
                 z, y, x = np.unravel_index(flat, (n, n, n))
-                got.append([x - c, y - c, z - c])
+                got.append([z - c, y - c, x - c])
             got = np.array(got).T / 4.0
             assert np.abs(got - expected.numpy()).max() < 0.35
 

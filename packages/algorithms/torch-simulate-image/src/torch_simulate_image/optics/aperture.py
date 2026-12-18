@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import torch
 from torch_ctf import calculate_relativistic_electron_wavelength
-from torch_grid_utils.fftfreq_grid import fftfreq_grid
+from torch_grid_utils import fftfreq_norm
 
 from torch_simulate_image._validate import image_shape_from_tensor, validate_exit_wave
 
@@ -77,12 +77,11 @@ def make_objective_aperture_mask(
     torch.Tensor
         Real mask of shape ``image_shape``, values in ``[0, 1]``.
     """
-    freq = fftfreq_grid(
+    freq = fftfreq_norm(
         image_shape=image_shape,
         rfft=False,
         fftshift=False,
         spacing=pixel_size,
-        norm=True,
         device=device,
     ).to(dtype=dtype)
 

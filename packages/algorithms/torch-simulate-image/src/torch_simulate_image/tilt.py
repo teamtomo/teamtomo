@@ -69,8 +69,8 @@ def tilt_volume(
 
     # Rz(detector) @ Ry(tilt): the stage tilt, then into the detector frame.
     # One 4x4, so one interpolation.
-    rotation = Rz(float(detector_rotation_deg), zyx=True, device=device) @ Ry(
-        float(tilt_deg), zyx=True, device=device
+    rotation = Rz(float(detector_rotation_deg), device=device) @ Ry(
+        float(tilt_deg), device=device
     )
     matrix = torch.inverse(
         T(center, device=device) @ rotation @ T(-center, device=device)
@@ -83,7 +83,6 @@ def tilt_volume(
             image=volume - fill_value,
             matrices=matrix,
             interpolation=interpolation,
-            zyx_matrices=True,
         )
         return rotated + fill_value
 
@@ -91,5 +90,4 @@ def tilt_volume(
         image=volume,
         matrices=matrix,
         interpolation=interpolation,
-        zyx_matrices=True,
     )
