@@ -171,7 +171,8 @@ They use the same `DEFAULT_POTENTIAL_SIMULATOR` path as the Python API.
 
 ## Changed in 0.7.0
 
-- Requires `torch-fourier-slice>=0.7.0`.
+- Requires `torch-fourier-slice>=0.7.0`, `torch-affine-utils>=0.7.0` and
+  `torch-transform-image>=0.7.0`.
 
 ## License
 
