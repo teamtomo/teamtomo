@@ -24,23 +24,21 @@ python -m pytest
 
 ## Per-frame B-factor dose weighting
 
-`torch_fourier_filter.frame_weights` weights movie frames with RELION's per-frame
-model, w_f(k) = exp(B_f k²/4 + C_f), normalised at each frequency like the
-Grant & Grigorieff weighting. It takes the per-frame B-factors and log scales as
-tensors; where they come from (a default curve, or a fit to your particles) is up
-to the caller.
+The dose weighting functions take RELION's per-frame model as an alternative to
+Grant & Grigorieff's: give `frame_bfactors` and `frame_log_scales` (one per frame)
+and each frame is weighted with w_f(k) = exp(B_f k²/4 + C_f) instead. Both models
+are normalised the same way at each frequency and share one code path, so this
+works with `dose_weight_movie` (whole or `memory_efficient=True`) and with the
+streaming pair `dose_weight_normalization_grid` / `dose_weight_frame_chunk`. Where
+the B-factors and log scales come from (a default curve, or a fit to your
+particles) is up to the caller.
 
-- `frame_weights_grid`: the normalised weights on a DFT grid.
-- `frame_weights_normalization_grid` and `frame_weights_chunk`: the same, a few
-  frames at a time.
-- `dose_weight_movie(..., frame_bfactors=B, frame_log_scales=C)`: weights a movie's
-  frame DFTs with them instead of Grant & Grigorieff's model.
-- `matched_envelope`: the signal envelope of a sum weighted this way, for a matched
-  template.
+`envelopes.matched_envelope` gives the signal envelope of a sum weighted this way,
+for a matched template.
 
 ```python
 from torch_fourier_filter.dose_weight import dose_weight_movie
-from torch_fourier_filter.frame_weights import matched_envelope
+from torch_fourier_filter.envelopes import matched_envelope
 
 weighted = dose_weight_movie(
     movie_dft, (h, w), pixel_size, frame_bfactors=B, frame_log_scales=C

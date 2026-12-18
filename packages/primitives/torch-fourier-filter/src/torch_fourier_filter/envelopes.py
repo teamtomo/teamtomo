@@ -4,6 +4,8 @@ import torch
 from torch_ctf import calculate_relativistic_electron_wavelength
 from torch_grid_utils.fftfreq_grid import fftfreq_grid
 
+from torch_fourier_filter.dose_weight import _check_frame_bfactors
+
 
 def _b_envelope(frequency_grid_px: torch.Tensor, B: float) -> torch.Tensor:
     """
@@ -364,3 +366,80 @@ def Cc_envelope(
         deltaV_V,
         deltaI_I,
     )
+
+
+def _log_bfactor_amplitudes(
+    frame_bfactors: torch.Tensor,
+    frame_log_scales: torch.Tensor,
+    frequency: torch.Tensor,
+) -> torch.Tensor:
+    """``B_f k^2 / 4 + C_f``, shaped ``(n_frames, *frequency.shape)``."""
+    k2 = frequency**2
+    shape = (-1,) + (1,) * frequency.ndim
+    b = frame_bfactors.to(frequency.device, k2.dtype).reshape(shape)
+    c = frame_log_scales.to(frequency.device, k2.dtype).reshape(shape)
+    return b * k2[None] / 4 + c
+
+
+def matched_envelope(
+    frequency: torch.Tensor,
+    frame_bfactors: torch.Tensor,
+    frame_log_scales: torch.Tensor,
+    damage_bfactors: torch.Tensor | None = None,
+    damage_log_scales: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """The signal envelope of a sum of frames weighted with per-frame B-factors.
+
+    ``E(k) = sum_f W_f a_f / sqrt(sum_f W_f^2)``, normalised to E(0) = 1, with
+    ``W_f = exp(B_f k^2 / 4 + C_f)`` the sum's weights (as `dose_weight_movie` gives
+    with `frame_bfactors` and `frame_log_scales`) and a_f the frames' signal
+    amplitudes under the damage. By default the damage is the weights, when E
+    reduces to ``sqrt(sum_f a_f^2)``. A template whose envelope matches the sum's is
+    the matched filter for that sum.
+
+    Parameters
+    ----------
+    frequency : torch.Tensor
+        Spatial frequencies in 1/A, any shape.
+    frame_bfactors, frame_log_scales : torch.Tensor
+        ``(n_frames,)`` B-factors (A^2) and log scales the sum was weighted with.
+    damage_bfactors, damage_log_scales : torch.Tensor, optional
+        ``(n_frames,)`` B-factors and log scales of the frames' damage, for the
+        same frames. Give both or neither. Default: the sum's weights.
+
+    Returns
+    -------
+    torch.Tensor
+        The envelope, shaped like ``frequency``.
+    """
+    weights = _check_frame_bfactors(frame_bfactors, frame_log_scales)
+    if weights is None:
+        raise ValueError("matched_envelope needs frame_bfactors and frame_log_scales")
+    if (damage_bfactors is None) != (damage_log_scales is None):
+        raise ValueError("give both damage_bfactors and damage_log_scales, or neither")
+    damage = _check_frame_bfactors(damage_bfactors, damage_log_scales)
+    if damage is None:
+        damage = weights
+    if damage[0].numel() != weights[0].numel():
+        raise ValueError(
+            f"the damage has {damage[0].numel()} frames, the weights "
+            f"{weights[0].numel()}"
+        )
+    # Log space: at high frequency every frame's amplitude can underflow
+    k = torch.cat(
+        [
+            torch.zeros(1, dtype=frequency.dtype, device=frequency.device),
+            frequency.reshape(-1),
+        ]
+    )
+    lw = _log_bfactor_amplitudes(*weights, k)
+    la = _log_bfactor_amplitudes(*damage, k)
+    m = (lw + la).max(0).values
+    mw = lw.max(0).values
+    log_e = (
+        m
+        + torch.log(torch.exp(lw + la - m).sum(0))
+        - mw
+        - 0.5 * torch.log(torch.exp(2 * (lw - mw)).sum(0))
+    )
+    return torch.exp(log_e[1:] - log_e[0]).reshape(frequency.shape)

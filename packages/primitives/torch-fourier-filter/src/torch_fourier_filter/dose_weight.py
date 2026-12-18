@@ -6,6 +6,8 @@ memory efficiency characteristics:
 1. `dose_weight_movie()` - Main function with optional memory-efficient processing
 2. `dose_weight_movie_memory_efficient_2d()` - Memory-efficient chunked processing
 3. `dose_weight_2d()` - Core dose weighting for individual frames/stacks
+4. `dose_weight_normalization_grid()` and `dose_weight_frame_chunk()` - Streaming,
+   for movies whose frames are read a few at a time
 
 Memory Usage Comparison:
 - Original: ~5 * n_frames * h * w * 8 bytes (all frames in memory)
@@ -14,19 +16,23 @@ Memory Usage Comparison:
 For large movies that don't fit in memory, use `memory_efficient=True` in
 `dose_weight_movie()` or call `dose_weight_movie_memory_efficient_2d()` directly.
 
-`dose_weight_movie(..., frame_bfactors=B, frame_log_scales=C)` weights the frames
-with per-frame B-factors and log scales instead of Grant and Grigorieff's model (see
-:mod:`torch_fourier_filter.frame_weights`).
+Two models of the per-frame weights are available. Both have the form
+
+    w_f(k) = exp(-x_f / N(k) + c_f)
+
+and are normalised at each frequency by sqrt(sum_f w_f(k)^2):
+
+- Grant and Grigorieff (2015), the default: x_f is frame f's cumulative dose, N(k)
+  twice the critical exposure and c_f = 0.
+- RELION's per-frame B-factors (Scheres, 2014), w_f(k) = exp(B_f k^2 / 4 + C_f):
+  x_f = -B_f, N(k) = 4 / k^2 and c_f = C_f. Select it by giving `frame_bfactors`
+  and `frame_log_scales` to `dose_weight_movie()`, `dose_weight_normalization_grid()`
+  and `dose_weight_frame_chunk()`.
 """
 
 import einops
 import torch
 from torch_grid_utils.fftfreq_grid import fftfreq_grid
-
-from torch_fourier_filter.frame_weights import (
-    frame_weights_chunk,
-    frame_weights_normalization_grid,
-)
 
 
 def critical_exposure(
@@ -110,6 +116,49 @@ def _critical_exposure_grid(
     raise ValueError("B-factor must be positive or -1.")
 
 
+def _exposure_grid(
+    image_shape: tuple[int, int],
+    pixel_size: float,
+    crit_exposure_bfactor: int | float = -1,
+    rfft: bool = True,
+    fftshift: bool = False,
+    a: float = 0.245,
+    b: float = -1.665,
+    c: float = 2.81,
+    device: torch.device | None = None,
+    frame_bfactors: bool = False,
+) -> torch.Tensor:
+    """N(k), the per-frequency scale of the weights' exponent -x_f / N(k).
+
+    For Grant and Grigorieff, twice the critical exposure (Eq. 5's factor of 2). For
+    per-frame B-factors, 4 / k^2: the critical exposure of a 1 A^2 B-factor.
+    """
+    if frame_bfactors:
+        return _critical_exposure_grid(
+            image_shape=image_shape,
+            pixel_size=pixel_size,
+            crit_exposure_bfactor=1.0,
+            rfft=rfft,
+            fftshift=fftshift,
+            device=device,
+        )
+    eps = 1e-10
+    return (
+        _critical_exposure_grid(
+            image_shape=image_shape,
+            pixel_size=pixel_size,
+            crit_exposure_bfactor=crit_exposure_bfactor,
+            rfft=rfft,
+            fftshift=fftshift,
+            a=a,
+            b=b,
+            c=c,
+            device=device,
+        )
+        * 2  # Apply factor of 2 from Eq. 5 (factoring out 0.5)
+    ).clamp(min=eps)
+
+
 def _apply_voltage_correction(dose: torch.Tensor, voltage: float) -> torch.Tensor:
     """Apply voltage-dependent damage correction, consistent with RELION."""
     if abs(voltage - 200) <= 2:
@@ -135,9 +184,16 @@ def _validate_and_reshape_dose(
     return dose
 
 
-def _dose_weights(dose: torch.Tensor, Ne: torch.Tensor) -> torch.Tensor:
-    """Per-frequency, per-frame weight from Grant & Grigorieff (2015) Eq. 5."""
-    return torch.exp(-dose / Ne)
+def _dose_weights(
+    dose: torch.Tensor, Ne: torch.Tensor, log_scale: torch.Tensor | None = None
+) -> torch.Tensor:
+    """Per-frequency, per-frame weight exp(-dose / Ne + log_scale).
+
+    Grant & Grigorieff (2015) Eq. 5 has no log scale.
+    """
+    if log_scale is None:
+        return torch.exp(-dose / Ne)
+    return torch.exp(-dose / Ne + log_scale)
 
 
 def _frame_doses(
@@ -152,6 +208,138 @@ def _frame_doses(
         start_idx, start_idx + n_frames, dtype=torch.float32, device=device
     )
     return pre_exposure + dose_per_frame * (frame_indices + 1)
+
+
+def _check_frame_bfactors(
+    frame_bfactors: torch.Tensor | None,
+    frame_log_scales: torch.Tensor | None,
+) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """Check per-frame B-factors and log scales; None selects Grant and Grigorieff."""
+    if (frame_bfactors is None) != (frame_log_scales is None):
+        raise ValueError("give both frame_bfactors and frame_log_scales, or neither")
+    if frame_bfactors is None or frame_log_scales is None:
+        return None
+    bfactors = torch.as_tensor(frame_bfactors).reshape(-1)
+    log_scales = torch.as_tensor(frame_log_scales).reshape(-1)
+    if bfactors.numel() == 0:
+        raise ValueError("frame B-factors need at least one frame")
+    if bfactors.numel() != log_scales.numel():
+        raise ValueError(
+            f"{bfactors.numel()} frame B-factors but {log_scales.numel()} log scales"
+        )
+    if not (torch.isfinite(bfactors).all() and torch.isfinite(log_scales).all()):
+        raise ValueError("frame_bfactors and frame_log_scales must be finite")
+    return bfactors, log_scales
+
+
+def _frame_exposures(
+    start_idx: int,
+    n_frames: int,
+    pre_exposure: float,
+    dose_per_frame: float,
+    voltage: float,
+    frame_bfactors: tuple[torch.Tensor, torch.Tensor] | None,
+    Ne: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """``(x_f, c_f)`` of the weights exp(-x_f / N(k) + c_f) for some frames.
+
+    For Grant and Grigorieff, x_f is the frames' cumulative dose and there is no
+    c_f. For per-frame B-factors, ``x_f = -B_f`` and ``c_f = C_f``, both taken
+    relative to the frame with the largest B-factor (of the whole movie, which
+    `frame_bfactors` holds). The normalised weights do not change, and that frame's
+    weight is 1 at every frequency, so the sum of squared weights cannot underflow.
+    """
+    if frame_bfactors is None:
+        doses = _frame_doses(
+            n_frames,
+            pre_exposure,
+            dose_per_frame,
+            start_idx=start_idx,
+            device=Ne.device,
+        )
+        return _apply_voltage_correction(doses, voltage), None
+    bfactors, log_scales = frame_bfactors
+    if start_idx + n_frames > bfactors.numel():
+        raise ValueError(
+            f"frames {start_idx} to {start_idx + n_frames} of a movie with "
+            f"{bfactors.numel()} frame B-factors"
+        )
+    best = torch.argmax(bfactors)
+    exposures = bfactors[best] - bfactors[start_idx : start_idx + n_frames]
+    log_scales = log_scales[start_idx : start_idx + n_frames] - log_scales[best]
+    return (
+        exposures.to(device=Ne.device, dtype=Ne.dtype),
+        log_scales.to(device=Ne.device, dtype=Ne.dtype),
+    )
+
+
+def _normalization(
+    Ne: torch.Tensor,
+    exposures: torch.Tensor,
+    log_scales: torch.Tensor | None,
+    chunk_size: int,
+) -> torch.Tensor:
+    """sqrt(sum_f w_f(k)^2) over all the frames, `chunk_size` frames at a time."""
+    eps = 1e-10
+    n_frames = exposures.shape[0]
+    sum_weight_sq = torch.zeros_like(Ne)
+    for start_idx in range(0, n_frames, chunk_size):
+        end_idx = min(start_idx + chunk_size, n_frames)
+        weights = _dose_weights(
+            exposures[start_idx:end_idx, None, None],
+            Ne[None],
+            None if log_scales is None else log_scales[start_idx:end_idx, None, None],
+        )
+        sum_weight_sq += (weights**2).sum(dim=0)
+    return torch.sqrt(sum_weight_sq.clamp(min=eps))
+
+
+def _weight_frames(
+    frames_dft: torch.Tensor,
+    Ne: torch.Tensor,
+    normalization: torch.Tensor,
+    exposures: torch.Tensor,
+    log_scales: torch.Tensor | None,
+    in_place: bool = False,
+) -> torch.Tensor:
+    """Multiply frames' DFTs by their normalised weights."""
+    weights = (
+        _dose_weights(
+            exposures[:, None, None],
+            Ne[None],
+            None if log_scales is None else log_scales[:, None, None],
+        )
+        / normalization[None]
+    )
+    if in_place:
+        frames_dft *= weights
+        return frames_dft
+    return frames_dft * weights
+
+
+def _weight_movie(
+    movie_dft: torch.Tensor,
+    Ne: torch.Tensor,
+    exposures: torch.Tensor,
+    log_scales: torch.Tensor | None,
+    chunk_size: int,
+) -> torch.Tensor:
+    """Normalise and apply the weights, `chunk_size` frames at a time."""
+    n_frames = movie_dft.shape[0]
+    normalization = _normalization(Ne, exposures, log_scales, chunk_size)
+    if chunk_size >= n_frames:
+        return _weight_frames(movie_dft, Ne, normalization, exposures, log_scales)
+    result = torch.empty_like(movie_dft)
+    for start_idx in range(0, n_frames, chunk_size):
+        end_idx = min(start_idx + chunk_size, n_frames)
+        result[start_idx:end_idx] = _weight_frames(
+            movie_dft[start_idx:end_idx],
+            Ne,
+            normalization,
+            exposures[start_idx:end_idx],
+            None if log_scales is None else log_scales[start_idx:end_idx],
+        )
+    return result
 
 
 def dose_weight_2d(
@@ -223,20 +411,17 @@ def dose_weight_2d(
     dose = _apply_voltage_correction(dose, voltage)
 
     eps = 1e-10
-    Ne = (
-        _critical_exposure_grid(
-            image_shape=image_shape,
-            pixel_size=pixel_size,
-            crit_exposure_bfactor=crit_exposure_bfactor,
-            rfft=rfft,
-            fftshift=fftshift,
-            a=a,
-            b=b,
-            c=c,
-            device=device,
-        )
-        * 2  # Apply factor of 2 from Eq. 5 (factoring out 0.5)
-    ).clamp(min=eps)
+    Ne = _exposure_grid(
+        image_shape=image_shape,
+        pixel_size=pixel_size,
+        crit_exposure_bfactor=crit_exposure_bfactor,
+        rfft=rfft,
+        fftshift=fftshift,
+        a=a,
+        b=b,
+        c=c,
+        device=device,
+    )
 
     # Calculate weights for each frame at each frequency
     # Reshape for broadcasting: dose (..., 1, 1) and Ne (1, h, w)
@@ -279,8 +464,9 @@ def dose_weight_movie_memory_efficient_2d(
     """
     Memory-efficient dose weighting for movies using chunked processing.
 
-    This function processes movies in chunks to avoid memory issues by calling
-    dose_weight_2d on chunks and handling normalization separately.
+    This function processes movies in chunks to avoid memory issues: a first pass
+    sums the squared weights over all frames for the normalization, and a second
+    weights the frames a chunk at a time.
 
     Parameters
     ----------
@@ -331,64 +517,19 @@ def dose_weight_movie_memory_efficient_2d(
 
     dose = _apply_voltage_correction(dose, voltage)
 
-    n_frames = image_dft.shape[0]
-
-    eps = 1e-10
-    Ne = (
-        _critical_exposure_grid(
-            image_shape=image_shape,
-            pixel_size=pixel_size,
-            crit_exposure_bfactor=crit_exposure_bfactor,
-            rfft=rfft,
-            fftshift=fftshift,
-            a=a,
-            b=b,
-            c=c,
-            device=device,
-        )
-        * 2  # Apply factor of 2 from Eq. 5 (factoring out 0.5)
-    ).clamp(min=eps)
-    Ne_expanded = einops.rearrange(Ne, "h w -> 1 h w")
-
-    # FIRST PASS: Compute normalization factors by accumulating weight sums
-    sum_weight_sq = torch.zeros_like(Ne)
-
-    for start_idx in range(0, n_frames, chunk_size):
-        end_idx = min(start_idx + chunk_size, n_frames)
-        chunk_doses = dose[start_idx:end_idx]
-
-        # Calculate weights for this chunk
-        weights = _dose_weights(chunk_doses, Ne_expanded)  # (chunk_size, h, w)
-
-        # Accumulate sum of squared weights
-        sum_weight_sq += einops.reduce(weights**2, "... h w -> h w", "sum")
-
-        # Clear chunk from memory
-        del weights, chunk_doses
-
-    # Compute normalization factor
-    sum_weight_sq = torch.sqrt(sum_weight_sq.clamp(min=eps))
-    sum_weight_sq_expanded = einops.rearrange(sum_weight_sq, "h w -> 1 h w")
-
-    # SECOND PASS: Apply weighting and normalization in chunks
-    result = torch.zeros_like(image_dft)
-
-    for start_idx in range(0, n_frames, chunk_size):
-        end_idx = min(start_idx + chunk_size, n_frames)
-        chunk_doses = dose[start_idx:end_idx]
-        chunk_movie = image_dft[start_idx:end_idx]
-
-        # Calculate weights for this chunk
-        weights = _dose_weights(chunk_doses, Ne_expanded)  # (chunk_size, h, w)
-
-        # Apply weights to chunk and normalize by sum of squared weights
-        weighted_chunk = chunk_movie * weights
-        normalized_chunk = weighted_chunk / sum_weight_sq_expanded
-
-        # Store result
-        result[start_idx:end_idx] = normalized_chunk
-
-    return result
+    Ne = _exposure_grid(
+        image_shape=image_shape,
+        pixel_size=pixel_size,
+        crit_exposure_bfactor=crit_exposure_bfactor,
+        rfft=rfft,
+        fftshift=fftshift,
+        a=a,
+        b=b,
+        c=c,
+        device=device,
+    )
+    exposures = torch.as_tensor(dose, device=Ne.device).reshape(-1)
+    return _weight_movie(image_dft, Ne, exposures, None, chunk_size)
 
 
 def dose_weight_normalization_grid(
@@ -406,8 +547,12 @@ def dose_weight_normalization_grid(
     c: float = 2.81,
     device: torch.device | None = None,
     chunk_size: int = 16,
+    frame_bfactors: torch.Tensor | None = None,
+    frame_log_scales: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Precompute the per-frequency critical exposure and normalization grids.
+
+    With `dose_weight_frame_chunk`, weights a movie a few frames at a time.
 
     Parameters
     ----------
@@ -442,44 +587,43 @@ def dose_weight_normalization_grid(
     chunk_size : int, optional
         Number of frames' doses to accumulate at a time while summing
         squared weights across all `n_frames`. Default is 16.
+    frame_bfactors, frame_log_scales : torch.Tensor, optional
+        ``(n_frames,)`` per-frame B-factors (A^2) and log scales, to weight the
+        frames with exp(B_f k^2 / 4 + C_f) instead of Grant and Grigorieff's model.
+        Give both or neither. With them, `pre_exposure`, `dose_per_frame`,
+        `voltage`, `crit_exposure_bfactor` and `a`, `b`, `c` are not used. Default
+        is None (Grant and Grigorieff).
 
     Returns
     -------
     tuple[torch.Tensor, torch.Tensor]
         `(Ne, normalization)`, each shaped like the frequency grid for
         `image_shape` (i.e. `(h, w // 2 + 1)` for `rfft=True`). `Ne` is the
-        critical exposure grid; `normalization` is the sqrt of the summed
-        squared weights across all `n_frames`, to be divided into each
-        frame's weight.
+        critical exposure grid (4 / k^2 with frame B-factors); `normalization`
+        is the sqrt of the summed squared weights across all `n_frames`, to be
+        divided into each frame's weight.
     """
-    doses = _frame_doses(n_frames, pre_exposure, dose_per_frame, device=device)
-    doses = _apply_voltage_correction(doses, voltage)
-
-    eps = 1e-10
-    Ne = (
-        _critical_exposure_grid(
-            image_shape=image_shape,
-            pixel_size=pixel_size,
-            crit_exposure_bfactor=crit_exposure_bfactor,
-            rfft=rfft,
-            fftshift=fftshift,
-            a=a,
-            b=b,
-            c=c,
-            device=device,
+    bfactors = _check_frame_bfactors(frame_bfactors, frame_log_scales)
+    if bfactors is not None and bfactors[0].numel() != n_frames:
+        raise ValueError(
+            f"{bfactors[0].numel()} frame B-factors for a movie of {n_frames} frames"
         )
-        * 2  # Apply factor of 2 from Eq. 5 (factoring out 0.5)
-    ).clamp(min=eps)
-
-    sum_weight_sq = torch.zeros_like(Ne)
-    for start_idx in range(0, n_frames, chunk_size):
-        end_idx = min(start_idx + chunk_size, n_frames)
-        chunk_doses = doses[start_idx:end_idx]
-        weights = _dose_weights(chunk_doses[:, None, None], Ne[None])
-        sum_weight_sq += (weights**2).sum(dim=0)
-
-    normalization = torch.sqrt(sum_weight_sq.clamp(min=eps))
-    return Ne, normalization
+    Ne = _exposure_grid(
+        image_shape=image_shape,
+        pixel_size=pixel_size,
+        crit_exposure_bfactor=crit_exposure_bfactor,
+        rfft=rfft,
+        fftshift=fftshift,
+        a=a,
+        b=b,
+        c=c,
+        device=device,
+        frame_bfactors=bfactors is not None,
+    )
+    exposures, log_scales = _frame_exposures(
+        0, n_frames, pre_exposure, dose_per_frame, voltage, bfactors, Ne
+    )
+    return Ne, _normalization(Ne, exposures, log_scales, chunk_size)
 
 
 def dose_weight_frame_chunk(
@@ -491,20 +635,45 @@ def dose_weight_frame_chunk(
     dose_per_frame: float = 1.0,
     voltage: float = 300.0,
     in_place: bool = False,
+    frame_bfactors: torch.Tensor | None = None,
+    frame_log_scales: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Dose weight one contiguous chunk of a movie's frames' Fourier transforms."""
-    n_chunk = chunk_dft.shape[0]
-    device = chunk_dft.device
-    doses = _frame_doses(
-        n_chunk, pre_exposure, dose_per_frame, start_idx=frame_start_idx, device=device
-    )
-    doses = _apply_voltage_correction(doses, voltage)
+    """Dose weight one contiguous chunk of a movie's frames' Fourier transforms.
 
-    weights = _dose_weights(doses[:, None, None], Ne[None]) / normalization[None]
-    if in_place:
-        chunk_dft *= weights
-        return chunk_dft
-    return chunk_dft * weights
+    Parameters
+    ----------
+    chunk_dft : torch.Tensor
+        ``(n_chunk, h, w)`` DFTs of frames ``frame_start_idx`` to
+        ``frame_start_idx + n_chunk`` of the movie.
+    frame_start_idx : int
+        The index of the chunk's first frame in the movie.
+    Ne, normalization : torch.Tensor
+        From `dose_weight_normalization_grid`, over all the movie's frames.
+    pre_exposure, dose_per_frame, voltage : float, optional
+        As given to `dose_weight_normalization_grid`.
+    in_place : bool, optional
+        Multiply `chunk_dft` in place. Default is False.
+    frame_bfactors, frame_log_scales : torch.Tensor, optional
+        The whole movie's per-frame B-factors and log scales, as given to
+        `dose_weight_normalization_grid`. Default is None (Grant and Grigorieff).
+
+    Returns
+    -------
+    torch.Tensor
+        The weighted chunk.
+    """
+    exposures, log_scales = _frame_exposures(
+        frame_start_idx,
+        chunk_dft.shape[0],
+        pre_exposure,
+        dose_per_frame,
+        voltage,
+        _check_frame_bfactors(frame_bfactors, frame_log_scales),
+        Ne,
+    )
+    return _weight_frames(
+        chunk_dft, Ne, normalization, exposures, log_scales, in_place=in_place
+    )
 
 
 def dose_weight_movie(
@@ -529,9 +698,11 @@ def dose_weight_movie(
     """
     Apply per-frame dose weighting to a movie in Fourier space.
 
-    This function implements the dose weighting algorithm following Grant and
-    Grigorieff 2015, applying different weights to each frame based on cumulative
-    dose and then normalizing across frames.
+    Each frame is weighted at each frequency, and the weights are normalized so
+    that their squares sum to one over the frames. By default the weights follow
+    Grant and Grigorieff 2015, from each frame's cumulative dose. With
+    `frame_bfactors` and `frame_log_scales` they follow RELION's per-frame
+    B-factor model, exp(B_f k^2 / 4 + C_f).
 
     Parameters
     ----------
@@ -569,10 +740,10 @@ def dose_weight_movie(
         Whether to use memory-efficient chunked processing. Default is False.
     chunk_size : int, optional
         The number of frames to process in each chunk for memory-efficient mode.
-        Default is 100.
+        Default is 10.
     frame_bfactors, frame_log_scales : torch.Tensor, optional
-        ``(n_frames,)`` per-frame B-factors (A^2) and log scales, used instead of
-        Grant and Grigorieff's model (see :mod:`torch_fourier_filter.frame_weights`).
+        ``(n_frames,)`` per-frame B-factors (A^2) and log scales, to weight the
+        frames with exp(B_f k^2 / 4 + C_f) instead of Grant and Grigorieff's model.
         Give both or neither. With them, `pre_exposure`, `dose_per_frame`,
         `voltage`, `crit_exposure_bfactor` and `a`, `b`, `c` are not used. Default
         is None (Grant and Grigorieff).
@@ -595,71 +766,34 @@ def dose_weight_movie(
     # Move movie_dft to specified device if needed
     movie_dft = movie_dft.to(device)
 
-    if (frame_bfactors is None) != (frame_log_scales is None):
-        raise ValueError("give both frame_bfactors and frame_log_scales, or neither")
-    if frame_bfactors is not None and frame_log_scales is not None:
-        n_frames = movie_dft.shape[0]
-        bfactors = torch.as_tensor(frame_bfactors).reshape(-1)
-        log_scales = torch.as_tensor(frame_log_scales).reshape(-1)
-        if bfactors.numel() != n_frames:
-            raise ValueError(
-                f"{bfactors.numel()} frame B-factors for a movie of {n_frames} frames"
-            )
-        k, log_norm = frame_weights_normalization_grid(
-            bfactors, log_scales, image_shape, pixel_size, rfft, fftshift, device
+    n_frames = movie_dft.shape[0]
+    bfactors = _check_frame_bfactors(frame_bfactors, frame_log_scales)
+    if bfactors is not None and bfactors[0].numel() != n_frames:
+        raise ValueError(
+            f"{bfactors[0].numel()} frame B-factors for a movie of {n_frames} frames"
         )
-        if not memory_efficient:
-            return frame_weights_chunk(movie_dft, bfactors, log_scales, k, log_norm)
-        result = torch.empty_like(movie_dft)
-        for start_idx in range(0, n_frames, chunk_size):
-            end_idx = min(start_idx + chunk_size, n_frames)
-            result[start_idx:end_idx] = frame_weights_chunk(
-                movie_dft[start_idx:end_idx],
-                bfactors[start_idx:end_idx],
-                log_scales[start_idx:end_idx],
-                k,
-                log_norm,
-            )
-        return result
-
-    # Calculate doses for each frame (dose AFTER each frame)
-    doses = _frame_doses(
-        movie_dft.shape[0], pre_exposure, dose_per_frame, device=device
+    Ne = _exposure_grid(
+        image_shape=image_shape,
+        pixel_size=pixel_size,
+        crit_exposure_bfactor=crit_exposure_bfactor,
+        rfft=rfft,
+        fftshift=fftshift,
+        a=a,
+        b=b,
+        c=c,
+        device=device,
+        frame_bfactors=bfactors is not None,
     )
-
-    if memory_efficient:
-        # Use memory-efficient chunked processing
-        return dose_weight_movie_memory_efficient_2d(
-            image_dft=movie_dft,
-            image_shape=image_shape,
-            pixel_size=pixel_size,
-            dose=doses,
-            voltage=voltage,
-            crit_exposure_bfactor=crit_exposure_bfactor,
-            rfft=rfft,
-            fftshift=fftshift,
-            a=a,
-            b=b,
-            c=c,
-            device=device,
-            chunk_size=chunk_size,
-        )
-    else:
-        # Use original method
-        return dose_weight_2d(
-            image_dft=movie_dft,
-            image_shape=image_shape,
-            pixel_size=pixel_size,
-            dose=doses,
-            voltage=voltage,
-            crit_exposure_bfactor=crit_exposure_bfactor,
-            rfft=rfft,
-            fftshift=fftshift,
-            a=a,
-            b=b,
-            c=c,
-            device=device,
-        )
+    exposures, log_scales = _frame_exposures(
+        0, n_frames, pre_exposure, dose_per_frame, voltage, bfactors, Ne
+    )
+    return _weight_movie(
+        movie_dft,
+        Ne,
+        exposures,
+        log_scales,
+        chunk_size if memory_efficient else n_frames,
+    )
 
 
 def cumulative_dose_filter_3d(
