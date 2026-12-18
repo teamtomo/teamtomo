@@ -13,10 +13,13 @@ So ``fit_map_in_map(apply_alignment(ref, (R_p, t_p)), ref)`` returns
 from __future__ import annotations
 
 import gzip
+import http.client
+import io
 import math
 import os
 import shutil
 import urllib.request
+import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -130,32 +133,68 @@ class _GaussianCaSimulator:
 # ── fixtures ──────────────────────────────────────────────────────────────────
 
 
+_DOWNLOAD_PASSES = 3  # tries of each URL
+
+
+def _check_gzip(path: Path) -> None:
+    """Raise ``OSError`` unless ``path`` decompresses to the end of its stream."""
+    try:
+        with gzip.open(path, "rb") as f:
+            while f.read(1 << 24):
+                pass
+    except (EOFError, zlib.error) as e:  # BadGzipFile is an OSError already
+        raise OSError(f"truncated or corrupt gzip: {e}") from e
+
+
+def _fetch(url: str, partial: Path, gzipped: bool) -> None:
+    """Copy ``url`` to ``partial``; raise ``OSError`` if it arrives incomplete."""
+    # a timeout, so a server that hangs moves on to the next URL
+    with urllib.request.urlopen(url, timeout=30) as response:
+        expected = response.headers.get("Content-Length")
+        with open(partial, "wb") as f:
+            shutil.copyfileobj(response, f)
+    # urllib returns a short body without an error when the server closes early
+    size = partial.stat().st_size
+    if expected is not None and size != int(expected):
+        raise OSError(f"got {size} of {expected} bytes")
+    if gzipped:
+        _check_gzip(partial)
+
+
 def _download(name: str, urls: tuple[str, ...], tmp_path_factory) -> Path:
     """Download ``name`` from the first of ``urls`` that works, or reuse it.
 
-    Reused from ``$TEAMTOMO_TEST_DATA`` (CI caches it). The file is stored as
-    ``name`` whichever URL it came from.
+    Reused from ``$TEAMTOMO_TEST_DATA`` (CI caches it) unless it is a ``.gz``
+    that doesn't decompress. The file is stored as ``name`` whichever URL it
+    came from; each URL is tried up to ``_DOWNLOAD_PASSES`` times.
     """
     data_dir = os.environ.get("TEAMTOMO_TEST_DATA")
     directory = Path(data_dir) if data_dir else tmp_path_factory.mktemp("downloads")
     path = directory / name
+    gzipped = name.endswith(".gz")
+    if path.exists() and gzipped:
+        try:
+            _check_gzip(path)
+        except OSError:  # e.g. cached from a cut download before this check
+            path.unlink()
     if path.exists():
         return path
     directory.mkdir(parents=True, exist_ok=True)
     # via a temporary name, so an interrupted download is never reused
     partial = path.with_name(name + ".part")
-    for i, url in enumerate(urls):
-        try:
-            # a timeout, so a server that hangs moves on to the next URL
-            with urllib.request.urlopen(url, timeout=30) as response:
-                with open(partial, "wb") as f:
-                    shutil.copyfileobj(response, f)
-            break
-        except OSError:  # URLError, refused or timed-out connections
-            if i == len(urls) - 1:
-                raise
-    partial.replace(path)
-    return path
+    errors = []
+    for _ in range(_DOWNLOAD_PASSES):
+        for url in urls:
+            try:
+                _fetch(url, partial, gzipped)
+            # URLError, refused, timed-out or cut connections, incomplete files
+            except (OSError, http.client.HTTPException) as e:
+                partial.unlink(missing_ok=True)
+                errors.append(f"{url}: {e!r}")
+                continue
+            partial.replace(path)
+            return path
+    raise OSError(f"could not download {name}:\n" + "\n".join(errors))
 
 
 @pytest.fixture(scope="module")
@@ -346,3 +385,83 @@ def test_structure_in_map_recovery(pdb_8yrq):
 
     assert angle_err < 0.5, f"Rotation error {angle_err:.3f}° > 0.5°"
     assert t_err_A < 0.5, f"Translation error {t_err_A:.3f} Angstroms > 0.5 Angstroms"
+
+
+# ── download checks (no network) ──────────────────────────────────────────────
+
+_GZ = gzip.compress(b"stand-in for the EMDB map " * 4096, mtime=0)
+_GZ_TRUNCATED = _GZ[: len(_GZ) // 2]
+_GZ_BAD_CRC = _GZ[:-8] + bytes([_GZ[-8] ^ 0xFF]) + _GZ[-7:]
+_URLS = ("https://a.example/x.map.gz", "https://b.example/x.map.gz")
+
+
+class _Response(io.BytesIO):
+    """What ``urlopen`` returns: ``body``, with a Content-Length if given."""
+
+    def __init__(self, body: bytes, content_length: int | None) -> None:
+        super().__init__(body)
+        self.headers = (
+            {} if content_length is None else {"Content-Length": str(content_length)}
+        )
+
+
+def _serve(monkeypatch, served: list) -> list[str]:
+    """Patch ``urlopen`` to answer each request with the next of ``served``: a
+    ``(body, content_length)`` pair, or an exception to raise. Returns the
+    requested URLs."""
+    requested: list[str] = []
+    answers = iter(served)
+
+    def urlopen(url: str, timeout: float) -> _Response:
+        requested.append(url)
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return _Response(*answer)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return requested
+
+
+@pytest.mark.parametrize(
+    ("served", "cached"),
+    [
+        # the server closes the connection early: fewer bytes than Content-Length
+        ([(_GZ_TRUNCATED, len(_GZ)), (_GZ, len(_GZ))], None),
+        # ... without a Content-Length: the gzip stream ends early
+        ([(_GZ_TRUNCATED, None), (_GZ, None)], None),
+        # ... or a chunked response is cut, which urllib raises
+        ([http.client.IncompleteRead(b""), (_GZ, len(_GZ))], None),
+        # a corrupted file of the right length
+        ([(_GZ_BAD_CRC, len(_GZ)), (_GZ, len(_GZ))], None),
+        # both URLs fail, then both are tried again
+        ([(_GZ_TRUNCATED, len(_GZ))] * 2 + [(_GZ, len(_GZ))], None),
+        # a truncated file in $TEAMTOMO_TEST_DATA is fetched again
+        ([(_GZ, len(_GZ))], _GZ_TRUNCATED),
+    ],
+    ids=["short", "short-no-length", "chunk-cut", "bad-crc", "retry", "cached"],
+)
+def test_download_rejects_incomplete_files(
+    served, cached, monkeypatch, tmp_path, tmp_path_factory
+):
+    """Only a complete file reaches the fixtures."""
+    requested = _serve(monkeypatch, served)
+    monkeypatch.setenv("TEAMTOMO_TEST_DATA", str(tmp_path))
+    if cached is not None:
+        (tmp_path / "x.map.gz").write_bytes(cached)
+
+    path = _download("x.map.gz", _URLS, tmp_path_factory)
+
+    assert path.read_bytes() == _GZ
+    assert requested == [_URLS[i % 2] for i in range(len(served))]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.map.gz"]
+
+
+def test_download_gives_up(monkeypatch, tmp_path, tmp_path_factory):
+    """When every try fails, the error names the file and no file is left."""
+    _serve(monkeypatch, [(_GZ_TRUNCATED, len(_GZ))] * _DOWNLOAD_PASSES * len(_URLS))
+    monkeypatch.setenv("TEAMTOMO_TEST_DATA", str(tmp_path))
+
+    with pytest.raises(OSError, match=r"could not download x\.map\.gz"):
+        _download("x.map.gz", _URLS, tmp_path_factory)
+    assert list(tmp_path.iterdir()) == []

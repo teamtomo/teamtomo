@@ -6,6 +6,7 @@ A module of its own (not conftest), so tests import it by a unique name.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import shutil
 import urllib.request
@@ -57,22 +58,47 @@ def _data_dir() -> Path:
     return Path.home() / ".cache" / "eerfile-test-data" / "empiar-10973"
 
 
+DOWNLOAD_TRIES = 3
+
+
+def download_verified(url: str, path: Path, sha256: str) -> Path:
+    """``path``, downloaded from ``url`` unless already there, with ``sha256``.
+
+    A file that fails the check, cached or new, is deleted and fetched again,
+    up to ``DOWNLOAD_TRIES`` times.
+    """
+    if path.exists() and _sha256(path) != sha256:
+        path.unlink()  # e.g. cached from a cut download before this check
+    if path.exists():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # via a temporary name, so an interrupted download is never reused
+    partial = path.with_name(path.name + ".part")
+    errors = []
+    for _ in range(DOWNLOAD_TRIES):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                with open(partial, "wb") as f:
+                    shutil.copyfileobj(response, f)
+            digest = _sha256(partial)
+            if digest != sha256:
+                raise OSError(f"sha256 {digest}, not {sha256}")
+        # URLError, refused, timed-out or cut connections, incomplete files
+        except (OSError, http.client.HTTPException) as e:
+            partial.unlink(missing_ok=True)
+            errors.append(repr(e))
+            continue
+        partial.replace(path)
+        return path
+    raise OSError(f"could not download {url}:\n" + "\n".join(errors))
+
+
 @pytest.fixture(scope="session")
 def real_movie() -> Path:
     """The public EMPIAR-10973 movie (138 MiB), downloaded once and verified."""
-    directory = _data_dir()
-    path = directory / REAL_MOVIE
-    if not path.exists():
-        directory.mkdir(parents=True, exist_ok=True)
-        partial = path.with_name(REAL_MOVIE + ".part")
-        with urllib.request.urlopen(REAL_MOVIE_URL, timeout=60) as response:
-            with open(partial, "wb") as f:
-                shutil.copyfileobj(response, f)
-        partial.replace(path)
-    digest = _sha256(path)
-    if digest != REAL_MOVIE_SHA256:
-        raise AssertionError(f"{path} has sha256 {digest}, not {REAL_MOVIE_SHA256}")
-    return path
+    return download_verified(
+        REAL_MOVIE_URL, _data_dir() / REAL_MOVIE, REAL_MOVIE_SHA256
+    )
 
 
 # compression -> encoder keywords (code lengths); 65002 with unusual ones too
