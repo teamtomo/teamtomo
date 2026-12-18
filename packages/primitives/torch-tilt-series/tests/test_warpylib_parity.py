@@ -29,7 +29,7 @@ VOLUME_XYZ = (6000.0, 6000.0, 3000.0)  # Angstrom
 PIXEL_SPACING = 6.0  # of the rendered CTFs
 
 
-def _xml(inverted: bool) -> str:
+def _xml(inverted: bool, movement: bool = False) -> str:
     def lines(values):
         return "\n".join(str(v) for v in values)
 
@@ -39,10 +39,26 @@ def _xml(inverted: bool) -> str:
         )
         return f'<{name} Width="1" Height="1" Depth="{N_TILTS}">{nodes}</{name}>\n'
 
+    def movement_grid(name, scale):  # 3x3 nodes per tilt over the image
+        nodes = "".join(
+            f'<Node X="{x}" Y="{y}" Z="{z}" '
+            f'Value="{scale * np.sin(x + 2 * y + 0.5 * z) + 0.3 * scale}" />'
+            for z in range(N_TILTS)
+            for y in range(3)
+            for x in range(3)
+        )
+        return f'<{name} Width="3" Height="3" Depth="{N_TILTS}">{nodes}</{name}>\n'
+
     t = np.arange(N_TILTS)
+    movement_grids = (
+        movement_grid("GridMovementX", 60.0) + movement_grid("GridMovementY", -40.0)
+        if movement
+        else ""
+    )
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         f'<TiltSeries AreAnglesInverted="{inverted}" '
+        f'ImageDimensionsAngstrom="{IMAGE_XY[0]}, {IMAGE_XY[1]}" '
         'LevelAngleX="2" LevelAngleY="-1.5">\n'
         f"<Angles>{lines(ANGLES)}</Angles>\n"
         f"<Dose>{lines(3.0 * t)}</Dose>\n"
@@ -64,6 +80,7 @@ def _xml(inverted: bool) -> str:
         + grid("GridCTFDefocusDelta", 0.15 * np.cos(t))  # changes sign
         + grid("GridCTFDefocusAngle", -60.0 + 25.0 * t)
         + grid("GridCTFPhase", 0.05 * t)
+        + movement_grids
         + "</TiltSeries>"
     )
 
@@ -117,6 +134,34 @@ def test_defocus_and_projection_match_warpylib(tmp_path, inverted):
     # warpylib: xy in Angstroms from the image corner; here (y, x) from the centre
     projected_xy = ts.project_points(points).flip(-1) + torch.tensor(IMAGE_XY) / 2
     assert torch.allclose(projected_xy, reference[..., :2], atol=1e-2)
+
+
+def test_deformation_grids_match_warpylib_inside_the_image(tmp_path):
+    """Inside the image the shifted positions match; outside it the grid
+    position is clamped here and extrapolated by warpylib, so they differ."""
+    path = tmp_path / "TS_1.xml"
+    path.write_text(_xml(inverted=False, movement=True))
+    g = torch.linspace(0, 1, 9)
+    points_xyz = torch.stack(
+        torch.meshgrid(g, g, torch.tensor([0.0, 0.5, 1.0]), indexing="ij"), dim=-1
+    ).reshape(-1, 3) * torch.tensor(VOLUME_XYZ)
+    reference = _warpylib(path).get_position_in_all_tilts_single(points_xyz)
+
+    points = _centred_zyx(points_xyz)
+    image_xy = torch.tensor(IMAGE_XY)
+    ts = from_warp_xml(path)
+    projected_xy = ts.project_points(points).flip(-1) + image_xy / 2
+    # the grids are evaluated at the position before the shift
+    unshifted = from_warp_xml(path, apply_local_shifts=False)
+    unshifted_xy = unshifted.project_points(points).flip(-1) + image_xy / 2
+    inside = ((unshifted_xy >= 0) & (unshifted_xy <= image_xy)).all(dim=-1)
+    assert inside.any() and (~inside).any()
+    assert (projected_xy - unshifted_xy).abs().max() > 10  # the grids do shift
+
+    difference = (projected_xy - reference[..., :2]).norm(dim=-1)
+    assert difference[inside].max() < 1e-2
+    # outside: bounded by the size of the shifts, not a match
+    assert difference[~inside].max() < 2 * 1.3 * 60.0
 
 
 def test_ctf_matches_warpylib(tmp_path):

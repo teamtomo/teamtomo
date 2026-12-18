@@ -149,9 +149,12 @@ def from_warp_xml(
     projected position and subtracted, as Warp does. The position is
     normalised by `ImageDimensionsAngstrom`, or, when the XML has none, by the
     image size in pixels from the header of `image_path` times
-    `pixel_spacing`. The position is clamped to the image, whereas Warp
-    evaluates the spline's last cell beyond the edge, so points that project
-    outside the image differ by 1-2 Angstrom. Set `apply_local_shifts=False`
+    `pixel_spacing`. Points whose projected position (before the shift) lies
+    inside the image match Warp. Outside it the position is clamped to the
+    image edge, whereas Warp extrapolates the spline's edge cell, and the
+    difference grows with the distance from the edge: on a 31-tilt series
+    with 4x4 grids, up to 14 Angstroms within 100 Angstroms of the edge and
+    about 70 Angstroms at 800 Angstroms. Set `apply_local_shifts=False`
     to keep the global model only, or pass `local_shifts_2d` to supply your
     own callable instead. The 4-D `GridVolumeWarp` of M has no equivalent in
     `TiltSeries` and is ignored.
