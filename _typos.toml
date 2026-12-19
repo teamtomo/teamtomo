@@ -17,3 +17,8 @@ NOO = "NOO"
 # MissAlignment's spelling, used in easymode's weight file names
 # (missalignment/easymode_missalignment.zip).
 missalignment = "missalignment"
+
+# MONAI's activation/dropout/norm block, whose name is part of the parameter keys
+# in torch-segment-tomogram-boundaries' checkpoint (e.g. "...unit0.adn.A.weight").
+adn = "adn"
+ADN = "ADN"
