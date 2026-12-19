@@ -54,7 +54,6 @@ def _optical() -> OpticalParams:
         voltage_kev=300.0,
         spherical_aberration_mm=2.7,
         amplitude_contrast_fraction=0.07,
-        target_pixel_spacing_angstroms=PIXEL_A,
     )
 
 
@@ -63,7 +62,7 @@ def _fitting(**overrides) -> CTFFittingParams:
         "defocus_grid_resolution": (1, 1, 1),
         "frequency_fit_range_angstroms": (30.0, 5.0),
         "defocus_range_microns": (0.3, 3.0),
-        "patch_sidelength": 256,
+        "patch_sidelength_angstroms": 256 * PIXEL_A,
         "optimize_envelope_1d": False,
         "n_iterations_2d": 100,
     }

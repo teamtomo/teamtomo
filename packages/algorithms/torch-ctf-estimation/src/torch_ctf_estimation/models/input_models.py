@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -13,17 +13,14 @@ if TYPE_CHECKING:
 class OpticalParams(BaseModel):
     """Optical parameters: pixel spacing, voltage, Cs, amplitude contrast."""
 
+    # a misspelt or removed field (e.g. target_pixel_spacing_angstroms) must not be
+    # dropped silently
+    model_config = ConfigDict(extra="forbid")
+
     pixel_spacing_angstroms: float
     voltage_kev: float = 300.0
     spherical_aberration_mm: float = 2.7
     amplitude_contrast_fraction: float = 0.07
-    target_pixel_spacing_angstroms: float = Field(
-        default=3.0,
-        description=(
-            "Internal fitting pixel spacing in Å. Images are Fourier-rescaled "
-            "to max(target, source) and are never upsampled."
-        ),
-    )
 
 
 class _EarlyStoppingMixin(BaseModel):
@@ -50,6 +47,9 @@ class _EarlyStoppingMixin(BaseModel):
 class CTFFittingParams(_EarlyStoppingMixin):
     """CTF fitting parameters (defocus grid, frequency range, patch size, etc.)."""
 
+    # e.g. the removed patch_sidelength (pixels) must not be dropped silently
+    model_config = ConfigDict(extra="forbid")
+
     defocus_grid_resolution: tuple[int, int, int]
     frequency_fit_range_angstroms: tuple[float, float]
     defocus_range_microns: tuple[float, float] | None = Field(
@@ -67,7 +67,15 @@ class CTFFittingParams(_EarlyStoppingMixin):
             "(overrides optimize_phase_shift)."
         ),
     )
-    patch_sidelength: int = 256
+    patch_sidelength_angstroms: float = Field(
+        default=768.0,
+        description=(
+            "Side length of the square patches in Å. Images are downsampled so that "
+            "Nyquist sits at the high-resolution limit of the fit range, and the "
+            "patches cover this area whatever that limit. Negative: fit the whole "
+            "image as one patch."
+        ),
+    )
     debug: bool = False
     optimize_astigmatism: bool = True
     astigmatism_search: bool = Field(

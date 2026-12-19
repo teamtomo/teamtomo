@@ -32,7 +32,7 @@ def default_fitting_params(**overrides):
         "defocus_grid_resolution": (1, 2, 2),
         "frequency_fit_range_angstroms": (30.0, 5.0),
         "defocus_range_microns": (0.5, 3.0),
-        "patch_sidelength": 128,
+        "patch_sidelength_angstroms": 384.0,
     }
     p.update(overrides)
     return CTFFittingParams(**p)
@@ -132,7 +132,7 @@ def test_estimate_ctf_and_thickness_use_tilt_corrected_ps():
     optical = default_optical_params()
     fitting = default_fitting_params(
         defocus_grid_resolution=(4, 1, 1),
-        patch_sidelength=64,
+        patch_sidelength_angstroms=192.0,
     )
     thickness = default_thickness_params(refine_dim="none", use_tilt_corrected_ps=True)
 
@@ -150,7 +150,7 @@ def test_estimate_ctf_and_thickness_defaults_to_image_device(monkeypatch):
     """With device=None, computation runs on the input image's device."""
     module = importlib.import_module("torch_ctf_estimation.estimate_ctf")
 
-    def record_device(image, optical_params, fitting_params, laser_params, device):
+    def record_device(image, optics, fitting, laser, device, **kwargs):
         raise _DeviceSeen(device)
 
     # A hard-coded CUDA default would be chosen if CUDA were available.
@@ -175,8 +175,8 @@ def test_estimate_ctf_and_thickness_whole_image_non_square(use_equiphase):
         default_optical_params(pixel_spacing_angstroms=3.0),
         default_fitting_params(
             defocus_grid_resolution=(1, 1, 1),
-            frequency_fit_range_angstroms=(40.0, 7.0),
-            patch_sidelength=-1,
+            frequency_fit_range_angstroms=(40.0, 6.0),
+            patch_sidelength_angstroms=-1,
         ),
         default_thickness_params(refine_dim="1d", use_equiphase=use_equiphase),
         device=torch.device("cpu"),
@@ -184,3 +184,18 @@ def test_estimate_ctf_and_thickness_whole_image_non_square(use_equiphase):
     n_1d = min(96, 160) // 2 + 1
     assert result.thickness1d.frequencies_1d.shape == (n_1d,)
     assert result.thickness1d.powerspectrum_1d.shape == (n_1d,)
+
+
+def test_thickness_fit_range_sets_the_fitting_pixel_spacing():
+    """A thickness fit range finer than the defocus one is reached too."""
+    result = estimate_ctf_and_thickness(
+        torch.randn(512, 512),
+        default_optical_params(),
+        default_fitting_params(
+            defocus_grid_resolution=(1, 1, 1),
+            frequency_fit_range_angstroms=(30.0, 7.0),
+        ),
+        default_thickness_params(frequency_fit_range_angstroms=(30.0, 4.0)),
+        device=torch.device("cpu"),
+    )
+    assert result.pixel_spacing_angstroms == pytest.approx(2.0)

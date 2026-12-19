@@ -14,10 +14,41 @@ if TYPE_CHECKING:
     import torch
 
 
+def fitting_pixel_spacing(
+    finest_resolution_angstroms: float,
+    pixel_spacing_angstroms: float,
+) -> float:
+    """Pixel spacing that puts Nyquist at the high-resolution limit of the fit.
+
+    Parameters
+    ----------
+    finest_resolution_angstroms : float
+        High-resolution limit of the fit range in Angstroms.
+    pixel_spacing_angstroms : float
+        Source pixel spacing in Angstroms.
+
+    Returns
+    -------
+    float
+        Half the finest resolution, but never below the source spacing (images are
+        never upsampled). Warns if the source Nyquist is coarser than the finest
+        resolution.
+    """
+    source_nyquist = 2 * pixel_spacing_angstroms
+    if finest_resolution_angstroms < source_nyquist * (1 - 1e-6):
+        warnings.warn(
+            f"The fit range extends to {finest_resolution_angstroms:g} Å, but the "
+            f"image only reaches {source_nyquist:g} Å (Nyquist at "
+            f"{pixel_spacing_angstroms:g} Å per pixel). Fitting stops at Nyquist.",
+            stacklevel=2,
+        )
+    return max(finest_resolution_angstroms / 2, pixel_spacing_angstroms)
+
+
 def prepare_image_for_ctf(
     image: torch.Tensor,
     pixel_spacing_angstroms: float,
-    target_pixel_spacing_angstroms: float = 3.0,
+    target_pixel_spacing_angstroms: float,
     device: torch.device | None = None,
 ) -> tuple[torch.Tensor, float]:
     """Pack, normalize, and Fourier-rescale an image for CTF fitting.
@@ -28,9 +59,9 @@ def prepare_image_for_ctf(
         ``(t, h, w)`` or ``(h, w)`` real-space image.
     pixel_spacing_angstroms : float
         Source pixel spacing in Angstroms.
-    target_pixel_spacing_angstroms : float, optional
-        Requested fitting spacing. The image is never upsampled:
-        ``max(target, source)`` is requested. Default 3.0.
+    target_pixel_spacing_angstroms : float
+        Requested fitting spacing, e.g. from :func:`fitting_pixel_spacing`. The
+        image is never upsampled: ``max(target, source)`` is requested.
     device : torch.device | None, optional
         Device for the output tensor. If None, uses ``image.device``.
 

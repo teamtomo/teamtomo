@@ -35,7 +35,7 @@ def default_fitting_params(**overrides):
         "defocus_grid_resolution": (1, 2, 2),
         "frequency_fit_range_angstroms": (30.0, 5.0),
         "defocus_range_microns": (0.5, 3.0),
-        "patch_sidelength": 128,
+        "patch_sidelength_angstroms": 384.0,
     }
     p.update(overrides)
     return CTFFittingParams(**p)
@@ -48,7 +48,7 @@ def test_estimate_ctf_2d_image():
     fitting = default_fitting_params(
         defocus_grid_resolution=(1, 3, 3),
         defocus_range_microns=(0.5, 5.0),
-        patch_sidelength=128,
+        patch_sidelength_angstroms=384.0,
     )
     _mean_ps, _result1d, result2d = estimate_ctf(
         image, optical, fitting, device=torch.device("cpu")
@@ -60,6 +60,33 @@ def test_estimate_ctf_2d_image():
     # Check defocus values are within reasonable range
     # assert torch.all(defocus_field >= defocus_range_microns[0])
     # assert torch.all(defocus_field <= defocus_range_microns[1])
+
+
+def test_estimate_ctf_spectrum_reaches_fit_range():
+    """Nyquist sits at the fit limit, so a fit to 5 A is not cut at 6 A."""
+    _mean_ps, result1d, _result2d = estimate_ctf(
+        torch.randn(500, 500),
+        default_optical_params(),
+        default_fitting_params(defocus_grid_resolution=(1, 1, 1)),
+        device=torch.device("cpu"),
+    )
+    finest = 1 / result1d.frequencies_1d.max().item()
+    assert finest == pytest.approx(5.0, rel=1e-3)
+
+
+@pytest.mark.parametrize("high_resolution", [5.0, 8.0])
+def test_estimate_ctf_patches_cover_the_same_area(high_resolution):
+    """Patches are 384 A across whatever pixel spacing the fit range sets."""
+    mean_ps, _result1d, _result2d = estimate_ctf(
+        torch.randn(1024, 1024),
+        default_optical_params(),
+        default_fitting_params(
+            defocus_grid_resolution=(1, 1, 1),
+            frequency_fit_range_angstroms=(30.0, high_resolution),
+        ),
+        device=torch.device("cpu"),
+    )
+    assert mean_ps.shape[-2] * high_resolution / 2 == pytest.approx(384.0, abs=2.0)
 
 
 def test_estimate_ctf_2d_image_linear_model():
@@ -96,7 +123,7 @@ def test_estimate_ctf_3d_image():
         defocus_grid_resolution=(4, 2, 2),
         frequency_fit_range_angstroms=(20.0, 4.0),
         defocus_range_microns=(1.0, 4.0),
-        patch_sidelength=64,
+        patch_sidelength_angstroms=192.0,
     )
     _mean_ps, _result1d, result2d = estimate_ctf(
         image, optical, fitting, device=torch.device("cpu")
@@ -111,13 +138,13 @@ def test_estimate_ctf_3d_image():
 
 
 def test_estimate_ctf_whole_image_mode():
-    """Test estimate_ctf with whole-image mode (patch_sidelength < 0)."""
+    """Test estimate_ctf with whole-image mode (patch_sidelength_angstroms < 0)."""
     image = torch.randn(256, 256)
     optical = default_optical_params()
     fitting = default_fitting_params(
         defocus_grid_resolution=(1, 1, 1),
         defocus_range_microns=(0.5, 5.0),
-        patch_sidelength=-1,
+        patch_sidelength_angstroms=-1,
     )
     mean_ps, _result1d, result2d = estimate_ctf(
         image, optical, fitting, device=torch.device("cpu")
@@ -138,7 +165,7 @@ def test_estimate_ctf_whole_image_mode_rejects_nh_nw_not_1():
             optical,
             default_fitting_params(
                 defocus_grid_resolution=(1, 2, 1),
-                patch_sidelength=-1,
+                patch_sidelength_angstroms=-1,
             ),
         )
     with pytest.raises(ValueError, match="nh=1 and nw=1"):
@@ -147,7 +174,7 @@ def test_estimate_ctf_whole_image_mode_rejects_nh_nw_not_1():
             optical,
             default_fitting_params(
                 defocus_grid_resolution=(1, 1, 2),
-                patch_sidelength=-1,
+                patch_sidelength_angstroms=-1,
             ),
         )
 
@@ -345,7 +372,7 @@ def test_init_phase_shift_quadratic_perpendicular_axis_requires_grad():
 
 
 def test_estimate_ctf_raises_when_rescaled_image_smaller_than_patch():
-    """estimate_ctf raises ValueError when rescaled image < patch_sidelength."""
+    """estimate_ctf raises ValueError when the image is smaller than a patch."""
     image = torch.randn(256, 256)
     with pytest.raises(
         ValueError, match=r"Rescaled image size.*smaller than patch_sidelength"
@@ -353,7 +380,7 @@ def test_estimate_ctf_raises_when_rescaled_image_smaller_than_patch():
         estimate_ctf(
             image,
             default_optical_params(),
-            default_fitting_params(patch_sidelength=128),
+            default_fitting_params(patch_sidelength_angstroms=384.0),
             device=torch.device("cpu"),
         )
 
@@ -581,13 +608,11 @@ def test_estimate_ctf_recovers_principal_defocus(
     )
     _mean_ps, _result1d, result2d = estimate_ctf(
         image,
-        default_optical_params(
-            pixel_spacing_angstroms=1.5, target_pixel_spacing_angstroms=1.5
-        ),
+        default_optical_params(pixel_spacing_angstroms=1.5),
         default_fitting_params(
             defocus_grid_resolution=(1, 1, 1),
             defocus_range_microns=(0.5, 5.0),
-            patch_sidelength=256,
+            patch_sidelength_angstroms=384.0,
             defocus_model=defocus_model,
             use_1d_defocus_for_spatial=use_1d_defocus_for_spatial,
             optimize_astigmatism=True,
@@ -782,14 +807,13 @@ def test_estimate_ctf_whole_image_non_square(image_shape):
         _synthetic_ctf_image_shape(image_shape),
         default_optical_params(
             pixel_spacing_angstroms=3.0,
-            target_pixel_spacing_angstroms=3.0,
             amplitude_contrast_fraction=0.07,
         ),
         default_fitting_params(
             defocus_grid_resolution=(1, 1, 1),
-            frequency_fit_range_angstroms=(40.0, 7.0),
+            frequency_fit_range_angstroms=(40.0, 6.0),
             defocus_range_microns=(0.5, 3.0),
-            patch_sidelength=-1,
+            patch_sidelength_angstroms=-1,
             optimize_astigmatism=True,
         ),
         device=torch.device("cpu"),
@@ -798,3 +822,11 @@ def test_estimate_ctf_whole_image_non_square(image_shape):
     mean_2d = (result2d.defocus_u + result2d.defocus_v) / 2
     assert mean_2d == pytest.approx(1.5, rel=0.01)
     assert result2d.astigmatism < 0.01
+
+
+def test_removed_parameters_raise():
+    """The fitting pixel size and pixel patch size are gone; passing them errors."""
+    with pytest.raises(ValueError, match="target_pixel_spacing_angstroms"):
+        default_optical_params(target_pixel_spacing_angstroms=3.0)
+    with pytest.raises(ValueError, match="patch_sidelength"):
+        default_fitting_params(patch_sidelength=256)

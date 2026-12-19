@@ -11,7 +11,7 @@ Chaining choices:
   steps, instead of at 1,000 A with 1,000 A steps.
 - ``use_1d_defocus_for_spatial``: build the 2D field from per-patch 1D fits
   (useful for linear tilt or a spatial grid) instead of one 2D optimisation.
-- ``patch_sidelength < 0``: whole-image mode (requires ``nh=nw=1``).
+- ``patch_sidelength_angstroms < 0``: whole-image mode (requires ``nh=nw=1``).
 - ``mask_laser_axis`` + ``LaserParams``: zero FFT strips along the laser axis.
 - ``linear_fix_defocus_0_from_1x1``: seed linear ``defocus_0`` from a 1x1 2D fit.
 - ``estimate_ctf_and_thickness`` additionally runs: 1D thickness grid search,
@@ -66,7 +66,10 @@ from torch_ctf_estimation.utils.patches import (
     extract_ctf_patches,
     normalised_patch_positions,
 )
-from torch_ctf_estimation.utils.prepare_image import prepare_image_for_ctf
+from torch_ctf_estimation.utils.prepare_image import (
+    fitting_pixel_spacing,
+    prepare_image_for_ctf,
+)
 from torch_ctf_estimation.utils.tilt_corrected_ps import tilt_corrected_mean_ps_2d
 
 # torch-ctf's astigmatism (um) is half of defocus_u - defocus_v; the search settings
@@ -140,6 +143,13 @@ def _astigmatism_kwargs(start: _AstigmatismStart | None) -> dict[str, float]:
     }
 
 
+def _patch_sidelength_pixels(sidelength_angstroms: float, spacing: float) -> int:
+    """Patch side length in pixels at the fitting spacing (-1 for the whole image)."""
+    if sidelength_angstroms < 0:
+        return -1
+    return max(round(sidelength_angstroms / spacing), 1)
+
+
 def _scalar(value: Any) -> float:
     """Convert a tensor or number to float."""
     if isinstance(value, torch.Tensor):
@@ -179,19 +189,32 @@ def _estimate_defocus(
     fitting_params: CTFFittingParams,
     laser_params: LaserParams | None,
     device: torch.device,
+    thickness_fit_range_angstroms: tuple[float, float] | None = None,
 ) -> _DefocusPipeline:
-    """Run the shared 1D-then-2D defocus chain, keeping intermediates for thickness."""
+    """Run the shared 1D-then-2D defocus chain, keeping intermediates for thickness.
+
+    The thickness fit reuses these power spectra, so its fit range (if given) also
+    limits how far the image can be downsampled.
+    """
+    finest_resolution = fitting_params.frequency_fit_range_angstroms[1]
+    if thickness_fit_range_angstroms is not None:
+        finest_resolution = min(finest_resolution, thickness_fit_range_angstroms[1])
     image, new_spacing = prepare_image_for_ctf(
         image,
         pixel_spacing_angstroms=optical_params.pixel_spacing_angstroms,
-        target_pixel_spacing_angstroms=optical_params.target_pixel_spacing_angstroms,
+        target_pixel_spacing_angstroms=fitting_pixel_spacing(
+            finest_resolution_angstroms=finest_resolution,
+            pixel_spacing_angstroms=optical_params.pixel_spacing_angstroms,
+        ),
         device=device,
     )
     t, h, w = image.shape
 
     patches, patch_centers, patch_shape, _use_whole_image = extract_ctf_patches(
         image,
-        patch_sidelength=fitting_params.patch_sidelength,
+        patch_sidelength=_patch_sidelength_pixels(
+            fitting_params.patch_sidelength_angstroms, new_spacing
+        ),
         defocus_grid_resolution=fitting_params.defocus_grid_resolution,
     )
     patch_ps_raw, mean_ps = compute_patch_power_spectra(patches)
@@ -628,7 +651,12 @@ def estimate_ctf_and_thickness(
     if device is None:
         device = image.device
     pipeline = _estimate_defocus(
-        image, optical_params, fitting_params, laser_params, device
+        image,
+        optical_params,
+        fitting_params,
+        laser_params,
+        device,
+        thickness_fit_range_angstroms=thickness_params.frequency_fit_range_angstroms,
     )
     result2d = pipeline.result2d
 
