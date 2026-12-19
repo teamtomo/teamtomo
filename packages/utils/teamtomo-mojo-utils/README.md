@@ -109,7 +109,9 @@ the default, always falls back.
 - `mojo/teamtomo_strided.mojo`: `StridedTensor[dtype, rank]`, the Mojo side of
   `strided_arg`: a pointer with runtime shape and strides, `DevicePassable` (a
   kernel argument on CPU, CUDA and Metal), with `offset(i0, i1, ...)`, `load` and
-  `store`. Rebuilt in an entry point with `StridedTensor[...].from_python(arg)`.
+  `store`. Rebuilt in an entry point with `StridedTensor[...].from_python(arg)`, or
+  from the address alone with `.contiguous(ptr, *extents)`, which a small launch
+  should use for contiguous tensors: describing one costs host time.
 
 ## Development
 

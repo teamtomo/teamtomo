@@ -52,9 +52,13 @@ from _common import (
     Image,
     InterpParams,
     Samples,
+    _contiguous_image,
+    _dptr,
     _image_layout,
-    _ptr,
+    _read_coords,
+    _read_image,
     _read_params,
+    _read_samples,
 )
 from _deform import DeformParams, deform_kernel, read_deform_params
 from _deform_grad import deform_backward_kernel
@@ -346,11 +350,12 @@ def sample_forward_gpu(
     var p = _read_params(params_obj)
     if p.n == 0:
         return PythonObject(0)
+    var strided = params_obj.strided
     var sess = session_obj.downcast_value_ptr[DeviceSession]()
     var ctx = sess[].ctx
-    var img = Image.from_python(addrs_obj[0])
-    var coords = Coords.from_python(addrs_obj[1])
-    var dst = _ptr(addrs_obj[2])
+    var img = _read_image(_dptr(addrs_obj[0]), strided, p)
+    var coords = _read_coords(_dptr(addrs_obj[1]), strided, p)
+    var dst = _dptr(addrs_obj[2])
     var sa = Int(py=addrs_obj[3])
     if sa != 0:
         sess[].ensure_stream(sa)
@@ -372,13 +377,14 @@ def sample_backward_gpu(
     var p = _read_params(params_obj)
     if p.n == 0:
         return PythonObject(0)
+    var strided = params_obj.strided
     var sess = session_obj.downcast_value_ptr[DeviceSession]()
     var ctx = sess[].ctx
-    var img = Image.from_python(addrs_obj[0])
-    var coords = Coords.from_python(addrs_obj[1])
-    var gout = Samples.from_python(addrs_obj[2])
-    var gimg = Image.from_python(addrs_obj[3])
-    var gcoords = _ptr(addrs_obj[4])
+    var img = _read_image(_dptr(addrs_obj[0]), strided, p)
+    var coords = _read_coords(_dptr(addrs_obj[1]), strided, p)
+    var gout = _read_samples(_dptr(addrs_obj[2]), strided, p)
+    var gimg = Image(_dptr(addrs_obj[3]), img.shape, img.strides)
+    var gcoords = _dptr(addrs_obj[4])
     var sa = Int(py=addrs_obj[5])
     if sa != 0:
         sess[].ensure_stream(sa)
@@ -403,12 +409,13 @@ def insert_forward_gpu(
     var p = _read_params(params_obj)
     if p.n == 0:
         return PythonObject(0)
+    var strided = params_obj.strided
     var sess = session_obj.downcast_value_ptr[DeviceSession]()
     var ctx = sess[].ctx
-    var values = Samples.from_python(addrs_obj[0])
-    var coords = Coords.from_python(addrs_obj[1])
-    var img = Image.from_python(addrs_obj[2])
-    var wimg = _ptr(addrs_obj[3])
+    var values = _read_samples(_dptr(addrs_obj[0]), strided, p)
+    var coords = _read_coords(_dptr(addrs_obj[1]), strided, p)
+    var img = _contiguous_image(_dptr(addrs_obj[2]), p)
+    var wimg = _dptr(addrs_obj[3])
     var sa = Int(py=addrs_obj[4])
     if sa != 0:
         sess[].ensure_stream(sa)
@@ -436,14 +443,15 @@ def insert_backward_gpu(
     var p = _read_params(params_obj)
     if p.n == 0:
         return PythonObject(0)
+    var strided = params_obj.strided
     var sess = session_obj.downcast_value_ptr[DeviceSession]()
     var ctx = sess[].ctx
-    var values = Samples.from_python(addrs_obj[0])
-    var coords = Coords.from_python(addrs_obj[1])
-    var gimg = Image.from_python(addrs_obj[2])
-    var gwimg = _ptr(addrs_obj[3])
-    var gvalues = _ptr(addrs_obj[4])
-    var gcoords = _ptr(addrs_obj[5])
+    var values = _read_samples(_dptr(addrs_obj[0]), strided, p)
+    var coords = _read_coords(_dptr(addrs_obj[1]), strided, p)
+    var gimg = _contiguous_image(_dptr(addrs_obj[2]), p)
+    var gwimg = _dptr(addrs_obj[3])
+    var gvalues = _dptr(addrs_obj[4])
+    var gcoords = _dptr(addrs_obj[5])
     var sa = Int(py=addrs_obj[6])
     if sa != 0:
         sess[].ensure_stream(sa)
@@ -587,10 +595,10 @@ def apply_deformation_field_gpu(
     var sum = Int(py=params_obj.sum) != 0
     var sess = session_obj.downcast_value_ptr[DeviceSession]()
     var ctx = sess[].ctx
-    var frames = _ptr(addrs_obj[0])
-    var shifts = _ptr(addrs_obj[1])
-    var dst = _ptr(addrs_obj[2])
-    var acc = _ptr(addrs_obj[3])
+    var frames = _dptr(addrs_obj[0])
+    var shifts = _dptr(addrs_obj[1])
+    var dst = _dptr(addrs_obj[2])
+    var acc = _dptr(addrs_obj[3])
     var sa = Int(py=addrs_obj[4])
     if sa != 0:
         sess[].ensure_stream(sa)
@@ -676,12 +684,12 @@ def _dispatch_deform_backward[
     need_frames: Bool,
     need_shifts: Bool,
 ) raises:
-    var frames = _ptr(addrs[0])
-    var shifts = _ptr(addrs[1])
-    var grad_out = _ptr(addrs[2])
-    var grad_acc = _ptr(addrs[3])
-    var dst = _ptr(addrs[4])
-    var grad_rows = _ptr(addrs[5])
+    var frames = _dptr(addrs[0])
+    var shifts = _dptr(addrs[1])
+    var grad_out = _dptr(addrs[2])
+    var grad_acc = _dptr(addrs[3])
+    var dst = _dptr(addrs[4])
+    var grad_rows = _dptr(addrs[5])
     if need_frames and need_shifts:
         _launch_deform_backward[kind, interp, True, True](
             ctx, stream, frames, shifts, grad_out, grad_acc, dst, grad_rows, p

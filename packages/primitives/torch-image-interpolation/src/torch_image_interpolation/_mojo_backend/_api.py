@@ -353,9 +353,13 @@ def sample_image(
     The kernel writes its ``(n, c)`` block straight into a tensor of that final
     shape, and the image and coordinates are read as they lie -- any strides,
     complex as interleaved float pairs -- so nothing is copied on the way in
-    (but see ``_ops._gather_source``) and no views are created on the way out.
+    and no views are created on the way out. Only an image whose voxels are
+    all apart in memory is copied, once for the forward and backward pass
+    (``_ops.pack_sparse``).
     """
     coords, batch_shape = _flatten_coordinates(coordinates, ndim)
+    if not image.is_contiguous():
+        image = _ops.pack_sparse(image)
     out_shape = (
         (*batch_shape, image.shape[0]) if image.ndim == ndim + 1 else batch_shape
     )

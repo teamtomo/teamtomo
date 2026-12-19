@@ -9,9 +9,11 @@ length 1):
     samples      [n, c, inner]      `Samples` (values read from the image / inserted)
     weights      [D_0, ..., D_{ndim-1}]   (real, insertion only)
 
-The inputs a kernel only reads arrive as `StridedTensor`s (see
+The inputs a kernel only reads are `StridedTensor`s (see
 `teamtomo_strided.mojo`) and may have any strides: a transposed, sliced,
-stepped, expanded or channels-last tensor is read in place. Outputs the caller
+expanded or channels-last tensor is read in place. Python describes only the
+inputs that are not contiguous (`KernelParams.strided`); the strides of the others
+follow from the extents (`_read_image`, `_read_coords`, `_read_samples`). Outputs the caller
 allocates -- the samples, the coordinate and value gradients, the weights --
 are contiguous and arrive as plain pointers (`F32Ptr`). An image that is
 written (inserted into, or an image gradient) has the layout of the image its
@@ -60,7 +62,7 @@ comptime CUBIC = 2
 #          in a kernel that takes bare pointers. With runtime strides the tap
 #          loops are the same, but the code around them isn't, and on CUDA the
 #          3D linear and 2D cubic gathers of contiguous inputs ran 8% and 13%
-#          slower.
+#          slower. CPU samples gain up to ~15% too.
 comptime STRIDED = 0
 comptime UNIT_X = 1
 comptime DENSE = 2
@@ -228,9 +230,48 @@ def _bare[rank: Int](ptr: F32Ptr) -> StridedTensor[DType.float32, rank]:
 
 
 @always_inline
-def _ptr(addr: PythonObject) raises -> F32Ptr:
-    """Typed float32 pointer from a raw address (CPU, or a device virtual address)."""
+def _ptr(t: PythonObject) raises -> F32Ptr:
+    """Typed float32 pointer to a contiguous CPU tensor's buffer."""
+    return F32Ptr(unsafe_from_address=Int(py=t.data_ptr()))
+
+
+@always_inline
+def _dptr(addr: PythonObject) raises -> F32Ptr:
+    """Typed float32 pointer into GPU memory from a raw device virtual address."""
     return F32Ptr(unsafe_from_address=Int(py=addr))
+
+
+# The inputs of a launch, from their addresses and `params.strided`: None if all
+# are contiguous, else how `(coords, image, samples)` lie, None for a contiguous
+# one. A launch of contiguous inputs reads one field more than one of bare pointers.
+
+
+def _read_coords(ptr: F32Ptr, strided: PythonObject, p: InterpParams) raises -> Coords:
+    if strided:
+        var arg = strided[0]
+        if arg:
+            return Coords.from_python(arg)
+    return Coords.contiguous(ptr, p.n, p.ndim)
+
+
+def _read_image(ptr: F32Ptr, strided: PythonObject, p: InterpParams) raises -> Image:
+    if strided:
+        var arg = strided[1]
+        if arg:
+            return Image.from_python(arg)
+    return _contiguous_image(ptr, p)
+
+
+def _read_samples(ptr: F32Ptr, strided: PythonObject, p: InterpParams) raises -> Samples:
+    if strided:
+        var arg = strided[2]
+        if arg:
+            return Samples.from_python(arg)
+    return Samples.contiguous(ptr, p.n, p.c, p.inner)
+
+
+def _contiguous_image(ptr: F32Ptr, p: InterpParams) -> Image:
+    return Image.contiguous(ptr, p.c, p.d0, p.d1, p.d2, p.inner)
 
 
 @always_inline

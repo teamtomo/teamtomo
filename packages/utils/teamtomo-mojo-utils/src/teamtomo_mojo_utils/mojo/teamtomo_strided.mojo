@@ -106,6 +106,23 @@ struct StridedTensor[dtype: DType, rank: Int](
             strides[a] = Int64(Int(py=strides_obj[a]))
         return Self(Self.Ptr(unsafe_from_address=Int(py=arg[0])), shape, strides)
 
+    @staticmethod
+    def contiguous(ptr: Self.Ptr, *extents: Int) -> Self:
+        """A contiguous tensor at `ptr`, one extent per axis.
+
+        For a tensor the Python side knows to be contiguous: its address is then
+        all it has to hand over, without the cost of describing it.
+        """
+        var shape = Self.Index(1)
+        var strides = Self.Index(0)
+        var stride = 1
+        comptime for j in range(Self.rank):
+            comptime a = Self.rank - 1 - j
+            shape[a] = Int64(extents[a])
+            strides[a] = Int64(stride)
+            stride *= extents[a]
+        return Self(ptr, shape, strides)
+
     # -- shape --------------------------------------------------------------
 
     @always_inline

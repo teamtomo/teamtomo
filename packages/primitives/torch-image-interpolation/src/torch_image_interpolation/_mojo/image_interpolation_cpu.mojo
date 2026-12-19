@@ -30,6 +30,7 @@ from teamtomo_spline import BSPLINE, CATMULL_ROM
 
 from _common import (
     CUBIC,
+    DENSE,
     LINEAR,
     NEAREST,
     STRIDED,
@@ -39,9 +40,13 @@ from _common import (
     Image,
     InterpParams,
     Samples,
+    _contiguous_image,
     _image_layout,
     _ptr,
+    _read_coords,
+    _read_image,
     _read_params,
+    _read_samples,
 )
 from _deform import (
     DeformParams,
@@ -297,10 +302,13 @@ def _sample_forward_ndim[layout: Int](img: Image, coords: Coords, samples: F32Pt
 def sample_forward(bufs: PythonObject, params_obj: PythonObject) raises -> PythonObject:
     """Interpolate: samples = image[coords]; bufs = (image, coords, samples)."""
     var p = _read_params(params_obj)
-    var img = Image.from_python(bufs[0])
-    var coords = Coords.from_python(bufs[1])
+    var strided = params_obj.strided
+    var img = _read_image(_ptr(bufs[0]), strided, p)
+    var coords = _read_coords(_ptr(bufs[1]), strided, p)
     var samples = _ptr(bufs[2])
-    if _image_layout(img, p) == UNIT_X:
+    if not strided:
+        _sample_forward_ndim[DENSE](img, coords, samples, p)
+    elif _image_layout(img, p) == UNIT_X:
         _sample_forward_ndim[UNIT_X](img, coords, samples, p)
     else:
         _sample_forward_ndim[STRIDED](img, coords, samples, p)
@@ -386,12 +394,15 @@ def sample_backward(
     valid buffer.
     """
     var p = _read_params(params_obj)
-    var img = Image.from_python(bufs[0])
-    var coords = Coords.from_python(bufs[1])
-    var gout = Samples.from_python(bufs[2])
-    var gimg = Image.from_python(bufs[3])
+    var strided = params_obj.strided
+    var img = _read_image(_ptr(bufs[0]), strided, p)
+    var coords = _read_coords(_ptr(bufs[1]), strided, p)
+    var gout = _read_samples(_ptr(bufs[2]), strided, p)
+    var gimg = Image(_ptr(bufs[3]), img.shape, img.strides)
     var gcoords = _ptr(bufs[4])
-    if _image_layout(img, p) == UNIT_X:
+    if not strided:
+        _sample_backward_ndim[DENSE](img, coords, gout, gimg, gcoords, p)
+    elif _image_layout(img, p) == UNIT_X:
         _sample_backward_ndim[UNIT_X](img, coords, gout, gimg, gcoords, p)
     else:
         _sample_backward_ndim[STRIDED](img, coords, gout, gimg, gcoords, p)
@@ -428,9 +439,10 @@ def insert_forward(bufs: PythonObject, params_obj: PythonObject) raises -> Pytho
     data). `weights` is only touched when `has_weights`.
     """
     var p = _read_params(params_obj)
-    var values = Samples.from_python(bufs[0])
-    var coords = Coords.from_python(bufs[1])
-    var img = Image.from_python(bufs[2])
+    var strided = params_obj.strided
+    var values = _read_samples(_ptr(bufs[0]), strided, p)
+    var coords = _read_coords(_ptr(bufs[1]), strided, p)
+    var img = _contiguous_image(_ptr(bufs[2]), p)
     var wimg = _ptr(bufs[3])
     if p.ndim == 3:
         if p.interp == NEAREST:
@@ -492,9 +504,10 @@ def insert_backward(
     `need_grad_coords` (using `grad_weights` too when `has_grad_weights`).
     """
     var p = _read_params(params_obj)
-    var values = Samples.from_python(bufs[0])
-    var coords = Coords.from_python(bufs[1])
-    var gimg = Image.from_python(bufs[2])
+    var strided = params_obj.strided
+    var values = _read_samples(_ptr(bufs[0]), strided, p)
+    var coords = _read_coords(_ptr(bufs[1]), strided, p)
+    var gimg = _contiguous_image(_ptr(bufs[2]), p)
     var gwimg = _ptr(bufs[3])
     var gvalues = _ptr(bufs[4])
     var gcoords = _ptr(bufs[5])
