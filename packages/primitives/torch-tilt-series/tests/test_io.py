@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import torch
+from torch_ctf import CTF
 
 from torch_tilt_series import (
     TiltSeries,
@@ -218,6 +219,7 @@ def test_from_warp_xml_reads_global_alignment(tmp_path):
     z_flip = torch.diag(torch.tensor([-1.0, 1.0, 1.0, 1.0]))
     assert torch.equal(tilt_series.levelled2tomo, z_flip)
     assert tilt_series.local_shifts_2d is None
+    assert tilt_series.ctf is None  # the CTF node has only a PixelSize
     assert TiltSeries.from_warp_xml(path).tilt_angles.shape == (3,)
 
 
@@ -348,14 +350,19 @@ def test_from_warp_xml_loads_ctf_grids(tmp_path):
     path = tmp_path / "TS_1.xml"
     path.write_text(_warp_xml(ctf=WARP_CTF, ctf_grids=WARP_CTF_GRIDS))
     ts = from_warp_xml(path)
-    assert torch.allclose(ts.defocus, torch.tensor([3.0, 3.5, 4.0]))
+    assert isinstance(ts.ctf, CTF)
+    assert torch.allclose(ts.ctf.defocus_um, torch.tensor([3.0, 3.5, 4.0]))
     # Warp's full DefocusDelta -> half of it
-    assert torch.allclose(ts.astigmatism, torch.tensor([0.1, -0.05, 0.0]))
-    assert torch.allclose(ts.astigmatism_angle, torch.tensor([10.0, 20.0, 30.0]))
-    assert torch.allclose(ts.phase_shift, torch.tensor([0.0, 45.0, 90.0]))  # pi->deg
-    assert ts.voltage == 200.0
-    assert torch.isclose(ts.spherical_aberration, torch.tensor(2.1))
-    assert torch.isclose(ts.amplitude_contrast, torch.tensor(0.1))
+    assert torch.allclose(ts.ctf.astigmatism_um, torch.tensor([0.1, -0.05, 0.0]))
+    assert torch.allclose(
+        ts.ctf.astigmatism_angle_degrees, torch.tensor([10.0, 20.0, 30.0])
+    )
+    assert torch.allclose(
+        ts.ctf.phase_shift_degrees, torch.tensor([0.0, 45.0, 90.0])
+    )  # pi->deg
+    assert ts.ctf.voltage_kev == 200.0
+    assert torch.isclose(ts.ctf.spherical_aberration_mm, torch.tensor(2.1))
+    assert torch.isclose(ts.ctf.amplitude_contrast_fraction, torch.tensor(0.1))
 
 
 def test_from_warp_xml_ctf_excluded_tilts_and_global_values(tmp_path):
@@ -367,14 +374,14 @@ def test_from_warp_xml_ctf_excluded_tilts_and_global_values(tmp_path):
         )
     )
     # the grid runs over every tilt in the file; excluded tilts are dropped after
-    assert torch.allclose(from_warp_xml(path).defocus, torch.tensor([3.0, 4.0]))
+    assert torch.allclose(from_warp_xml(path).ctf.defocus_um, torch.tensor([3.0, 4.0]))
 
     path.write_text(_warp_xml(ctf=WARP_CTF))
     ts = from_warp_xml(path)
-    assert torch.allclose(ts.defocus, torch.full((3,), 2.5))
-    assert torch.allclose(ts.astigmatism, torch.full((3,), 0.2))
-    assert torch.allclose(ts.astigmatism_angle, torch.full((3,), 70.0))
-    assert torch.allclose(ts.phase_shift, torch.full((3,), 90.0))
+    assert torch.allclose(ts.ctf.defocus_um, torch.full((3,), 2.5))
+    assert torch.allclose(ts.ctf.astigmatism_um, torch.full((3,), 0.2))
+    assert torch.allclose(ts.ctf.astigmatism_angle_degrees, torch.full((3,), 70.0))
+    assert torch.allclose(ts.ctf.phase_shift_degrees, torch.full((3,), 90.0))
 
 
 def test_from_warp_xml_absorbs_inverted_angles_into_geometry(tmp_path):
@@ -402,6 +409,6 @@ def test_from_warp_xml_absorbs_inverted_angles_into_geometry(tmp_path):
         inverted.project_points(points), normal.project_points(points), atol=1e-3
     )
     assert torch.allclose(inverted.scope_z(points), -normal.scope_z(points), atol=1e-3)
-    d_normal = calculate_defocus_at_points(normal, points) - normal.defocus
-    d_inverted = calculate_defocus_at_points(inverted, points) - inverted.defocus
+    d_normal = calculate_defocus_at_points(normal, points) - normal.ctf.defocus_um
+    d_inverted = calculate_defocus_at_points(inverted, points) - inverted.ctf.defocus_um
     assert torch.allclose(d_inverted, -d_normal, atol=1e-6)

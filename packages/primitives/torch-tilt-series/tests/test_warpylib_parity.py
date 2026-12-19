@@ -179,9 +179,13 @@ def test_ctf_matches_warpylib(tmp_path):
     def per_tilt(value):
         return torch.as_tensor(value, dtype=torch.float32).expand(n_points, N_TILTS)
 
-    assert torch.allclose(2 * ts.astigmatism, per_tilt(reference.defocus_delta))
-    assert torch.allclose(ts.astigmatism_angle, per_tilt(reference.defocus_angle))
-    assert torch.allclose(ts.phase_shift, 180 * per_tilt(reference.phase_shift))
+    assert torch.allclose(2 * ts.ctf.astigmatism_um, per_tilt(reference.defocus_delta))
+    assert torch.allclose(
+        ts.ctf.astigmatism_angle_degrees, per_tilt(reference.defocus_angle)
+    )
+    assert torch.allclose(
+        ts.ctf.phase_shift_degrees, 180 * per_tilt(reference.phase_shift)
+    )
 
     # square boxes only: warpylib's angle is in pixel-index space, which is the
     # physical angle only when height == width. warpylib's CTF has the

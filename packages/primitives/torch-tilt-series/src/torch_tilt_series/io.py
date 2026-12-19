@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
+from torch_ctf import CTF
 from torch_cubic_spline_grids import CubicBSplineGrid2d, CubicBSplineGrid3d
 
 from torch_tilt_series.tilt_series import LocalShiftFn, TiltSeries, _writable
@@ -255,13 +256,13 @@ def from_warp_xml(
     own callable instead. The 4-D `GridVolumeWarp` of M has no equivalent in
     `TiltSeries` and is ignored.
 
-    The CTF parameters of the `TiltSeries` (see `torch_tilt_series.ctf`) are
-    loaded when the XML has a `CTF` node with a `Defocus`, or a `GridCTF`:
-    voltage, Cs and
-    amplitude contrast from it, and per-tilt defocus, astigmatism, its angle
-    and the phase shift from `GridCTF`, `GridCTFDefocusDelta`,
-    `GridCTFDefocusAngle` and `GridCTFPhase`, evaluated per tilt as Warp does
-    (at the image centre), or from the `CTF` node when a grid is missing.
+    The `TiltSeries`' `ctf` (a `torch_ctf.CTF` with per-tilt fields, see
+    `torch_tilt_series.ctf`) is loaded when the XML has a `CTF` node with a
+    `Defocus`, or a `GridCTF`: voltage, Cs and amplitude contrast from the
+    node, and per-tilt defocus, astigmatism, its angle and the phase shift
+    from `GridCTF`, `GridCTFDefocusDelta`, `GridCTFDefocusAngle` and
+    `GridCTFPhase`, evaluated per tilt as Warp does (at the image centre), or
+    from the `CTF` node when a grid is missing.
     Defocus stays in micrometres; Warp's full `DefocusDelta` becomes half of
     it and the phase shift goes from units of pi to degrees. Warp's B-factors,
     dose weights, odd Zernikes / beam tilt and `MagnificationCorrection` are
@@ -315,7 +316,7 @@ def from_warp_xml(
     has_ctf = xml.ctf is not None and (
         "Defocus" in xml.ctf or xml.grids.get("GridCTF") is not None
     )
-    ctf = _warp_ctf(xml, idx_valid) if has_ctf else {}
+    ctf = _warp_ctf(xml, idx_valid) if has_ctf else None
 
     # Warp tomogram z -> sample z: z flip (zyxw).
     levelled2tomo = torch.diag(torch.tensor([-1.0, 1.0, 1.0, 1.0]))
@@ -351,7 +352,7 @@ def from_warp_xml(
         image_indices=idx_valid,
         pixel_spacing=pixel_spacing,
         device=device,
-        **ctf,
+        ctf=ctf,
     )
 
 
@@ -378,33 +379,33 @@ def _warp_per_tilt_grid(values: np.ndarray, n_tilts: int) -> np.ndarray:
         return grid(coords)[:, 0].double().numpy()
 
 
-def _warp_ctf(xml, tilt_indices: np.ndarray) -> dict:  # type: ignore[no-untyped-def]
-    """Warp/M `CTF` node + `GridCTF*` grids -> TiltSeries CTF fields."""
+def _warp_ctf(xml, tilt_indices: np.ndarray) -> CTF:  # type: ignore[no-untyped-def]
+    """Warp/M `CTF` node + `GridCTF*` grids -> a CTF with per-tilt fields."""
     params = xml.ctf
     n_tilts = len(xml.angles)
 
-    def per_tilt(grid_name: str, param_name: str, default: float) -> np.ndarray:
+    def per_tilt(grid_name: str, param_name: str, default: float) -> torch.Tensor:
         grid = xml.grids.get(grid_name)
         if grid is not None:
-            return _warp_per_tilt_grid(grid.values, n_tilts)[tilt_indices]
-        return np.full(len(tilt_indices), float(params.get(param_name, default)))
+            values = _warp_per_tilt_grid(grid.values, n_tilts)[tilt_indices]
+        else:
+            values = np.full(len(tilt_indices), float(params.get(param_name, default)))
+        return torch.as_tensor(values, dtype=torch.float32)
 
-    return {
-        "defocus": torch.as_tensor(per_tilt("GridCTF", "Defocus", 0.0)),
-        # Warp: defocus_u - defocus_v; here (defocus_u - defocus_v) / 2
-        "astigmatism": torch.as_tensor(
-            per_tilt("GridCTFDefocusDelta", "DefocusDelta", 0.0) / 2
-        ),
-        "astigmatism_angle": torch.as_tensor(
-            per_tilt("GridCTFDefocusAngle", "DefocusAngle", 0.0)
-        ),
+    def scalar(param_name: str, default: float) -> torch.Tensor:
+        return torch.tensor(float(params.get(param_name, default)))
+
+    return CTF(
+        defocus_um=per_tilt("GridCTF", "Defocus", 0.0),
+        voltage_kev=scalar("Voltage", 300.0),
+        spherical_aberration_mm=scalar("Cs", 2.7),
+        amplitude_contrast_fraction=scalar("Amplitude", 0.07),
         # Warp: units of pi; here degrees
-        "phase_shift": torch.as_tensor(per_tilt("GridCTFPhase", "PhaseShift", 0.0))
-        * 180.0,
-        "voltage": float(params.get("Voltage", 300.0)),
-        "spherical_aberration": float(params.get("Cs", 2.7)),
-        "amplitude_contrast": float(params.get("Amplitude", 0.07)),
-    }
+        phase_shift_degrees=per_tilt("GridCTFPhase", "PhaseShift", 0.0) * 180.0,
+        # Warp: defocus_u - defocus_v; here (defocus_u - defocus_v) / 2
+        astigmatism_um=per_tilt("GridCTFDefocusDelta", "DefocusDelta", 0.0) / 2,
+        astigmatism_angle_degrees=per_tilt("GridCTFDefocusAngle", "DefocusAngle", 0.0),
+    )
 
 
 def _warp_image_dimensions_angstrom(

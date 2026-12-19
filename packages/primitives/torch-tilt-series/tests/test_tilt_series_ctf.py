@@ -1,6 +1,8 @@
+from dataclasses import fields, replace
+
 import pytest
 import torch
-from torch_ctf import calculate_ctf_2d
+from torch_ctf import CTF, calculate_ctf_2d
 
 from torch_tilt_series import (
     TiltSeries,
@@ -10,28 +12,31 @@ from torch_tilt_series import (
 
 ANGLES = torch.tensor([-30.0, 0.0, 30.0])
 
-CTF = {
-    "defocus": torch.tensor([3.0, 3.2, 3.4]),
-    "astigmatism": torch.tensor([0.05, -0.03, 0.0]),
-    "astigmatism_angle": torch.tensor([20.0, 60.0, -45.0]),
-    "phase_shift": torch.tensor([0.0, 30.0, 90.0]),
-    "voltage": 300.0,
-    "spherical_aberration": 2.7,
-    "amplitude_contrast": 0.07,
-}
+
+def _ctf(**overrides):
+    parameters = {
+        "defocus_um": torch.tensor([3.0, 3.2, 3.4]),
+        "voltage_kev": torch.tensor(300.0),
+        "spherical_aberration_mm": torch.tensor(2.7),
+        "amplitude_contrast_fraction": torch.tensor(0.07),
+        "phase_shift_degrees": torch.tensor([0.0, 30.0, 90.0]),
+        "astigmatism_um": torch.tensor([0.05, -0.03, 0.0]),
+        "astigmatism_angle_degrees": torch.tensor([20.0, 60.0, -45.0]),
+    }
+    return CTF(**{**parameters, **overrides})
 
 
-def _tilt_series(**kwargs):
+def _tilt_series(ctf=None):
     return TiltSeries(
         tilt_angles=ANGLES,
         tilt_axis_angle=torch.tensor([85.0, 85.0, 85.0]),
         sample_translations=torch.zeros(3, 2),
-        **kwargs,
+        ctf=ctf,
     )
 
 
 def _with_ctf(**overrides):
-    return _tilt_series(**{**CTF, **overrides})
+    return _tilt_series(_ctf(**overrides))
 
 
 def test_scope_z_is_z_after_sample2scope():
@@ -45,62 +50,84 @@ def test_scope_z_is_z_after_sample2scope():
 
 def test_defocus_at_points_reference_plane_and_gradient_sign():
     ts = _with_ctf()
+    defocus_um = ts.ctf.defocus_um
     centre = torch.zeros(1, 3)
-    assert torch.allclose(calculate_defocus_at_points(ts, centre)[0], ts.defocus)
+    assert torch.allclose(calculate_defocus_at_points(ts, centre)[0], defocus_um)
     # +z (towards the source) is less underfocus; at zero tilt by exactly z
     above = torch.tensor([[500.0, 0.0, 0.0]])  # 500 A = 0.05 um
     defocus = calculate_defocus_at_points(ts, above)[0]
-    assert torch.isclose(defocus[1], ts.defocus[1] - 0.05)
+    assert torch.isclose(defocus[1], defocus_um[1] - 0.05)
     # a point off the tilt axis: same defocus at zero tilt, different when tilted
     off_axis = torch.tensor([[0.0, 0.0, 1000.0]])
     d = calculate_defocus_at_points(ts, off_axis)[0]
-    assert torch.isclose(d[1], ts.defocus[1])
-    assert not torch.isclose(d[0], ts.defocus[0])
+    assert torch.isclose(d[1], defocus_um[1])
+    assert not torch.isclose(d[0], defocus_um[0])
 
 
 def test_ctf_at_points_matches_torch_ctf():
     ts = _with_ctf()
+    ctf = ts.ctf
     points = torch.tensor([[200.0, 100.0, -300.0], [-400.0, 50.0, 800.0]])
-    ctf = calculate_ctf_at_points(ts, points, image_shape=(32, 40), pixel_spacing=4.0)
-    assert ctf.shape == (2, 3, 32, 21)
+    ctfs = calculate_ctf_at_points(ts, points, image_shape=(32, 40), pixel_spacing=4.0)
+    assert ctfs.shape == (2, 3, 32, 21)
     defocus = calculate_defocus_at_points(ts, points)
     for p in range(2):
         for t in range(3):
             expected = calculate_ctf_2d(
                 defocus=defocus[p, t],
-                astigmatism=ts.astigmatism[t],
-                astigmatism_angle=ts.astigmatism_angle[t],
+                astigmatism=ctf.astigmatism_um[t],
+                astigmatism_angle=ctf.astigmatism_angle_degrees[t],
                 voltage=300.0,
                 spherical_aberration=2.7,
                 amplitude_contrast=0.07,
-                phase_shift=ts.phase_shift[t],
+                phase_shift=ctf.phase_shift_degrees[t],
                 pixel_size=4.0,
                 image_shape=(32, 40),
                 rfft=True,
                 fftshift=False,
             )
-            assert torch.allclose(ctf[p, t], expected, atol=1e-5)
+            assert torch.allclose(ctfs[p, t], expected, atol=1e-5)
     # torch-ctf sign: -amplitude_contrast at zero frequency without phase shift
-    assert torch.isclose(ctf[0, 0, 0, 0], torch.tensor(-0.07), atol=1e-6)
+    assert torch.isclose(ctfs[0, 0, 0, 0], torch.tensor(-0.07), atol=1e-6)
     full = calculate_ctf_at_points(ts, points, (32, 40), 4.0, rfft=False)
     assert full.shape == (2, 3, 32, 40)
 
 
-def test_unset_astigmatism_and_phase_are_zero():
+def test_scalar_ctf_fields_are_shared_by_all_tilts():
     point = torch.tensor([[100.0, 200.0, 300.0]])
-    explicit = _with_ctf(
-        astigmatism=torch.zeros(3), astigmatism_angle=0.0, phase_shift=0.0
+    per_tilt = _with_ctf(
+        phase_shift_degrees=torch.full((3,), 20.0),
+        astigmatism_um=torch.full((3,), 0.02),
+        astigmatism_angle_degrees=torch.full((3,), 15.0),
     )
-    implicit = _with_ctf(astigmatism=None, astigmatism_angle=None, phase_shift=None)
+    scalar = _with_ctf(
+        phase_shift_degrees=torch.tensor(20.0),
+        astigmatism_um=torch.tensor(0.02),
+        astigmatism_angle_degrees=torch.tensor(15.0),
+    )
     assert torch.allclose(
-        calculate_ctf_at_points(explicit, point, (16, 16), 3.0),
-        calculate_ctf_at_points(implicit, point, (16, 16), 3.0),
+        calculate_ctf_at_points(per_tilt, point, (16, 16), 3.0),
+        calculate_ctf_at_points(scalar, point, (16, 16), 3.0),
     )
+
+
+def test_ctf_fields_must_be_scalar_or_per_tilt():
+    with pytest.raises(ValueError, match="defocus_um"):
+        _with_ctf(defocus_um=torch.tensor([3.0, 3.2]))
+    ts = _tilt_series()
+    with pytest.raises(ValueError, match="phase_shift_degrees"):
+        ts.ctf = _ctf(phase_shift_degrees=torch.zeros(3, 1))
+    ts.ctf = _ctf()  # assigning is checked like the constructor argument
+    assert torch.equal(ts.ctf.defocus_um, _ctf().defocus_um)
 
 
 def test_negative_astigmatism_is_positive_at_angle_plus_90():
-    a = _with_ctf(astigmatism=-0.04, astigmatism_angle=10.0)
-    b = _with_ctf(astigmatism=0.04, astigmatism_angle=100.0)
+    a = _with_ctf(
+        astigmatism_um=torch.tensor(-0.04), astigmatism_angle_degrees=torch.tensor(10.0)
+    )
+    b = _with_ctf(
+        astigmatism_um=torch.tensor(0.04), astigmatism_angle_degrees=torch.tensor(100.0)
+    )
     point = torch.tensor([[100.0, 200.0, 300.0]])
     ctf_a = calculate_ctf_at_points(a, point, (48, 48), 3.0)
     ctf_b = calculate_ctf_at_points(b, point, (48, 48), 3.0)
@@ -108,29 +135,48 @@ def test_negative_astigmatism_is_positive_at_angle_plus_90():
 
 
 def test_ctf_at_points_gradients_are_finite():
-    ts = _with_ctf(astigmatism=torch.zeros(3))  # zero: sqrt would give NaN
-    for name in CTF:
-        getattr(ts, name).requires_grad_(True)
+    ts = _with_ctf(astigmatism_um=torch.zeros(3))  # zero: sqrt would give NaN
+    names = [f.name for f in fields(ts.ctf) if getattr(ts.ctf, f.name) is not None]
+    for name in names:
+        getattr(ts.ctf, name).requires_grad_(True)
     points = torch.tensor([[100.0, 0.0, 500.0]], requires_grad=True)
     calculate_ctf_at_points(ts, points, (16, 16), 5.0).square().sum().backward()
     assert torch.isfinite(points.grad).all() and points.grad.abs().sum() > 0
-    for name in CTF:
-        assert torch.isfinite(getattr(ts, name).grad).all(), name
+    for name in names:
+        assert torch.isfinite(getattr(ts.ctf, name).grad).all(), name
 
 
-def test_ctf_fields_follow_copy_and_to():
+def test_ctf_follows_copy_and_to():
     ts = _with_ctf()
     copied = ts.copy()
-    copied.defocus[0] = 0.0
-    assert ts.defocus[0] == 3.0
-    assert copied.voltage == ts.voltage
-    ts.to("cpu")
-    assert ts.defocus.device.type == "cpu"
-    assert _tilt_series().copy().defocus is None
+    copied.ctf.defocus_um[0] = 0.0
+    assert ts.ctf.defocus_um[0] == 3.0
+    assert copied.ctf.voltage_kev == ts.ctf.voltage_kev
+    ts.to("meta")  # tensors on "meta" have a device but no data
+    assert all(
+        getattr(ts.ctf, f.name).device.type == "meta"
+        for f in fields(ts.ctf)
+        if getattr(ts.ctf, f.name) is not None
+    )
+    assert _tilt_series().copy().ctf is None
+
+
+def test_ctf_is_moved_to_the_tilt_series_device():
+    ctf = replace(_ctf(), envelope_B=torch.tensor(50.0))
+    ts = TiltSeries(
+        tilt_angles=ANGLES,
+        tilt_axis_angle=torch.tensor(85.0),
+        sample_translations=torch.zeros(3, 2),
+        ctf=ctf,
+        device="meta",
+    )
+    assert ts.ctf.defocus_um.device.type == "meta"
+    assert ts.ctf.envelope_B.device.type == "meta"
+    assert ctf.defocus_um.device.type == "cpu"
 
 
 def test_missing_ctf_raises():
-    with pytest.raises(ValueError, match="defocus"):
+    with pytest.raises(ValueError, match="ctf"):
         calculate_defocus_at_points(_tilt_series(), torch.zeros(1, 3))
-    with pytest.raises(ValueError, match="voltage"):
-        calculate_ctf_at_points(_with_ctf(voltage=None), torch.zeros(1, 3), (8, 8), 1.0)
+    with pytest.raises(ValueError, match="ctf"):
+        calculate_ctf_at_points(_tilt_series(), torch.zeros(1, 3), (8, 8), 1.0)

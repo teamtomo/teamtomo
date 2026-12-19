@@ -1,30 +1,31 @@
 """Defocus and CTFs at 3D positions in a tilt series.
 
-The CTF parameters are fields of `TiltSeries` (see its docstring and
-docs/ctf_conventions.md in this package):
+The CTF parameters are `TiltSeries.ctf`, a `torch_ctf.CTF` whose fields are
+scalars or one value per tilt (see docs/ctf_conventions.md in this package):
 
-- `defocus` and `astigmatism` in micrometres (as torch-ctf); geometry stays
-  in Angstroms
+- `defocus_um` and `astigmatism_um` in micrometres (as torch-ctf); geometry
+  stays in Angstroms
 - defocus > 0 is underfocus
-- `astigmatism` is `(defocus_u - defocus_v) / 2` and may be negative, which is
-  the same as the positive value at angle + 90 degrees
-- `astigmatism_angle`, in degrees, is the direction of `defocus_u` in the
-  detector frame: 0 along x (the last image axis, columns), positive angles
-  towards +y (the row axis, increasing row index)
-- `phase_shift` in degrees, `voltage` in kV, `spherical_aberration` in mm,
-  `amplitude_contrast` a fraction
-- `defocus[t]` is the defocus of tilt `t` at microscope z = 0, the plane
+- `astigmatism_um` is `(defocus_u - defocus_v) / 2` and may be negative,
+  which is the same as the positive value at angle + 90 degrees
+- `astigmatism_angle_degrees` is the direction of `defocus_u` in the detector
+  frame: 0 along x (the last image axis, columns), positive angles towards +y
+  (the row axis, increasing row index)
+- `phase_shift_degrees` in degrees, `voltage_kev` in kV,
+  `spherical_aberration_mm` in mm, `amplitude_contrast_fraction` a fraction
+- `defocus_um[t]` is the defocus of tilt `t` at microscope z = 0, the plane
   through the tilt axis and the tomogram centre. A point at height `z`
   (Angstroms, `TiltSeries.scope_z`, +z towards the electron source) has
-  defocus `defocus[t] - 1e-4 * z`: points further down the column are further
-  underfocus. The hand of the geometry decides the sign of the gradient; there
-  is no separate handedness flag.
+  defocus `defocus_um[t] - 1e-4 * z`: points further down the column are
+  further underfocus. The hand of the geometry decides the sign of the
+  gradient; there is no separate handedness flag.
 - the rendered CTF follows torch-ctf: `sin(chi)`, `-amplitude_contrast` at
   zero frequency, dark particles at underfocus (the negative of RELION's
   CTF)
 
-Dose weighting, B-factors, odd aberrations (beam tilt, odd Zernikes),
-anisotropic magnification and sample thickness are not modelled.
+Dose weighting, B-factors (including `envelope_B`), odd aberrations (beam
+tilt, odd Zernikes), anisotropic magnification and sample thickness are not
+modelled.
 """
 
 from typing import TYPE_CHECKING
@@ -33,19 +34,20 @@ import torch
 from torch_ctf import calculate_ctf_2d
 
 if TYPE_CHECKING:
+    from torch_ctf import CTF
+
     from torch_tilt_series.tilt_series import TiltSeries
 
 ANGSTROM_TO_MICROMETRE = 1e-4
 
 
-def _require(tilt_series: "TiltSeries", *names: str) -> list[torch.Tensor]:
-    missing = [name for name in names if getattr(tilt_series, name) is None]
-    if missing:
+def _require_ctf(tilt_series: "TiltSeries") -> "CTF":
+    if tilt_series.ctf is None:
         raise ValueError(
-            f"TiltSeries CTF parameter(s) not set: {', '.join(missing)} -> load "
-            "the TiltSeries with from_warp_xml, or set them on the TiltSeries"
+            "TiltSeries.ctf is not set -> load the TiltSeries with "
+            "from_warp_xml, or set tilt_series.ctf to a torch_ctf.CTF"
         )
-    return [getattr(tilt_series, name) for name in names]
+    return tilt_series.ctf
 
 
 def calculate_defocus_at_points(
@@ -57,7 +59,7 @@ def calculate_defocus_at_points(
     Parameters
     ----------
     tilt_series : TiltSeries
-        Tilt series with `defocus` set.
+        Tilt series with `ctf` set.
     points_zyx : torch.Tensor
         `(n_points, 3)` positions in tomogram space, in Angstroms relative to
         the tomogram centre (as for `TiltSeries.project_points`).
@@ -66,11 +68,11 @@ def calculate_defocus_at_points(
     -------
     defocus : torch.Tensor
         `(n_points, n_tilts)` defocus in micrometres, underfocus positive:
-        `tilt_series.defocus - 1e-4 * tilt_series.scope_z(points)`.
+        `tilt_series.ctf.defocus_um - 1e-4 * tilt_series.scope_z(points)`.
     """
-    (defocus,) = _require(tilt_series, "defocus")
+    ctf = _require_ctf(tilt_series)
     z = tilt_series.scope_z(points_zyx)  # (n_points, n_tilts), Angstroms
-    return defocus - ANGSTROM_TO_MICROMETRE * z
+    return ctf.defocus_um - ANGSTROM_TO_MICROMETRE * z
 
 
 def calculate_ctf_at_points(
@@ -85,14 +87,13 @@ def calculate_ctf_at_points(
 
     The CTF of each tilt image at each point: the defocus at the point
     (`calculate_defocus_at_points`) with that tilt's astigmatism and phase
-    shift (zero when not set). Differentiable with respect to the points, the
-    geometry and every CTF tensor of the tilt series.
+    shift. Differentiable with respect to the points, the geometry and every
+    tensor of `tilt_series.ctf`. `ctf.envelope_B` is not applied.
 
     Parameters
     ----------
     tilt_series : TiltSeries
-        Tilt series with `defocus`, `voltage`, `spherical_aberration` and
-        `amplitude_contrast` set.
+        Tilt series with `ctf` set.
     points_zyx : torch.Tensor
         `(n_points, 3)` positions in tomogram space, in Angstroms relative to
         the tomogram centre.
@@ -113,25 +114,21 @@ def calculate_ctf_at_points(
         w)` CTF values, in torch-ctf's sign convention (`-amplitude_contrast`
         at zero frequency).
     """
-    voltage, spherical_aberration, amplitude_contrast = _require(
-        tilt_series, "voltage", "spherical_aberration", "amplitude_contrast"
-    )
+    ctf = _require_ctf(tilt_series)
     defocus = calculate_defocus_at_points(tilt_series, points_zyx)
     shape = defocus.shape  # (n_points, n_tilts)
 
-    def per_point_tilt(value: torch.Tensor | None) -> torch.Tensor:
-        if value is None:
-            return defocus.new_zeros(shape)
-        return torch.broadcast_to(value, shape)
+    def per_point_tilt(value: torch.Tensor) -> torch.Tensor:
+        return torch.broadcast_to(value.to(defocus), shape)
 
     return calculate_ctf_2d(
         defocus=defocus,
-        astigmatism=per_point_tilt(tilt_series.astigmatism),
-        astigmatism_angle=per_point_tilt(tilt_series.astigmatism_angle),
-        voltage=voltage,
-        spherical_aberration=spherical_aberration,
-        amplitude_contrast=amplitude_contrast,
-        phase_shift=per_point_tilt(tilt_series.phase_shift),
+        astigmatism=per_point_tilt(ctf.astigmatism_um),
+        astigmatism_angle=per_point_tilt(ctf.astigmatism_angle_degrees),
+        voltage=ctf.voltage_kev,
+        spherical_aberration=ctf.spherical_aberration_mm,
+        amplitude_contrast=ctf.amplitude_contrast_fraction,
+        phase_shift=per_point_tilt(ctf.phase_shift_degrees),
         pixel_size=pixel_spacing,
         image_shape=image_shape,
         rfft=rfft,
