@@ -39,6 +39,7 @@ from std.sys import simd_width_of
 
 from max.gpu import barrier
 
+from teamtomo_cubic import KEYS_T0, KEYS_T1, KEYS_T2, KEYS_T3, keys_taps
 from teamtomo_spline import (
     F32Ptr,
     I4,
@@ -168,12 +169,10 @@ def _horner[w: Int](c: W4, t: SIMD[DType.float32, w]) -> SIMD[DType.float32, w]:
 
 # The Keys weights of the taps at offsets -1, 0, 1, 2 as cubics in `t`: the
 # weights are `KEYS_0 + KEYS_1 t + KEYS_2 t^2 + KEYS_3 t^3`.
-comptime KEYS_0 = W4(0.0, 1.0, 0.0, 0.0)
-comptime KEYS_1 = W4(CUBIC_A, 0.0, -CUBIC_A, 0.0)
-comptime KEYS_2 = W4(
-    -2.0 * CUBIC_A, -(CUBIC_A + 3.0), 2.0 * CUBIC_A + 3.0, CUBIC_A
-)
-comptime KEYS_3 = W4(CUBIC_A, CUBIC_A + 2.0, -(CUBIC_A + 2.0), -CUBIC_A)
+comptime KEYS_0 = KEYS_T0
+comptime KEYS_1 = KEYS_T1[CUBIC_A]
+comptime KEYS_2 = KEYS_T2[CUBIC_A]
+comptime KEYS_3 = KEYS_T3[CUBIC_A]
 
 
 @always_inline
@@ -183,13 +182,9 @@ def _cubic_taps[
     """Keys weights of the taps at offsets -1, 0, 1, 2 from `floor(x)`.
 
     `t = x - floor(x)`. The same values as `_common._cubic_kernel(t + 1 - k)`,
-    branch-free: on each tap the kernel's argument stays on one piece of it, a
-    fixed cubic in `t`.
+    branch-free (see `teamtomo_cubic.keys_taps`).
     """
-    var out = Array[SIMD[DType.float32, w], 4](fill=SIMD[DType.float32, w](0))
-    comptime for k in range(4):
-        out[k] = ((KEYS_3[k] * t + KEYS_2[k]) * t + KEYS_1[k]) * t + KEYS_0[k]
-    return out^
+    return keys_taps[CUBIC_A, w](t)
 
 
 @always_inline
