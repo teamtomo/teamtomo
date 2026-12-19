@@ -18,6 +18,9 @@ from torch_fourier_filter.envelopes import b_envelope
 from torch_grid_utils.fftfreq_grid import spatial_frequency_to_fftfreq
 
 from torch_ctf_estimation.estimate_ctf_2d.ctf_loss_2d import compute_ctf2_t
+from torch_ctf_estimation.estimate_ctf_2d.estimate_ctf_2d_utils import (
+    _fold_gradient_direction,
+)
 from torch_ctf_estimation.utils.fitting_bounds import resolve_defocus_bounds
 
 if TYPE_CHECKING:
@@ -137,6 +140,8 @@ def search_linear_gradient_2d(
         fftshifted. Averaged over ``t``.
     normalised_patch_positions : torch.Tensor
         ``(t, gh, gw, 3)`` positions in [0, 1]; those of the first frame are used.
+        The patch centres must not be collinear (``gh`` and ``gw`` at least 2):
+        along a line only the gradient's component along that line is defined.
     defocus_um : float
         Whole-image defocus (the 1D estimate). The centre defocus is searched
         within 0.4 um of it.
@@ -167,12 +172,24 @@ def search_linear_gradient_2d(
     -------
     tuple[float, float, float]
         ``(defocus_0, gradient_magnitude, gradient_angle)`` in um, um per normalised
-        unit and degrees in ``[0, 360)``: the linear model's parameters.
+        unit and degrees: the linear model's parameters, with the angle folded into
+        ``[0, 180)`` and the magnitude signed, as in :class:`LinearDefocusModel`.
+
+    Raises
+    ------
+    ValueError
+        If the patch centres are collinear.
     """
     device, dtype = patch_power_spectra.device, patch_power_spectra.dtype
     ph, pw = patch_power_spectra.shape[-2:]
     patches = patch_power_spectra.mean(dim=0).reshape(-1, ph, pw)
     offsets = normalised_patch_positions[0].reshape(-1, 3)[:, 1:].to(dtype) - 0.5
+    # on the CPU: MPS has no SVD
+    centred = (offsets - offsets.mean(dim=0)).float().cpu()
+    if int(torch.linalg.matrix_rank(centred)) < 2:
+        raise ValueError(
+            "patch centres are collinear, so they cannot define a defocus plane"
+        )
     max_gradient = math.tan(math.radians(_MAX_TILT_DEG)) * image_extent_angstroms * 1e-4
     lower, upper = resolve_defocus_bounds(defocus_bounds_microns)
 
@@ -224,4 +241,6 @@ def search_linear_gradient_2d(
                 float(gradients[g]),
                 angle_deg,
             )
-    return best[1:]
+    _score, centre, gradient, angle_deg = best
+    angle_deg, gradient = _fold_gradient_direction(angle_deg, gradient)
+    return centre, gradient, angle_deg

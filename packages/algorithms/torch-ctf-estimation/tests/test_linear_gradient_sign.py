@@ -1,19 +1,29 @@
 """The linear defocus model must report a gradient that reproduces the fitted field."""
 
+import importlib
 import math
 
 import pytest
 import torch
 from torch_ctf import calculate_ctf_2d
 
-from torch_ctf_estimation.estimate_ctf import estimate_ctf
-from torch_ctf_estimation.models import CTFFittingParams, OpticalParams
+from torch_ctf_estimation.estimate_ctf import _tilt_corrected_mean_ps, estimate_ctf
+from torch_ctf_estimation.estimate_ctf_2d import search_linear_gradient_2d
+from torch_ctf_estimation.models import (
+    CTFFittingParams,
+    LinearDefocusModel,
+    OpticalParams,
+)
+from torch_ctf_estimation.utils.patches import extract_ctf_patches
 
 PIXEL_SPACING = 2.0
 SIDELENGTH = 768
 BLOCKS = 12
 DEFOCUS_0 = 2.0
 GRADIENT = 0.6  # µm per normalised unit
+
+# the package re-exports the function under the module's name
+estimate_ctf_module = importlib.import_module("torch_ctf_estimation.estimate_ctf")
 
 
 def _linear_defocus(
@@ -181,23 +191,280 @@ def test_linear_model_reproduces_gradient_direction(
     assert fitted == pytest.approx(expected, abs=0.06)
 
 
-@pytest.mark.parametrize("seed", [0, 1])
-def test_steep_tilt_is_not_fitted_as_astigmatism(seed):
+def _patch_positions(gh: int, gw: int) -> torch.Tensor:
+    """``(1, gh, gw, 3)`` normalised positions ``(t, row, col)`` of a patch grid."""
+    rows = torch.linspace(0.0, 1.0, gh + 2)[1:-1]
+    cols = torch.linspace(0.0, 1.0, gw + 2)[1:-1]
+    grid_rows, grid_cols = torch.meshgrid(rows, cols, indexing="ij")
+    return torch.stack([torch.full_like(grid_rows, 0.5), grid_rows, grid_cols], dim=-1)[
+        None
+    ]
+
+
+def _ctf2_patches(
+    positions: torch.Tensor, model_angle_deg: float, sidelength: int = 128
+) -> torch.Tensor:
+    """Noise-free CTF^2 spectra ``(1, gh, gw, h, w // 2 + 1)`` at the local defocus."""
+    _t, gh, gw, _ = positions.shape
+    spectra = torch.empty(1, gh, gw, sidelength, sidelength // 2 + 1)
+    for i in range(gh):
+        for j in range(gw):
+            _, row, col = positions[0, i, j].tolist()
+            ctf = calculate_ctf_2d(
+                defocus=_linear_defocus(model_angle_deg, row, col),
+                astigmatism=0.0,
+                astigmatism_angle=0.0,
+                voltage=300.0,
+                spherical_aberration=2.7,
+                amplitude_contrast=0.1,
+                phase_shift=0.0,
+                pixel_size=PIXEL_SPACING,
+                image_shape=(sidelength, sidelength),
+                rfft=True,
+                fftshift=False,
+            )
+            spectra[0, i, j] = ctf**2
+    return spectra
+
+
+def _search(spectra: torch.Tensor, positions: torch.Tensor):
+    return search_linear_gradient_2d(
+        patch_power_spectra=spectra,
+        normalised_patch_positions=positions,
+        defocus_um=DEFOCUS_0,
+        # 1 um, so that GRADIENT is a tilt of 31 degrees (the search stops at 70)
+        image_extent_angstroms=1.0e4,
+        phase_shift_deg=0.0,
+        frequency_fit_range_angstroms=(30.0, 8.0),
+        pixel_spacing_angstroms=PIXEL_SPACING,
+        voltage_kev=300.0,
+        spherical_aberration_mm=2.7,
+        amplitude_contrast_fraction=0.1,
+        image_shape=(spectra.shape[-2], spectra.shape[-2]),
+    )
+
+
+@pytest.mark.parametrize("model_angle_deg", [60.0, 240.0])
+def test_search_returns_the_folded_linear_model(model_angle_deg):
+    """The searched plane is in the linear model's convention: angle in [0, 180)."""
+    positions = _patch_positions(3, 3)
+    defocus_0, magnitude, angle = _search(
+        _ctf2_patches(positions, model_angle_deg), positions
+    )
+    assert 0.0 <= angle < 180.0
+    # 240 degrees folds to 60 with a negative magnitude
+    assert magnitude * (1.0 if model_angle_deg < 180.0 else -1.0) > 0.0
+    assert defocus_0 == pytest.approx(DEFOCUS_0, abs=0.02)
+    # the same gradient vector, to within the search's 5 degree and 0.04 um steps
+    fitted = (
+        magnitude * math.cos(math.radians(angle)),
+        magnitude * math.sin(math.radians(angle)),
+    )
+    expected = (
+        GRADIENT * math.cos(math.radians(model_angle_deg)),
+        GRADIENT * math.sin(math.radians(model_angle_deg)),
+    )
+    assert fitted == pytest.approx(expected, abs=0.08)
+
+
+@pytest.mark.parametrize(("gh", "gw"), [(1, 7), (7, 1)])
+def test_search_rejects_collinear_patches(gh, gw):
+    """One row or column of patches only defines the gradient along that line."""
+    positions = _patch_positions(gh, gw)
+    with pytest.raises(ValueError, match="collinear"):
+        _search(_ctf2_patches(positions, 30.0), positions)
+
+
+def test_single_row_of_patches_skips_the_gradient_search(monkeypatch):
+    """estimate_ctf only searches the plane when the patch grid is at least 2x2."""
+
+    def _fail(**_kwargs):
+        raise AssertionError("searched the gradient on a single row of patches")
+
+    monkeypatch.setattr(estimate_ctf_module, "search_linear_gradient_2d", _fail)
+    image = _tilted_ctf_image(30.0)[:160]  # one row of 128 px patches
+    _mean_ps, _result1d, result2d = estimate_ctf(
+        image,
+        OpticalParams(
+            pixel_spacing_angstroms=PIXEL_SPACING,
+            amplitude_contrast_fraction=0.1,
+            target_pixel_spacing_angstroms=PIXEL_SPACING,
+        ),
+        CTFFittingParams(
+            defocus_grid_resolution=(1, 1, 1),
+            frequency_fit_range_angstroms=(30.0, 5.0),
+            defocus_range_microns=(0.5, 4.0),
+            patch_sidelength=128,
+            defocus_model="linear",
+            n_iterations_2d=5,
+        ),
+        device=torch.device("cpu"),
+    )
+    assert result2d.defocus_model_type == "linear"
+    _patches, centers, _shape, _whole = extract_ctf_patches(
+        image[None], patch_sidelength=128, defocus_grid_resolution=(1, 1, 1)
+    )
+    assert centers.shape[1] == 1
+    assert centers.shape[2] > 1
+
+
+def test_zero_searched_gradient_keeps_the_fit_defaults(monkeypatch):
+    """With no gradient found, the fit keeps its own gradient start and steps."""
+    calls = []
+
+    def _flat(**kwargs):
+        return kwargs["defocus_um"], 0.0, 0.0
+
+    def _spy(**kwargs):
+        calls.append(kwargs)
+        return real_estimate_ctf_2d(**kwargs)
+
+    real_estimate_ctf_2d = estimate_ctf_module.estimate_ctf_2d
+    monkeypatch.setattr(estimate_ctf_module, "search_linear_gradient_2d", _flat)
+    monkeypatch.setattr(estimate_ctf_module, "estimate_ctf_2d", _spy)
+    estimate_ctf(
+        _tilted_ctf_image(30.0, gradient=0.0),
+        OpticalParams(
+            pixel_spacing_angstroms=PIXEL_SPACING,
+            amplitude_contrast_fraction=0.1,
+            target_pixel_spacing_angstroms=PIXEL_SPACING,
+        ),
+        CTFFittingParams(
+            defocus_grid_resolution=(1, 3, 3),
+            frequency_fit_range_angstroms=(30.0, 5.0),
+            defocus_range_microns=(0.5, 4.0),
+            patch_sidelength=128,
+            defocus_model="linear",
+            n_iterations_2d=5,
+        ),
+        device=torch.device("cpu"),
+    )
+    (kwargs,) = calls
+    assert "defocus_gradient_angle_lr" not in kwargs
+    assert "initial_defocus_gradient_magnitude" not in kwargs
+
+
+def _quadratic_patches(
+    positions: torch.Tensor,
+    gradient: LinearDefocusModel,
+    sidelength: int,
+    axis_mask: torch.Tensor | None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Spectra ``d_local * |k|^2``, which rescale to ``d_0 * |k|^2``; and ``|k|^2``.
+
+    Thin-specimen Thon rings depend on ``defocus * |k|^2``, so this is how a patch
+    spectrum changes with defocus. Masked pixels hold -1, as the laser-axis strips do
+    after background subtraction.
+    """
+    k2 = (torch.fft.fftfreq(sidelength)[:, None] ** 2) + (
+        torch.fft.rfftfreq(sidelength)[None, :] ** 2
+    )
+    angle = math.radians(gradient.defocus_gradient_angle)
+    offsets = positions[0, ..., 1:] - 0.5
+    local = gradient.defocus_0 + gradient.defocus_gradient_magnitude * (
+        offsets[..., 0] * math.cos(angle) + offsets[..., 1] * math.sin(angle)
+    )
+    spectra = local[..., None, None] * k2
+    if axis_mask is not None:
+        spectra = torch.where(axis_mask > 0.5, spectra, torch.full_like(spectra, -1.0))
+    return spectra[None], k2
+
+
+@pytest.mark.parametrize("magnitude", [0.6, 1.84])
+@pytest.mark.parametrize("with_axis_mask", [False, True])
+def test_tilt_corrected_mean_uses_only_valid_reads(magnitude, with_axis_mask):
+    """Each rescaled patch counts only where it read real, unmasked data.
+
+    Patches whose spectrum would be rescaled beyond a factor of 2 are left out
+    (magnitude 1.84 puts a row of patches at 0.04 um, a factor of 3.5), reads
+    beyond Nyquist are not clamped onto the edge, and reads of the laser-axis strips
+    are left out, so every valid pixel of the mean is ``d_0 * |k|^2``.
+    """
+    sidelength = 64
+    positions = _patch_positions(3, 3)
+    gradient = LinearDefocusModel(
+        defocus_0=0.5, defocus_gradient_magnitude=magnitude, defocus_gradient_angle=0.0
+    )
+    axis_mask = None
+    if with_axis_mask:
+        axis_mask = torch.ones(sidelength, sidelength // 2 + 1)
+        axis_mask[:, :3] = 0.0
+    spectra, k2 = _quadratic_patches(positions, gradient, sidelength, axis_mask)
+    result = _tilt_corrected_mean_ps(
+        patch_ps=spectra,
+        positions=positions,
+        gradient=gradient,
+        defocus_bounds=(0.0, 10.0),
+        axis_mask=axis_mask,
+        patch_shape=(sidelength, sidelength),
+    )
+    assert result is not None
+    valid = (result.mask > 0.5) & (k2 > 0.01)
+    expected = gradient.defocus_0 * k2
+    assert valid.float().mean() > 0.5
+    torch.testing.assert_close(
+        result.power_spectrum[valid], expected[valid], rtol=0.03, atol=0.0
+    )
+    if axis_mask is not None:
+        assert not result.mask[axis_mask < 0.5].any()
+
+
+def test_tilt_corrected_mean_falls_back_when_most_patches_are_near_focus():
+    """Too few patches within a factor of 2 of the centre defocus gives None.
+
+    The rows of patches sit at -1.5, 0.5 and 2.5 um. The first is clamped to the
+    defocus bounds rather than folded to +1.5 um (which would be kept), and the last
+    is rescaled by a factor of 0.45, so only one row of three is left.
+    """
+    positions = _patch_positions(3, 3)
+    gradient = LinearDefocusModel(
+        defocus_0=0.5, defocus_gradient_magnitude=8.0, defocus_gradient_angle=0.0
+    )
+    spectra, _k2 = _quadratic_patches(positions, gradient, 32, None)
+    assert (
+        _tilt_corrected_mean_ps(
+            patch_ps=spectra,
+            positions=positions,
+            gradient=gradient,
+            defocus_bounds=(0.0, 10.0),
+            axis_mask=None,
+            patch_shape=(32, 32),
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("seed", "model_angle_deg", "noise_std", "fix_defocus_0_from_1x1", "axis_tol"),
+    [
+        (0, 90.0, 4.0, False, 5.0),
+        (1, 90.0, 4.0, False, 5.0),
+        (0, 90.0, 4.0, True, 5.0),
+        (0, 62.0, 1.0, False, 1.0),
+    ],
+)
+def test_steep_tilt_is_not_fitted_as_astigmatism(
+    seed, model_angle_deg, noise_std, fix_defocus_0_from_1x1, axis_tol
+):
     """A noisy image of a specimen tilted by 60 degrees, without astigmatism.
 
     The astigmatism search used to run on the patch-mean spectrum, which the defocus
     gradient smears: it returned a false astigmatism above 0.1 um, and the linear fit
-    stayed near zero gradient (a specimen tilt of about 20 degrees).
+    stayed near zero gradient (a specimen tilt of about 20 degrees). With
+    ``linear_fix_defocus_0_from_1x1`` the 1x1 fit must not bring the smeared mean back.
+    62 degrees is off the search's 5 degree grid, so the fit must refine the
+    direction; it runs at lower noise, where the fit is accurate to well under the
+    grid step (at noise 4 the axis scatters by about 4 degrees for any start).
     """
     sidelength = 1536
     tilt_deg = 60.0
     extent_um = (sidelength - 1) * PIXEL_SPACING * 1e-4
     image = _tilted_ctf_image(
-        90.0,
+        model_angle_deg,
         seed=seed,
         sidelength=sidelength,
         gradient=math.tan(math.radians(tilt_deg)) * extent_um,
-        noise_std=4.0,
+        noise_std=noise_std,
     )
     _mean_ps, _result1d, result2d = estimate_ctf(
         image,
@@ -211,8 +478,14 @@ def test_steep_tilt_is_not_fitted_as_astigmatism(seed):
             frequency_fit_range_angstroms=(40.0, 5.0),
             defocus_range_microns=(0.5, 6.0),
             defocus_model="linear",
+            linear_fix_defocus_0_from_1x1=fix_defocus_0_from_1x1,
         ),
         device=torch.device("cpu"),
     )
     assert result2d.tilt_magnitude_deg == pytest.approx(tilt_deg, abs=3.0)
     assert result2d.astigmatism < 0.03
+    # the model's gradient runs along (col, row) = (sin a, cos a); the tilt axis
+    # angle is that direction measured from +x (columns) towards +y (rows)
+    expected_axis = (90.0 - model_angle_deg) % 180.0
+    axis_error = (result2d.tilt_axis_angle_deg - expected_axis + 90.0) % 180.0 - 90.0
+    assert abs(axis_error) < axis_tol
