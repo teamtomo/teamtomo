@@ -1,4 +1,4 @@
-# Fast implementations of algorithms, with the plain-torch reference as the source of truth
+# Fast implementations of algorithms, checked against a plain-torch reference
 
 Status: proposal + proof of concept on `packages/algorithms/torch-reconstruct-tomogram`.
 Measured on an Apple M4 Pro (10 performance cores,
@@ -6,8 +6,8 @@ Measured on an Apple M4 Pro (10 performance cores,
 
 **Outcome (see section 6):** the restructured torch pipeline replaced the
 reference in the package; there is no backend switch. The old
-pipeline lives on as the slow test oracle (`tests/_oracle.py`) that the parity
-tests and benchmarks compare against. Sections 4-5 describe the PoC as it
+pipeline lives on as the slow test reference (`tests/_reference.py`) that the
+parity tests and benchmarks compare against. Sections 4-5 describe the PoC as it
 was built (with `"reference"`/`"fused"` backends), and section 5 remains the
 pattern for the first algorithm that needs a kernel.
 
@@ -97,6 +97,9 @@ now the package's `reconstruct.py`):
 
 ## 4. Proof of concept: results
 
+The PoC's `bench_reconstruct.py` and `bench_ab.py` are since merged into one
+`benchmarks/bench.py` in the package.
+
 `uv run python benchmarks/bench_reconstruct.py --devices cpu mps` (each row its own
 process; tomogram at `batch_size=16` for both implementations so memory is
 compared like for like; subvolumes: reference unbatched (its only mode), fused
@@ -108,7 +111,7 @@ between identical calls. Each row below is a single run; read the ratios in the
 interleaved A/B table, not the absolute times. The idle-machine re-run is at
 the end of this section; CUDA is still to do.
 
-Interleaved A/B (`benchmarks/bench_ab.py`, 5 alternating pairs in one process,
+Interleaved A/B (`bench_ab.py`, 5 alternating pairs in one process,
 median of per-pair ratios; tomogram = 128 x 1024 x 1024 slab, 512 patches, batch 16;
 subvolumes = 48 x 96^3):
 
@@ -119,7 +122,7 @@ subvolumes = 48 x 96^3):
 | 48 subvolumes | CPU | 5.12 | 1.97 | 1.64x (1.39-7.4) |
 | 48 subvolumes | MPS | 17.5 | 14.8 | 1.13x (0.67-3.0), GPU heavily contended |
 
-Full matrix (`benchmarks/bench_reconstruct.py`; realistic sizes; tomogram
+Full matrix (`bench_reconstruct.py`; realistic sizes; tomogram
 512 x 1024 x 1024 from 41 x 1024^2 at `batch_size=16` for both; 128 subvolumes of
 96^3, reference unbatched since it has no batching, fused budget-chunked; peak memory
 above the loaded images, and the tomogram output alone is 2 GB):
@@ -152,10 +155,10 @@ above the loaded images, and the tomogram output alone is 2 GB):
 | subvolumes | mps | auto | compiled-fused | 1.70 | 7.57 | 3.31 |
 
 Re-run on the idle machine (load average 2.2 at start), after the merge: the
-package against the oracle, `benchmarks/bench_ab.py --pairs 5`, same sizes
-(`benchmarks/results/m4pro_ab.md` in the package):
+package against the test reference, `bench_ab.py --pairs 5` (since merged into
+the package's `benchmarks/bench.py`), same sizes:
 
-| case | device | oracle (median s) | package (median s) | speed-up (median, range) |
+| case | device | reference (median s) | package (median s) | speed-up (median, range) |
 |---|---|---:|---:|---|
 | tomogram slab | CPU | 17.98 | 11.77 | 1.52x (1.52-1.53) |
 | tomogram slab | MPS | 3.12 | 1.77 | 1.76x (1.75-1.77) |
@@ -194,7 +197,7 @@ src/<pkg>/
   _backend/_mojo/       # only if a kernel is proven to pay; same KernelLoader machinery as primitives
 tests/
   test_<pkg>.py          # behaviour tests: run on EVERY implementation (autouse param fixture)
-  test_backend_parity.py # case matrix x implementation x device x primitive backend vs ground truth
+  test_backend_parity.py # case matrix x implementation x device x primitive backend vs the reference
 benchmarks/
   bench_<op>.py, profile_stages.py, results/<machine>.md
 ```
@@ -206,7 +209,7 @@ say `"reference"` rather than `"torch"` because the fast path is usually also
 torch. The algorithm backend is **independent of the primitives' backends**:
 the algorithm never reaches into a primitive's private kernels; if a fast path
 needs something a primitive can't do, that becomes a primitive feature (option d1).
-The all-torch ground truth is `reference` + every primitive on `"torch"`.
+The all-torch expected values come from `reference` + every primitive on `"reference"`.
 
 **Fallback rules.** Each fast implementation has `_unsupported_reason(...)`;
 `auto` runs it when that's `None`, else the reference (warning once via
@@ -232,7 +235,7 @@ compute and can't drift in argument semantics.
 - *not* part of the contract: chunking, intermediate layout, peak memory, which
   primitive backend runs. Peak memory is tracked by the benchmark, not by tests.
 
-**Parity tests.** Ground truth = reference on CPU with primitives on torch.
+**Parity tests.** Expected values = reference on CPU with primitives on `"reference"`.
 One case matrix (dicts of arguments) shared by value, gradient and tomogram
 tests, parametrised over implementation x device (skip with reason where
 unavailable) x primitive backend. The existing behaviour suite is parametrised
@@ -241,8 +244,9 @@ reference's internals pin `use_backend("reference")` themselves.
 
 **Stopping drift as the reference evolves.**
 
-1. The oracle is the *live* reference, never a frozen copy: when the reference
-   changes, the fast path's target changes with it and parity tests fail.
+1. The test reference is the *live* reference, never a frozen copy: when the
+   reference changes, the fast path's target changes with it and parity tests
+   fail.
 2. Behaviour/property tests (delta -> peak at the right voxel, odd-size centring,
    chunk invariance, preprocessed-identically) run on every implementation.
 3. **Reference fingerprint tripwire** (`test_reference_unchanged_since_fused_was_checked`):
@@ -253,9 +257,19 @@ reference's internals pin `use_backend("reference")` themselves.
 4. Golden outputs (small stored volumes) only for the *reference itself*, to make
    intended changes of results explicit in review; not used to test fast paths.
 5. When a fast path is plain torch and replaces the reference outright (as
-   here), the previous pipeline moves to `tests/_oracle.py`: the parity tests
-   hold the package to it, and a change of behaviour goes into the oracle
+   here), the previous pipeline moves to `tests/_reference.py`: the parity tests
+   hold the package to it, and a change of behaviour goes into the reference
    first. No fingerprint is needed.
+
+**The reference is a readable spec, not ground truth.** It can be wrong like
+any code; what it buys is that the behaviour is written down once in the
+plainest form, so a fast path's restructuring can be checked against it case by
+case. Behaviour tests (a point comes out at the right voxel, odd sizes centre
+correctly, ...) stay the primary check of correctness. When a bug turns up, it
+is fixed in the reference and the fast path in the same PR, with a behaviour
+test that pins the fix; the parity tests then keep the two from drifting
+apart again. The cost is a second copy of the pipeline under `tests/` (about
+250 lines here) and about 2 s of CI.
 
 **Benchmarks.** `benchmarks/` in the package: an end-to-end matrix (each
 configuration in its own process, time + peak memory, primitives' backends
@@ -276,7 +290,7 @@ really a missing primitive variant.
 1. **The fused code replaces the reference** in torch-reconstruct-tomogram:
    every step is still readable torch over public primitives, so there is no
    backend switch, `reference/` submodule or fingerprint test. The previous
-   pipeline is the test oracle. The two-implementation pattern of section 5
+   pipeline is the test reference. The two-implementation pattern of section 5
    waits for the first algorithm that needs a kernel.
 2. **Backend names:** the primitives' `"torch"` backend becomes `"reference"`
    (with `"torch"` as a deprecated alias), matching eerfile, so one word means
