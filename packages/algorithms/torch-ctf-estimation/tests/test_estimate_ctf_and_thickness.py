@@ -32,7 +32,7 @@ def default_fitting_params(**overrides):
         "defocus_grid_resolution": (1, 2, 2),
         "frequency_fit_range_angstroms": (30.0, 5.0),
         "defocus_range_microns": (0.5, 3.0),
-        "patch_sidelength": 128,
+        "patch_sidelength_angstroms": 384.0,
     }
     p.update(overrides)
     return CTFFittingParams(**p)
@@ -132,7 +132,7 @@ def test_estimate_ctf_and_thickness_use_tilt_corrected_ps():
     optical = default_optical_params()
     fitting = default_fitting_params(
         defocus_grid_resolution=(4, 1, 1),
-        patch_sidelength=64,
+        patch_sidelength_angstroms=192.0,
     )
     thickness = default_thickness_params(refine_dim="none", use_tilt_corrected_ps=True)
 
@@ -175,8 +175,8 @@ def test_estimate_ctf_and_thickness_whole_image_non_square(use_equiphase):
         default_optical_params(pixel_spacing_angstroms=3.0),
         default_fitting_params(
             defocus_grid_resolution=(1, 1, 1),
-            frequency_fit_range_angstroms=(40.0, 7.0),
-            patch_sidelength=-1,
+            frequency_fit_range_angstroms=(40.0, 6.0),
+            patch_sidelength_angstroms=-1,
         ),
         default_thickness_params(refine_dim="1d", use_equiphase=use_equiphase),
         device=torch.device("cpu"),

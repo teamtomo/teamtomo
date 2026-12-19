@@ -47,15 +47,15 @@ fitting = CTFFittingParams(
     defocus_grid_resolution=(1, 3, 3),
     frequency_fit_range_angstroms=(30.0, 5.0),
     defocus_range_microns=(0.5, 5.0),
-    patch_sidelength=128,
+    patch_sidelength_angstroms=384.0,
 )
 mean_ps, result1d, result2d = estimate_ctf(image, optical, fitting)
 ```
 
-Images are downsampled to `target_pixel_spacing_angstroms` (3 Å by default) for
-fitting, or to a finer spacing if the fit range needs it: the example above fits at
-2.5 Å per pixel to reach 5 Å. `patch_sidelength` is in these downsampled pixels.
-You get a warning if the image itself does not reach the requested resolution.
+Images are downsampled for fitting so that Nyquist sits at the high-resolution
+limit of the fit range (2.5 Å per pixel in the example above), and never upsampled.
+You get a warning if the image itself does not reach that limit. Patches are given
+in Å, so they cover the same area whatever the fit range.
 
 To also estimate sample thickness, use `estimate_ctf_and_thickness` with a
 `ThicknessParams`:
