@@ -12,10 +12,13 @@
 - :mod:`teamtomo_mojo_utils.gpu` -- hand torch GPU tensors to the Mojo GPU
   kernels in place: raw device addresses (CUDA, Metal), torch's CUDA stream,
   and Metal heap residency.
+- :mod:`teamtomo_mojo_utils.strided` -- describe a tensor as it lies (address,
+  shape, strides) so that a kernel reads a non-contiguous input without a copy.
 - :mod:`teamtomo_mojo_utils.testing` -- skip marks for the kernel tests.
 - ``mojo/`` (:data:`MOJO_INCLUDE_DIR`) -- the Mojo sources the packages share:
-  ``DeviceSession``, the cubic spline-grid math (``teamtomo_spline``) and the
-  Keys cubic convolution weights (``teamtomo_cubic``).
+  ``DeviceSession``, ``StridedTensor``, the cubic spline-grid math
+  (``teamtomo_spline``) and the Keys cubic convolution weights
+  (``teamtomo_cubic``).
 
 This is internal support code of torch-fourier-slice and
 torch-image-interpolation, installed with them on every platform (Mojo itself

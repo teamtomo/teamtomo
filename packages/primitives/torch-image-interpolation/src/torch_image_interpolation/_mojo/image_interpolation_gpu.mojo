@@ -8,9 +8,11 @@ Every entry point takes `(session, bufs, params, addrs)`: `session` is the
 process-wide `DeviceSession` of the tensors' device (from teamtomo-mojo-utils'
 `teamtomo_device_session.mojo`), `bufs` the tuple of torch device tensors (used
 only for their identity here -- the kernels read/write their memory in place),
-`params` a `KernelParams` NamedTuple, and `addrs` the raw device address of each
-buffer in `bufs` order followed by torch's stream address (0 on Metal). Output
-buffers are allocated (and, where accumulated into, zeroed) by the caller.
+`params` a `KernelParams` NamedTuple, and `addrs` the arguments describing each
+buffer in `bufs` order -- a `StridedTensor` description for the inputs a kernel
+only reads (see `_common.mojo`), a raw device address for the rest -- followed
+by torch's stream address (0 on Metal). Output buffers are allocated (and, where
+accumulated into, zeroed) by the caller.
 
 A non-zero stream address is torch's current CUDA stream: kernels are enqueued
 on it, so they are ordered with the surrounding torch ops without any device
@@ -21,7 +23,7 @@ serialises the host with the GPU and leaves the device idle between kernels.
 A zero address (Metal) launches on the `DeviceContext` itself, with no
 `DeviceStream` (MAX has none on Metal), and the entry point synchronises the
 context before returning; the Python caller has flushed torch's MPS queue before
-the launch (`teamtomo_mojo_utils.gpu.prepare_launch`).
+the launch (`teamtomo_mojo_utils.gpu.pre_launch_sync`).
 """
 
 from std.math import ceildiv
@@ -40,12 +42,23 @@ comptime DeviceSession = _DeviceSession["torch_image_interpolation"]
 from _common import (
     BLOCK,
     CUBIC,
+    DENSE,
     LINEAR,
     NEAREST,
+    STRIDED,
+    UNIT_X,
+    Coords,
     F32Ptr,
+    Image,
     InterpParams,
+    Samples,
+    _contiguous_image,
     _dptr,
+    _image_layout,
+    _read_coords,
+    _read_image,
     _read_params,
+    _read_samples,
 )
 from _deform import DeformParams, deform_kernel, read_deform_params
 from _deform_grad import deform_backward_kernel
@@ -63,88 +76,88 @@ from _device import (
 # ---------------------------------------------------------------------------
 
 
-def _dispatch_sample_forward(
+def _dispatch_sample_forward_as[layout: Int](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
     p: InterpParams,
-    img: F32Ptr,
-    coords: F32Ptr,
+    img: Image,
+    coords: Coords,
     dst: F32Ptr,
 ) raises:
     if p.ndim == 3:
         if p.interp == NEAREST:
-            _launch_sample_forward[3, NEAREST](ctx, stream, img, coords, dst, p)
+            _launch_sample_forward[3, NEAREST, layout](ctx, stream, img, coords, dst, p)
         elif p.interp == LINEAR:
-            _launch_sample_forward[3, LINEAR](ctx, stream, img, coords, dst, p)
+            _launch_sample_forward[3, LINEAR, layout](ctx, stream, img, coords, dst, p)
         else:
-            _launch_sample_forward[3, CUBIC](ctx, stream, img, coords, dst, p)
+            _launch_sample_forward[3, CUBIC, layout](ctx, stream, img, coords, dst, p)
     elif p.ndim == 2:
         if p.interp == NEAREST:
-            _launch_sample_forward[2, NEAREST](ctx, stream, img, coords, dst, p)
+            _launch_sample_forward[2, NEAREST, layout](ctx, stream, img, coords, dst, p)
         elif p.interp == LINEAR:
-            _launch_sample_forward[2, LINEAR](ctx, stream, img, coords, dst, p)
+            _launch_sample_forward[2, LINEAR, layout](ctx, stream, img, coords, dst, p)
         else:
-            _launch_sample_forward[2, CUBIC](ctx, stream, img, coords, dst, p)
+            _launch_sample_forward[2, CUBIC, layout](ctx, stream, img, coords, dst, p)
     else:
         if p.interp == NEAREST:
-            _launch_sample_forward[1, NEAREST](ctx, stream, img, coords, dst, p)
+            _launch_sample_forward[1, NEAREST, layout](ctx, stream, img, coords, dst, p)
         elif p.interp == LINEAR:
-            _launch_sample_forward[1, LINEAR](ctx, stream, img, coords, dst, p)
+            _launch_sample_forward[1, LINEAR, layout](ctx, stream, img, coords, dst, p)
         else:
-            _launch_sample_forward[1, CUBIC](ctx, stream, img, coords, dst, p)
+            _launch_sample_forward[1, CUBIC, layout](ctx, stream, img, coords, dst, p)
 
 
-def _dispatch_sample_backward(
+def _dispatch_sample_backward_as[layout: Int](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
     p: InterpParams,
-    img: F32Ptr,
-    coords: F32Ptr,
-    gout: F32Ptr,
-    gimg: F32Ptr,
+    img: Image,
+    coords: Coords,
+    gout: Samples,
+    gimg: Image,
     gcoords: F32Ptr,
 ) raises:
     if p.need_grad_image != 0 and p.zero_grad_image != 0:
         _launch_fill_zero(
-            ctx, stream, gimg, p.c * p.spatial_size() * p.inner, p
+            ctx, stream, gimg.ptr, p.c * p.spatial_size() * p.inner, p
         )
     if p.ndim == 3:
         if p.interp == NEAREST:
-            _launch_sample_backward[3, NEAREST](
+            _launch_sample_backward[3, NEAREST, layout](
                 ctx, stream, img, coords, gout, gimg, gcoords, p
             )
         elif p.interp == LINEAR:
-            _launch_sample_backward[3, LINEAR](
+            _launch_sample_backward[3, LINEAR, layout](
                 ctx, stream, img, coords, gout, gimg, gcoords, p
             )
         else:
-            _launch_sample_backward[3, CUBIC](
+            _launch_sample_backward[3, CUBIC, layout](
                 ctx, stream, img, coords, gout, gimg, gcoords, p
             )
     elif p.ndim == 2:
         if p.interp == NEAREST:
-            _launch_sample_backward[2, NEAREST](
+            _launch_sample_backward[2, NEAREST, layout](
                 ctx, stream, img, coords, gout, gimg, gcoords, p
             )
         elif p.interp == LINEAR:
-            _launch_sample_backward[2, LINEAR](
+            _launch_sample_backward[2, LINEAR, layout](
                 ctx, stream, img, coords, gout, gimg, gcoords, p
             )
         else:
-            _launch_sample_backward[2, CUBIC](
+            _launch_sample_backward[2, CUBIC, layout](
                 ctx, stream, img, coords, gout, gimg, gcoords, p
             )
     else:
         if p.interp == NEAREST:
-            _launch_sample_backward[1, NEAREST](
+            _launch_sample_backward[1, NEAREST, layout](
                 ctx, stream, img, coords, gout, gimg, gcoords, p
             )
         elif p.interp == LINEAR:
-            _launch_sample_backward[1, LINEAR](
+            _launch_sample_backward[1, LINEAR, layout](
                 ctx, stream, img, coords, gout, gimg, gcoords, p
             )
         else:
-            _launch_sample_backward[1, CUBIC](
+            _launch_sample_backward[1, CUBIC, layout](
                 ctx, stream, img, coords, gout, gimg, gcoords, p
             )
 
@@ -153,9 +166,9 @@ def _dispatch_insert_forward(
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
     p: InterpParams,
-    values: F32Ptr,
-    coords: F32Ptr,
-    img: F32Ptr,
+    values: Samples,
+    coords: Coords,
+    img: Image,
     wimg: F32Ptr,
 ) raises:
     if p.ndim == 3:
@@ -199,56 +212,127 @@ def _dispatch_insert_forward(
             )
 
 
-def _dispatch_insert_backward(
+def _dispatch_insert_backward_as[layout: Int](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
     p: InterpParams,
-    values: F32Ptr,
-    coords: F32Ptr,
-    gimg: F32Ptr,
+    values: Samples,
+    coords: Coords,
+    gimg: Image,
     gwimg: F32Ptr,
     gvalues: F32Ptr,
     gcoords: F32Ptr,
 ) raises:
     if p.ndim == 3:
         if p.interp == NEAREST:
-            _launch_insert_backward[3, NEAREST](
+            _launch_insert_backward[3, NEAREST, layout](
                 ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, p
             )
         elif p.interp == LINEAR:
-            _launch_insert_backward[3, LINEAR](
+            _launch_insert_backward[3, LINEAR, layout](
                 ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, p
             )
         else:
-            _launch_insert_backward[3, CUBIC](
+            _launch_insert_backward[3, CUBIC, layout](
                 ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, p
             )
     elif p.ndim == 2:
         if p.interp == NEAREST:
-            _launch_insert_backward[2, NEAREST](
+            _launch_insert_backward[2, NEAREST, layout](
                 ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, p
             )
         elif p.interp == LINEAR:
-            _launch_insert_backward[2, LINEAR](
+            _launch_insert_backward[2, LINEAR, layout](
                 ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, p
             )
         else:
-            _launch_insert_backward[2, CUBIC](
+            _launch_insert_backward[2, CUBIC, layout](
                 ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, p
             )
     else:
         if p.interp == NEAREST:
-            _launch_insert_backward[1, NEAREST](
+            _launch_insert_backward[1, NEAREST, layout](
                 ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, p
             )
         elif p.interp == LINEAR:
-            _launch_insert_backward[1, LINEAR](
+            _launch_insert_backward[1, LINEAR, layout](
                 ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, p
             )
         else:
-            _launch_insert_backward[1, CUBIC](
+            _launch_insert_backward[1, CUBIC, layout](
                 ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, p
             )
+
+
+# The layout of a launch (see `_common.mojo`) -> kernel specialisation. A launch
+# with an input that isn't contiguous leaves `DENSE` altogether, whichever it is.
+
+
+def _dispatch_sample_forward(
+    ctx: DeviceContext,
+    stream: Optional[DeviceStream],
+    p: InterpParams,
+    img: Image,
+    coords: Coords,
+    dst: F32Ptr,
+) raises:
+    if img.is_contiguous() and coords.is_contiguous():
+        _dispatch_sample_forward_as[DENSE](
+            ctx, stream, p, img, coords, dst
+        )
+    elif _image_layout(img, p) == UNIT_X:
+        _dispatch_sample_forward_as[UNIT_X](
+            ctx, stream, p, img, coords, dst
+        )
+    else:
+        _dispatch_sample_forward_as[STRIDED](
+            ctx, stream, p, img, coords, dst
+        )
+
+
+def _dispatch_sample_backward(
+    ctx: DeviceContext,
+    stream: Optional[DeviceStream],
+    p: InterpParams,
+    img: Image,
+    coords: Coords,
+    gout: Samples,
+    gimg: Image,
+    gcoords: F32Ptr,
+) raises:
+    if img.is_contiguous() and coords.is_contiguous() and gout.is_contiguous():
+        _dispatch_sample_backward_as[DENSE](
+            ctx, stream, p, img, coords, gout, gimg, gcoords
+        )
+    elif _image_layout(img, p) == UNIT_X:
+        _dispatch_sample_backward_as[UNIT_X](
+            ctx, stream, p, img, coords, gout, gimg, gcoords
+        )
+    else:
+        _dispatch_sample_backward_as[STRIDED](
+            ctx, stream, p, img, coords, gout, gimg, gcoords
+        )
+
+
+def _dispatch_insert_backward(
+    ctx: DeviceContext,
+    stream: Optional[DeviceStream],
+    p: InterpParams,
+    values: Samples,
+    coords: Coords,
+    gimg: Image,
+    gwimg: F32Ptr,
+    gvalues: F32Ptr,
+    gcoords: F32Ptr,
+) raises:
+    if values.is_contiguous() and coords.is_contiguous():
+        _dispatch_insert_backward_as[DENSE](
+            ctx, stream, p, values, coords, gimg, gwimg, gvalues, gcoords
+        )
+    else:
+        _dispatch_insert_backward_as[UNIT_X](
+            ctx, stream, p, values, coords, gimg, gwimg, gvalues, gcoords
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -266,17 +350,16 @@ def sample_forward_gpu(
     var p = _read_params(params_obj)
     if p.n == 0:
         return PythonObject(0)
+    var strided = params_obj.strided
     var sess = session_obj.downcast_value_ptr[DeviceSession]()
     var ctx = sess[].ctx
-    var img = _dptr(addrs_obj[0])
-    var coords = _dptr(addrs_obj[1])
+    var img = _read_image(_dptr(addrs_obj[0]), strided, p)
+    var coords = _read_coords(_dptr(addrs_obj[1]), strided, p)
     var dst = _dptr(addrs_obj[2])
     var sa = Int(py=addrs_obj[3])
     if sa != 0:
         sess[].ensure_stream(sa)
-        _dispatch_sample_forward(
-            ctx, sess[].stream, p, img, coords, dst
-        )
+        _dispatch_sample_forward(ctx, sess[].stream, p, img, coords, dst)
     else:
         _dispatch_sample_forward(ctx, None, p, img, coords, dst)
         ctx.synchronize()
@@ -294,12 +377,13 @@ def sample_backward_gpu(
     var p = _read_params(params_obj)
     if p.n == 0:
         return PythonObject(0)
+    var strided = params_obj.strided
     var sess = session_obj.downcast_value_ptr[DeviceSession]()
     var ctx = sess[].ctx
-    var img = _dptr(addrs_obj[0])
-    var coords = _dptr(addrs_obj[1])
-    var gout = _dptr(addrs_obj[2])
-    var gimg = _dptr(addrs_obj[3])
+    var img = _read_image(_dptr(addrs_obj[0]), strided, p)
+    var coords = _read_coords(_dptr(addrs_obj[1]), strided, p)
+    var gout = _read_samples(_dptr(addrs_obj[2]), strided, p)
+    var gimg = Image(_dptr(addrs_obj[3]), img.shape, img.strides)
     var gcoords = _dptr(addrs_obj[4])
     var sa = Int(py=addrs_obj[5])
     if sa != 0:
@@ -325,11 +409,12 @@ def insert_forward_gpu(
     var p = _read_params(params_obj)
     if p.n == 0:
         return PythonObject(0)
+    var strided = params_obj.strided
     var sess = session_obj.downcast_value_ptr[DeviceSession]()
     var ctx = sess[].ctx
-    var values = _dptr(addrs_obj[0])
-    var coords = _dptr(addrs_obj[1])
-    var img = _dptr(addrs_obj[2])
+    var values = _read_samples(_dptr(addrs_obj[0]), strided, p)
+    var coords = _read_coords(_dptr(addrs_obj[1]), strided, p)
+    var img = _contiguous_image(_dptr(addrs_obj[2]), p)
     var wimg = _dptr(addrs_obj[3])
     var sa = Int(py=addrs_obj[4])
     if sa != 0:
@@ -358,11 +443,12 @@ def insert_backward_gpu(
     var p = _read_params(params_obj)
     if p.n == 0:
         return PythonObject(0)
+    var strided = params_obj.strided
     var sess = session_obj.downcast_value_ptr[DeviceSession]()
     var ctx = sess[].ctx
-    var values = _dptr(addrs_obj[0])
-    var coords = _dptr(addrs_obj[1])
-    var gimg = _dptr(addrs_obj[2])
+    var values = _read_samples(_dptr(addrs_obj[0]), strided, p)
+    var coords = _read_coords(_dptr(addrs_obj[1]), strided, p)
+    var gimg = _contiguous_image(_dptr(addrs_obj[2]), p)
     var gwimg = _dptr(addrs_obj[3])
     var gvalues = _dptr(addrs_obj[4])
     var gcoords = _dptr(addrs_obj[5])
