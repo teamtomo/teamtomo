@@ -13,7 +13,7 @@ Chaining choices:
   so the gradient is searched first and the search runs on the tilt-corrected mean.
 - ``use_1d_defocus_for_spatial``: build the 2D field from per-patch 1D fits
   (useful for linear tilt or a spatial grid) instead of one 2D optimisation.
-- `patch_sidelength < 0`: whole-image mode (requires `nh=nw=1`).
+- `patch_sidelength_angstroms < 0`: whole-image mode (requires `nh=nw=1`).
 - `mask_laser_axis` + `LaserParams`: zero FFT strips along the laser axis.
 - `linear_fix_defocus_0_from_1x1`: seed linear `defocus_0` from a 1x1 2D fit.
 - `estimate_ctf_and_thickness` additionally runs: 1D thickness grid search,
@@ -239,6 +239,13 @@ def _astigmatism_kwargs(start: _AstigmatismStart | None) -> dict[str, float]:
     }
 
 
+def _patch_sidelength_pixels(sidelength_angstroms: float, spacing: float) -> int:
+    """Patch side length in pixels at the fitting spacing (-1 for the whole image)."""
+    if sidelength_angstroms < 0:
+        return -1
+    return max(round(sidelength_angstroms / spacing), 1)
+
+
 def _scalar(value: Any) -> float:
     """Convert a tensor or number to float."""
     if isinstance(value, torch.Tensor):
@@ -266,8 +273,8 @@ class CTFEstimationResult(NamedTuple):
         `refine_dim` `"thickness"` or `"1d"`, `Thickness2DResults` for `"2d"`,
         and None for `"none"`.
     pixel_spacing_angstroms : float
-        Pixel spacing in Å used for fitting, after Fourier rescaling to
-        `target_pixel_spacing_angstroms`.
+        Pixel spacing in Å used for fitting, after Fourier rescaling to put
+        Nyquist at the high-resolution limit of the fit range.
     """
 
     mean_ps: torch.Tensor
@@ -315,7 +322,6 @@ def _estimate_defocus(
         target_pixel_spacing_angstroms=fitting_pixel_spacing(
             finest_resolution_angstroms=finest_resolution,
             pixel_spacing_angstroms=optical_params.pixel_spacing_angstroms,
-            target_pixel_spacing_angstroms=optical_params.target_pixel_spacing_angstroms,
         ),
         device=device,
     )
@@ -323,7 +329,9 @@ def _estimate_defocus(
 
     patches, patch_centers, patch_shape, _use_whole_image = extract_ctf_patches(
         image,
-        patch_sidelength=fitting_params.patch_sidelength,
+        patch_sidelength=_patch_sidelength_pixels(
+            fitting_params.patch_sidelength_angstroms, new_spacing
+        ),
         defocus_grid_resolution=fitting_params.defocus_grid_resolution,
     )
     patch_ps_raw, mean_ps = compute_patch_power_spectra(patches)
