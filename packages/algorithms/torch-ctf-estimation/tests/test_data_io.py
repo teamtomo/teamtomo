@@ -211,6 +211,8 @@ def test_defocus_1d_results_serialize_ctf_model():
         "amplitude_contrast_fraction": 0.25,
         "phase_shift_degrees": [0.0, 90.0],
         "envelope_B": None,
+        "astigmatism_um": 0.0,
+        "astigmatism_angle_degrees": 0.0,
     }
     assert result1d.model_dump()["ctf_model"] == expected
     assert json.loads(result1d.model_dump_json())["ctf_model"] == expected

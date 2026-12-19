@@ -1,6 +1,6 @@
 """A dataclass of CTF parameters, for one image or a stack of images."""
 
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 
 import torch
 
@@ -26,10 +26,18 @@ class CTF:
         Angle of phase shift applied to CTF in degrees.
     envelope_B : torch.Tensor | None
         B-factor of the CTF envelope in Angströms squared (Å²), if known.
+    astigmatism_um : torch.Tensor
+        Astigmatism in micrometers, `(defocus_u - defocus_v) / 2`, so that
+        `defocus_um` is the mean defocus. May be negative, which is the same as
+        the positive value with the angle turned by 90 degrees. Default 0.
+    astigmatism_angle_degrees : torch.Tensor
+        Direction of `defocus_u` in degrees: 0 along x (the last image axis,
+        columns), positive towards +y (increasing row index). Default 0.
 
     The parameters map onto those of `calculate_ctf_1d` and `calculate_ctf_2d`
     (`defocus`, `voltage`, `spherical_aberration`, `amplitude_contrast`,
-    `phase_shift`), which apply no envelope.
+    `phase_shift`, and for 2D `astigmatism`, `astigmatism_angle`), which apply
+    no envelope.
     """
 
     defocus_um: torch.Tensor
@@ -38,6 +46,10 @@ class CTF:
     amplitude_contrast_fraction: torch.Tensor
     phase_shift_degrees: torch.Tensor
     envelope_B: torch.Tensor | None = None
+    astigmatism_um: torch.Tensor = field(default_factory=lambda: torch.tensor(0.0))
+    astigmatism_angle_degrees: torch.Tensor = field(
+        default_factory=lambda: torch.tensor(0.0)
+    )
 
     def to(self, device: torch.device | str) -> "CTF":
         """A new CTF with every tensor on the device."""

@@ -98,8 +98,8 @@ ctf = CTF(
 )
 ctfs = calculate_ctf_2d(
     defocus=ctf.defocus_um,
-    astigmatism=0.0,
-    astigmatism_angle=0.0,
+    astigmatism=ctf.astigmatism_um,
+    astigmatism_angle=ctf.astigmatism_angle_degrees,
     voltage=ctf.voltage_kev,
     spherical_aberration=ctf.spherical_aberration_mm,
     amplitude_contrast=ctf.amplitude_contrast_fraction,

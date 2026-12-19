@@ -884,6 +884,7 @@ def test_ctf_to(device, envelope_B):
         amplitude_contrast_fraction=torch.tensor(0.07),
         phase_shift_degrees=torch.tensor(0.0),
         envelope_B=envelope_B,
+        astigmatism_um=torch.tensor([0.05, -0.02, 0.0]),
     )
     moved = ctf.to(device)
 
