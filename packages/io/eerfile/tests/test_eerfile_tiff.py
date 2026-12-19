@@ -7,18 +7,21 @@ import pytest
 import tifffile
 from eerfile_test_data import VARIANTS, make_movie
 
+from eerfile import _io
 from eerfile._tiff import EERFormatError, read_layout
 
 
 @pytest.mark.parametrize("variant", list(VARIANTS))
 @pytest.mark.parametrize("byteorder", "<>")
 @pytest.mark.parametrize("integrated", [False, True])
-def test_layout_matches_tifffile(tmp_path, variant, byteorder, integrated):
+@pytest.mark.parametrize("whole", [False, True])
+def test_layout_matches_tifffile(tmp_path, variant, byteorder, integrated, whole):
     image = np.ones((24, 96), np.uint16) if integrated else None
     path, frames = make_movie(
         tmp_path / "m.eer", variant, byteorder=byteorder, integrated_image=image
     )
-    layout = read_layout(path)
+    layout = read_layout(path) if not whole else _io.load_layout(path)
+    assert (layout.data is not None) == whole
     with tifffile.TiffFile(path) as tif:
         pages = tif.series[0].pages
         assert layout.n_frames == len(pages) == len(frames)
@@ -45,7 +48,15 @@ def test_classic_tiff_and_strips(tmp_path):
     assert not layout.single_strip
 
 
-def test_not_eer(tmp_path):
+def test_read_past_the_end(tmp_path):
+    """A file cut short while it is read raises, rather than decoding garbage."""
+    (tmp_path / "short").write_bytes(bytes(100))
+    with pytest.raises(OSError, match="unexpected end of file"):
+        _io.read_span(tmp_path / "short", 0, 200)
+
+
+@pytest.mark.parametrize("read_layout", [read_layout, _io.load_layout])
+def test_not_eer(tmp_path, read_layout):
     path = tmp_path / "plain.tif"
     tifffile.imwrite(path, np.zeros((4, 4), np.uint8))
     with pytest.raises(EERFormatError, match="no EER"):
@@ -53,3 +64,6 @@ def test_not_eer(tmp_path):
     (tmp_path / "junk").write_bytes(b"not a tiff file at all")
     with pytest.raises(EERFormatError, match="not a TIFF"):
         read_layout(tmp_path / "junk")
+    (tmp_path / "empty").touch()
+    with pytest.raises(EERFormatError, match="too small"):
+        read_layout(tmp_path / "empty")
