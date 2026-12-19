@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import torch
-
 from torch_segment_tomogram._features import (
     FEATURES,
     FeatureInfo,
@@ -13,10 +11,11 @@ from torch_segment_tomogram._features import (
     get_feature,
 )
 from torch_segment_tomogram._inference import run_network
-from torch_segment_tomogram._resize import resize
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    import torch
 
 
 def list_features() -> dict[str, FeatureInfo]:
@@ -75,25 +74,9 @@ def predict_probabilities(
         ``(d, h, w)`` float32 probabilities in [0, 1], on the input's device.
     """
     _, spec = get_feature(feature)
-    complement = complement_of(feature) is not None
-    volume = tomogram
-    nz = tomogram.shape[0] if tomogram.ndim == 3 else 0
-    # Ais resamples 2.5D inputs in XY only. For "sample", z is resampled too, so
-    # the network sees cubic voxels at its pixel spacing (see the README).
-    nz_iso = max(1, round(nz * pixel_spacing / spec.pixel_spacing))
-    resample_z = (
-        complement
-        and spec.pipeline == "2.5d"
-        and tomogram.ndim == 3
-        and abs(nz_iso - nz) > 0.05 * nz
-    )
-    if resample_z:
-        if tomogram.dtype == torch.int8:
-            volume = tomogram.view(torch.uint8)  # as Ais reads int8 data
-        volume = _resize_z(volume.float(), nz_iso)
     probabilities = run_network(
         spec,
-        volume,
+        tomogram,
         pixel_spacing,
         tta=tta,
         tile_size=tile_size,
@@ -101,17 +84,9 @@ def predict_probabilities(
         batch_size=batch_size,
         device=device,
     )
-    if resample_z:
-        probabilities = _resize_z(probabilities, nz)
-    if complement:
+    if complement_of(feature) is not None:
         probabilities = 1.0 - probabilities
     return probabilities
-
-
-def _resize_z(volume: torch.Tensor, nz: int) -> torch.Tensor:
-    """Linearly resample a (d, h, w) volume to ``nz`` slices (anti-aliased)."""
-    moved = volume.permute(1, 2, 0)
-    return resize(moved, (nz,), order=1, anti_aliasing=True).permute(2, 0, 1)
 
 
 def predict_mask(
