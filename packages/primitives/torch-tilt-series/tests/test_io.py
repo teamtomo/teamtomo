@@ -2,7 +2,29 @@ import numpy as np
 import pytest
 import torch
 
-from torch_tilt_series import TiltSeries, from_warp_xml, load_tilt_series_images
+from torch_tilt_series import (
+    TiltSeries,
+    calculate_defocus_at_points,
+    from_warp_xml,
+    load_tilt_series_images,
+)
+
+# global values of the Warp CTF node, and per-tilt grid values that replace them
+WARP_CTF = {
+    "Voltage": 200.0,
+    "Cs": 2.1,
+    "Amplitude": 0.1,
+    "Defocus": 2.5,
+    "DefocusDelta": 0.4,
+    "DefocusAngle": 70,
+    "PhaseShift": 0.5,
+}
+WARP_CTF_GRIDS = {
+    "GridCTF": [3.0, 3.5, 4.0],
+    "GridCTFDefocusDelta": [0.2, -0.1, 0.0],
+    "GridCTFDefocusAngle": [10.0, 20.0, 30.0],
+    "GridCTFPhase": [0.0, 0.25, 0.5],
+}
 
 
 def test_load_tilt_series_images_uses_path_and_indices(tmp_path):
@@ -58,12 +80,17 @@ def _warp_xml(
     grid_size=(1, 1),
     grid_values=None,
     image_dimensions="4000, 4000",
+    inverted="False",
+    ctf=None,
+    ctf_grids=None,
 ):
     """Minimal Warp-style tilt-series XML: per-tilt lists, CTF block, grids.
 
     `grid_size` is the (Width, Height) of GridMovementX/Y. `grid_values`, if
     given, maps node (x, y, z) to its (GridMovementX, GridMovementY) values;
-    otherwise X is `grid_x_value` everywhere and Y is zero.
+    otherwise X is `grid_x_value` everywhere and Y is zero. `ctf` adds
+    parameters to the CTF node (only PixelSize by default) and `ctf_grids` maps
+    the names of 1x1 CTF grids to their values per tilt.
     """
     angles = [-30.0, 0.0, 30.0][:n_tilts]
     use_tilt = use_tilt or ["True"] * n_tilts
@@ -87,18 +114,39 @@ def _warp_xml(
             f"{nodes}</{name}>\n"
         )
 
+    ctf_params = "".join(
+        f'<Param Name="{name}" Value="{value}" />'
+        for name, value in {"PixelSize": 2.5, **(ctf or {})}.items()
+    )
+    per_tilt_grids = "".join(
+        f'<{name} Width="1" Height="1" Depth="{n_tilts}">'
+        + "".join(
+            f'<Node X="0" Y="0" Z="{z}" Value="{value}" />'
+            for z, value in enumerate(values)
+        )
+        + f"</{name}>\n"
+        for name, values in (ctf_grids or {}).items()
+    )
+
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
-        f'<TiltSeries ImageDimensionsAngstrom="{image_dimensions}" '
+        "<TiltSeries "
+        + (
+            f'ImageDimensionsAngstrom="{image_dimensions}" '
+            if image_dimensions is not None
+            else ""
+        )
+        + f'AreAnglesInverted="{inverted}" '
         f'LevelAngleX="{level_x}" LevelAngleY="{level_y}">\n'
         f"<Angles>{lines(angles)}</Angles>\n"
         f"<UseTilt>{lines(use_tilt)}</UseTilt>\n"
         f"<AxisAngle>{lines([85.0] * n_tilts)}</AxisAngle>\n"
         f"<AxisOffsetX>{lines(10.0 * (i + 1) for i in range(n_tilts))}</AxisOffsetX>\n"
         f"<AxisOffsetY>{lines(-5.0 * (i + 1) for i in range(n_tilts))}</AxisOffsetY>\n"
-        '<CTF><Param Name="PixelSize" Value="2.5" /></CTF>\n'
+        f"<CTF>{ctf_params}</CTF>\n"
         + grid("GridMovementX", 0)
         + grid("GridMovementY", 1)
+        + per_tilt_grids
         + "</TiltSeries>"
     )
 
@@ -178,6 +226,34 @@ def test_from_warp_xml_applies_local_grids_by_default(tmp_path):
     assert torch.allclose(custom.project_points(point), unshifted)
 
 
+def test_from_warp_xml_image_size_from_stack_without_image_dimensions(tmp_path):
+    """No ImageDimensionsAngstrom: the grids are placed using the image size in
+    pixels from the stack header times pixel_spacing."""
+    pytest.importorskip("warpxmlfile")
+    mrcfile = pytest.importorskip("mrcfile")
+
+    def values(x, y, z):
+        return (10 * y + x, -(10 * y + x))
+
+    kwargs = {"grid_size": (3, 2), "grid_values": values}
+    with_dims = tmp_path / "with_dims.xml"
+    with_dims.write_text(_warp_xml(image_dimensions="4000, 3000", **kwargs))
+    without_dims = tmp_path / "without_dims.xml"
+    without_dims.write_text(_warp_xml(image_dimensions=None, **kwargs))
+    stack = tmp_path / "TS_1.mrc"  # 1600 x 1200 px at 2.5 A = 4000 x 3000 A
+    mrcfile.write(stack, np.zeros((3, 1200, 1600), dtype=np.int8))
+
+    points = torch.tensor([[0.0, 0.0, 0.0], [100.0, 700.0, -1200.0]])
+    expected = from_warp_xml(with_dims).project_points(points)
+    loaded = from_warp_xml(without_dims, image_path=stack)
+    assert torch.allclose(loaded.project_points(points), expected, atol=1e-3)
+
+    with pytest.raises(ValueError, match="ImageDimensionsAngstrom"):
+        from_warp_xml(without_dims)
+    plain = from_warp_xml(without_dims, apply_local_shifts=False)
+    assert plain.local_shifts_2d is None
+
+
 def test_from_warp_xml_non_square_grid_orientation(tmp_path):
     """A 3-wide x 2-high grid on a non-square image: at each node the shift is
     exactly minus that node's value, so swapping x/y or width/height fails."""
@@ -222,3 +298,67 @@ def test_from_warp_xml_non_square_grid_orientation(tmp_path):
         dtype=torch.float32,
     )
     assert torch.allclose(shifts, expected, atol=1e-3)
+
+
+def test_from_warp_xml_loads_ctf_grids(tmp_path):
+    pytest.importorskip("warpxmlfile")
+    path = tmp_path / "TS_1.xml"
+    path.write_text(_warp_xml(ctf=WARP_CTF, ctf_grids=WARP_CTF_GRIDS))
+    ts = from_warp_xml(path)
+    assert torch.allclose(ts.defocus, torch.tensor([3.0, 3.5, 4.0]))
+    # Warp's full DefocusDelta -> half of it
+    assert torch.allclose(ts.astigmatism, torch.tensor([0.1, -0.05, 0.0]))
+    assert torch.allclose(ts.astigmatism_angle, torch.tensor([10.0, 20.0, 30.0]))
+    assert torch.allclose(ts.phase_shift, torch.tensor([0.0, 45.0, 90.0]))  # pi->deg
+    assert ts.voltage == 200.0
+    assert torch.isclose(ts.spherical_aberration, torch.tensor(2.1))
+    assert torch.isclose(ts.amplitude_contrast, torch.tensor(0.1))
+
+
+def test_from_warp_xml_ctf_excluded_tilts_and_global_values(tmp_path):
+    pytest.importorskip("warpxmlfile")
+    path = tmp_path / "TS_1.xml"
+    path.write_text(
+        _warp_xml(
+            ctf=WARP_CTF, ctf_grids=WARP_CTF_GRIDS, use_tilt=("True", "False", "True")
+        )
+    )
+    # the grid runs over every tilt in the file; excluded tilts are dropped after
+    assert torch.allclose(from_warp_xml(path).defocus, torch.tensor([3.0, 4.0]))
+
+    path.write_text(_warp_xml(ctf=WARP_CTF))
+    ts = from_warp_xml(path)
+    assert torch.allclose(ts.defocus, torch.full((3,), 2.5))
+    assert torch.allclose(ts.astigmatism, torch.full((3,), 0.2))
+    assert torch.allclose(ts.astigmatism_angle, torch.full((3,), 70.0))
+    assert torch.allclose(ts.phase_shift, torch.full((3,), 90.0))
+
+
+def test_from_warp_xml_absorbs_inverted_angles_into_geometry(tmp_path):
+    pytest.importorskip("warpxmlfile")
+    path = tmp_path / "TS_1.xml"
+    path.write_text(
+        _warp_xml(ctf=WARP_CTF, ctf_grids=WARP_CTF_GRIDS, level_x="3", level_y="-2")
+    )
+    normal = from_warp_xml(path)
+    path.write_text(
+        _warp_xml(
+            ctf=WARP_CTF,
+            ctf_grids=WARP_CTF_GRIDS,
+            inverted="True",
+            level_x="3",
+            level_y="-2",
+        )
+    )
+    with pytest.warns(UserWarning, match="AreAnglesInverted"):
+        inverted = from_warp_xml(path)
+    assert torch.allclose(inverted.tilt_angles, -normal.tilt_angles)
+    points = torch.tensor([[300.0, -800.0, 1200.0], [-500.0, 400.0, -900.0]])
+    # same image positions, opposite height: Warp's inverted defocus gradient
+    assert torch.allclose(
+        inverted.project_points(points), normal.project_points(points), atol=1e-3
+    )
+    assert torch.allclose(inverted.scope_z(points), -normal.scope_z(points), atol=1e-3)
+    d_normal = calculate_defocus_at_points(normal, points) - normal.defocus
+    d_inverted = calculate_defocus_at_points(inverted, points) - inverted.defocus
+    assert torch.allclose(d_inverted, -d_normal, atol=1e-6)
