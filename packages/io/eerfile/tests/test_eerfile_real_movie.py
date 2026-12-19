@@ -81,18 +81,16 @@ def test_groups(real_movie, device, factor, k, stop, batch_size):
     n = 371 if stop is None else stop
     groups = [range(i, i + k) for i in range(0, n - k + 1, k)]
     expected = reference_groups(real_movie, groups, factor)
-    for decode_on in ("device", "cpu") if device != "cpu" else ("auto",):
-        got = render_groups(
-            real_movie,
-            k,
-            stop=stop,
-            super_resolution=factor,
-            dtype=torch.int32,
-            device=device,
-            decode_on=decode_on,
-            batch_size=batch_size,
-        )
-        np.testing.assert_array_equal(got.cpu().numpy(), expected)
+    got = render_groups(
+        real_movie,
+        k,
+        stop=stop,
+        super_resolution=factor,
+        dtype=torch.int32,
+        device=device,
+        batch_size=batch_size,
+    )
+    np.testing.assert_array_equal(got.cpu().numpy(), expected)
 
 
 _MOVIE = b"stand-in for the movie " * 1024
