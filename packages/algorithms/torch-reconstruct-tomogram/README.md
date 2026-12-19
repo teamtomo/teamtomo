@@ -22,6 +22,14 @@ By default (`preprocess=True`) the images are preprocessed with `torch_tilt_seri
 
 After preprocessing (and also with `preprocess=False`), the border of each image is faded to the image mean over `edge_taper=16` output voxels with a cosine, as Warp does. Without it, each tilt's field-of-view edge is backprojected along that tilt's direction and draws lines through the tomogram. The width is in output voxels, so it covers the same part of the tomogram at any `output_pixel_spacing`; `edge_taper=0` turns it off.
 
+## Memory
+
+`reconstruct_subvolume` and `reconstruct_tomogram` reconstruct patches in chunks
+whose working memory fits `max_memory_gb` (default 2). The result does not depend
+on it; the images and the output come on top. `benchmarks/bench.py` times both
+functions, and their peak memory, against the same pipeline written plainly
+(`tests/_reference.py`), which the tests also check them against.
+
 ## Installation
 
 ```bash
@@ -41,6 +49,13 @@ See the [`examples/`](examples/) folder for scripts showing how to load a tilt s
 ## Changed in 0.7.0
 
 - Requires `torch-fourier-slice>=0.7.0`.
+- `reconstruct_tomogram`'s `batch_size` is replaced by `max_memory_gb`, also on
+  `reconstruct_subvolume`, which no longer reconstructs every subvolume at once.
+  `output_pixel_spacing` is now `reconstruct_tomogram`'s fourth positional
+  argument.
+- Faster (about 1.5x on the CPU and 1.8x on Apple GPUs) with the
+  same results to float32 rounding, and differentiable with respect to `images`
+  with torch-fourier-slice's Mojo backend.
 - `reconstruct_subvolume` returns `(s, s, s)` for odd `sidelength` (it returned
   `s + 1`), and `reconstruct_tomogram` no longer places odd-sized patches one voxel
   off.
