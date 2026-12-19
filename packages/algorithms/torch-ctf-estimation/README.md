@@ -77,3 +77,6 @@ result.result2d, result.thickness1d, result.thickness_joint
   default) are unchanged.
 - The equiphase 1D profile is referenced to the mean defocus, so astigmatism no
   longer shifts the fitted 1D defocus.
+- `CTF` (`ctf_model` of the 1D results) is now `torch_ctf.CTF`, a dataclass,
+  instead of a pydantic model. It has the same fields and is still importable
+  from `torch_ctf_estimation.models`; the results serialize as before.

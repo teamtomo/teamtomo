@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from torch_ctf import (
+    CTF,
     apply_odd_zernikes,
     calculate_additional_phase_shift,
     calculate_amplitude_contrast_equivalent_phase_shift,
@@ -868,3 +869,29 @@ def test_1d_ctf_image_sidelength_validates_n_samples():
         calculate_ctf_1d(
             **_CTF_1D_KWARGS, n_samples=10, oversampling_factor=1, image_sidelength=21
         )
+
+
+# "meta" runs everywhere: tensors on it have a device but no data
+@pytest.mark.parametrize(
+    "device", ["meta"] + (["cuda"] if torch.cuda.is_available() else [])
+)
+@pytest.mark.parametrize("envelope_B", [None, torch.tensor(50.0)])
+def test_ctf_to(device, envelope_B):
+    ctf = CTF(
+        defocus_um=torch.tensor([2.0, 2.1, 2.2]),
+        voltage_kev=torch.tensor(300.0),
+        spherical_aberration_mm=torch.tensor(2.7),
+        amplitude_contrast_fraction=torch.tensor(0.07),
+        phase_shift_degrees=torch.tensor(0.0),
+        envelope_B=envelope_B,
+    )
+    moved = ctf.to(device)
+
+    assert moved is not ctf
+    assert ctf.defocus_um.device.type == "cpu"
+    for name, value in vars(moved).items():
+        if value is None:
+            assert name == "envelope_B" and envelope_B is None
+        else:
+            assert value.device.type == device
+            assert value.shape == getattr(ctf, name).shape

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from torch_ctf import CTF
 from torch_cubic_spline_grids import CubicBSplineGrid1d, CubicCatmullRomGrid3d
 
 if TYPE_CHECKING:
@@ -38,27 +39,6 @@ class _GridSearch1DResult:
     test_B_values: torch.Tensor | None
     best_phase_shift: torch.Tensor | None = None
     test_phase_shift_values: torch.Tensor | None = None
-
-
-class CTF(BaseModel):
-    """CTF model."""
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-    defocus_um: torch.Tensor
-    voltage_kev: torch.Tensor
-    spherical_aberration_mm: torch.Tensor
-    amplitude_contrast_fraction: torch.Tensor
-    phase_shift_degrees: torch.Tensor
-    envelope_B: torch.Tensor | None = None
-
-    @field_serializer("*", mode="wrap")  # type: ignore[misc]
-    def _serialize_field(
-        self, value: Any, handler: SerializerFunctionWrapHandler
-    ) -> Any:
-        if isinstance(value, torch.Tensor):
-            return value.tolist()
-        return handler(value)
 
 
 class LinearDefocusModel(BaseModel):
@@ -372,4 +352,14 @@ class Defocus1DResults(BaseModel):
             return value.tolist()
         if isinstance(value, CubicBSplineGrid1d):
             return value.to_dict()
+        if isinstance(value, CTF):
+            parameters = {
+                field.name: getattr(value, field.name) for field in fields(value)
+            }
+            return {
+                name: parameter.tolist()
+                if isinstance(parameter, torch.Tensor)
+                else parameter
+                for name, parameter in parameters.items()
+            }
         return handler(value)
