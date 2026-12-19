@@ -47,14 +47,17 @@ for name, info in list_features().items():
 documentation link.
 
 `sample` asks "where is the sample (lamella or cell)?": it is one minus the
-`void` network's probability. On native-resolution reconstructions it finds
-the lamella well. On three 13.48 Å/px lamellae from dataset 10001 (1000
-slices deep), the slices more than half `sample` around the most-`sample`
-slice were z ≈ 445–555, on the visible lamella. The empty volume far above and
-below can still score as `sample` where the reconstruction is full of fine
-ripples, so a threshold on the mask alone is not enough there. On 4×-binned,
-unfiltered tomograms (20–86 Å/px) `void` marks almost everything, so use data
-close to the network's 30 Å/px or finer.
+`void` network's probability. Unlike easymode's own features, which are run
+the way Ais runs them (resampled in XY only), `sample` also resamples z, so the
+network sees cubic voxels at its 30 Å/px whatever the tomogram's pixel spacing.
+That matters: in checks on 45 tomograms, XY-only resampling marked the empty
+volume far from a lamella as `sample` (about half of each 13.48 Å/px volume
+from dataset 10001) and found nothing on most 40 Å/px lamellae; with z
+resampled, the mask kept to the lamella (8-15 % of the volume, z ≈ 440-555 of
+1000), and it found all or part of 6 of 9 lamellae at 40 Å/px (datasets 10476
+and 10522; it missed 10534). It still marks almost everything void on some
+data: 4×-binned, unfiltered tomograms at 20 Å/px (datasets 10473, 10474),
+whole cells, and low-contrast lamellae.
 
 ## How it works
 

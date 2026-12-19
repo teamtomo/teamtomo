@@ -107,3 +107,20 @@ def test_sample_is_not_void(fake_network):
     assert [c[:2] for c in fake_network] == [("void", "sv2-2.5d")] * 3
     info = tst.list_features()["sample"]
     assert info.model == "1 - " + tst.list_features()["void"].model
+
+
+def test_sample_resamples_z_to_the_network_spacing(monkeypatch):
+    shapes = []
+
+    def fake(spec, tomogram, pixel_spacing, **kwargs):
+        shapes.append(tuple(tomogram.shape))
+        return torch.full(tomogram.shape, 0.25)
+
+    monkeypatch.setattr(_predict, "run_network", fake)
+    x = torch.zeros(40, 4, 5)
+    sample = tst.predict_probabilities(x, 15.0, "sample")  # void runs at 30 Å/px
+    assert shapes == [(20, 4, 5)]
+    assert sample.shape == x.shape
+    torch.testing.assert_close(sample, torch.full(x.shape, 0.75))
+    tst.predict_probabilities(x, 15.0, "void")  # easymode's own features: XY only
+    assert shapes[-1] == (40, 4, 5)
