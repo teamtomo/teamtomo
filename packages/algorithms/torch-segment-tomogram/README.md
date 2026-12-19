@@ -40,10 +40,21 @@ for name, info in list_features().items():
 | cytoplasmic_granule, mitochondrial_granule, ice_particle | easymode sv2-3d | 20 |
 | ribosome, microtubule, tric | easymode sv3-3d | 10 |
 | npc, nuclear_envelope, lipid_droplet, void | easymode sv2-2.5d | 30 |
+| sample (= 1 − void) | easymode sv2-2.5d | 30 |
 | mitochondrion, nucleus, cytoplasm | easymode sv2-2.5d | 50 |
 
 `list_features()` describes each feature and gives its network, citation and
 documentation link.
+
+`sample` asks "where is the sample (lamella or cell)?": it is one minus the
+`void` network's probability. On native-resolution reconstructions it finds
+the lamella well. On three 13.48 Å/px lamellae from dataset 10001 (1000
+slices deep), the slices more than half `sample` around the most-`sample`
+slice were z ≈ 445–555, on the visible lamella. The empty volume far above and
+below can still score as `sample` where the reconstruction is full of fine
+ripples, so a threshold on the mask alone is not enough there. On 4×-binned,
+unfiltered tomograms (20–86 Å/px) `void` marks almost everything, so use data
+close to the network's 30 Å/px or finer.
 
 ## How it works
 

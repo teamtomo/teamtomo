@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from torch_segment_tomogram._features import FEATURES, FeatureInfo, get_feature
+from torch_segment_tomogram._features import (
+    FEATURES,
+    FeatureInfo,
+    complement_of,
+    get_feature,
+)
 from torch_segment_tomogram._inference import run_network
 
 if TYPE_CHECKING:
@@ -69,7 +74,7 @@ def predict_probabilities(
         ``(d, h, w)`` float32 probabilities in [0, 1], on the input's device.
     """
     _, spec = get_feature(feature)
-    return run_network(
+    probabilities = run_network(
         spec,
         tomogram,
         pixel_spacing,
@@ -79,6 +84,9 @@ def predict_probabilities(
         batch_size=batch_size,
         device=device,
     )
+    if complement_of(feature) is not None:
+        probabilities = 1.0 - probabilities
+    return probabilities
 
 
 def predict_mask(
