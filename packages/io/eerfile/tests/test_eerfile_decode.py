@@ -99,7 +99,12 @@ def test_output_dtypes(movie, device, dtype):
 @pytest.mark.parametrize("band", [1, 5, 32, 96, 200, 10_000])
 def test_band_boundaries(movie, device, band, monkeypatch):
     """Bands of any size (checkpoints in the middle of runs, of rows, ...)."""
-    monkeypatch.setattr(_ops, "cpu_band_pixels", lambda dtype: band)
+    # the CPU kernel's bands are whole sensor rows
+    monkeypatch.setattr(
+        _ops,
+        "cpu_band_pixels",
+        lambda width, factors: max(1, band // width) * width * factors[0] * factors[1],
+    )
     monkeypatch.setattr(_ops, "gpu_band_pixels", lambda factors: band)
     for factor in (1, 4):
         if factor > max_factor(movie):
@@ -116,6 +121,99 @@ def test_band_boundaries(movie, device, band, monkeypatch):
         np.testing.assert_array_equal(
             got.cpu().numpy(), reference_groups(movie, 2, factor)
         )
+
+
+# -- frames long enough for the CPU kernel's lanes (several decoded in lockstep)
+
+
+@pytest.fixture(scope="module", params=list(VARIANTS))
+def long_movie(request, tmp_path_factory):
+    """41 frames of 64 x 512 pixels, of very different lengths."""
+    doses = tuple(np.random.default_rng(1).permutation(np.geomspace(1e-4, 1, 40)))
+    path = tmp_path_factory.mktemp("eer") / f"{request.param}.eer"
+    return make_movie(path, request.param, 64, 512, doses=(*doses, 0.0))[0]
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("rows", [1, 3, 64])
+@pytest.mark.parametrize("k", [1, 2, 7, 41])
+def test_lanes_match_reference(long_movie, k, rows, threads, monkeypatch):
+    """Lanes that finish at different times, take other frames, and idle."""
+    monkeypatch.setattr(
+        _ops,
+        "cpu_band_pixels",
+        lambda width, factors: rows * width * factors[0] * factors[1],
+    )
+    for factor in (1, 2, 4):
+        if factor > max_factor(long_movie):
+            continue
+        expected = reference_groups(long_movie, k, factor)
+        for dtype in (torch.int32, torch.uint8):
+            got = render_groups(
+                long_movie,
+                k,
+                super_resolution=factor,
+                dtype=dtype,
+                batch_size=None,
+                backend="mojo",
+                threads=threads,
+            )
+            np.testing.assert_array_equal(got.to(torch.int64).numpy(), expected)
+
+
+@pytest.mark.parametrize("tail", [b"", b"\0\0", b"\xab\xcd\xef\x01"])
+def test_lanes_unterminated_streams(tmp_path, tail):
+    path, _ = make_movie(
+        tmp_path / "m.eer",
+        "65001",
+        64,
+        512,
+        doses=(0.02, 0.3, 0.001, 0.05) * 4,
+        terminate=False,
+        tail=tail,
+    )
+    try:
+        reference_frames(path)
+    except Exception:  # runs past the end: corrupt for both (ImcdError)
+        with pytest.raises(_ops.DecodeError):
+            render_groups(path, 1, backend="mojo", threads=1)
+        return
+    for k in (1, 16):
+        got = render_groups(path, k, dtype=torch.int32, backend="mojo", threads=1)
+        np.testing.assert_array_equal(got.numpy(), reference_groups(path, k))
+
+
+@pytest.mark.parametrize("k", [255, 256, 600])
+@pytest.mark.parametrize(
+    "dtype", [torch.uint8, torch.int16, torch.uint16, torch.int32, torch.float32]
+)
+def test_more_frames_than_8_bit_counts_hold(tmp_path, k, dtype):
+    """Every frame hits every pixel: counts reach ``k`` (and wrap as uint8)."""
+    path, frames = make_movie(tmp_path / "m.eer", "65001", 16, 64, doses=(1.0,))
+    write_eer(path, frames * k, 16, 64)
+    got = render_groups(path, k, dtype=dtype, backend="mojo")
+    expected = torch.from_numpy(reference_groups(path, k)).to(dtype)
+    assert torch.equal(got, expected)
+
+
+def test_decoding_writes_inside_its_output_only(tmp_path):
+    """Lanes without a frame left idle on a stream of their own."""
+    path, _ = make_movie(tmp_path / "m.eer", "65001", 64, 512, doses=(0.01,) * 7)
+    for dtype in (torch.uint8, torch.float32):
+        for factor in (1, 4):
+            shape = (1, 64 * factor, 512 * factor)
+            n = int(np.prod(shape))
+            memory = torch.full((n + 8192,), 77, dtype=dtype)
+            out = memory[4096 : 4096 + n].reshape(shape)
+            for _ in eerfile.render_groups(
+                path, 7, super_resolution=factor, dtype=dtype, backend="mojo", out=out
+            ):
+                pass
+            assert (memory[:4096] == 77).all()
+            assert (memory[4096 + n :] == 77).all()
+            np.testing.assert_array_equal(
+                out.to(torch.int64).numpy(), reference_groups(path, 7, factor)
+            )
 
 
 @pytest.mark.parametrize("device", DEVICES)

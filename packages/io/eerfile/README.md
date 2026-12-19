@@ -68,7 +68,8 @@ for image in eerfile.render_groups(
 
 # all groups as one (n, h, w) tensor, rendered in place (no copy)
 images = torch.empty(eerfile.render_groups("movie.eer", 20).shape)
-for _ in eerfile.render_groups("movie.eer", 20, out=images): pass
+for _ in eerfile.render_groups("movie.eer", 20, out=images):
+    pass
 
 # any groups of frames (e.g. grouped by dose, or skipping some frames)
 groups = eerfile.render_frame_groups("movie.eer", [[0, 1, 2], [3, 4], [7]])
@@ -176,6 +177,20 @@ Summary:
   factor (1.3 to 2.4x), so it is the default.
 - Cold reads add 50 to 80 ms (an SSD at about 2 GB/s).
 
+The CPU and GPU times above and below predate the decoding of several bitstreams
+at once (see [Design](#design)). Before and after it, warm, best of 9 runs, all
+groups in one launch into an existing tensor (`out=`), float32, 10 threads, M4
+Pro:
+
+| movie | factor | groups x frames | before ms | after ms |
+|---|---|---|---:|---:|
+| 603 frames, 286 MB | 1x | 10 x 60 | 86 | 36 |
+| 603 frames, 286 MB | 2x | 3 x 100 | 53 | 29 |
+| 603 frames, 286 MB | 4x | 1 x 150 | 33 | 21 |
+| EMPIAR-10973 | 1x | 10 x 37 | 47 | 22 |
+| EMPIAR-10973 | 2x | 3 x 61 | 29 | 16 |
+| EMPIAR-10973 | 4x | 1 x 92 | 19 | 13 |
+
 ### Batch size
 
 The same movie streamed in groups of 9 frames (41 groups, float32, 67 MB a
@@ -272,11 +287,12 @@ the upload).
 
 1. *Index*: parallel over frames. Each frame's bitstream is parsed once, and
    a checkpoint (bit position, pixel) is recorded wherever the pixel index
-   crosses a band boundary. A band is a block of whole rows, or of part of a
-   row, sized so that one output band of the chosen dtype fits in L2 (256 KiB).
-2. *Render*: parallel over (group, band) pairs. Each work item zeroes its
-   output band, then decodes that band of every frame in its group into it,
-   starting from the frame's checkpoint. Bands stay in cache, and no two
+   crosses a band boundary. A band is a block of whole rows (at least
+   one), sized so that one output band of 8-bit counts fits in L1 (64 KiB).
+2. *Render*: parallel over (group, band) pairs. Each work item decodes its
+   band of every frame in its group, starting from the frame's checkpoint, and
+   writes their sum to the output. Groups of few frames get several bands per
+   item. Bands stay in cache, and no two
    items write the same memory, so there are no atomics and no per-frame
    images. The index costs about one fast scan of the input.
 
@@ -285,10 +301,21 @@ The hot loop:
 - Reads one unaligned 64-bit word per several codes (8 codes of 7 bits from
   57 valid bits).
 - Handles continuation codes (`skip == 2^n - 1`) without branches.
-- Turns sub-pixel bits into output coordinates with shifts, and divides by
+- Turns sub-pixel bits into output offsets with a small table, and divides by
   the row width with a multiply-shift.
+- Decodes six bitstreams at once on each thread (`eer_lanes.mojo`). Where a
+  code starts depends on the value of the one before it, so one stream is a
+  serial chain that leaves most of a core idle. Six frames (or six bands of a
+  frame) advance in lockstep, one code of each in turn, and the core runs their
+  instructions in parallel. The lanes are scalar: keeping them in SIMD registers
+  was slower (Apple M4 Pro), as every lane has its own load and scattered add.
 
-Single-threaded speed is about 1.5 ns per code.
+The render pass counts events in an 8-bit buffer of one band, which fits in L1
+(a frame has at most one event per pixel, so up to 255 frames can't overflow
+it), then widens it into the output with SIMD.
+
+Single-threaded, both passes together take about 1.1 ns per event at 1x, 2.1 ns
+at 2x and 3.1 ns at 4x (48 frames of 326,000 events, float32).
 
 **GPU decode** (CUDA, Metal).
 
