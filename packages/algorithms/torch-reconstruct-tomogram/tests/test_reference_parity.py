@@ -1,15 +1,15 @@
-"""The package against the straightforward pipeline in `_oracle`, case by case.
+"""The package against the straightforward pipeline in `_reference`, case by case.
 
-The ground truth is the oracle on the CPU with torch-fourier-slice on its
+The ground truth is the reference on the CPU with torch-fourier-slice on its
 plain-torch backend. The package, on every device and torch-fourier-slice
 backend, must give its values (and gradients) to float32 rounding. The cases
 are one matrix shared by the subvolume, tomogram and gradient checks: add a
-case here (and the behaviour to `_oracle`) when the package grows an option.
+case here (and the behaviour to `_reference`) when the package grows an option.
 """
 
 from __future__ import annotations
 
-import _oracle
+import _reference
 import pytest
 import torch
 import torch_fourier_slice as tfs
@@ -19,7 +19,7 @@ from torch_tilt_series import TiltSeries
 import torch_reconstruct_tomogram as trt
 from torch_reconstruct_tomogram import reconstruct
 
-# torch's own MPS warnings, raised by the oracle as much as by the package:
+# torch's own MPS warnings, raised by the reference as much as by the package:
 # irfftn/ifft resize their output on MPS, and fourier_rescale's 4D constant pad
 # is emulated
 pytestmark = [
@@ -50,7 +50,7 @@ TFS_REFERENCE = "reference"  # torch-fourier-slice's plain-torch backend
 # the torch-fourier-slice backends under the package
 TFS_BACKENDS = [TFS_REFERENCE, "auto"]
 
-# relative to the largest voxel of the oracle's volume
+# relative to the largest voxel of the reference's volume
 RTOL = 1e-4
 
 CASES = {
@@ -98,7 +98,7 @@ def make_case(case: dict, device: str = "cpu", seed: int = 0):
 def ground_truth_subvolume(case):
     ts, images, points = make_case(case)
     with tfs.use_backend(TFS_REFERENCE):
-        return _oracle.reconstruct_subvolume(
+        return _reference.reconstruct_subvolume(
             ts,
             images,
             points,
@@ -119,7 +119,7 @@ def assert_close(actual, expected):
 @pytest.mark.parametrize("tfs_backend", TFS_BACKENDS)
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("case_name", list(CASES))
-def test_subvolume_matches_oracle(case_name, device, tfs_backend):
+def test_subvolume_matches_reference(case_name, device, tfs_backend):
     case = CASES[case_name]
     expected = ground_truth_subvolume(case)
     ts, images, points = make_case(case, device)
@@ -161,12 +161,12 @@ TOMOGRAM_CASES = {
 
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("case_name", list(TOMOGRAM_CASES))
-def test_tomogram_matches_oracle(case_name, device):
+def test_tomogram_matches_reference(case_name, device):
     case = dict(TOMOGRAM_CASES[case_name])
     max_memory_gb = case.pop("max_memory_gb", None)
     ts, images, _ = make_case({}, "cpu")
     with tfs.use_backend(TFS_REFERENCE):
-        expected = _oracle.reconstruct_tomogram(ts, images, **case)
+        expected = _reference.reconstruct_tomogram(ts, images, **case)
     ts, images, _ = make_case({}, device)
     if max_memory_gb is not None:
         case["max_memory_gb"] = max_memory_gb
@@ -177,16 +177,16 @@ def test_tomogram_matches_oracle(case_name, device):
 
 @pytest.mark.parametrize("tfs_backend", TFS_BACKENDS)
 @pytest.mark.parametrize("case_name", ["even", "odd", "rescaled"])
-def test_image_gradients_match_oracle(case_name, tfs_backend):
-    """d(loss)/d(images) agrees: the package is differentiable like the oracle."""
+def test_image_gradients_match_reference(case_name, tfs_backend):
+    """d(loss)/d(images) agrees: the package is differentiable like the reference."""
     case = CASES[case_name]
     grads = []
-    for run in ("oracle", "package"):
+    for run in ("reference", "package"):
         ts, images, points = make_case(case)
         images.requires_grad_(True)
-        if run == "oracle":
+        if run == "reference":
             with tfs.use_backend(TFS_REFERENCE):
-                out = _oracle.reconstruct_subvolume(
+                out = _reference.reconstruct_subvolume(
                     ts,
                     images,
                     points,

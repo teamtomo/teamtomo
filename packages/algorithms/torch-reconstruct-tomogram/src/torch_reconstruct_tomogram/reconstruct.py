@@ -4,8 +4,8 @@ Each patch is reconstructed in a box padded to twice its size: its tilt-image
 crops are Fourier-transformed, inserted as central slices, divided by the
 insertion weights and inverse-transformed, then the central box is kept and
 gridding-corrected. The steps are arranged for speed and peak memory (the
-equivalent straightforward pipeline is the test oracle in
-``tests/_oracle.py``):
+same pipeline written plainly, one step per pass, is the test reference
+``tests/_reference.py``):
 
 * the images are zero-padded once and each crop is a block copy out of an
   ``unfold`` view; the zero padding stands in for out-of-image masks.
@@ -58,10 +58,15 @@ def _writable(data):
 def _padded_sizes(
     sidelength: int, input_pixel_spacing: float, output_pixel_spacing: float
 ) -> tuple[int, int]:
-    """Padded box size at the output and at the input pixel spacing."""
-    n_out = int(_PAD_FACTOR * sidelength)
-    n_nat = max(1, round(n_out * output_pixel_spacing / input_pixel_spacing))
-    return n_out, n_nat
+    """Sidelength of a patch's padded box in output voxels and in input pixels.
+
+    A patch is cropped from the tilt images as a ``box_input``-pixel square and,
+    when the pixel spacings differ, Fourier-rescaled to ``box_output`` before
+    insertion into a ``box_output**3`` volume.
+    """
+    box_output = int(_PAD_FACTOR * sidelength)
+    box_input = max(1, round(box_output * output_pixel_spacing / input_pixel_spacing))
+    return box_output, box_input
 
 
 def _chunk_size(sidelength: int, max_memory_gb: float) -> int:
@@ -87,7 +92,7 @@ class _PaddedImages:
     """
 
     def __init__(self, images: torch.Tensor, n: int):
-        self.n = n
+        self.crop_size = n
         self.shape = images.shape[-2:]
         self.padded = F.pad(images, (n, n, n, n))
         # (t, H - n + 1, W - n + 1, n, n) view, nothing copied
@@ -98,7 +103,7 @@ class _PaddedImages:
 
         ``integer_yx`` is ``(p, t, 2)``.
         """
-        n = self.n
+        n = self.crop_size
         start = integer_yx.long() - n // 2 + n
         r0 = start[..., 0].clamp(0, self.windows.shape[1] - 1)
         c0 = start[..., 1].clamp(0, self.windows.shape[2] - 1)
@@ -159,12 +164,12 @@ def _reconstruct_patches(
     prepared: _PaddedImages,
     points_zyx: torch.Tensor,
     sidelength: int,
-    n_out: int,
+    box_output: int,
     rotation_matrices: torch.Tensor,
     multiplier: torch.Tensor,
 ) -> torch.Tensor:
     """``(p, s, s, s)`` patches at ``points_zyx (p, 3)``, times ``multiplier``."""
-    n_nat = prepared.n
+    box_input = prepared.crop_size
     device = points_zyx.device
 
     # projected patch centres, in pixels from the image's array origin
@@ -175,27 +180,27 @@ def _reconstruct_patches(
     # -n // 2 (moving the box centre to the origin, as the insertion expects).
     # The insertion applies the conjugate ramp of its shifts_2d, so it is
     # given the negated total shift
-    shift = integer_yx - yx - n_nat // 2  # (p, t, 2), input pixels
+    shift = integer_yx - yx - box_input // 2  # (p, t, 2), input pixels
 
-    patches = prepared.crop(integer_yx)  # (p, t, n_nat, n_nat)
+    patches = prepared.crop(integer_yx)  # (p, t, box_input, box_input)
     patches_rfft = torch.fft.rfftn(patches, dim=(-2, -1))
     del patches
 
-    if n_nat != n_out:
+    if box_input != box_output:
         # cropped or padded with DC at index 0, as rfftn returns it and the
         # insertion takes it
         patches_rfft = fourier_rescale_rfft_2d(
             dft=patches_rfft,
-            image_shape=(n_nat, n_nat),
-            target_shape=(n_out, n_out),
+            image_shape=(box_input, box_input),
+            target_shape=(box_output, box_output),
             fftshift=False,
         )
-        # a shift of `shift` input pixels is `shift * n_out / n_nat` output pixels
-        shift = shift * (n_out / n_nat)
+        # `shift` input pixels are `shift * box_output / box_input` output voxels
+        shift = shift * (box_output / box_input)
 
     data, weights = insert_central_slices_rfft_3d_multichannel(
         image_rfft=patches_rfft.transpose(0, 1),  # (t, p, h, w) view
-        volume_shape=(n_out,) * 3,
+        volume_shape=(box_output,) * 3,
         rotation_matrices=rotation_matrices,
         shifts_2d=-shift,
         fftfreq_max=0.5,
@@ -217,7 +222,7 @@ def _reconstruct_patches(
         data *= inverse_weight
     del inverse_weight
 
-    patches = _pruned_irfftn_crop(data, n_out, sidelength)
+    patches = _pruned_irfftn_crop(data, box_output, sidelength)
     del data
     patches *= multiplier
     return patches
@@ -359,10 +364,12 @@ def reconstruct_subvolume(
     points_zyx = torch.as_tensor(_writable(points_zyx), device=device).float()
     points_zyx, ps = einops.pack([points_zyx], "* zyx")
 
-    n_out, n_nat = _padded_sizes(sidelength, input_pixel_spacing, output_pixel_spacing)
-    prepared = _PaddedImages(images, n_nat)
+    box_output, box_input = _padded_sizes(
+        sidelength, input_pixel_spacing, output_pixel_spacing
+    )
+    prepared = _PaddedImages(images, box_input)
     rotation_matrices = _insertion_rotations(tilt_series)
-    multiplier = _inverse_sinc2_crop(n_out, sidelength, device)
+    multiplier = _inverse_sinc2_crop(box_output, sidelength, device)
 
     chunk = _chunk_size(sidelength, max_memory_gb)
     out = [
@@ -371,7 +378,7 @@ def reconstruct_subvolume(
             prepared,
             points_zyx[i : i + chunk],
             sidelength,
-            n_out,
+            box_output,
             rotation_matrices,
             multiplier,
         )
@@ -534,12 +541,14 @@ def reconstruct_tomogram(
         for centers, n in ((z_centers, d), (y_centers, h), (x_centers, w))
     )
 
-    n_out, n_nat = _padded_sizes(patch_sidelength, pixel_spacing, output_pixel_spacing)
-    prepared = _PaddedImages(images, n_nat)
+    box_output, box_input = _padded_sizes(
+        patch_sidelength, pixel_spacing, output_pixel_spacing
+    )
+    prepared = _PaddedImages(images, box_input)
     rotation_matrices = _insertion_rotations(tilt_series)
     # gridding correction and blending window in one multiplier
     multiplier = (
-        _inverse_sinc2_crop(n_out, patch_sidelength, device)
+        _inverse_sinc2_crop(box_output, patch_sidelength, device)
         * window_1d[:, None, None]
         * window_1d[None, :, None]
         * window_1d[None, None, :]
@@ -555,7 +564,7 @@ def reconstruct_tomogram(
             prepared,
             centers_ang_flat[start : start + chunk],
             patch_sidelength,
-            n_out,
+            box_output,
             rotation_matrices,
             multiplier,
         )
