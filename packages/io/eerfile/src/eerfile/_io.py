@@ -1,108 +1,101 @@
-"""Get the compressed frames of an EER file into memory, in one buffer.
+"""Read the compressed bytes of an EER file into memory, in parallel.
+
+There is one way to read, tuned for a movie that is read once, from a cold page
+cache: chunks of the file on several threads, into one buffer. When a call uses
+the whole movie, the whole file is read first and its TIFF structure is parsed
+from that buffer (:func:`load_layout`): walking the IFD chain on disk takes one
+small read per frame, each waiting for the one before, and on a cold file that
+costs about as much as reading all of it. Otherwise (some of the frames, or a
+file over :data:`MAX_WHOLE_FILE`) each launch reads the span of its frames.
 
 The decoders read a frame's bitstream with wide (up to 8-byte) loads, so the
-buffer they get must extend at least :data:`PAD` bytes past the last frame.
-Three ways to fill it:
-
-* ``"mmap"`` -- map the file and hand the decoder the mapping itself, with no
-  copy: the kernel's threads fault the pages in (in parallel) as they decode.
-  Used when the frames end at least ``PAD`` bytes before the end of the file.
-* ``"read"`` -- one ``readinto`` of the span holding the frames.
-* ``"pread"`` -- the span read in parallel chunks (``os.preadv`` on threads),
-  which can help with a cold page cache on fast storage.
-
-The span read is the bytes from the first to the end of the last requested
-frame (EER frames are stored back to back, so little else is read).
+buffer they get extends :data:`PAD` bytes past the last frame.
 """
 
 from __future__ import annotations
 
-import mmap
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
-if TYPE_CHECKING:
-    from ._tiff import EERLayout
+from ._tiff import EERLayout, read_layout
 
 PAD = 16
-IOMode = Literal["auto", "mmap", "read", "pread"]
-_PREAD_CHUNK = 8 * 1024 * 1024
+# largest file read whole: bounds the memory held for the compressed frames
+MAX_WHOLE_FILE = 1024**3
+_CHUNK = 8 * 1024 * 1024
+_READERS = 8
 
 
 @dataclass
 class FrameData:
     """Compressed frames in memory: ``buffer[offsets[i] : offsets[i] + nbytes[i]]``.
 
-    ``buffer`` is padded by at least :data:`PAD` readable bytes. ``keepalive``
-    holds what the buffer's memory belongs to (a memory map).
+    ``buffer`` extends at least :data:`PAD` bytes past every frame.
     """
 
     buffer: np.ndarray  # uint8
     offsets: np.ndarray  # int64, into `buffer`
     nbytes: np.ndarray  # int64
-    keepalive: object = None
 
     def table(self) -> np.ndarray:
         """``[n, 2]`` int64 (offset, byte count) of each frame, for the kernels."""
         return np.ascontiguousarray(np.stack([self.offsets, self.nbytes], axis=1))
 
 
-def load_frames(
-    layout: EERLayout, frames: np.ndarray, mode: IOMode = "auto"
-) -> FrameData:
+def load_layout(path: str | os.PathLike) -> EERLayout:
+    """The layout of an EER file, with the file's bytes in ``layout.data``.
+
+    A file over :data:`MAX_WHOLE_FILE` is left on disk (``data`` is None).
+    """
+    size = os.stat(path).st_size
+    if size > MAX_WHOLE_FILE:
+        return read_layout(path)
+    return read_layout(path, read_span(path, 0, size))
+
+
+def load_frames(layout: EERLayout, frames: np.ndarray) -> FrameData:
     """The compressed bitstreams of ``frames`` (indices into the layout)."""
     frames = np.asarray(frames, dtype=np.int64)
-    offs = layout.frame_offsets[frames]
+    offsets = layout.frame_offsets[frames]
     nbytes = layout.frame_nbytes[frames]
     if len(frames) == 0:
-        return FrameData(np.zeros(PAD, np.uint8), offs, nbytes)
-    lo = int(offs.min())
-    hi = int((offs + nbytes).max())
-    if mode == "auto":
-        mode = "mmap"
-    if mode == "mmap" and hi + PAD <= layout.file_size:
-        with open(layout.path, "rb") as fh:
-            mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
-        # no madvise: threads decode many frames at once, and SEQUENTIAL
-        # (and WILLNEED) made a cold read slower on macOS (210 / 150 ms vs
-        # 135 ms for 140 MB)
-        buf = np.frombuffer(mm, dtype=np.uint8)
-        return FrameData(buf, offs, nbytes, keepalive=mm)
-    buf = np.empty(hi - lo + PAD, dtype=np.uint8)
-    buf[hi - lo :] = 0
-    with open(layout.path, "rb", buffering=0) as fh:
-        if mode == "pread":
-            _pread_parallel(fh.fileno(), buf, lo, hi - lo)
-        else:
-            fh.seek(lo)
-            view = memoryview(buf)[: hi - lo]
-            got = 0
-            while got < hi - lo:
-                n = fh.readinto(view[got:])
+        return FrameData(np.zeros(PAD, np.uint8), offsets, nbytes)
+    # not those of the first and last frame: some files store frames backwards
+    lo = int(offsets.min())
+    hi = int((offsets + nbytes).max())
+    if layout.data is not None:
+        buffer = layout.data[lo : hi + PAD]
+    else:
+        buffer = read_span(layout.path, lo, hi)
+    return FrameData(buffer, offsets - lo, nbytes)
+
+
+def read_span(path: str | os.PathLike, lo: int, hi: int) -> np.ndarray:
+    """Bytes ``lo`` to ``hi`` of a file, and :data:`PAD` zeros after them."""
+    size = hi - lo
+    buffer = np.empty(size + PAD, dtype=np.uint8)
+    buffer[size:] = 0
+    view = memoryview(buffer)
+
+    def read(start: int) -> None:
+        stop = min(size, start + _CHUNK)
+        # a file object per chunk: `os.preadv` does not exist on Windows
+        with open(path, "rb", buffering=0) as fh:
+            fh.seek(lo + start)
+            while start < stop:
+                n = fh.readinto(view[start:stop])
                 if not n:
-                    raise OSError(f"unexpected end of file in {layout.path}")
-                got += n
-    return FrameData(buf, offs - lo, nbytes)
+                    raise OSError(f"unexpected end of file in {os.fspath(path)!r}")
+                start += n
 
-
-def _pread_parallel(fd: int, buf: np.ndarray, start: int, size: int) -> None:
-    """Fill ``buf[:size]`` from ``fd`` at ``start``, in parallel chunks."""
-    view = memoryview(buf)
-
-    def read(chunk: int) -> None:
-        a = chunk * _PREAD_CHUNK
-        b = min(size, a + _PREAD_CHUNK)
-        got = 0
-        while a + got < b:
-            n = os.preadv(fd, [view[a + got : b]], start + a + got)
-            if not n:
-                raise OSError("unexpected end of file")
-            got += n
-
-    n_chunks = (size + _PREAD_CHUNK - 1) // _PREAD_CHUNK
-    with ThreadPoolExecutor(min(16, max(1, n_chunks))) as pool:
-        list(pool.map(read, range(n_chunks)))
+    starts = range(0, size, _CHUNK)
+    if len(starts) <= 1:
+        for start in starts:
+            read(start)
+    else:
+        with ThreadPoolExecutor(min(_READERS, len(starts))) as pool:
+            list(pool.map(read, starts))
+    return buffer
