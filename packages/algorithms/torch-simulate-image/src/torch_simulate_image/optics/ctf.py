@@ -100,8 +100,8 @@ def apply_ctf_to_exit_wave(
 ) -> torch.Tensor:
     """Multiply an exit wave by the objective CTF in Fourier space.
 
-    Uses :func:`torch_ctf.calculate_ctf_2d` by default, or
-    :func:`torch_ctf.calc_LPP_ctf_2D` when ``config.lpp.apply`` is ``True``.
+    Uses `torch_ctf.calculate_ctf_2d` by default, or
+    `torch_ctf.calc_LPP_ctf_2D` when ``config.lpp.apply`` is ``True``.
     The complex CTF is applied to the full FFT of ``exit_wave``.
 
     Parameters

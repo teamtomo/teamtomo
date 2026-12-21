@@ -156,6 +156,11 @@ nav = [
       { "Overview" = "algorithms/torch-segment-tomogram/index.md" },
       { "API reference" = "algorithms/torch-segment-tomogram/api.md" },
     ] },
+    { "torch-simulate-image" = [
+      { "Overview" = "algorithms/torch-simulate-image/index.md" },
+      { "API reference" = "algorithms/torch-simulate-image/api.md" },
+      { "Examples" = [{ "End-to-end differentiable micrograph simulation" = "algorithms/torch-simulate-image/examples/differentiate_pose.md" }, { "Simulate a micrograph from PDB 6DRV" = "algorithms/torch-simulate-image/examples/simulate_micrograph_from_pdb.md" }, { "Simulate a micrograph with continuum ice" = "algorithms/torch-simulate-image/examples/simulate_micrograph_with_solvent.md" }, { "From tilt movies to a tomogram: the whole teamtomo stack end to end" = "algorithms/torch-simulate-image/examples/simulate_movies_to_tomogram.md" }, { "Ice-slab tilt series (CPU: Shang–Sigworth @ 256³)" = "algorithms/torch-simulate-image/examples/simulate_tilt_series_slab.md" }] },
+    ] },
     { "torch-tiltxcorr" = [
       { "Overview" = "algorithms/torch-tiltxcorr/index.md" },
       { "API reference" = "algorithms/torch-tiltxcorr/api.md" },

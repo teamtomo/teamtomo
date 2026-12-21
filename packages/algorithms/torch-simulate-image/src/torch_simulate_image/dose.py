@@ -25,7 +25,7 @@ def apply_dose_weight(
     Each frequency is scaled by the mean of the exposure filter
     ``exp(-N / 2 Ne)`` over the cumulative exposures ``N`` from
     ``config.dose_start`` to ``config.dose_end``
-    (:func:`torch_fourier_filter.dose_weight.cumulative_dose_filter_3d`).
+    (`torch_fourier_filter.dose_weight.cumulative_dose_filter_3d`).
 
     Parameters
     ----------

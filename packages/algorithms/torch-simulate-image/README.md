@@ -1,5 +1,10 @@
 # torch-simulate-image
 
+[![License](https://img.shields.io/pypi/l/torch-simulate-image.svg?color=green)](https://github.com/teamtomo/teamtomo/blob/main/packages/algorithms/torch-simulate-image/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/torch-simulate-image.svg?color=green)](https://pypi.org/project/torch-simulate-image)
+[![Python Version](https://img.shields.io/pypi/pyversions/torch-simulate-image.svg?color=green)](https://python.org)
+[![CI](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml)
+
 Cryo-EM **2D micrograph** simulation from complex **exit waves** in PyTorch.
 
 This algorithm package sits downstream of `torch-scattering` and orchestrates
