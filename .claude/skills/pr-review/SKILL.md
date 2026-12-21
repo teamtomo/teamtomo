@@ -18,10 +18,12 @@ its remote with `git remote -v`, then `git diff <remote>/main...HEAD`).
 
 ## Steps
 
-1. **Read the change in context.** Read the PR description, every changed
-   file in full (not only the hunks), the package's `__init__.py` and the
-   test modules for the changed code. Done when you can say, for each changed
-   file, what the surrounding module already does.
+1. **Read the change in context.** Read the PR description and the diff. Read a
+   changed module in full when the diff adds a function, class, parameter or
+   branch to it; otherwise the changed functions are enough. For new tests,
+   read the test module far enough to see its parametrizations, classes and
+   helpers. Done when you can say, for each new definition, what the
+   surrounding module already does.
 2. **Find the neighbours.** Get an overview of the library from CLAUDE.md
    "Layout" and `grep -H '^description' packages/*/*/pyproject.toml`. For
    every new function, class, helper or parameter in the diff, use it to pick
