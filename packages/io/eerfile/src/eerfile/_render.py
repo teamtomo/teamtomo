@@ -58,7 +58,7 @@ def open_layout(file: str | os.PathLike, backend: str | None, whole: bool) -> EE
 
     The reference reads the file itself, so a copy would only double the reads
     and hold the memory; whether the frames suit the Mojo decoder is known only
-    once the TIFF is parsed (:class:`_Plan` then drops the copy).
+    once the TIFF is parsed (`_Plan` then drops the copy).
     """
     if whole and _backend.resolve(backend) != "reference":
         from ._mojo_backend import kernels_available
@@ -636,13 +636,6 @@ def render_frame_groups(
         ``"auto"``, ``"mojo"`` or ``"reference"``; overrides
         `eerfile.set_backend` for this call (it is resolved when you call
         this function, not as you iterate).
-    io: str
-        How the compressed frames are read: ``"auto"``, ``"mmap"``, ``"read"``
-        or ``"pread"`` (see ``eerfile._io``).
-    decode_on: str
-        For a GPU ``device``: ``"auto"`` / ``"device"`` decode on the GPU from
-        the uploaded compressed frames, ``"cpu"`` decodes on the CPU and copies
-        the output to the GPU.
     threads: int
         Most CPU threads to use (default: ``torch.get_num_threads()``).
     out: torch.Tensor

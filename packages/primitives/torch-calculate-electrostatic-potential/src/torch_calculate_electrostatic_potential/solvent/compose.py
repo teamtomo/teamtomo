@@ -124,7 +124,7 @@ def solvated_potential_from_structure_3d(
     r_asymptote : float
         Neighborhood radius for distance updates.
     scattering_factors, bonded_fallback, per_voxel_averaging, batch_size
-        Passed to :func:`potential_from_structure_3d`.
+        Passed to `potential_from_structure_3d`.
     solvent_batch_size : int
         Atom chunk hint for solvent geometry.
 
