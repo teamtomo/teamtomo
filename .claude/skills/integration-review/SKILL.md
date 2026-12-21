@@ -8,8 +8,8 @@ description: Review how a change fits the teamtomo library (reuse, package layer
 Review whether a change is **folded in** to the library or **patched on** top of
 it. A small patch that fits the existing structure is good: it is easy to
 review. Flag a patch only when it duplicates, works around or diverges from
-code the library already has. Correctness bugs are `/code-review`'s job; leave
-them out.
+code the library already has. Correctness bugs are out of scope; leave them
+out.
 
 The target is a PR number (`gh pr view N`, `gh pr diff N`), a branch, or, with
 no argument, the current branch against `upstream/main` (`git diff
