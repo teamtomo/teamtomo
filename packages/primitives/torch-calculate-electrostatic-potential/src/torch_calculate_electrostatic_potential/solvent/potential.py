@@ -41,11 +41,17 @@ def shang_sigworth_solvent_potential(
     *,
     ice_potential_V: float = DEFAULT_ICE_POTENTIAL_V,
     probe_radius: float = 1.4,
+    mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Shang-Sigworth continuum solvent potential in volts.
 
-    Density is scaled by ``ice_potential_V`` and zeroed where
-    ``dist_map < probe_radius`` (probe-excluded protein volume).
+    The Eq. 1 hydration density is multiplied by ``mask`` and scaled by
+    ``ice_potential_V`` (Eq. 3 of Shang & Sigworth, 2012). For the published
+    model pass the mask from `shang_sigworth_mask`, as
+    `solvent_potential_from_structure_3d` does. Without a mask, the density is
+    zeroed where ``dist_map < probe_radius`` instead. That simpler mask removes
+    the inner part of the hydration layer and overestimates the volume the
+    protein excludes.
 
     Parameters
     ----------
@@ -56,7 +62,10 @@ def shang_sigworth_solvent_potential(
     ice_potential_V : float
         Bulk ice MIP in volts (multiplies normalized density).
     probe_radius : float
-        Probe radius used to zero the protein interior.
+        Probe radius used to zero the protein interior when ``mask`` is None.
+    mask : torch.Tensor | None
+        Solvent mask m(r), same shape as ``dist_map`` (``True``/1 = solvent
+        allowed), from `shang_sigworth_mask`.
 
     Returns
     -------
@@ -64,5 +73,13 @@ def shang_sigworth_solvent_potential(
         Solvent potential in volts.
     """
     density = shang_sigworth_density(dist_map, nearest_atomic_numbers)
-    occupancy = vdw_probe_occupancy(dist_map, probe_radius=probe_radius)
+    if mask is None:
+        occupancy = vdw_probe_occupancy(dist_map, probe_radius=probe_radius)
+    else:
+        if mask.shape != dist_map.shape:
+            raise ValueError(
+                f"mask must have the shape of dist_map {tuple(dist_map.shape)}, "
+                f"got {tuple(mask.shape)}"
+            )
+        occupancy = mask.to(dtype=density.dtype)
     return ice_potential_V * density * occupancy

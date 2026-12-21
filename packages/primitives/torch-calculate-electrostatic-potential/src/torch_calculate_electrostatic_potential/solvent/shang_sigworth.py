@@ -4,8 +4,15 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import torch
+
+from .geometry import _ball_offsets, _flat_index
+from .vdw import DEFAULT_VDW_RADIUS_A, SHANG_SIGWORTH_RADII_A, _resolve_atom_radii
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
 
 
 # Table 1, Shang & Sigworth, J Struct Biol 180 (2012).
@@ -42,7 +49,7 @@ _NONPOLAR = _ShangSigworthParams(
     sig3=0.85,
 )
 
-# Carbon uses the nonpolar hydration profile (TEM-sim convention).
+# Carbon uses the nonpolar profile; every other element uses the polar one (Fig. 2).
 _NONPOLAR_ATOMIC_NUMBER = 6
 _SQRT2 = math.sqrt(2.0)
 
@@ -88,3 +95,133 @@ def shang_sigworth_density(
     is_nonpolar = nearest_atomic_numbers == _NONPOLAR_ATOMIC_NUMBER
     # Unvisited voxels (Z=0) use polar bulk profile (rho→1 for large dist).
     return torch.where(is_nonpolar, nonpolar, polar)
+
+
+# Mask construction: Results, "A model for water density", and Fig. 3.
+SHANG_SIGWORTH_PROBE_RADIUS_A = 1.7
+_BOUNDARY_WIDTH_A = 1.8
+
+
+def _default_boundary_width(voxel_size: torch.Tensor) -> float:
+    """Width of the band of boundary points used by the shrink step.
+
+    Fig. 3 uses 1.8 Angstroms on a 1 Angstrom grid, chosen to exceed sqrt(3)
+    times the grid spacing so that the band has no gaps (the PMC text drops the
+    radical, but 1.8 > sqrt(3) = 1.73). Coarser grids scale it with the largest
+    voxel dimension.
+    """
+    return _BOUNDARY_WIDTH_A * max(1.0, float(voxel_size.max()))
+
+
+def shang_sigworth_mask(
+    dist_map: torch.Tensor,
+    nearest_atomic_numbers: torch.Tensor,
+    voxel_size: float | Sequence[float] | torch.Tensor,
+    *,
+    probe_radius: float = SHANG_SIGWORTH_PROBE_RADIUS_A,
+    boundary_width: float | None = None,
+    vdw_radii: Mapping[int, float] | None = None,
+    default_radius: float | None = DEFAULT_VDW_RADIUS_A,
+    batch_size: int = 2048,
+) -> torch.Tensor:
+    """Protein-interior mask m(r) of Shang & Sigworth (2012), Fig. 3.
+
+    Built in two steps:
+
+    1. Probe: ``m = 0`` within ``probe_radius`` of the van der Waals surface
+       (``dist_map < probe_radius``), ``m = 1`` elsewhere.
+    2. Shrink: every boundary point ``b`` with
+       ``probe_radius <= dist_map < probe_radius + boundary_width`` sets
+       ``m = 1`` at all grid points within ``r_shrink(b)`` of ``b``, where
+       ``r_shrink(b) = dist_map(b) + radius(nearest atom)`` is the distance
+       from ``b`` to the centre of its nearest atom.
+
+    The result is 0 in the protein interior and 1 from the centres of the
+    surface atoms outward, so the hydration profile of Eq. 1, not the mask,
+    describes the water at the protein surface. Cavities wide enough to hold
+    boundary points are filled with water.
+
+    Parameters
+    ----------
+    dist_map : torch.Tensor
+        Surface distances in Angstroms, shape ``(D, H, W)``, from
+        `distance_to_surface` with ``r_asymptote >= probe_radius +
+        boundary_width``.
+    nearest_atomic_numbers : torch.Tensor
+        Nearest-atom Z map, same shape as ``dist_map``.
+    voxel_size : float | Sequence[float] | torch.Tensor
+        Voxel size in Angstroms, one value or ZYX.
+    probe_radius : float
+        Probe radius in Angstroms (1.7 in the paper).
+    boundary_width : float | None
+        Thickness of the boundary band in Angstroms. Defaults to 1.8, scaled
+        up with the voxel size for voxels larger than 1 Angstrom.
+    vdw_radii : Mapping[int, float] | None
+        Radius table used to compute ``dist_map``. Defaults to
+        `SHANG_SIGWORTH_RADII_A`.
+    default_radius : float | None
+        Radius for elements missing from ``vdw_radii``, as passed to
+        `distance_to_surface`.
+    batch_size : int
+        Number of boundary points processed together.
+
+    Returns
+    -------
+    torch.Tensor
+        Boolean mask, same shape as ``dist_map`` (``True`` = solvent allowed).
+    """
+    if dist_map.ndim != 3:
+        raise ValueError(f"dist_map must be 3D, got shape {tuple(dist_map.shape)}")
+    if dist_map.shape != nearest_atomic_numbers.shape:
+        raise ValueError(
+            "dist_map and nearest_atomic_numbers must have the same shape, "
+            f"got {tuple(dist_map.shape)} and {tuple(nearest_atomic_numbers.shape)}"
+        )
+    if probe_radius < 0:
+        raise ValueError("probe_radius must be non-negative")
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+    device = dist_map.device
+    spacing = torch.as_tensor(voxel_size, dtype=torch.float64, device=device)
+    if spacing.ndim == 0:
+        spacing = spacing.expand(3)
+    if spacing.shape != (3,):
+        raise ValueError(
+            f"voxel_size must be a scalar or have 3 values, got {voxel_size}"
+        )
+    if boundary_width is None:
+        boundary_width = _default_boundary_width(spacing)
+    if vdw_radii is None:
+        vdw_radii = SHANG_SIGWORTH_RADII_A
+
+    mask = dist_map >= probe_radius
+    boundary = mask & (dist_map < probe_radius + boundary_width)
+    boundary_index = boundary.nonzero()
+    n_boundary = boundary_index.shape[0]
+    if n_boundary == 0:
+        return mask
+
+    nearest_radius = _resolve_atom_radii(
+        nearest_atomic_numbers[boundary],
+        radii=vdw_radii,
+        default_radius=default_radius,
+        device=device,
+        dtype=torch.float64,
+        warn=False,
+    ).clamp(min=0.0)
+    r_shrink_sq = (dist_map[boundary].to(torch.float64) + nearest_radius) ** 2
+    stencil = _ball_offsets(float(r_shrink_sq.max().sqrt()), spacing, device)
+    stencil_dist_sq = ((stencil * spacing) ** 2).sum(dim=-1)
+
+    grid_shape = torch.tensor(dist_map.shape, device=device)
+    n_voxels = dist_map.numel()
+    # One extra slot at the end collects writes that fall outside the grid.
+    reset = torch.zeros(n_voxels + 1, dtype=torch.bool, device=device)
+    for start in range(0, n_boundary, batch_size):
+        stop = min(start + batch_size, n_boundary)
+        index = boundary_index[start:stop, None, :] + stencil[None, :, :]
+        flat = _flat_index(index, grid_shape, n_voxels)
+        within = stencil_dist_sq[None, :] <= r_shrink_sq[start:stop, None]
+        flat = torch.where(within, flat, torch.full_like(flat, n_voxels))
+        reset.index_fill_(0, flat.reshape(-1), True)
+    return mask | reset[:-1].reshape(dist_map.shape)
