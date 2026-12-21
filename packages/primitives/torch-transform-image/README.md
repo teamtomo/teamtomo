@@ -108,6 +108,7 @@ Matrices act on coordinates ordered like the array axes: `yx` for images and
 
 ## Changed in 0.7.0
 
+- Requires `torch-affine-utils>=0.7.0`, which builds yx/zyx matrices.
 - **Matrices are yx (2D) / zyx (3D) only.** The `yx_matrices` and
   `zyx_matrices` options of `affine_transform_image_2d()` /
   `affine_transform_image_3d()` are removed; passing one raises a `TypeError`.

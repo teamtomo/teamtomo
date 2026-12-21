@@ -135,16 +135,14 @@ jobs:
           path: packages/**/_mojo/__mojocache__
           key: ${{ steps.mojo-cache.outputs.cache-primary-key }}
 
-      # Cache the data files that some tests download (e.g. an EMDB map for
-      # torch-fit-in-map), so an unreachable server doesn't fail CI. Tests
-      # download to $TEAMTOMO_TEST_DATA; mmdf's pdb: reader to its own cache.
-      # Saved only when the job passes, i.e. every download worked.
+      # Cache the PDB files that mmdf's network tests download (its pdb: reader
+      # keeps them in ~/.cache/mmdf), so an unreachable RCSB doesn't fail CI.
+      # Other test data is in the repository. Saved only when the job passes,
+      # i.e. every download worked.
       - name: Cache test downloads
         uses: actions/cache@v6
         with:
-          path: |
-            ${{ runner.temp }}/test-data
-            ~/.cache/mmdf
+          path: ~/.cache/mmdf
           key: test-data-${{ hashFiles('packages/**/tests/**/*.py') }}
           restore-keys: test-data-
 
@@ -153,6 +151,4 @@ jobs:
       # pytest configuration, which deploy.yml uses too, makes every warning an
       # error: a silent fallback from the Mojo kernels to torch fails the run.
       - name: Run all tests
-        env:
-          TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
         run: uv run pytest -c pyproject.toml -rs --cov=packages/ --cov-report=xml

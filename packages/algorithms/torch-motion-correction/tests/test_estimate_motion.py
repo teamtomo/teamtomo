@@ -3,7 +3,9 @@
 import einops
 import pytest
 import torch
+from torch_fourier_rescale import fourier_rescale_2d
 from torch_fourier_shift import fourier_shift_dft_2d
+from torch_grid_utils import next_fft_size
 from torch_grid_utils.patch_grid import patch_grid_lazy
 
 from torch_motion_correction.correct_motion import correct_motion
@@ -20,6 +22,7 @@ from torch_motion_correction.estimate_motion_optimizer import (
 )
 from torch_motion_correction.estimate_motion_xc import (
     _apply_outlier_rejection,
+    _control_points_a_patch_apart,
     _find_peaks,
     estimate_global_motion,
     estimate_motion_cross_correlation_patches,
@@ -30,7 +33,10 @@ from torch_motion_correction.types import (
     PatchSamplingConfig,
     XCRefinementConfig,
 )
-from torch_motion_correction.utils import prepare_patch_filters
+from torch_motion_correction.utils import (
+    make_filtered_rfft,
+    prepare_patch_filters,
+)
 
 
 @pytest.fixture
@@ -168,14 +174,40 @@ class TestEstimateGlobalMotion:
         )
         assert result.shape == (2, sample_image.shape[0], 1, 1)
 
-    def test_recovers_fractional_shifts(self):
+    def test_downsample_factor_is_deprecated(self, sample_image, pixel_spacing):
+        """downsample_factor still works, as a working pixel spacing."""
+        with pytest.warns(FutureWarning, match="downsample_factor is deprecated"):
+            deprecated = estimate_global_motion(
+                sample_image, pixel_spacing, downsample_factor=2
+            )
+        expected = estimate_global_motion(
+            sample_image, pixel_spacing, working_pixel_spacing=2 * pixel_spacing
+        )
+        torch.testing.assert_close(deprecated.data, expected.data)
+
+    def test_downsample_factor_and_working_pixel_spacing_conflict(
+        self, sample_image, pixel_spacing
+    ):
+        with pytest.raises(ValueError, match="not both"):
+            estimate_global_motion(
+                sample_image,
+                pixel_spacing,
+                downsample_factor=2,
+                working_pixel_spacing=3.0,
+            )
+
+    # a 2.5 A cutoff keeps 1 A/px, a 6 A one crops to the default 1.5 A/px
+    @pytest.mark.parametrize("cutoff", [2.5, 6.0])
+    def test_recovers_fractional_shifts(self, cutoff):
         """Peaks are refined to sub-pixel precision, also within a pixel of zero
         shift (where the periodic correlation's peak sits at its edges)."""
         movie, expected = _sub_pixel_movie()
         field = estimate_global_motion(
             movie,
             pixel_spacing=1.0,
-            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5)),
+            fourier_filter=FourierFilterConfig(
+                b_factor=0, frequency_range=(100, cutoff)
+            ),
         )
         estimated = field.data[:, :, 0, 0].T  # (t, 2) yx, pixels at 1 A/px
         assert (estimated - expected).abs().max() < 0.1  # whole-pixel: > 0.3
@@ -380,6 +412,7 @@ class TestEstimateMotionCrossCorrelationPatches:
             refinement=refinement,
             fourier_filter=fourier_filter,
             device=torch.device("cpu"),
+            working_pixel_spacing=pixel_spacing,  # no crop, as the naive version
         )
 
         # Independent naive re-implementation: re-sum the other t - 1 frames'
@@ -447,14 +480,17 @@ class TestEstimateMotionCrossCorrelationPatches:
             remove_mean(at_centers), remove_mean(expected_field), atol=1e-4, rtol=0
         )
 
-    def test_refines_shifts_below_a_pixel(self):
+    @pytest.mark.parametrize("cutoff", [2.5, 6.0])  # as for the global estimate
+    def test_refines_shifts_below_a_pixel(self, cutoff):
         movie, expected = _sub_pixel_movie()
         field, _ = estimate_motion_cross_correlation_patches(
             image=movie,
             pixel_spacing=1.0,
             patch_sampling=PatchSamplingConfig(patch_shape=(256, 256)),
             reference_strategy="middle_frame",
-            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5)),
+            fourier_filter=FourierFilterConfig(
+                b_factor=0, frequency_range=(100, cutoff)
+            ),
             refinement=XCRefinementConfig(
                 temporal_smoothing=False, outlier_rejection=False
             ),
@@ -787,6 +823,63 @@ class TestFourierResolutionCropping:
         )
         assert result.shape == (2, sample_image.shape[0], 2, 2)
 
+    @pytest.mark.parametrize("shape", [(32, 32), (33, 30)])
+    def test_crop_matches_rescaling_in_real_space(self, shape):
+        """Cropping the rfft gives the patches the optimizer cached when it
+        Fourier-rescaled them in real space, up to a phase ramp that is the same
+        for every frame (the rescale's centring), so the losses are the same."""
+        fourier_filter = FourierFilterConfig()  # 10 A cutoff, crops to 5 A/px
+        filtered_rfft, spacing, working_shape = make_filtered_rfft(
+            shape, 1.0, fourier_filter, working_pixel_spacing=5.0
+        )
+        images = torch.randn(3, *shape, generator=torch.Generator().manual_seed(0))
+
+        mask, _, _ = prepare_patch_filters(shape, 1.0, fourier_filter)
+        rescaled, _ = fourier_rescale_2d(images * mask, target_shape=working_shape)
+        _, b_factor_envelope, bandpass = prepare_patch_filters(
+            working_shape, spacing[0], fourier_filter
+        )
+        expected = (
+            torch.fft.rfftn(rescaled, dim=(-2, -1)) * bandpass * b_factor_envelope
+        )
+
+        assert working_shape == (
+            next_fft_size(round(shape[0] / 5)),
+            next_fft_size(round(shape[1] / 5)),
+        )
+        keep = torch.ones(expected.shape[-2:], dtype=torch.bool)
+        if working_shape[0] % 2 == 0:
+            keep[working_shape[0] // 2, :] = False
+        if working_shape[1] % 2 == 0:
+            keep[:, -1] = False
+        torch.testing.assert_close(
+            filtered_rfft(images).abs()[..., keep],
+            expected.abs()[..., keep],
+            atol=1e-4,
+            rtol=1e-4,
+        )
+
+    @pytest.mark.parametrize(
+        ("size", "working_pixel_spacing", "expected"),
+        [
+            (1024, 2.5, 441),  # 438 = 2 3 73 -> 3^2 7^2
+            (1024, 5.0, 224),  # 219 = 3 73 -> 2^5 7
+            (1024, 2.14, 512),  # already fast
+            (11, 1.08, 11),  # 10 would be fast, but rounds to 11 -> 12: no crop
+        ],
+    )
+    def test_working_size_is_a_fast_fft_size(
+        self, size, working_pixel_spacing, expected
+    ):
+        """The working size is rounded up to one with no prime factor above 7,
+        never past the image size, so the spacing is at most the one asked for."""
+        _, spacing, working_shape = make_filtered_rfft(
+            (size, size), 1.07, FourierFilterConfig(), working_pixel_spacing
+        )
+        assert working_shape == (expected, expected)
+        assert spacing[0] <= working_pixel_spacing
+        assert spacing == pytest.approx((1.07 * size / expected,) * 2)
+
     def test_cropped_and_uncropped_give_similar_final_field(
         self, sample_image, pixel_spacing
     ):
@@ -856,8 +949,56 @@ class TestFourierResolutionCropping:
         torch.testing.assert_close(along_x, along_y.flip(-1), atol=0.01, rtol=0)
 
 
+@pytest.fixture
+def noisy_linear_motion() -> tuple[DeformationField, torch.Tensor]:
+    """Return a field linear in y and x, so known everywhere, and its noisy movie."""
+    t, shape = 6, (256, 256)
+    ramp = 2 * torch.arange(t) / (t - 1) - 1  # (t,) in [-1, 1]
+    true_data = torch.zeros(2, t, 2, 2)
+    true_data[0] = 2 * ramp[:, None, None]  # drift in y
+    true_data[1, :, 0, :] = -1.5 * ramp[:, None]  # x shift sheared along y
+    true_data[1, :, 1, :] = 1.5 * ramp[:, None]
+    true_field = DeformationField(data=true_data)
+    movie = _textured_movie(true_field, shape)
+    generator = torch.Generator().manual_seed(1)
+    movie = movie + 1.5 * movie.std() * torch.randn(movie.shape, generator=generator)
+    return true_field, movie
+
+
+def _misfit(
+    result: DeformationField,
+    true_field: DeformationField,
+    y: torch.Tensor,
+    x: torch.Tensor,
+) -> torch.Tensor:
+    """(t, ny, nx, 2) estimated plus true shift: the field undoes the motion."""
+    t = result.data.shape[1]
+    tt, yy, xx = torch.meshgrid(torch.linspace(0, 1, t), y, x, indexing="ij")
+    tyx = torch.stack([tt, yy, xx], dim=-1)
+    with torch.no_grad():
+        return result(tyx) + true_field(tyx)
+
+
+@pytest.mark.parametrize(
+    ("span", "patch_size", "n_centers", "expected"),
+    [
+        (3198, 512, 13, 7),  # 512 px patches overlapping by half on a K2 frame
+        (2686, 1024, 6, 3),  # 1024 px patches
+        (192, 64, 4, 4),  # patches side by side: one control point per patch
+        (32, 64, 2, 2),  # never fewer than 2...
+        (0, 64, 1, 1),  # ...unless there is a single patch
+    ],
+)
+def test_control_points_a_patch_apart(span, patch_size, n_centers, expected):
+    assert _control_points_a_patch_apart(span, patch_size, n_centers) == expected
+
+
 class TestCrossCorrelationPatchGeometry:
-    """The patch estimator's field must pass through the shifts at patch centers."""
+    """The patch estimator's field must follow the motion at the patch centers.
+
+    Not the noise in the shifts measured there, though: neither between the centers
+    nor beyond the outermost ones.
+    """
 
     def test_linear_shear_slope_recovered(self):
         t, h, w = 6, 256, 256
@@ -894,6 +1035,68 @@ class TestCrossCorrelationPatchGeometry:
         expected = -(true_slopes - true_slopes[t // 2])
         ratio = (slopes * expected).sum() / expected.square().sum()
         assert abs(ratio.item() - 1) < 0.1
+
+    @staticmethod
+    def _fit_noisy_linear_motion(
+        true_field: DeformationField,
+        movie: torch.Tensor,
+        spatial_control_points: tuple[int, int] | None = None,
+    ) -> tuple[DeformationField, torch.Tensor, torch.Tensor]:
+        """Fit the patch field to the noisy movie.
+
+        Return it with its RMS misfit at the patch centers and its offset: each
+        field is defined up to a constant shift per axis, taken out where the
+        shifts were measured, at the patch centers.
+        """
+        h, w = movie.shape[-2:]
+        result, positions = estimate_motion_cross_correlation_patches(
+            image=movie,
+            pixel_spacing=1.0,
+            patch_sampling=PatchSamplingConfig(patch_shape=(64, 64)),
+            reference_strategy="middle_frame",
+            refinement=XCRefinementConfig(
+                temporal_smoothing=False,
+                outlier_rejection=False,
+                spatial_control_points=spatial_control_points,
+            ),
+            device=torch.device("cpu"),
+        )
+        centers = _misfit(
+            result,
+            true_field,
+            positions[0, :, 0, 1].float() / (h - 1),
+            positions[0, 0, :, 2].float() / (w - 1),
+        )
+        offset = centers.mean(dim=(0, 1, 2))
+        center_error = (centers - offset).square().sum(dim=-1).mean().sqrt()
+        return result, center_error, offset
+
+    def test_corners_do_not_extrapolate_patch_noise(self, noisy_linear_motion):
+        true_field, movie = noisy_linear_motion
+        result, center_error, offset = self._fit_noisy_linear_motion(true_field, movie)
+
+        ends = torch.tensor([0.0, 1.0])
+        corners = _misfit(result, true_field, ends, ends)
+        corner_error = (corners - offset).square().sum(dim=-1).mean().sqrt()
+
+        # The corners lie half a patch beyond the outermost patch centers. Fitting
+        # the control points there through the noisy shifts at the centers put them
+        # 8.7 px (RMS) off when the centers were 0.56 px off, 16 times as much.
+        assert corner_error < 3 * center_error
+
+    def test_shifts_averaged_between_patch_centers(self, noisy_linear_motion):
+        true_field, movie = noisy_linear_motion
+        # Control points about a patch apart (the default), then one per patch
+        # (asking for more than there are patches)
+        errors = [
+            self._fit_noisy_linear_motion(true_field, movie, control_points)[1]
+            for control_points in (None, movie.shape[-2:])
+        ]
+
+        # 4 control points fit the linear motion as well as 6 through the shifts of
+        # the 6 overlapping patches, and average out their noise: 0.71 times the
+        # error at the centers here, 0.71 to 0.87 over 8 noise seeds
+        assert errors[0] < 0.9 * errors[1]
 
 
 class TestLossWeighting:
@@ -1110,3 +1313,221 @@ def test_run_lbfgs_converges_on_tiny_gradients():
     assert float((x.detach() - target).abs().max()) < 1e-3
     assert losses[0] == pytest.approx(1e-6 * float((target**2).sum()))  # unscaled
     assert len(losses) < 20
+
+
+class TestLossMask:
+    """Tests for the optional per-pixel loss mask of the patch optimizer."""
+
+    @staticmethod
+    def _random_rfft(b=3, t=4, ph=16, pw=16, seed=0):
+        g = torch.Generator().manual_seed(seed)
+        x = torch.randn(b, t, ph, pw, generator=g)
+        return torch.fft.rfftn(x, dim=(-2, -1))
+
+    @pytest.mark.parametrize("loss_type", ["ncc", "cc"])
+    def test_all_ones_weights_match_unweighted(self, loss_type):
+        """A loss mask of ones gives the unweighted NCC / CC."""
+        ph = pw = 16
+        shifted = self._random_rfft(ph=ph, pw=pw)
+        t = shifted.shape[1]
+        reference = (shifted.sum(1, keepdim=True) - shifted) / (t - 1)
+        plain = _compute_loss(shifted, reference, ph, pw, loss_type=loss_type, t=t)
+        ones = torch.ones(shifted.shape[0], ph, pw)
+        weighted = _compute_loss(
+            shifted, reference, ph, pw, loss_type=loss_type, t=t, loss_weights=ones
+        )
+        torch.testing.assert_close(weighted, plain, rtol=1e-5, atol=1e-6)
+
+    @pytest.mark.parametrize("loss_type", ["ncc", "cc", "mse"])
+    def test_zero_weight_pixels_are_ignored(self, loss_type):
+        """Changing pixels where the weight is 0 does not change the loss."""
+        b, t, ph, pw = 2, 4, 16, 16
+        g = torch.Generator().manual_seed(1)
+        x = torch.randn(b, t, ph, pw, generator=g)
+        w = torch.ones(b, ph, pw)
+        w[:, :, 10:] = 0.0
+        x2 = x.clone()
+        x2[..., 10:] += 5.0 * torch.randn(b, t, ph, pw - 10, generator=g)
+        losses = []
+        for data in (x, x2):
+            f = torch.fft.rfftn(data, dim=(-2, -1))
+            ref = (f.sum(1, keepdim=True) - f) / (t - 1)
+            losses.append(
+                _compute_loss(f, ref, ph, pw, loss_type=loss_type, t=t, loss_weights=w)
+            )
+        torch.testing.assert_close(losses[0], losses[1], rtol=1e-5, atol=1e-6)
+
+    @pytest.mark.parametrize("loss_type", ["ncc", "cc", "mse"])
+    def test_patch_counts_by_its_mean_weight(self, loss_type):
+        """Uniform weights f scale a patch's loss by f, as its unmasked area would."""
+        ph = pw = 16
+        shifted = self._random_rfft(ph=ph, pw=pw)
+        t = shifted.shape[1]
+        reference = (shifted.sum(1, keepdim=True) - shifted) / (t - 1)
+        ones = torch.ones(shifted.shape[0], ph, pw)
+        losses = [
+            _compute_loss(
+                shifted, reference, ph, pw, loss_type=loss_type, t=t, loss_weights=w
+            )
+            for w in (ones, 0.5 * ones)
+        ]
+        torch.testing.assert_close(losses[1], 0.5 * losses[0], rtol=1e-5, atol=1e-6)
+
+    def test_loss_weights_follow_the_mask(self):
+        """Each patch's mean loss weight is its mean mask value, in patch order."""
+        from torch_motion_correction.estimate_motion_optimizer import (
+            _prepare_patch_state,
+        )
+
+        t, h, w = 3, 128, 128
+        image = torch.randn(t, h, w)
+        mask = torch.zeros(h, w)
+        mask[:, : w // 2] = 1.0  # left half counts
+        state = _prepare_patch_state(
+            image=image,
+            pixel_spacing=1.0,
+            deformation_field_resolution=(t, 2, 2),
+            patch_sampling=PatchSamplingConfig(patch_shape=(32, 32), overlap=0.5),
+            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(40, 4)),
+            grid_type="catmull_rom",
+            initial_deformation_field=None,
+            device=torch.device("cpu"),
+            loss_mask=mask,
+        )
+        x_centre = state.centers_norm[0, :, 2] * (w - 1)
+        expected = ((w // 2 - (x_centre.round() - 16)).clamp(0, 32) / 32).float()
+        patch_weights = state.loss_weights.mean(dim=(-2, -1))
+        torch.testing.assert_close(patch_weights, expected, atol=0.04, rtol=0)
+        assert state.loss_weights.shape[0] == state.cached_fft.shape[0]
+
+    def test_only_all_zero_patches_are_dropped(self):
+        """Patches where the mask is all zero are skipped; partial ones are kept."""
+        from torch_motion_correction.estimate_motion_optimizer import (
+            _prepare_patch_state,
+        )
+
+        t, h, w = 3, 128, 128
+        image = torch.randn(t, h, w)
+        mask = torch.zeros(h, w)
+        mask[:, : w // 2 + 8] = 1.0  # some patches have only a sliver inside
+        kwargs = {
+            "image": image,
+            "pixel_spacing": 1.0,
+            "deformation_field_resolution": (t, 2, 2),
+            "patch_sampling": PatchSamplingConfig(patch_shape=(32, 32), overlap=0.5),
+            "fourier_filter": FourierFilterConfig(b_factor=0, frequency_range=(40, 4)),
+            "grid_type": "catmull_rom",
+            "initial_deformation_field": None,
+            "device": torch.device("cpu"),
+        }
+        everything = _prepare_patch_state(**kwargs)
+        masked = _prepare_patch_state(**kwargs, loss_mask=mask)
+        assert masked.cached_fft.shape[0] < everything.cached_fft.shape[0]
+        patch_weights = masked.loss_weights.mean(dim=(-2, -1))
+        assert bool((patch_weights > 0).all())
+        assert bool((patch_weights < 0.5).any())  # slivers are kept
+        x_centre = everything.centers_norm[0, :, 2] * (w - 1)
+        n_overlapping = int(((x_centre.round() - 16) < w // 2 + 8).sum())
+        assert masked.cached_fft.shape[0] == n_overlapping
+        with pytest.raises(ValueError, match="zero in every patch"):
+            _prepare_patch_state(**kwargs, loss_mask=torch.zeros(h, w))
+        with pytest.raises(ValueError, match="does not match"):
+            _prepare_patch_state(**kwargs, loss_mask=torch.ones(h, w + 1))
+
+    def test_masked_loss_independent_of_batch_size(self):
+        """With a mask, each kept patch counts by its weight, whatever the batch."""
+        from torch_motion_correction.estimate_motion_optimizer import (
+            _accumulate_loss_and_gradients,
+            _prepare_patch_state,
+            _process_patch_batch,
+        )
+
+        torch.manual_seed(0)
+        t, h, w = 3, 128, 128
+        mask = torch.ones(h, w)
+        mask[:, 80:] = 0.0
+        state = _prepare_patch_state(
+            image=torch.randn(t, h, w),
+            pixel_spacing=1.0,
+            deformation_field_resolution=(t, 2, 2),
+            patch_sampling=PatchSamplingConfig(patch_shape=(32, 32), overlap=0.5),
+            fourier_filter=FourierFilterConfig(b_factor=0, frequency_range=(40, 4)),
+            grid_type="catmull_rom",
+            initial_deformation_field=None,
+            device=torch.device("cpu"),
+            loss_mask=mask,
+        )
+        n_patches = state.cached_fft.shape[0]
+        # a short last batch, and patches of different weights
+        patch_weights = state.loss_weights.mean(dim=(-2, -1))
+        assert n_patches % 7 != 0 and bool((patch_weights < 1).any())
+        parameter = next(state.new_deformation_field.parameters())
+        with torch.no_grad():
+            parameter.normal_(std=0.5)
+
+        def process_batch(fft, centers, base_shifts, loss_weights):
+            return _process_patch_batch(
+                fft_batch=fft,
+                patch_batch_centers=centers,
+                base_shifts_batch=base_shifts,
+                new_deformation_field=state.new_deformation_field,
+                pixel_spacing=state.pixel_spacing,
+                ph=state.ph,
+                pw=state.pw,
+                loss_type="ncc",
+                t=t,
+                loss_weights=loss_weights,
+            )
+
+        results = []
+        for batch_size in (None, 7):
+            parameter.grad = None
+            loss = _accumulate_loss_and_gradients(
+                process_batch_fn=process_batch,
+                cached_fft=state.cached_fft,
+                centers_norm=state.centers_norm,
+                base_shifts_cache=state.base_shifts_cache,
+                patch_batch_size=batch_size,
+                loss_weights=state.loss_weights,
+            )
+            results.append((loss, parameter.grad.clone()))
+        torch.testing.assert_close(results[1][0], results[0][0])
+        torch.testing.assert_close(results[1][1], results[0][1])
+
+    def test_mask_removes_static_edge_bias(self):
+        """A static bright band pins the motion; masking it out recovers the drift."""
+        torch.manual_seed(0)
+        t, h, w, step = 8, 160, 160, 1  # specimen drifts 1 px per frame along x
+        texture = torch.randn(h, w + t * step)
+        # smooth the texture so it has power in the alignment band
+        k = torch.exp(-(torch.arange(-4, 5).float() ** 2) / 4)
+        k = k / k.sum()
+        texture = torch.nn.functional.conv2d(
+            texture[None, None], (k[:, None] * k[None])[None, None], padding=4
+        )[0, 0]
+        frames = torch.stack(
+            [texture[:, i * step : i * step + w] for i in range(t)]
+        ) + 0.3 * torch.randn(t, h, w)
+        frames[:, :, 100:106] += 6.0  # static (camera-frame) bright band
+        mask = torch.ones(h, w)
+        mask[:, 90:116] = 0.0  # the band plus a margin
+        kwargs = {
+            "image": frames,
+            "pixel_spacing": 1.0,
+            "deformation_field_resolution": (t, 1, 1),
+            "patch_sampling": PatchSamplingConfig(patch_shape=(48, 48), overlap=0.5),
+            "fourier_filter": FourierFilterConfig(b_factor=0, frequency_range=(40, 3)),
+            "optimization": OptimizationConfig(
+                max_iterations=200, loss_type="ncc", optimizer_kwargs={"lr": 0.3}
+            ),
+            "device": torch.device("cpu"),
+        }
+        plain, _ = estimate_local_motion(**kwargs)
+        masked, _ = estimate_local_motion(**kwargs, loss_mask=mask)
+
+        def drift(field):  # total x displacement between first and last frame
+            return float((field.data[1, -1] - field.data[1, 0]).abs().mean())
+
+        truth = (t - 1) * step
+        assert abs(drift(masked) - truth) < 0.15 * truth
+        assert abs(drift(masked) - truth) < abs(drift(plain) - truth)

@@ -49,7 +49,7 @@ dependencies = [
     "numpy>=2.3",
     "einops",
     "torch",
-    "torch-affine-utils",
+    "torch-affine-utils>=0.7.0",
     "torch-grid-utils",
     "torch-fourier-filter",
     "torch-cubic-spline-grids",

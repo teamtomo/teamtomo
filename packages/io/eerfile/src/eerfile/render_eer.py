@@ -78,12 +78,12 @@ def render(
             super_resolution,
         )
     from ._render import (
-        read_layout,
+        open_layout,
         render_groups_from_layout,
         super_resolution_factors,
     )
 
-    layout = read_layout(file)
+    layout = open_layout(file, backend, whole=True)
     header = EERHeader.from_metadata(layout.metadata())
     k, n_output_frames = frames_per_output_frame(
         header, dose_per_output_frame, total_fluence

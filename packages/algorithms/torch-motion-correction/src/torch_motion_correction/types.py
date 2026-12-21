@@ -186,9 +186,19 @@ class XCRefinementConfig:
         median absolute deviation), above which a patch shift is considered an
         outlier. Shifts within one pixel of the median are never outliers.
         Default is 3.0.
+    spatial_control_points : tuple[int, int] or None
+        (y, x) number of control points of the spline fitted by least squares to
+        the patch shifts, evenly spaced from the first patch center to the last.
+        Fewer control points average out more of the noise in the shifts, but
+        also more of the motion that varies over short distances. From 2 to the
+        number of patch centers along each axis, with which the spline passes
+        through the shifts; numbers outside that range are clamped to it. Default
+        is None: control points about a patch apart, since each shift is the
+        motion averaged over its patch.
     """
 
     temporal_smoothing: bool = True
     smoothing_window_size: int = 5
     outlier_rejection: bool = True
     outlier_threshold: float = 3.0
+    spatial_control_points: tuple[int, int] | None = None

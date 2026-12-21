@@ -47,7 +47,7 @@ dependencies = [
     "torch",
     "torch-image-interpolation",
     "torch-grid-utils",
-    "torch-affine-utils",
+    "torch-affine-utils>=0.7.0",
 ]
 
 [project.urls]

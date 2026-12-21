@@ -94,6 +94,12 @@ the default, always falls back.
   (`scatter`), and the cubic of one knot interval (`interval_polynomial`) for
   points that share it. torch-image-interpolation's `apply_deformation_field`
   uses it.
+- `mojo/teamtomo_cubic.mojo`: Keys cubic convolution weights, with the
+  coefficient `a` a compile-time parameter: the kernel at an offset and its
+  derivative (`keys_weight`, `keys_weight_derivative`), and the weights of the
+  4 taps around a point as branch-free cubics (`keys_taps`,
+  `keys_taps_derivative`). torch-fourier-slice uses `a = -0.5` (Catmull-Rom),
+  torch-image-interpolation `a = -0.75` (torch's bicubic).
 
 ## Development
 

@@ -18,6 +18,8 @@ from std.atomic import Atomic, Ordering
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.python import PythonObject
 
+from teamtomo_cubic import keys_weight, keys_weight_derivative
+
 # Raw pointer into a contiguous float32 buffer (a torch tensor, on CPU or GPU).
 # Origin erased: it aliases foreign torch memory whose lifetime the Python caller
 # manages.
@@ -209,25 +211,12 @@ def _add[atomic: Bool](p: F32Ptr, offset: Int, v: Float32):
 
 
 @always_inline
-def _cubic_kernel(s_in: Float32) -> Float32:
+def _cubic_kernel(s: Float32) -> Float32:
     """Cubic convolution weight with coefficient `CUBIC_A`, support |s| < 2."""
-    var s = -s_in if s_in < 0 else s_in
-    var a = CUBIC_A
-    if s < 1.0:
-        return ((a + 2.0) * s - (a + 3.0)) * s * s + 1.0
-    if s < 2.0:
-        return ((a * s - 5.0 * a) * s + 8.0 * a) * s - 4.0 * a
-    return 0.0
+    return keys_weight[CUBIC_A](s)
 
 
 @always_inline
-def _cubic_kernel_derivative(s_in: Float32) -> Float32:
+def _cubic_kernel_derivative(s: Float32) -> Float32:
     """d/ds of `_cubic_kernel`."""
-    var sign: Float32 = -1.0 if s_in < 0 else 1.0
-    var s = -s_in if s_in < 0 else s_in
-    var a = CUBIC_A
-    if s < 1.0:
-        return sign * (3.0 * (a + 2.0) * s * s - 2.0 * (a + 3.0) * s)
-    if s < 2.0:
-        return sign * (3.0 * a * s * s - 10.0 * a * s + 8.0 * a)
-    return 0.0
+    return keys_weight_derivative[CUBIC_A](s)

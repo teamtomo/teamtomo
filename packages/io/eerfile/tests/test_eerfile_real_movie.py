@@ -6,11 +6,21 @@ Run with ``pytest -m slow``.
 
 from __future__ import annotations
 
+import hashlib
+import http.client
+import io
+import urllib.request
+
 import numpy as np
 import pytest
 import tifffile
 import torch
-from eerfile_test_data import REAL_MOVIE_FLUENCE, render_groups
+from eerfile_test_data import (
+    DOWNLOAD_TRIES,
+    REAL_MOVIE_FLUENCE,
+    download_verified,
+    render_groups,
+)
 from teamtomo_mojo_utils.testing import MojoDevices
 
 import eerfile
@@ -71,15 +81,67 @@ def test_groups(real_movie, device, factor, k, stop, batch_size):
     n = 371 if stop is None else stop
     groups = [range(i, i + k) for i in range(0, n - k + 1, k)]
     expected = reference_groups(real_movie, groups, factor)
-    for decode_on in ("device", "cpu") if device != "cpu" else ("auto",):
-        got = render_groups(
-            real_movie,
-            k,
-            stop=stop,
-            super_resolution=factor,
-            dtype=torch.int32,
-            device=device,
-            decode_on=decode_on,
-            batch_size=batch_size,
-        )
-        np.testing.assert_array_equal(got.cpu().numpy(), expected)
+    got = render_groups(
+        real_movie,
+        k,
+        stop=stop,
+        super_resolution=factor,
+        dtype=torch.int32,
+        device=device,
+        batch_size=batch_size,
+    )
+    np.testing.assert_array_equal(got.cpu().numpy(), expected)
+
+
+_MOVIE = b"stand-in for the movie " * 1024
+_MOVIE_SHA256 = hashlib.sha256(_MOVIE).hexdigest()
+_URL = "https://x.example/movie.eer"
+
+
+def _serve(monkeypatch, served: list) -> None:
+    """Patch ``urlopen`` to answer each request with the next of ``served``: a
+    body, or an exception to raise."""
+    answers = iter(served)
+
+    def urlopen(url: str, timeout: float) -> io.BytesIO:
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(answer)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+
+@pytest.mark.parametrize(
+    ("served", "cached"),
+    [
+        # the server closes the connection early
+        ([_MOVIE[:100], _MOVIE], None),
+        # ... or a chunked response is cut, which urllib raises
+        ([http.client.IncompleteRead(b""), _MOVIE], None),
+        # the first two tries fail
+        ([_MOVIE[:100]] * 2 + [_MOVIE], None),
+        # a cut file in the cache is fetched again
+        ([_MOVIE], _MOVIE[:100]),
+    ],
+    ids=["short", "chunk-cut", "retry", "cached"],
+)
+def test_download_verified(served, cached, monkeypatch, tmp_path):
+    """Only a file with the right sha256 reaches the fixture (no network)."""
+    _serve(monkeypatch, served)
+    path = tmp_path / "movie.eer"
+    if cached is not None:
+        path.write_bytes(cached)
+
+    assert download_verified(_URL, path, _MOVIE_SHA256) == path
+    assert path.read_bytes() == _MOVIE
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_download_verified_gives_up(monkeypatch, tmp_path):
+    """When every try fails, the error names the URL and no file is left."""
+    _serve(monkeypatch, [_MOVIE[:100]] * DOWNLOAD_TRIES)
+
+    with pytest.raises(OSError, match=r"could not download .*movie\.eer"):
+        download_verified(_URL, tmp_path / "movie.eer", _MOVIE_SHA256)
+    assert list(tmp_path.iterdir()) == []

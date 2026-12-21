@@ -191,12 +191,17 @@ def sample_backward(
     dev = image.device
     if need_grad_image and dev.type != "cpu":
         _check_deterministic("the image gradient of a sample")
-    # GPU: the kernel zeroes grad_image itself and every thread writes its own
+    # CUDA: the kernel zeroes grad_image itself and every thread writes its own
     # grad_coords slot, so both buffers can start uninitialised -- a torch fill
-    # would cost a queue round trip before the launch. CPU: the partitioned
-    # kernel never visits samples outside the image, so grad_coords must start
-    # at zero; a memset is cheap there.
+    # would cost a queue round trip before the launch. MPS: torch zeroes
+    # grad_image. Mojo can't declare torch's buffers to its Metal encoder, so
+    # Metal tracks no hazard between the zeroing kernel and the scatter kernel
+    # after it: they overlapped now and then, leaving stale memory in the
+    # gradient. The fill is flushed by the queue sync every launch does anyway.
+    # CPU: the partitioned kernel never visits samples outside the image, so
+    # grad_coords must start at zero; a memset is cheap there.
     on_gpu = dev.type != "cpu"
+    zero_in_kernel = dev.type == "cuda"
     params = _params(
         image,
         coords,
@@ -204,10 +209,11 @@ def sample_backward(
         interp,
         need_grad_image=need_grad_image,
         need_grad_coords=need_grad_coords,
-        zero_grad_image=on_gpu,
+        zero_grad_image=zero_in_kernel,
     )
     alloc = torch.empty_like if on_gpu else torch.zeros_like
-    grad_image = alloc(image) if need_grad_image else _dummy(dev)
+    grad_image_alloc = torch.empty_like if zero_in_kernel else torch.zeros_like
+    grad_image = grad_image_alloc(image) if need_grad_image else _dummy(dev)
     grad_coords = alloc(coords) if need_grad_coords else _dummy(dev)
     _launch(
         "sample_backward",

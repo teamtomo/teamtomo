@@ -20,7 +20,7 @@ from eerfile_test_data import (
 from teamtomo_mojo_utils.testing import MojoDevices
 
 import eerfile
-from eerfile import _render
+from eerfile import _io, _mojo_backend, _render, _tiff
 from eerfile._mojo_backend import _ops, load_error
 from eerfile.testing import FrameEvents, render_events, write_eer
 
@@ -62,9 +62,20 @@ def test_encoder_is_the_inverse_of_the_reference_decoder(variant, tmp_path):
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("factor", FACTORS)
 @pytest.mark.parametrize("k", [1, 3])
-def test_groups_match_reference(movie, device, factor, k):
+@pytest.mark.parametrize("gpu_usable", [True, False])
+def test_groups_match_reference(movie, device, factor, k, gpu_usable, monkeypatch):
+    """A GPU output is decoded there, or on the CPU if the GPU kernels can't run."""
+    if not gpu_usable:
+        if device == "cpu":
+            pytest.skip("a CPU output is always decoded on the CPU")
+        monkeypatch.setattr(_render, "_gpu_usable", lambda name: False)
     if factor > max_factor(movie):
         pytest.skip("beyond the sub-pixel resolution of the file")
+    launched = []
+    render_gpu = _ops.render_gpu
+    monkeypatch.setattr(
+        _ops, "render_gpu", lambda *a: (launched.append(1), render_gpu(*a))
+    )
     expected = reference_groups(movie, k, factor)
     got = render_groups(
         movie,
@@ -73,9 +84,9 @@ def test_groups_match_reference(movie, device, factor, k):
         dtype=torch.int32,
         device=device,
         backend="mojo",
-        decode_on="device",
     )
     assert got.device.type == device
+    assert bool(launched) == (device != "cpu" and gpu_usable)
     np.testing.assert_array_equal(got.cpu().numpy(), expected)
 
 
@@ -99,7 +110,12 @@ def test_output_dtypes(movie, device, dtype):
 @pytest.mark.parametrize("band", [1, 5, 32, 96, 200, 10_000])
 def test_band_boundaries(movie, device, band, monkeypatch):
     """Bands of any size (checkpoints in the middle of runs, of rows, ...)."""
-    monkeypatch.setattr(_ops, "cpu_band_pixels", lambda dtype: band)
+    # the CPU kernel's bands are whole sensor rows
+    monkeypatch.setattr(
+        _ops,
+        "cpu_band_pixels",
+        lambda width, factors: max(1, band // width) * width * factors[0] * factors[1],
+    )
     monkeypatch.setattr(_ops, "gpu_band_pixels", lambda factors: band)
     for factor in (1, 4):
         if factor > max_factor(movie):
@@ -111,11 +127,103 @@ def test_band_boundaries(movie, device, band, monkeypatch):
             dtype=torch.int32,
             device=device,
             backend="mojo",
-            decode_on="device",
         )
         np.testing.assert_array_equal(
             got.cpu().numpy(), reference_groups(movie, 2, factor)
         )
+
+
+# -- frames long enough for the CPU kernel's lanes (several decoded in lockstep)
+
+
+@pytest.fixture(scope="module", params=list(VARIANTS))
+def long_movie(request, tmp_path_factory):
+    """41 frames of 64 x 512 pixels, of very different lengths."""
+    doses = tuple(np.random.default_rng(1).permutation(np.geomspace(1e-4, 1, 40)))
+    path = tmp_path_factory.mktemp("eer") / f"{request.param}.eer"
+    return make_movie(path, request.param, 64, 512, doses=(*doses, 0.0))[0]
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("rows", [1, 3, 64])
+@pytest.mark.parametrize("k", [1, 2, 7, 41])
+def test_lanes_match_reference(long_movie, k, rows, threads, monkeypatch):
+    """Lanes that finish at different times, take other frames, and idle."""
+    monkeypatch.setattr(
+        _ops,
+        "cpu_band_pixels",
+        lambda width, factors: rows * width * factors[0] * factors[1],
+    )
+    for factor in (1, 2, 4):
+        if factor > max_factor(long_movie):
+            continue
+        expected = reference_groups(long_movie, k, factor)
+        for dtype in (torch.int32, torch.uint8):
+            got = render_groups(
+                long_movie,
+                k,
+                super_resolution=factor,
+                dtype=dtype,
+                batch_size=None,
+                backend="mojo",
+                threads=threads,
+            )
+            np.testing.assert_array_equal(got.to(torch.int64).numpy(), expected)
+
+
+@pytest.mark.parametrize("tail", [b"", b"\0\0", b"\xab\xcd\xef\x01"])
+def test_lanes_unterminated_streams(tmp_path, tail):
+    path, _ = make_movie(
+        tmp_path / "m.eer",
+        "65001",
+        64,
+        512,
+        doses=(0.02, 0.3, 0.001, 0.05) * 4,
+        terminate=False,
+        tail=tail,
+    )
+    try:
+        reference_frames(path)
+    except Exception:  # runs past the end: corrupt for both (ImcdError)
+        with pytest.raises(_ops.DecodeError):
+            render_groups(path, 1, backend="mojo", threads=1)
+        return
+    for k in (1, 16):
+        got = render_groups(path, k, dtype=torch.int32, backend="mojo", threads=1)
+        np.testing.assert_array_equal(got.numpy(), reference_groups(path, k))
+
+
+@pytest.mark.parametrize("k", [255, 256, 600])
+@pytest.mark.parametrize(
+    "dtype", [torch.uint8, torch.int16, torch.uint16, torch.int32, torch.float32]
+)
+def test_more_frames_than_8_bit_counts_hold(tmp_path, k, dtype):
+    """Every frame hits every pixel: counts reach ``k`` (and wrap as uint8)."""
+    path, frames = make_movie(tmp_path / "m.eer", "65001", 16, 64, doses=(1.0,))
+    write_eer(path, frames * k, 16, 64)
+    got = render_groups(path, k, dtype=dtype, backend="mojo")
+    expected = torch.from_numpy(reference_groups(path, k)).to(dtype)
+    assert torch.equal(got, expected)
+
+
+def test_decoding_writes_inside_its_output_only(tmp_path):
+    """Lanes without a frame left idle on a stream of their own."""
+    path, _ = make_movie(tmp_path / "m.eer", "65001", 64, 512, doses=(0.01,) * 7)
+    for dtype in (torch.uint8, torch.float32):
+        for factor in (1, 4):
+            shape = (1, 64 * factor, 512 * factor)
+            n = int(np.prod(shape))
+            memory = torch.full((n + 8192,), 77, dtype=dtype)
+            out = memory[4096 : 4096 + n].reshape(shape)
+            for _ in eerfile.render_groups(
+                path, 7, super_resolution=factor, dtype=dtype, backend="mojo", out=out
+            ):
+                pass
+            assert (memory[:4096] == 77).all()
+            assert (memory[4096 + n :] == 77).all()
+            np.testing.assert_array_equal(
+                out.to(torch.int64).numpy(), reference_groups(path, 7, factor)
+            )
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -396,6 +504,71 @@ def test_corrupt_frame_raises(tmp_path, device):
         render_groups(path, 1, device=device, backend="mojo")
 
 
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("max_whole_file", [0, 1024**3])
+def test_file_read_whole_or_per_launch(movie, device, max_whole_file, monkeypatch):
+    """In chunks smaller than a frame, for all frames, a range, or any order."""
+    monkeypatch.setattr(_io, "MAX_WHOLE_FILE", max_whole_file)
+    monkeypatch.setattr(_io, "_CHUNK", 37)
+    kwargs = {"dtype": torch.int32, "device": device, "backend": "mojo"}
+    frames = reference_frames(movie)
+    for start, stop in ((0, None), (2, 7)):
+        groups = eerfile.render_groups(
+            movie, 2, start=start, stop=stop, batch_size=2, **kwargs
+        )
+        whole = max_whole_file > 0 and stop is None
+        assert (groups._plan.layout.data is not None) == whole
+        got = torch.stack(list(groups)).cpu().numpy()
+        np.testing.assert_array_equal(got, reference_groups(movie, 2, 1, start, stop))
+        assert groups._plan.layout.data is None  # freed after the last launch
+    got = render_frame_groups(movie, [[6, 1], [3]], **kwargs).cpu().numpy()
+    np.testing.assert_array_equal(got, [frames[6] + frames[1], frames[3]])
+
+
+@pytest.mark.parametrize("why", ["no Mojo kernels", "frames in several strips"])
+def test_file_not_held_when_tifffile_decodes(tmp_path, why, monkeypatch):
+    """When the reference decodes (it reads the file itself), the file is not
+    read whole without Mojo CPU kernels, and is dropped once a layout turns out
+    to need the reference (frames in several strips are known only after the
+    TIFF is parsed)."""
+    if why == "no Mojo kernels":
+        path, _ = make_movie(tmp_path / "m.eer", "65001")
+        monkeypatch.setattr(_mojo_backend, "kernels_available", lambda kind: False)
+        monkeypatch.setattr(_mojo_backend, "report_fallback", lambda kind: None)
+    else:
+        if load_error("cpu") is not None:
+            pytest.skip("needs the Mojo CPU kernels")
+        path, _ = make_movie(tmp_path / "m.eer", "65001", rows_per_strip=5)
+    layouts, reads, decodes = [], [], []
+
+    def parse(*args):
+        layouts.append(parse_layout(*args))
+        return layouts[-1]
+
+    def read(*args):
+        reads.append(args)
+        return read_span(*args)
+
+    def decode(*args):
+        assert all(layout.data is None for layout in layouts)
+        decodes.append(args)
+        return reference(*args)
+
+    parse_layout, read_span, reference = (
+        _tiff._read_layout,
+        _io.read_span,
+        _render._render_reference,
+    )
+    monkeypatch.setattr(_tiff, "_read_layout", parse)
+    monkeypatch.setattr(_io, "read_span", read)
+    monkeypatch.setattr(_render, "_render_reference", decode)
+    list(eerfile.render_groups(path, 2))
+    eerfile.read(path)
+    eerfile.render(path, 2.0, total_fluence=4.0)
+    assert len(decodes) == 3
+    assert bool(reads) == (why != "no Mojo kernels")
+
+
 def test_invalid_arguments(movie):
     with pytest.raises(ValueError, match="super_resolution"):
         render_groups(movie, 1, super_resolution=3)
@@ -403,8 +576,6 @@ def test_invalid_arguments(movie):
         render_groups(movie, 0)
     with pytest.raises(IndexError):
         render_frame_groups(movie, [[100]])
-    with pytest.raises(ValueError, match="decode_on"):
-        render_groups(movie, 1, device="meta", decode_on="gpu")
 
 
 # -- the reference backend, other output dtypes ----------------------------------
