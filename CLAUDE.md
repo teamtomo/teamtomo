@@ -37,6 +37,11 @@ Each package has its own `pyproject.toml`, `src/<name>/` and `tests/`.
   device themselves.
 - Follow the package's existing style: numpy-style docstrings, type hints,
   `__all__`.
+- Let names and small functions carry the meaning, so few inline comments are
+  needed. A comment states the why, an invariant, or the idea behind hard math
+  or indexing, and reads true to someone who never saw an earlier version of
+  the code; the story of how the code got there goes in the commit message.
+  Public functions keep full docstrings.
 - `torch-fourier-slice` and `torch-image-interpolation` have Mojo kernels with
   torch fallbacks. CI has no GPU; how to test a kernel change on CUDA or Metal
   is in CONTRIBUTING, "Testing the Mojo kernels on a GPU".
