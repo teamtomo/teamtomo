@@ -1,5 +1,10 @@
 # torch-tsa-fit-to-tracks
 
+[![License](https://img.shields.io/pypi/l/torch-tsa-fit-to-tracks.svg?color=green)](https://github.com/teamtomo/teamtomo/blob/main/packages/algorithms/torch-tsa-fit-to-tracks/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/torch-tsa-fit-to-tracks.svg?color=green)](https://pypi.org/project/torch-tsa-fit-to-tracks)
+[![Python Version](https://img.shields.io/pypi/pyversions/torch-tsa-fit-to-tracks.svg?color=green)](https://python.org)
+[![CI](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml)
+
 Fit tilt-series alignment to tracked 2D positions of 3D points in PyTorch.
 
 `torch-tsa-fit-to-tracks` is the model-fitting step of fiducial (or patch) based

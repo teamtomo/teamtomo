@@ -5,7 +5,7 @@ and its angle with Adam. Started at ``A = 0.05`` um with a 0.05 um step, Adam's 
 step is always about one step, so whenever the spectrum prefers less than 0.05 um the
 first step lands on the 1e-6 um floor. The fit does not recover from there: at
 ``A ~ 0`` the angle has almost no gradient, and a misaligned angle pushes ``A`` down
-again. :func:`search_astigmatism_2d` finds a start CTFFIND-style, on the patch-mean
+again. `search_astigmatism_2d` finds a start CTFFIND-style, on the patch-mean
 spectrum with the defocus fixed, so the 2D fit can begin near the answer and take
 small steps.
 """

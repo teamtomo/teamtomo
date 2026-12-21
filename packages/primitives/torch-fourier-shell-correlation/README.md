@@ -1,12 +1,22 @@
 # torch-fourier-shell-correlation
 
-[![License](https://img.shields.io/pypi/l/torch-fourier-shell-correlation.svg?color=green)](https://github.com/alisterburt/torch-fourier-shell-correlation/raw/main/LICENSE)
+[![License](https://img.shields.io/pypi/l/torch-fourier-shell-correlation.svg?color=green)](https://github.com/teamtomo/teamtomo/blob/main/packages/primitives/torch-fourier-shell-correlation/LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/torch-fourier-shell-correlation.svg?color=green)](https://pypi.org/project/torch-fourier-shell-correlation)
 [![Python Version](https://img.shields.io/pypi/pyversions/torch-fourier-shell-correlation.svg?color=green)](https://python.org)
-[![CI](https://github.com/alisterburt/torch-fourier-shell-correlation/actions/workflows/ci.yml/badge.svg)](https://github.com/alisterburt/torch-fourier-shell-correlation/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/alisterburt/torch-fourier-shell-correlation/branch/main/graph/badge.svg)](https://codecov.io/gh/alisterburt/torch-fourier-shell-correlation)
+[![CI](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml)
 
-Compute the Fourier shell correlation in PyTorch
+Compute the Fourier shell correlation (FSC) and Fourier ring correlation (FRC)
+in PyTorch.
+
+The FSC between two independent half-maps measures how well they agree as a
+function of spatial frequency, and is the standard resolution measure in
+cryo-EM.
+
+## Installation
+
+```bash
+pip install torch-fourier-shell-correlation
+```
 
 ## Usage
 
@@ -42,3 +52,7 @@ the resolution of the last shell (Nyquist, `2 * pixel_spacing`, for even box siz
 
 `directional_fsc(a, b, weight)` restricts the FSC to Fourier components selected by a
 per-component weight or mask in rfft layout, e.g. measured vs missing-wedge directions.
+
+## License
+
+This project is licensed under the BSD 3-Clause License - see the LICENSE file for details.

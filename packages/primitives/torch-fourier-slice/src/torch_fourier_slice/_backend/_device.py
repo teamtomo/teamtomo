@@ -3,7 +3,7 @@
 They live in ``teamtomo_mojo_utils.gpu``, shared with torch-image-interpolation;
 see there. teamtomo-mojo-utils is installed with this package where ``mojo`` is.
 Where it isn't, no kernel is ever launched (the loader reports the kernels as not
-installed), and only a :func:`prepare_launch` that raises why is defined.
+installed), and only a `prepare_launch` that raises why is defined.
 """
 
 from __future__ import annotations

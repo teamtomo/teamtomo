@@ -1,4 +1,4 @@
-"""Select the decoder behind :func:`eerfile.read`, :func:`eerfile.render` etc.
+"""Select the decoder behind `eerfile.read`, `eerfile.render` etc.
 
 Two decoders exist:
 
@@ -64,8 +64,15 @@ def set_backend(name: Backend) -> None:
     """Set the backend for the whole process.
 
     ``"mojo"`` raises at call time if the Mojo decoder is unavailable or can't
-    read the file, instead of falling back. A surrounding :func:`use_backend`
+    read the file, instead of falling back. A surrounding `use_backend`
     block still takes precedence.
+
+    Parameters
+    ----------
+    name : {"auto", "reference", "mojo"}
+        Backend to use: the Mojo decoder with a fallback to the reference
+        decoder (``"auto"``), the ``"reference"`` decoder, or the Mojo decoder
+        only (``"mojo"``).
     """
     global _default
     _default = _validated(name, "backend")
@@ -73,7 +80,15 @@ def set_backend(name: Backend) -> None:
 
 @contextmanager
 def use_backend(name: Backend) -> Iterator[None]:
-    """Select a backend within a ``with`` block (this thread / task only)."""
+    """Select a backend within a ``with`` block (this thread / task only).
+
+    Parameters
+    ----------
+    name : {"auto", "reference", "mojo"}
+        Backend to use: the Mojo decoder with a fallback to the reference
+        decoder (``"auto"``), the ``"reference"`` decoder, or the Mojo decoder
+        only (``"mojo"``).
+    """
     token = _override.set(_validated(name, "backend"))
     try:
         yield
@@ -91,6 +106,17 @@ def mojo_available(device: str | torch.device = "cpu") -> bool:
 
     The first call for a device kind triggers the (cached) compile. ``cuda``
     and ``mps`` share the GPU kernels.
+
+    Parameters
+    ----------
+    device : str | torch.device
+        Device whose decoder to check, e.g. ``"cpu"``, ``"cuda:0"`` or
+        ``"mps"``.
+
+    Returns
+    -------
+    bool
+        Whether the Mojo decoder for ``device`` can be used.
     """
     from ._mojo_backend import kernels_available
 

@@ -1,7 +1,7 @@
 """Rank-generic sampling / insertion on top of the Mojo autograd Functions.
 
 The public ``sample_image_{1,2,3}d`` / ``insert_into_image_{1,2,3}d`` validate
-their inputs and, when :func:`should_use_mojo` agrees, hand off here. These
+their inputs and, when `should_use_mojo` agrees, hand off here. These
 wrappers do the shape plumbing shared by all ranks -- flattening the ``(...)``
 batch of coordinates, sizing the output -- and call one kernel. Complex tensors
 go to the kernels as they are (interleaved float pairs), and the autograd
@@ -281,9 +281,9 @@ def should_use_mojo(
 ) -> bool:
     """Decide whether this ``ndim``-D ``op`` (``"sample"`` / ``"insert"``) runs on Mojo.
 
-    Honours :func:`~torch_image_interpolation.backend.get_backend`: ``"reference"``
+    Honours `torch_image_interpolation.backend.get_backend`: ``"reference"``
     never, ``"auto"`` when supported and available, ``"mojo"`` always -- raising
-    :class:`RuntimeError` with the reason if that is impossible. When ``"auto"``
+    `RuntimeError` with the reason if that is impossible. When ``"auto"``
     falls back for want of the kernels, or at a performance cliff, a
     ``MojoFallbackWarning`` says why, once per process and reason.
     """

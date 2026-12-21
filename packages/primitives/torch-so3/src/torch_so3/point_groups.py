@@ -134,7 +134,7 @@ def symmetric_geodesic_distance(
         `(..., 3, 3)` rotation matrices, broadcastable with ``R1``.
     operators : torch.Tensor
         `(N, 3, 3)` symmetry operators, e.g. from
-        :func:`point_group_operators`, in the same coordinate convention as
+        `point_group_operators`, in the same coordinate convention as
         ``R1`` and ``R2``.
 
     Returns

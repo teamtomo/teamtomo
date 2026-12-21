@@ -4,7 +4,7 @@ The archive holds PyTorch Lightning checkpoints (``iter<k>/model.ckpt``). Each
 is read from the zip as bytes, checked against its pinned sha256 and opened
 with ``torch.load(weights_only=True)``, which only rebuilds tensors and plain
 containers. Only the network's ``state_dict`` entries are used; their names
-are mapped onto :class:`MisalignmentScorer` and every expected tensor must be
+are mapped onto `MisalignmentScorer` and every expected tensor must be
 present with the expected shape.
 """
 
@@ -59,7 +59,7 @@ def checkpoint_state_dict(checkpoint: dict) -> dict[str, torch.Tensor]:
     Returns
     -------
     state_dict: dict[str, torch.Tensor]
-        Tensors keyed by :class:`MisalignmentScorer` parameter names.
+        Tensors keyed by `MisalignmentScorer` parameter names.
     """
     state = {}
     for key, value in checkpoint["state_dict"].items():

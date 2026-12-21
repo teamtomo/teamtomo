@@ -84,7 +84,7 @@ def kernels_available(kind: Kind = "cpu") -> bool:
     """Return True if the ``kind`` Mojo kernels can be used in this process.
 
     The first call for each ``kind`` triggers the (cached) compile. Says
-    nothing: the dispatch warns when it falls back (:func:`report_fallback`).
+    nothing: the dispatch warns when it falls back (`report_fallback`).
     """
     return load_error(kind) is None
 

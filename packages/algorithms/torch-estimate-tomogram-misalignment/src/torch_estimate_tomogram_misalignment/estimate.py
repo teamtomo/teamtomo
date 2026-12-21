@@ -1,11 +1,11 @@
 """Estimate how well a tilt series was aligned, from a tomogram or a local patch.
 
-:func:`estimate_tomogram_misalignment` reproduces ``easymode score`` (https://github.com/mgflast/easymode,
+`estimate_tomogram_misalignment` reproduces ``easymode score`` (https://github.com/mgflast/easymode,
 ``easymode/score/inference.py``): the tomogram is resampled to 10 Å/px, the
 central 96-slice slab is cut into overlapping ``96^3`` patches, each patch is
 scored by the MissAlignment network, and the patch scores are averaged with
 weights given by the network's own precision (confidence) for each patch.
-:func:`estimate_patch_misalignment` scores one local patch at any pixel spacing.
+`estimate_patch_misalignment` scores one local patch at any pixel spacing.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ LOG_PRECISION_CLIP = 20.0
 
 @dataclass
 class TomogramMisalignmentEstimate:
-    """Result of :func:`estimate_tomogram_misalignment`.
+    """Result of `estimate_tomogram_misalignment`.
 
     Attributes
     ----------
@@ -89,7 +89,7 @@ class TomogramMisalignmentEstimate:
 
 @dataclass
 class PatchMisalignmentEstimate:
-    """Result of :func:`estimate_patch_misalignment`.
+    """Result of `estimate_patch_misalignment`.
 
     Attributes
     ----------
@@ -204,7 +204,7 @@ def estimate_tomogram_misalignment(
         Pixel spacing of the tomogram in Å. It is resampled to 10 Å/px.
     iteration: int
         Which pretrained network to use (1-8); see
-        :func:`load_pretrained_model`. Ignored if ``model`` is given.
+        `load_pretrained_model`. Ignored if ``model`` is given.
     tta: int
         Number of axis-flip combinations to average each patch over (1-8).
         easymode uses 1.
@@ -278,7 +278,7 @@ def estimate_patch_misalignment(
     """Estimate the tilt-series misalignment of one local patch (lower = better).
 
     The patch is resampled to 10 Å/px as in
-    :func:`estimate_tomogram_misalignment`, its central ``96^3`` voxels are
+    `estimate_tomogram_misalignment`, its central ``96^3`` voxels are
     kept (axes shorter than 96 are reflect-padded at the far end), and it is
     normalised and scored. The network therefore sees the central 960 Å cube;
     pass a patch of about that size (e.g. 96 px at 10 Å, 192 px at 5 Å).
@@ -295,7 +295,7 @@ def estimate_patch_misalignment(
         Its pixel spacing in Å.
     iteration: int
         Which pretrained network to use (1-8); see
-        :func:`load_pretrained_model`. Ignored if ``model`` is given.
+        `load_pretrained_model`. Ignored if ``model`` is given.
     tta: int
         Number of axis-flip combinations to average over (1-8).
     device: torch.device | str | None

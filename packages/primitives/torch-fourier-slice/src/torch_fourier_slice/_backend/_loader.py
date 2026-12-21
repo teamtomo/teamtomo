@@ -94,6 +94,17 @@ def mojo_kernels_available(device: str | torch.device = "cpu") -> bool:
 
     The first call for the CPU, or for a GPU, triggers the (cached) compile.
     ``cuda`` and ``mps`` share the GPU kernels.
+
+    Parameters
+    ----------
+    device : str | torch.device
+        Device whose kernels to check, e.g. ``"cpu"``, ``"cuda:0"`` or
+        ``"mps"``.
+
+    Returns
+    -------
+    bool
+        Whether the kernels for ``device`` can be used.
     """
     return load_error(kernel_kind(device)) is None
 

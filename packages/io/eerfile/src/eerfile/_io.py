@@ -3,13 +3,13 @@
 There is one way to read, tuned for a movie that is read once, from a cold page
 cache: chunks of the file on several threads, into one buffer. When a call uses
 the whole movie, the whole file is read first and its TIFF structure is parsed
-from that buffer (:func:`load_layout`): walking the IFD chain on disk takes one
+from that buffer (`load_layout`): walking the IFD chain on disk takes one
 small read per frame, each waiting for the one before, and on a cold file that
 costs about as much as reading all of it. Otherwise (some of the frames, or a
-file over :data:`MAX_WHOLE_FILE`) each launch reads the span of its frames.
+file over `MAX_WHOLE_FILE`) each launch reads the span of its frames.
 
 The decoders read a frame's bitstream with wide (up to 8-byte) loads, so the
-buffer they get extends :data:`PAD` bytes past the last frame.
+buffer they get extends `PAD` bytes past the last frame.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ _READERS = 8
 class FrameData:
     """Compressed frames in memory: ``buffer[offsets[i] : offsets[i] + nbytes[i]]``.
 
-    ``buffer`` extends at least :data:`PAD` bytes past every frame.
+    ``buffer`` extends at least `PAD` bytes past every frame.
     """
 
     buffer: np.ndarray  # uint8
@@ -48,7 +48,7 @@ class FrameData:
 def load_layout(path: str | os.PathLike) -> EERLayout:
     """The layout of an EER file, with the file's bytes in ``layout.data``.
 
-    A file over :data:`MAX_WHOLE_FILE` is left on disk (``data`` is None).
+    A file over `MAX_WHOLE_FILE` is left on disk (``data`` is None).
     """
     size = os.stat(path).st_size
     if size > MAX_WHOLE_FILE:
@@ -74,7 +74,7 @@ def load_frames(layout: EERLayout, frames: np.ndarray) -> FrameData:
 
 
 def read_span(path: str | os.PathLike, lo: int, hi: int) -> np.ndarray:
-    """Bytes ``lo`` to ``hi`` of a file, and :data:`PAD` zeros after them."""
+    """Bytes ``lo`` to ``hi`` of a file, and `PAD` zeros after them."""
     size = hi - lo
     buffer = np.empty(size + PAD, dtype=np.uint8)
     buffer[size:] = 0

@@ -16,7 +16,7 @@ def first_order_backward(backward):
     The kernels compute first derivatives only. Under ``create_graph=True`` a
     plain ``backward`` hands back gradients without a graph, and a loss with,
     say, a gradient-penalty term silently loses its second-order part.
-    :func:`torch.autograd.function.once_differentiable` makes differentiating
+    `torch.autograd.function.once_differentiable` makes differentiating
     them again raise instead, but only if a cotangent requires grad: for a loss
     linear in the output none does, and the gradient (which still depends on
     the poses) would again come back graph-less. ``create_graph=True`` is grad
@@ -43,7 +43,7 @@ def magnification_params(
     """The kernels' magnification as a ``(5,)`` float64 tensor (None for none).
 
     ``[M_yy, M_yx, M_xy, M_xx, 1 / |det A|]`` for a real-space ``(2, 2)``
-    matrix ``A`` (yx), ``M = (A^-1)^T``: the fields of :class:`Magnification`,
+    matrix ``A`` (yx), ``M = (A^-1)^T``: the fields of `Magnification`,
     computed with torch ops, so a gradient w.r.t. them reaches ``A`` through
     autograd. The extraction takes its gradient this way (``differentiable``);
     elsewhere a matrix that requires grad raises, since its gradient would be
@@ -86,7 +86,7 @@ class Magnification(NamedTuple):
 
     @classmethod
     def from_params(cls, params: torch.Tensor | None) -> Magnification:
-        """The magnification of :func:`magnification_params`' tensor (None for none)."""
+        """The magnification of `magnification_params`' tensor (None for none)."""
         if params is None:
             return cls()
         return cls(*(float(v) for v in params.detach().cpu().tolist()))

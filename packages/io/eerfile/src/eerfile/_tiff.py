@@ -167,7 +167,7 @@ _STRUCT |= {"i4": "i", "i8": "q"}
 
 
 def read_layout(path: str | os.PathLike, data: np.ndarray | None = None) -> EERLayout:
-    """Parse the IFD chain of an EER file into an :class:`EERLayout`.
+    """Parse the IFD chain of an EER file into an `EERLayout`.
 
     ``data`` is the whole file, if it is in memory already, followed by the
     padding of ``_io``; it is kept in the layout.

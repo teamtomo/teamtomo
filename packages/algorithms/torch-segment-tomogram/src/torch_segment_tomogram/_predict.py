@@ -47,7 +47,7 @@ def predict_probabilities(
     pixel_spacing: float
         Isotropic pixel spacing of the tomogram in Å.
     feature: str
-        Feature to segment; see :func:`list_features`.
+        Feature to segment; see `list_features`.
     device: str | torch.device | None
         Device to run the network on; ``None`` picks CUDA, then MPS, then CPU.
     tta: int
@@ -102,14 +102,14 @@ def predict_mask(
     pixel_spacing: float
         Isotropic pixel spacing of the tomogram in Å.
     feature: str
-        Feature to segment; see :func:`list_features`.
+        Feature to segment; see `list_features`.
     threshold: float | None
         Voxels with probability strictly above this are in the mask. ``None``
         uses the feature's ``default_threshold``.
     device: str | torch.device | None
         Device to run the network on; ``None`` picks CUDA, then MPS, then CPU.
     tta, tile_size, tile_overlap, batch_size
-        See :func:`predict_probabilities`.
+        See `predict_probabilities`.
 
     Returns
     -------

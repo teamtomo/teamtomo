@@ -161,11 +161,22 @@ examples = [
     "ipykernel",
     "matplotlib",
 ]
+docs = [
+    "zensical==0.1.4",
+    "mkdocstrings>=1.0.8",
+    "mkdocstrings-python>=2.0.10",
+    "nbconvert>=7.16",
+]
 
 # The one pytest configuration for every package: CI and the release workflow both
 # run with it (`-c pyproject.toml`), so packages must not add their own.
 [tool.pytest.ini_options]
 addopts = "-m 'not slow'"
+# pytest's defaults, plus the docs build output.
+norecursedirs = [
+    "*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}",
+    "site",
+]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "network: tests that require network access",

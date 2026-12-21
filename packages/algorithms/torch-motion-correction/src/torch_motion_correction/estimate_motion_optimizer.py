@@ -70,9 +70,9 @@ def _prepare_patch_state(
     Parameters
     ----------
     image : torch.Tensor
-        (t, H, W) movie. May reside on a different device than ``device`` (e.g.
+        (t, H, W) movie. May reside on a different device than `device` (e.g.
         large super-res movie stored on CPU). Patches are extracted onto the image's
-        own device and moved to ``device`` one chunk at a time. Normalized
+        own device and moved to `device` one chunk at a time. Normalized
         internally, per patch chunk.
     pixel_spacing : float
         Pixel spacing in Angstroms.
@@ -89,7 +89,7 @@ def _prepare_patch_state(
     device : torch.device
         Device to perform computation on.
     loss_mask : torch.Tensor | None
-        Optional (H, W) weights in [0, 1] (see :func:`estimate_local_motion`). The
+        Optional (H, W) weights in [0, 1] (see `estimate_local_motion`). The
         window of each patch is cut out with the same patch grid as the movie and
         averaged down to the (possibly Fourier-cropped) patch grid. Patches whose
         window is all zero are dropped, since they add nothing to the loss.
@@ -202,7 +202,7 @@ def _prepare_loss_weights(
     -------
     torch.Tensor
         Pixel weights (n_patches, ph, pw), in the patch order of
-        :meth:`PatchSamplingConfig.get_patch_iterator`.
+        `PatchSamplingConfig.get_patch_iterator`.
     """
     if tuple(loss_mask.shape) != tuple(image_shape):
         raise ValueError(
@@ -241,29 +241,29 @@ def estimate_local_motion(
 
     Parameters
     ----------
-    image: torch.Tensor
+    image : torch.Tensor
         (t, H, W) image to estimate motion from where t is the number of frames,
         H is the height, and W is the width. May reside on a different device than
-        ``device`` (e.g. large super-res movie stored on CPU).
-    pixel_spacing: float
+        `device` (e.g. large super-res movie stored on CPU).
+    pixel_spacing : float
         Pixel spacing in Angstroms.
-    deformation_field_resolution: tuple[int, int, int]
+    deformation_field_resolution : tuple[int, int, int]
         Resolution of the deformation field (nt, nh, nw) where nt is the number of
         time points, nh is the number of control points in height, and nw is the
         number of control points in width.
-    patch_sampling: PatchSamplingConfig
+    patch_sampling : PatchSamplingConfig
         Patch extraction configuration, including patch shape and overlap fraction.
-    initial_deformation_field: DeformationField | None
+    initial_deformation_field : DeformationField | None
         Initial deformation field to start from. If None, initializes to zero shifts.
-    fourier_filter: FourierFilterConfig | None
+    fourier_filter : FourierFilterConfig | None
         Fourier-space filtering parameters (b_factor and frequency_range).
-        Defaults to ``FourierFilterConfig()`` when None.
-    optimization: OptimizationConfig | None
+        Defaults to `FourierFilterConfig()` when None.
+    optimization : OptimizationConfig | None
         Optimization hyper-parameters (max_iterations, optimizer, loss, grid type).
-        Defaults to ``OptimizationConfig()`` when None.
-    device: torch.device | None
+        Defaults to `OptimizationConfig()` when None.
+    device : torch.device | None
         Device to perform computation on. If None, uses the device of the input image.
-    trajectory_kwargs: dict | None
+    trajectory_kwargs : dict | None
         Additional keyword arguments for the trajectory tracking. If None, uses
         defaults.
     progress: bool
@@ -687,11 +687,11 @@ def _setup_optimizer(
 
     Parameters
     ----------
-    optimizer_type: str
+    optimizer_type : str
         Type of optimizer to use ('adam', 'sgd', 'rmsprop', or 'lbfgs').
-    parameters: list[torch.Tensor]
+    parameters : list[torch.Tensor]
         List of parameters to optimize.
-    **kwargs: dict[str, Any]
+    **kwargs : dict[str, Any]
         Additional keyword arguments for the optimizer.
 
     Returns
@@ -802,9 +802,9 @@ def _compute_loss(
     t : int, optional
         Number of frames. When provided (and > 1) for "ncc"/"cc", real-space reference
         is derived from the real-space shifted patches as their leave-one-out mean. Only
-        valid when ``reference_patches`` constructed via
-        ``(sum(shifted_patches, dim=1) - shifted_patches) / (t - 1)``. If ``t`` is None,
-        falls back to irfft-ing ``reference_patches`` directly.
+        valid when `reference_patches` constructed via
+        `(sum(shifted_patches, dim=1) - shifted_patches) / (t - 1)`. If `t` is None,
+        falls back to irfft-ing `reference_patches` directly.
     loss_weights : torch.Tensor | None
         (b, ph, pw) per-pixel weights. If given, the loss is computed in real space as
         a weighted MSE / CC / NCC (weighted means and variances for NCC), so pixels
@@ -879,7 +879,7 @@ def _compute_weighted_loss(
     multiplied by the patch's mean weight.
 
     With all weights equal to 1, "ncc" and "cc" equal the unweighted losses of
-    :func:`_compute_loss`; "mse" is the per-pixel mean squared difference in real
+    `_compute_loss`; "mse" is the per-pixel mean squared difference in real
     space (the unweighted "mse" works in Fourier space and has a different scale).
 
     Parameters

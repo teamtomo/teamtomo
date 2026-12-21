@@ -644,6 +644,9 @@ def dose_weight_frame_chunk(
 ) -> torch.Tensor:
     """Dose weight one contiguous chunk of a movie's frames' Fourier transforms.
 
+    Use with `dose_weight_normalization_grid` to dose weight a movie a few
+    frames at a time, without holding every frame's weights in memory.
+
     Parameters
     ----------
     chunk_dft : torch.Tensor
@@ -839,7 +842,7 @@ def cumulative_dose_filter_3d(
         The end exposure for dose weighting, in e-/A^2. Default is 30.0.
     voltage : float
         The acceleration voltage in kV. At 200 and 100 kV both exposures are
-        divided by 0.8 and 0.64 before filtering, as in :func:`dose_weight_2d`
+        divided by 0.8 and 0.64 before filtering, as in `dose_weight_2d`
         and RELION. Default is 300.0.
     crit_exposure_bfactor : int | float
         The B factor for dose weighting based on critical exposure. If '-1',

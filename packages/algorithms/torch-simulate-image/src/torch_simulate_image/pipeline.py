@@ -81,7 +81,7 @@ def simulate_micrograph(
         Optics, fluence, noise, and detector options.
     draw_index : int or None
         Which draw this is (e.g. the frame or tilt number); required when
-        ``config.poisson.seed`` is set. See :func:`poisson_sample`.
+        ``config.poisson.seed`` is set. See `poisson_sample`.
 
     Returns
     -------
@@ -123,7 +123,7 @@ def simulate_micrograph_from_intensity(
         When ``True`` (default), CTF settings are ignored.
     draw_index : int or None
         Which draw this is (e.g. the frame or tilt number); required when
-        ``config.poisson.seed`` is set. See :func:`poisson_sample`.
+        ``config.poisson.seed`` is set. See `poisson_sample`.
 
     Returns
     -------

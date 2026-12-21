@@ -26,7 +26,7 @@ def removed_module(name: str) -> NoReturn:
 
 
 def extract_central_slices_rfft_2d(*args: Any, **kwargs: Any) -> NoReturn:
-    """Removed in 0.7.0: use :func:`extract_central_lines_rfft_2d`."""
+    """Removed in 0.7.0: use `extract_central_lines_rfft_2d`."""
     raise RemovedInTorchFourierSlice07Error(
         "extract_central_slices_rfft_2d was replaced by "
         "extract_central_lines_rfft_2d in torch-fourier-slice 0.7.0, which is "

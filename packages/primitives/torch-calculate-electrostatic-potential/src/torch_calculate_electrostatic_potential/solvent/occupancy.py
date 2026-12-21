@@ -26,7 +26,7 @@ def vdw_probe_occupancy(
     Parameters
     ----------
     dist_map : torch.Tensor
-        Surface distances in Angstroms (from :func:`distance_to_surface`).
+        Surface distances in Angstroms (from `distance_to_surface`).
     probe_radius : float
         Probe radius in Angstroms.
 
@@ -62,7 +62,7 @@ def solvent_occupancy_from_structure_3d(
     r_asymptote : float
         Neighborhood radius for distance updates.
     batch_size : int
-        Passed through to :func:`distance_to_surface`.
+        Passed through to `distance_to_surface`.
 
     Returns
     -------

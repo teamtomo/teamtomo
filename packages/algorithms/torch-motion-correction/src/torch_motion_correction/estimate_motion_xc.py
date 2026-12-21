@@ -36,33 +36,33 @@ def estimate_global_motion(
 
     Parameters
     ----------
-    image: torch.Tensor
+    image : torch.Tensor
         (t, h, w) array of images to motion correct. May live on a different
-        device than ``device`` (e.g. CPU); frames are transferred lazily.
-    pixel_spacing: float
+        device than `device` (e.g. CPU); frames are transferred lazily.
+    pixel_spacing : float
         Pixel spacing in angstroms
-    reference_frame: int, optional
+    reference_frame : int, optional
         Frame index to cross-correlate the other frames against. If None, uses the
         middle frame. The returned shifts are zero-mean in y and in x, like those of
         the other estimators, so this frame's shift is not zero in general.
-    fourier_filter: FourierFilterConfig, optional
-        Fourier-space filtering parameters. Defaults to ``FourierFilterConfig()``
+    fourier_filter : FourierFilterConfig, optional
+        Fourier-space filtering parameters. Defaults to `FourierFilterConfig()`
         when None.
-    device: torch.device, optional
+    device : torch.device, optional
         Device for computation
-    verbose: bool
+    verbose : bool
         Whether to print progress information. Default is False.
-    downsample_factor: int
-        Deprecated: sets ``working_pixel_spacing`` to ``downsample_factor`` times
-        ``pixel_spacing``, with a ``FutureWarning``. Passing both raises a
-        ``ValueError``.
-    working_pixel_spacing: float, optional
+    downsample_factor : int
+        Deprecated: sets `working_pixel_spacing` to `downsample_factor` times
+        `pixel_spacing`, with a `FutureWarning`. Passing both raises a
+        `ValueError`.
+    working_pixel_spacing : float, optional
         Pixel spacing in Angstroms to cross-correlate at. Each frame's rfft is
         cropped to it after masking, which loses nothing below the band-pass cutoff.
-        Default ``fourier_filter.frequency_range[1] / 4``, so Nyquist is at twice
+        Default `fourier_filter.frequency_range[1] / 4`, so Nyquist is at twice
         the cutoff frequency: the cross-correlation peak spans enough pixels for
         the parabola through it and its neighbors to stay sub-pixel precise. Never
-        finer than ``pixel_spacing``.
+        finer than `pixel_spacing`.
 
     Returns
     -------
@@ -172,36 +172,36 @@ def estimate_motion_cross_correlation_patches(
 
     Parameters
     ----------
-    image: torch.Tensor
+    image : torch.Tensor
         (t, h, w) array of images to motion correct. May live on a different device than
-        parameter ``device`` (e.g. CPU). Patches are transferred lazily.
-    pixel_spacing: float
+        parameter `device` (e.g. CPU). Patches are transferred lazily.
+    pixel_spacing : float
         Pixel spacing in angstroms
-    patch_sampling: PatchSamplingConfig
+    patch_sampling : PatchSamplingConfig
         Patch extraction configuration, including patch shape and overlap fraction.
-    reference_frame: int, optional
+    reference_frame : int, optional
         Frame index to use as reference. If None, uses middle frame.
-    reference_strategy: str
+    reference_strategy : str
         Strategy for reference frame selection:
         - "middle_frame": Use the middle frame as reference for all frames
         - "mean_except_current": Use mean of all frames except current frame
         as reference
-    fourier_filter: FourierFilterConfig, optional
-        Fourier-space filtering parameters. Defaults to ``FourierFilterConfig()``
+    fourier_filter : FourierFilterConfig, optional
+        Fourier-space filtering parameters. Defaults to `FourierFilterConfig()`
         when None.
-    refinement: XCRefinementConfig, optional
+    refinement : XCRefinementConfig, optional
         Post-processing configuration (sub-pixel refinement, temporal smoothing,
         outlier rejection, spatial control points). Defaults to
-        ``XCRefinementConfig()`` when None.
-    initial_deformation_field: DeformationField | None
+        `XCRefinementConfig()` when None.
+    initial_deformation_field : DeformationField | None
         Optional deformation field to apply to the image before motion estimation.
         If provided, the image will be corrected first, and the newly calculated
         motion will be added to this field (cumulative correction).
-        If shape[-2:] == (1, 1), uses ``correct_motion_fast``; otherwise uses
-        ``correct_motion``.
-    device: torch.device, optional
+        If shape[-2:] == (1, 1), uses `correct_motion_fast`; otherwise uses
+        `correct_motion`.
+    device : torch.device, optional
         Device for computation
-    verbose: bool
+    verbose : bool
         Whether to print progress information. Default is False.
     working_pixel_spacing: float, optional
         Pixel spacing in Angstroms to cross-correlate the patches at, as in
@@ -498,7 +498,7 @@ def _find_peaks(cross_corr: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
 
     Parameters
     ----------
-    cross_corr: torch.Tensor
+    cross_corr : torch.Tensor
         (n, h, w) cross-correlations.
 
     Returns
@@ -546,11 +546,11 @@ def _apply_temporal_smoothing(
 
     Parameters
     ----------
-    deformation_field: torch.Tensor
+    deformation_field : torch.Tensor
         Deformation field (2, t, gh, gw)
-    window_size: int
+    window_size : int
         Window size for smoothing (must be odd)
-    device: torch.device
+    device : torch.device
         Device for computation
 
     Returns
@@ -597,16 +597,16 @@ def _apply_outlier_rejection(
 
     Parameters
     ----------
-    shift_y: torch.Tensor
+    shift_y : torch.Tensor
         Y shifts in pixels for all patches in the frame (gh, gw)
-    shift_x: torch.Tensor
+    shift_x : torch.Tensor
         X shifts in pixels for all patches in the frame (gh, gw)
-    outlier_threshold: float
+    outlier_threshold : float
         Threshold in robust standard deviations from the median for outlier
         detection
-    frame_idx: int
+    frame_idx : int
         Frame index for logging purposes
-    verbose: bool
+    verbose : bool
         Whether to print outlier counts. Default is False.
 
     Returns
