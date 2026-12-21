@@ -8,7 +8,7 @@ description: Review a teamtomo change for correctness and for how it fits the li
 Review a change on two axes: is it **correct**, and is it **folded in** to the
 library rather than **patched on** top of it. Agents reliably check the first
 and forget the second, so give integration the same weight. A small patch that
-fits the existing structure is good: it is easy to review. Flag a patch only
+fits the existing structure is good. Flag a patch only
 when it duplicates, works around or diverges from code the library already
 has.
 
@@ -30,13 +30,8 @@ its remote with `git remote -v`, then `git diff <remote>/main...HEAD`).
    workspace for the concept (e.g. `fftfreq`, `dft_center`, `circle`,
    `_mask`). Done when each new definition has either an existing owner (a
    path) or "none found" with the search terms you used.
-3. **Trace the changed code.** For every changed code path, run concrete
-   inputs through it by hand: an even and an odd size, a batched input, the
-   edge cases its docstring allows. If the change is checked out, run the
-   touched packages' tests (`uv run pytest packages/<layer>/<package>`). Done
-   when each path either holds or has a finding with the input that breaks it.
-4. **Apply every rule below** to every changed file.
-5. **Report.**
+3. **Apply every rule below** to every changed file.
+4. **Report.**
 
 ## Rules
 
