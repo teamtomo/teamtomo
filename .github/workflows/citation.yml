@@ -13,6 +13,7 @@ permissions:
 jobs:
   update:
     name: Refresh author list
+    if: github.repository == 'teamtomo/teamtomo'
     runs-on: ubuntu-latest
     permissions:
       contents: write
