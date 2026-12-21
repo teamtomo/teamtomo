@@ -29,6 +29,7 @@ members = [
     "torch-ctf-estimation",
     "torch-cubic-spline-grids",
     "torch-estimate-tomogram-misalignment",
+    "torch-exposure",
     "torch-find-peaks",
     "torch-fit-in-map",
     "torch-fourier-filter",
@@ -4099,6 +4100,7 @@ dependencies = [
     { name = "torch-ctf-estimation" },
     { name = "torch-cubic-spline-grids" },
     { name = "torch-estimate-tomogram-misalignment" },
+    { name = "torch-exposure" },
     { name = "torch-find-peaks" },
     { name = "torch-fit-in-map" },
     { name = "torch-fourier-filter" },
@@ -4181,6 +4183,7 @@ requires-dist = [
     { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
     { name = "torch-estimate-tomogram-misalignment", editable = "packages/algorithms/torch-estimate-tomogram-misalignment" },
+    { name = "torch-exposure", editable = "packages/primitives/torch-exposure" },
     { name = "torch-find-peaks", editable = "packages/primitives/torch-find-peaks" },
     { name = "torch-fit-in-map", editable = "packages/algorithms/torch-fit-in-map" },
     { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
@@ -4982,6 +4985,48 @@ requires-dist = [
     { name = "pooch" },
     { name = "torch" },
 ]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[[package]]
+name = "torch-exposure"
+source = { editable = "packages/primitives/torch-exposure" }
+dependencies = [
+    { name = "torch" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "torch" }]
 
 [package.metadata.requires-dev]
 dev = [
