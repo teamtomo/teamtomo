@@ -22,22 +22,25 @@ def tilted_multislice(
     voltage: float,
     detector_rotation_deg: float | int = 0.0,
     fill_value: float = 0.0,
-    padding: int = 0,
+    padding: int = 16,
     subslices: int = 1,
     interpolation: Literal["trilinear", "nearest"] = "trilinear",
 ) -> tuple[torch.Tensor, float]:
     """Propagate a plane wave through a tilted specimen by multislice.
 
-    The geometry is that of `tilt_volume`, ``Rz(detector_rotation) @
-    Ry(tilt)`` about the volume centre, but the tilted volume is never
-    built: each slice is a plane perpendicular to the beam, sampled from the
-    untilted `potential` when it is reached. The number of slices grows with
-    the tilt to cover the whole specimen, so nothing is cut off at high tilt
-    the way the fixed box of `tilt_volume` cuts it off. Slices without
-    potential are only propagated, which makes a box with a lot of vacuum
-    cheap.
+    The stage tilts the specimen about y, then an in-plane rotation carries it
+    into the detector frame: ``Rz(detector_rotation) @ Ry(tilt)`` about the
+    volume centre, acting on zyx vectors. The tilt axis is y, as in
+    ``torch_tilt_series.TiltSeries``, so a reconstruction of the simulated
+    tilt series shares a frame with `potential`.
 
-    At zero tilt and detector rotation this equals
+    The tilted volume is never built: each slice is a plane perpendicular to
+    the beam, sampled from the untilted `potential` when it is reached. The
+    number of slices grows with the tilt to cover the whole specimen, so
+    nothing is cut off at high tilt. Slices without potential are only
+    propagated, which makes a box with a lot of vacuum cheap.
+
+    At zero tilt and detector rotation, with ``padding=0``, this equals
     ``torch_scattering.multislice(potential, pixel_size, voltage)``.
 
     Parameters
@@ -55,7 +58,8 @@ def tilted_multislice(
         Acceleration voltage in kilovolts.
     detector_rotation_deg : float | int
         In-plane rotation from the microscope frame to the detector frame,
-        in degrees, about the beam (z) axis, as in `tilt_volume`.
+        in degrees, about the beam (z) axis. This is the tilt-axis angle
+        recorded in an mdoc, measured from +y.
     fill_value : float
         Potential of the medium around the box. It fills the specimen's slab,
         the box's z range extended without limit in x and y, so a tilted ice
@@ -64,8 +68,10 @@ def tilted_multislice(
         specimen in ice.
     padding : int
         Pixels added on each side of the `(h, w)` field of view while
-        propagating and cropped afterwards, against the wrap-around of the
-        periodic Fresnel propagator. 0 keeps the field of view periodic, as
+        propagating, and cropped afterwards. The field of view is periodic,
+        and partway through a tilted slab its two edges have gained different
+        phase; without padding the step where they meet diffracts into the
+        image edge. 0 keeps the field of view periodic, as
         `torch_scattering.multislice` does.
     subslices : int
         Planes averaged per slice, spread evenly over its thickness. More
@@ -216,21 +222,38 @@ def _sample_planes(
     """Mean potential of each slice over its subslice planes, `(n, H, W)`.
 
     `positions` holds the subslice positions along the beam, `(n, subslices)`.
-    Voxel i spans ``[i - 0.5, i + 0.5]``: the outer half voxel takes the edge
-    value, so a box of n voxels is n voxels thick at any tilt.
+    Voxel i spans ``[i - 0.5, i + 0.5]``, so a box of n voxels is n voxels
+    thick at any tilt; the outer half voxel takes the edge value.
     """
     coordinates = plane_origin + positions[..., None, None, None] * beam
-    last_index = torch.tensor(potential.shape, device=potential.device) - 1
-    in_box = torch.logical_and(
-        coordinates >= -0.5, coordinates <= last_index + 0.5
-    ).all(dim=-1)
-    on_grid = torch.clamp(coordinates, min=torch.zeros_like(last_index), max=last_index)
+    upper = torch.tensor(potential.shape, device=potential.device) - 0.5
+    # each sample stands for a segment of the beam this long along each axis
+    extent = beam.abs() / positions.shape[-1]
+    in_box = _overlap(coordinates, extent, upper).prod(dim=-1)
+    on_grid = torch.clamp(coordinates, min=torch.zeros_like(upper), max=upper - 0.5)
     samples = sample_image_3d(potential - fill_value, on_grid, interpolation) * in_box
     if fill_value != 0:
-        z = coordinates[..., 0]
-        in_slab = torch.logical_and(z >= -0.5, z <= last_index[0] + 0.5)
+        in_slab = _overlap(coordinates[..., 0], extent[0], upper[0])
         samples = samples + fill_value * in_slab
     return samples.mean(dim=1)
+
+
+def _overlap(
+    centres: torch.Tensor, extent: torch.Tensor, upper: torch.Tensor
+) -> torch.Tensor:
+    """Fraction of each sample's beam segment inside ``[-0.5, upper]``.
+
+    The segment is ``[centre - extent / 2, centre + extent / 2]``.
+    Weighting samples by it gives every beam path its exact length through a
+    tilted face, where a hard inside/outside test would let the sample count
+    jump by one from pixel to pixel and print a phase grating.
+    """
+    half = extent / 2
+    inside = torch.minimum(centres + half, upper) - (centres - half).clamp(min=-0.5)
+    fraction = (inside / extent.clamp(min=1e-6)).clamp(0, 1)
+    # a segment of no length along an axis is simply inside or outside
+    point_inside = torch.logical_and(centres >= -0.5, centres <= upper)
+    return torch.where(extent > 1e-6, fraction, point_inside.to(centres.dtype))
 
 
 def _propagate(

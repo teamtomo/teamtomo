@@ -44,7 +44,6 @@ dependencies = [
     "torch-grid-utils>=0.7.0",
     "torch-image-interpolation>=0.7.0",
     "torch-scattering>=0.7.0",
-    "torch-transform-image>=0.7.0",
 ]
 
 [tool.uv.sources]
@@ -76,6 +75,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 test = [
     "pytest",
     "pytest-cov",
+    "torch-transform-image",
     "torch-calculate-electrostatic-potential",
 ]
 examples = [
@@ -98,6 +98,7 @@ examples = [
     "torch-refine-tilt-axis-angle",
     "torch-tilt-series",
     "torch-tiltxcorr",
+    "torch-transform-image",
 ]
 dev = [
     { include-group = "test" },
