@@ -12,8 +12,8 @@ code the library already has. Correctness bugs are out of scope; leave them
 out.
 
 The target is a PR number (`gh pr view N`, `gh pr diff N`), a branch, or, with
-no argument, the current branch against `upstream/main` (`git diff
-upstream/main...HEAD`).
+no argument, the current branch against `main` of `teamtomo/teamtomo` (find
+its remote with `git remote -v`, then `git diff <remote>/main...HEAD`).
 
 ## Steps
 
