@@ -75,6 +75,16 @@ Also changed in 0.7.0:
 - `calculate_ctfp_and_ctfq_2d` with `discontinuity_angle=0` now makes the
   `kx = 0` column Hermitian, as intended. It reads the frequency grid as
   `[ky, kx]`; before, it read it the wrong way round and changed nothing.
+- `calc_LPP_ctf_2D` and `calculate_ctf_thickness_lpp` use the plate phase
+  `eta(0) - eta(k)` where they used the laser phase `eta(k)`. The laser shifts
+  the unscattered beam by `eta(0)` and electrons scattered to `k` by `eta(k)`,
+  and only the difference reaches the image. The CTF at `k = 0` is now
+  `-amplitude_contrast`, as without a plate, and off the laser lines beyond the
+  cut-on the plate adds `eta(0)`, like a uniform phase plate. Before, in focus
+  with a 90 degree plate, the CTF was -1 at `k = 0` and about 0 off the laser
+  lines. The peak-phase calibration now always includes `k = 0`, so it no
+  longer depends on which frequencies are passed (e.g. query points that miss
+  the origin).
 
 ## Development
 
