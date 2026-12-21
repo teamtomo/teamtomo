@@ -58,7 +58,7 @@ jobs:
   deploy:
     name: Publish to teamtomo.org/docs
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.repository == 'teamtomo/teamtomo' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency:
       group: docs-deploy
