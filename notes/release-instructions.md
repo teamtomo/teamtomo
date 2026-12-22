@@ -109,8 +109,12 @@ It will still be tested, but will not be tagged or published:
 publish = false
 ```
 
-If you hold back a package that the root `teamtomo` meta-package depends on, remove it
-from the root `dependencies` too, or `pip install teamtomo` will not resolve.
+Keep a held-back package in the root `dependencies` if an earlier version is on PyPI:
+`pip install teamtomo` then resolves to that version.
+Deploy tests the `teamtomo` meta-package by running every package's tests with only the
+root dependencies installed, so removing it from there fails that step.
+A package that has never been published cannot be in the root `dependencies` while held
+back, because `pip install teamtomo` would not resolve.
 
 ## CITATION.cff
 
