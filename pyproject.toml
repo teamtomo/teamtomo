@@ -45,7 +45,6 @@ dependencies = [
     "torch-tsa-fiducial-tracking",
     "torch-tsa-projection-matching",
     "eerfile",
-    "emfile",
     "dynamotable",
     "mmdf",
     "etomofiles",
