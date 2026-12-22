@@ -8,6 +8,7 @@ Usage::
 
     python3 .github/scripts/release_preflight.py 0.6.0
     python3 .github/scripts/release_preflight.py 0.6.0 --no-git
+    python3 .github/scripts/release_preflight.py 0.6.0 --new-packages-registered
 """
 
 import argparse
@@ -216,8 +217,16 @@ def fetch_pypi_releases(package: str) -> set[str] | None:
         raise
 
 
-def check_pypi(version: str, packages: list[str]) -> Check:
-    """Every project must exist on PyPI, and the target version must be free."""
+def check_pypi(
+    version: str, packages: list[str], new_packages_registered: bool = False
+) -> Check:
+    """Every project must exist on PyPI, and the target version must be free.
+
+    A project with a pending publisher still 404s until its first upload, and the
+    pending publisher cannot be seen from outside PyPI. With
+    ``new_packages_registered`` the maintainer vouches for the registration, and
+    projects missing from PyPI are reported as warnings instead of problems.
+    """
     check = Check("PyPI")
 
     unpublished = []
@@ -230,7 +239,13 @@ def check_pypi(version: str, packages: list[str]) -> Check:
             version_taken.append(package)
         time.sleep(1.2)  # attempt to avoid rate-limit response
 
-    if unpublished:
+    if unpublished and new_packages_registered:
+        check.warnings.append(
+            f"{len(unpublished)} package(s) not on PyPI yet; this release is their "
+            "first upload and relies on their pending publishers"
+        )
+        check.warnings.extend(f"    {package}" for package in unpublished)
+    elif unpublished:
         # A first upload via trusted publishing fails with 403 unless a pending
         # publisher was registered beforehand. skip-existing does not mask a 403.
         check.problems.append(
@@ -240,6 +255,9 @@ def check_pypi(version: str, packages: list[str]) -> Check:
         check.problems.append(f"    register at {PUBLISHING_URL}")
         check.problems.append(
             "    owner=teamtomo repo=teamtomo workflow=deploy.yml environment=(blank)"
+        )
+        check.problems.append(
+            "    once registered, rerun with --new-packages-registered"
         )
     else:
         check.notes.append("every package already exists on PyPI")
@@ -306,6 +324,14 @@ def main() -> int:
         action="store_true",
         help="skip repository and CI checks (for running inside CI)",
     )
+    parser.add_argument(
+        "--new-packages-registered",
+        action="store_true",
+        help=(
+            "every package not yet on PyPI has a pending publisher; warn about "
+            "them instead of failing"
+        ),
+    )
     args = parser.parse_args()
 
     packages = get_all_packages(publishable_only=True)
@@ -325,7 +351,7 @@ def main() -> int:
         checks.append(check_ci_status(git("rev-parse", "HEAD")))
         checks.append(check_tags_are_free(args.version, names))
     checks.append(check_no_direct_references(packages))
-    checks.append(check_pypi(args.version, names))
+    checks.append(check_pypi(args.version, names, args.new_packages_registered))
     if not args.no_git:
         checks.append(check_release_candidate(args.version))
 

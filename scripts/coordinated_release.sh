@@ -9,23 +9,43 @@
 # Usage:
 #   ./scripts/coordinated_release.sh v0.6.0
 #   ./scripts/coordinated_release.sh v0.6.0 --dry-run
+#   ./scripts/coordinated_release.sh v0.6.0 --new-packages-registered
+#
+# --new-packages-registered: every package not yet on PyPI has a pending publisher.
+# The preflight cannot see pending publishers, so without this flag it fails on them.
 
 set -euo pipefail
 
-VERSION="${1:-}"
-MODE="${2:-}"
+USAGE="Usage: $0 vX.Y.Z [--dry-run] [--new-packages-registered]"
+
+VERSION=""
+DRY_RUN=false
+PREFLIGHT_ARGS=()
 
 # --- Validate arguments -----------------------------------------------------------
 
-# Display usage if no version given
-if [[ -z "$VERSION" ]]; then
-    echo "Usage: $0 vX.Y.Z [--dry-run]" >&2
-    exit 1
-fi
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run) DRY_RUN=true ;;
+        --new-packages-registered) PREFLIGHT_ARGS+=("$arg") ;;
+        -*)
+            echo "ERROR: unknown option '$arg'" >&2
+            echo "$USAGE" >&2
+            exit 1
+            ;;
+        *)
+            if [[ -n "$VERSION" ]]; then
+                echo "ERROR: unexpected argument '$arg'" >&2
+                echo "$USAGE" >&2
+                exit 1
+            fi
+            VERSION="$arg"
+            ;;
+    esac
+done
 
-# Validate that no additional arguments appear in the command
-if [[ -n "$MODE" && "$MODE" != "--dry-run" ]]; then
-    echo "ERROR: unknown option '$MODE' (the only option is --dry-run)" >&2
+if [[ -z "$VERSION" ]]; then
+    echo "$USAGE" >&2
     exit 1
 fi
 
@@ -39,13 +59,20 @@ TAG="teamtomo@${VERSION}"
 
 # --- Run the pre-flight checks ----------------------------------------------------
 
-if ! python3 .github/scripts/release_preflight.py "${VERSION#v}"; then
+# The preflight needs Python 3.11+ (tomllib), newer than the system python3 on macOS.
+# It uses only the standard library, so no project environment is needed.
+if ! command -v uv >/dev/null; then
+    echo "ERROR: uv is required to run the pre-flight checks (see README.md)" >&2
+    exit 1
+fi
+
+if ! uv run --no-project --python ">=3.11" python .github/scripts/release_preflight.py "${VERSION#v}" ${PREFLIGHT_ARGS[@]+"${PREFLIGHT_ARGS[@]}"}; then
     echo
     echo "Nothing has been tagged. Fix the problems above and try again." >&2
     exit 1
 fi
 
-if [[ "$MODE" == "--dry-run" ]]; then
+if [[ "$DRY_RUN" == true ]]; then
     echo
     echo "Dry run: stopping before tagging."
     exit 0

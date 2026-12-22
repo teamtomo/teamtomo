@@ -29,7 +29,8 @@ The script refuses to tag unless the following conditions are met:
 - All three CI legs are green,
 - No tags for the desired version already exist,
 - No package declares a direct URL dependency, and
-- Every package exists on PyPI with the target version still free.
+- Every package exists on PyPI with the target version still free
+  (see [Adding a new package](#adding-a-new-package) for first releases).
 
 ## Single package release
 
@@ -49,7 +50,7 @@ Run the preflight and fix anything it reports:
 ```bash
 # On demand, from the Actions tab: "Release Check", with the target version.
 # Or locally:
-python3 .github/scripts/release_preflight.py 0.6.0
+uv run --no-project --python ">=3.11" python .github/scripts/release_preflight.py 0.6.0
 ```
 
 **Rehearse final releases with a release candidate first.**
@@ -71,6 +72,12 @@ At <https://pypi.org/manage/account/publishing/>:
 | Environment | *(leave blank)* |
 
 The preflight lists every package that still needs this.
+
+A registered pending publisher does not create the project, so the package keeps
+404ing on PyPI until its first upload and the preflight keeps failing on it. Once
+every listed package is registered, pass `--new-packages-registered` to
+`coordinated_release.sh` or `release_preflight.py` (or tick the matching box in
+"Release Check"). The packages are then reported as warnings instead of failures.
 
 ### Holding a package back
 
