@@ -22,6 +22,11 @@ on:
         description: 'Target version, without a leading v (e.g. 0.6.0rc1)'
         required: true
         type: string
+      new_packages_registered:
+        description: 'Every package not yet on PyPI has a pending publisher'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,7 +39,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Same checks scripts/coordinated_release.sh runs locally, minus the ones that
       # only make sense on a maintainer's clone.
-      - run: python3 .github/scripts/release_preflight.py "${{ inputs.version }}" --no-git
+      - run: |
+          python3 .github/scripts/release_preflight.py "$VERSION" --no-git \
+            ${{ inputs.new_packages_registered && '--new-packages-registered' || '' }}
+        env:
+          VERSION: ${{ inputs.version }}
 
   discover:
     name: Discover packages
