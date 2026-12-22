@@ -55,7 +55,9 @@ def _image(wave: torch.Tensor, defocus_um: float) -> torch.Tensor:
 
 
 def test_zero_tilt_is_multislice(specimen):
-    wave, exit_z = tilted_multislice(specimen, 0.0, PIXEL_SIZE, VOLTAGE, padding=0)
+    wave, exit_z = tilted_multislice(
+        specimen, (32, 32), 0.0, PIXEL_SIZE, VOLTAGE, padding=0
+    )
     expected = multislice(specimen, pixel_size=PIXEL_SIZE, voltage=VOLTAGE)
     assert torch.allclose(wave, expected, atol=1e-5)
     # one slice past the last of 24, counted from the centre slice 12
@@ -77,7 +79,7 @@ def test_point_lands_where_the_stage_geometry_puts_it(tilt, detector_rotation):
     blob = 5 * torch.exp(-distance_squared / (2 * 1.5**2))
 
     wave, _ = tilted_multislice(
-        blob, tilt, PIXEL_SIZE, VOLTAGE, detector_rotation_deg=detector_rotation
+        blob, (n, n), tilt, PIXEL_SIZE, VOLTAGE, detector_rotation_deg=detector_rotation
     )
     peak = torch.tensor(divmod(wave.angle().argmax().item(), n), dtype=torch.float32)
     rotation = (Rz(detector_rotation) @ Ry(tilt))[:3, :3]
@@ -92,6 +94,7 @@ def test_matches_tilting_in_the_box_when_nothing_clips(
     """With the specimen well inside the box, both routes see the same slices."""
     wave, exit_z = tilted_multislice(
         specimen,
+        (32, 32),
         tilt,
         PIXEL_SIZE,
         VOLTAGE,
@@ -112,8 +115,10 @@ def test_exit_plane_keeps_centre_defocus(specimen, tilt):
     """Vacuum above and below moves the exit plane, not the image at the
     centre-referenced defocus."""
     padded = F.pad(specimen, (0, 0, 0, 0, 10, 10))
-    wave, exit_z = tilted_multislice(specimen, tilt, PIXEL_SIZE, VOLTAGE)
-    wave_padded, exit_z_padded = tilted_multislice(padded, tilt, PIXEL_SIZE, VOLTAGE)
+    wave, exit_z = tilted_multislice(specimen, (32, 32), tilt, PIXEL_SIZE, VOLTAGE)
+    wave_padded, exit_z_padded = tilted_multislice(
+        padded, (32, 32), tilt, PIXEL_SIZE, VOLTAGE
+    )
     assert exit_z_padded > exit_z
     image = _image(wave, 1.5 + exit_z / 1e4)
     image_padded = _image(wave_padded, 1.5 + exit_z_padded / 1e4)
@@ -129,7 +134,9 @@ def test_tilted_slab_gives_uniform_phase(tilt):
     slab = torch.full((depth, 32, 32), potential)
     untilted_phase = interaction_parameter(VOLTAGE) * potential * depth * PIXEL_SIZE
 
-    wave, _ = tilted_multislice(slab, tilt, PIXEL_SIZE, VOLTAGE, fill_value=potential)
+    wave, _ = tilted_multislice(
+        slab, (32, 32), tilt, PIXEL_SIZE, VOLTAGE, fill_value=potential
+    )
     expected_phase = untilted_phase / math.cos(math.radians(tilt))
     assert torch.allclose(wave.angle(), torch.full((32, 32), expected_phase), rtol=2e-3)
     assert torch.allclose(wave.abs(), torch.ones(32, 32), atol=2e-3)
@@ -148,9 +155,11 @@ def test_detector_smaller_than_the_box_crops_the_full_simulation():
     # degrees it images at x ~ 0.5 * 25 - 0.87 * 6 ~ +7.
     volume[1:4, 12:20, width // 2 + 24 : width // 2 + 28] = 5.0
 
-    full, exit_z = tilted_multislice(volume, tilt, PIXEL_SIZE, VOLTAGE)
+    full, exit_z = tilted_multislice(
+        volume, (detector, width), tilt, PIXEL_SIZE, VOLTAGE
+    )
     wave, exit_z_detector = tilted_multislice(
-        volume, tilt, PIXEL_SIZE, VOLTAGE, image_shape=(detector, detector)
+        volume, (detector, detector), tilt, PIXEL_SIZE, VOLTAGE
     )
     assert wave.shape == (detector, detector)
     assert exit_z_detector < exit_z  # fewer slices reach the smaller detector
@@ -162,8 +171,10 @@ def test_detector_smaller_than_the_box_crops_the_full_simulation():
 
 
 def test_padding_matches_periodic_result_away_from_the_edges(specimen):
-    wave, _ = tilted_multislice(specimen, 30.0, PIXEL_SIZE, VOLTAGE, padding=0)
-    padded, _ = tilted_multislice(specimen, 30.0, PIXEL_SIZE, VOLTAGE)
+    wave, _ = tilted_multislice(
+        specimen, (32, 32), 30.0, PIXEL_SIZE, VOLTAGE, padding=0
+    )
+    padded, _ = tilted_multislice(specimen, (32, 32), 30.0, PIXEL_SIZE, VOLTAGE)
     assert padded.shape == wave.shape
     centre = (slice(8, -8), slice(8, -8))
     assert torch.allclose(padded[centre], wave[centre], atol=1e-3)
@@ -171,13 +182,13 @@ def test_padding_matches_periodic_result_away_from_the_edges(specimen):
 
 def test_complex_potential_absorbs(specimen):
     absorbing = specimen * (1 + 0.1j)
-    wave, _ = tilted_multislice(absorbing, 30.0, PIXEL_SIZE, VOLTAGE)
+    wave, _ = tilted_multislice(absorbing, (32, 32), 30.0, PIXEL_SIZE, VOLTAGE)
     assert wave.abs().min() < 1
 
 
 def test_gradient_reaches_the_potential(specimen):
     specimen.requires_grad_(True)
-    wave, _ = tilted_multislice(specimen, 30.0, PIXEL_SIZE, VOLTAGE)
+    wave, _ = tilted_multislice(specimen, (32, 32), 30.0, PIXEL_SIZE, VOLTAGE)
     _image(wave, 1.0).var().backward()
     assert specimen.grad is not None
     assert torch.isfinite(specimen.grad).all()
@@ -190,7 +201,7 @@ def test_gradient_reaches_the_potential(specimen):
         ({"potential": torch.zeros(4, 4)}, "shape"),
         ({"tilt_deg": 90.0}, "tilt_deg"),
         ({"pixel_size": 0.0}, "pixel_size"),
-        ({"image_shape": (0, 8)}, "image_shape"),
+        ({"detector_shape": (0, 8)}, "detector_shape"),
         ({"padding": -1}, "padding"),
         ({"subslices": 0}, "subslices"),
     ],
@@ -198,6 +209,7 @@ def test_gradient_reaches_the_potential(specimen):
 def test_invalid_input_raises(kwargs, match):
     arguments = {
         "potential": torch.zeros(4, 8, 8),
+        "detector_shape": (8, 8),
         "tilt_deg": 0.0,
         "pixel_size": PIXEL_SIZE,
         "voltage": VOLTAGE,

@@ -17,12 +17,12 @@ _PLANES_PER_BATCH = 16
 
 def tilted_multislice(
     potential: torch.Tensor,
+    detector_shape: tuple[int, int],
     tilt_deg: float | int,
     pixel_size: float,
     voltage: float,
     detector_rotation_deg: float | int = 0.0,
     fill_value: float = 0.0,
-    image_shape: tuple[int, int] | None = None,
     padding: int = 16,
     subslices: int = 1,
     interpolation: Literal["trilinear", "nearest"] = "trilinear",
@@ -41,7 +41,8 @@ def tilted_multislice(
     nothing is cut off at high tilt. Slices without potential are only
     propagated, which makes a box with a lot of vacuum cheap.
 
-    At zero tilt and detector rotation, with ``padding=0``, this equals
+    At zero tilt and detector rotation, with ``padding=0`` and the detector
+    the size of the box, this equals
     ``torch_scattering.multislice(potential, pixel_size, voltage)``.
 
     Parameters
@@ -50,6 +51,14 @@ def tilted_multislice(
         Untilted electrostatic potential in volts, shape `(d, h, w)` in
         `(z, y, x)` order. Real for a non-absorbing specimen, complex to
         model absorption.
+    detector_shape : tuple[int, int]
+        Detector shape `(H, W)` in pixels, centred on the tilt axis through
+        the volume centre. At high tilt, specimen content from well outside
+        the detector in x lies on the beam paths that reach it, so for
+        neighbouring particles to tilt into view make the box wider in x
+        than the detector. Only beam paths that reach the detector are
+        propagated, so a wide box costs memory but not box-sized Fourier
+        transforms.
     tilt_deg : float | int
         Stage tilt about the y axis, in degrees; ``|tilt_deg| < 90``.
     pixel_size : float
@@ -67,13 +76,6 @@ def tilted_multislice(
         layer stays a layer instead of ending at the box edges; above and
         below the slab is vacuum. Set it to the bulk solvent potential for a
         specimen in ice.
-    image_shape : tuple[int, int] | None
-        Detector shape `(H, W)`, centred on the tilt axis through the volume
-        centre. Defaults to the volume's `(h, w)`. A smaller detector than
-        the box keeps the material that tilts into view at high tilt (make
-        the box wider in x than the detector) without paying for box-sized
-        Fourier transforms: only beam paths that reach the detector are
-        propagated.
     padding : int
         Pixels added on each side of the field of view while
         propagating, and cropped afterwards. The field of view is periodic,
@@ -90,7 +92,7 @@ def tilted_multislice(
     Returns
     -------
     exit_wave : torch.Tensor
-        Complex exit wave in the detector frame, shape `image_shape`.
+        Complex exit wave in the detector frame, shape `detector_shape`.
     exit_plane_z : float
         Distance in Angstroms from the volume centre down the beam to the
         plane where `exit_wave` lies, one slice past the last slice. It
@@ -103,7 +105,12 @@ def tilted_multislice(
     --------
     >>> for i, tilt in enumerate(range(-60, 63, 3)):
     ...     wave, exit_z = tilted_multislice(
-    ...         potential, tilt, pixel_size=4.0, voltage=300.0, fill_value=3.6
+    ...         potential,
+    ...         (512, 512),
+    ...         tilt,
+    ...         pixel_size=4.0,
+    ...         voltage=300.0,
+    ...         fill_value=3.6,
     ...     )
     ...     config = MicrographSimulationConfig(
     ...         pixel_size=4.0,
@@ -111,11 +118,11 @@ def tilted_multislice(
     ...     )
     ...     micrograph = simulate_micrograph(wave, config, draw_index=i)
     """
-    _validate(potential, tilt_deg, pixel_size, image_shape, padding, subslices)
+    _validate(potential, detector_shape, tilt_deg, pixel_size, padding, subslices)
     device = potential.device
     real_dtype = potential.real.dtype
     d, h, w = potential.shape
-    image_h, image_w = image_shape if image_shape is not None else (h, w)
+    detector_h, detector_w = detector_shape
     centre = dft_center((d, h, w), rfft=False, fftshift=True, device=device)
     centre = centre.to(real_dtype)
 
@@ -124,9 +131,13 @@ def tilted_multislice(
     inverse_rotation = rotation.T.to(device=device, dtype=real_dtype)
     beam = inverse_rotation[:, 0]
 
-    height, width = image_h + 2 * padding, image_w + 2 * padding
-    y = torch.arange(height, device=device, dtype=real_dtype) - padding - image_h // 2
-    x = torch.arange(width, device=device, dtype=real_dtype) - padding - image_w // 2
+    height, width = detector_h + 2 * padding, detector_w + 2 * padding
+    y = (
+        torch.arange(height, device=device, dtype=real_dtype)
+        - padding
+        - detector_h // 2
+    )
+    x = torch.arange(width, device=device, dtype=real_dtype) - padding - detector_w // 2
     yx = torch.stack(torch.meshgrid(y, x, indexing="ij"), dim=-1)
     # volume coordinates of the field of view on the detector plane through
     # the centre; plane s of the beam lies at plane_origin + s * beam
@@ -179,15 +190,15 @@ def tilted_multislice(
     if empty_slices:
         wave = _propagate(wave, frequencies, wavelength, empty_slices * pixel_size)
 
-    exit_wave = wave[padding : padding + image_h, padding : padding + image_w]
+    exit_wave = wave[padding : padding + detector_h, padding : padding + detector_w]
     return exit_wave, (last + 1) * pixel_size
 
 
 def _validate(
     potential: torch.Tensor,
+    detector_shape: tuple[int, int],
     tilt_deg: float | int,
     pixel_size: float,
-    image_shape: tuple[int, int] | None,
     padding: int,
     subslices: int,
 ) -> None:
@@ -197,8 +208,10 @@ def _validate(
         raise ValueError(f"tilt_deg must lie in (-90, 90), got {tilt_deg}")
     if not pixel_size > 0:
         raise ValueError(f"pixel_size must be positive, got {pixel_size}")
-    if image_shape is not None and (len(image_shape) != 2 or min(image_shape) < 1):
-        raise ValueError(f"image_shape must be two positive sizes, got {image_shape}")
+    if len(detector_shape) != 2 or min(detector_shape) < 1:
+        raise ValueError(
+            f"detector_shape must be two positive sizes, got {detector_shape}"
+        )
     if padding < 0:
         raise ValueError(f"padding must be non-negative, got {padding}")
     if subslices < 1:

@@ -30,6 +30,7 @@ from torch_simulate_image import CtfConfig, tilted_multislice
 
 exit_wave, exit_z = tilted_multislice(
     potential,                     # (d, h, w) untilted potential, zyx
+    (512, 512),                    # detector (H, W), centred on the tilt axis
     tilt_deg=60.0,
     pixel_size=4.0,
     voltage=300.0,
@@ -44,8 +45,8 @@ simulated tilt series shares a frame with the input volume.
 
 The box sets the cost: slices grow as `d / cos(tilt) + w * tan(tilt)`, so a box only as
 thick as the specimen layer is the main saving. For particles beyond the detector to tilt
-into view at high tilt, make the box wider in x than the detector and pass
-`image_shape=(H, W)`; only beam paths that reach the detector are propagated.
+into view at high tilt, make the box wider in x than the detector given as `detector_shape`; only beam paths
+that reach the detector are propagated.
 
 ## Examples
 
