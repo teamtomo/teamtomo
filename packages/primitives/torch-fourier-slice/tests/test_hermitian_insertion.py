@@ -4,7 +4,7 @@ An rfft stores the kx >= 0 half of a Hermitian spectrum. On the kx = 0 and (even
 kx = n/2 planes both voxels of a conjugate pair are stored, since -0 = 0 and -n/2 is
 the same frequency as +n/2, so an insertion has to write both. The input's own
 kx = 0 and kx = n/2 columns likewise store both members of each pair, so each input
-sample is weighted to count its pair once (see `_input_pixel_scale`).
+sample is weighted to count its pair once (see `_input_scale`).
 
 Done right, an insertion is the exact adjoint of the matching extraction as a map
 between real arrays, with no radius cutoff and without excluding any boundary
@@ -203,6 +203,10 @@ def _shifts(ndim: int, seed: int = 5) -> torch.Tensor:
     )
 
 
+# a curvature strong enough to lift a side 16 slice's Nyquist samples by 1.3 voxels
+EWALD = {"apply_ewald_curvature": True, "ewald_px_size": 0.03}
+
+
 # shifts and oversampling change the data but not the Hermitian bookkeeping, so
 # only the tests that hold for any linear insertion run on them
 OPTION_CASES = [
@@ -340,6 +344,32 @@ OPTION_CASES = [
     ),
 ]
 
+# On an Ewald sphere (ky, 0) and (-ky, 0) of the input land on points of the volume
+# that are not each other's mirror, unlike on a flat slice
+for _backend, _make_slices, _marks in (
+    ("reference", _reference_slices, ()),
+    ("mojo", _mojo_slices, requires_mojo),
+):
+    for _name, _n, _options in (
+        ("even-linear", 16, {}),
+        ("even-cubic", 16, {"interpolation": "cubic"}),
+        ("odd-linear", 15, {}),
+        ("odd-cubic", 15, {"interpolation": "cubic"}),
+        ("flipped", 16, {"ewald_flip_sign": True}),
+        ("oversampling-2", 16, {"oversampling": 2.0}),
+        ("magnification", 16, {"transform_matrix": MAGNIFICATION}),
+        ("shifts", 16, {"shifts_2d": _shifts(2), "shifts_3d": _shifts(3)}),
+    ):
+        OPTION_CASES.append(
+            pytest.param(
+                lambda f=_make_slices, n=_n, o=_options: f(
+                    n, _rotations(), **EWALD, **o
+                ),
+                id=f"{_backend}-slices-ewald-{_name}",
+                marks=_marks,
+            )
+        )
+
 
 def _rfft(x: torch.Tensor, ndim: int) -> torch.Tensor:
     return torch.fft.rfftn(x, dim=tuple(range(-ndim, 0)))
@@ -368,10 +398,12 @@ def test_insertion_is_real_space_adjoint_of_extraction(make_case):
     extracted = case.extract(_rfft(output, len(case.output_shape)))
 
     lhs = (_irfft(inserted, case.output_shape) * output).sum()
-    rhs = (_irfft(extracted, case.input_shape) * inputs).sum()
+    products = _irfft(extracted, case.input_shape) * inputs
     lhs = lhs * np.prod(case.output_shape)
-    rhs = rhs * np.prod(case.input_shape)
-    assert abs(lhs - rhs) < 1e-5 * abs(rhs)
+    products = products * np.prod(case.input_shape)
+    # the norm is the size a sum of such random products has; the sum itself can
+    # cancel to much less, but its rounding error does not
+    assert abs(lhs - products.sum()) < 1e-5 * products.norm()
 
 
 @pytest.mark.parametrize("make_case", CASES)

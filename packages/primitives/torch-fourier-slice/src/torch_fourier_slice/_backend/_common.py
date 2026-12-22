@@ -202,24 +202,11 @@ def symmetrise_hermitian_columns(grad_image: torch.Tensor) -> torch.Tensor:
     return out
 
 
-def input_pixel_scale(n: int, device: torch.device) -> torch.Tensor:
-    """``(n, n // 2 + 1)`` weight of each input rfft pixel in an insertion.
+def input_scale(n: int, device: torch.device) -> torch.Tensor:
+    """``(n // 2 + 1,)`` weight of the input samples at each rfft x index.
 
-    Mirrors ``_input_pixel_scale`` in ``_mojo/_common.mojo``.
-    """
-    scale = torch.ones((n, n // 2 + 1), device=device)
-    scale[n // 2 + 1 :, 0] = 0
-    scale[0, 0] = 0.5
-    if n % 2 == 0:
-        scale[n // 2, 0] = 0.5
-        scale[:, n // 2] = 0.5
-    return scale
-
-
-def input_line_scale(n: int, device: torch.device) -> torch.Tensor:
-    """``(n // 2 + 1,)`` weight of each input line sample in an insertion.
-
-    Mirrors ``_input_line_scale`` in ``_mojo/_common.mojo``.
+    For the slices and the lines an insertion takes, of side ``n``. Mirrors
+    ``_input_scale`` in ``_mojo/_common.mojo``.
     """
     scale = torch.ones(n // 2 + 1, device=device)
     for x in hermitian_planes(n):

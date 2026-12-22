@@ -14,7 +14,7 @@ from torch_grid_utils import rfft_shape
 
 from ._common import (
     first_order_backward,
-    input_line_scale,
+    input_scale,
     radius_cutoff,
     reduce_to,
     sampling_scale,
@@ -71,7 +71,6 @@ def run_extract_lines_2d(
         has_shifts_2d=int(has_shifts_2d),
         has_weights=0,
         friedel_double=0,
-        skip_redundant=0,
         interp=interp_code(interpolation),
         ewald_curvature=0.0,
         has_shifts_3d=0,
@@ -143,7 +142,6 @@ def run_insert_lines_2d(
         has_shifts_2d=int(has_shifts_2d),
         has_weights=int(weights is not None),
         friedel_double=int(bool(friedel_double)),
-        skip_redundant=0,
         interp=interp_code(interpolation),
         ewald_curvature=0.0,
         has_shifts_3d=0,
@@ -208,7 +206,6 @@ def run_line_2d_pose_grad(
         has_shifts_2d=int(has_shifts_2d),
         has_weights=0,
         friedel_double=0,
-        skip_redundant=0,
         interp=interp_code(interpolation),
         ewald_curvature=0.0,
         has_shifts_3d=0,
@@ -267,7 +264,6 @@ def run_line_2d_weight_grad(
         has_shifts_2d=0,
         has_weights=0,
         friedel_double=1,
-        skip_redundant=0,
         interp=interp_code(interpolation),
         ewald_curvature=0.0,
         has_shifts_3d=0,
@@ -442,7 +438,7 @@ class InsertLines2D(torch.autograd.Function):
                 shifts_2d,
             ).clone()
             # adjoint of the insertion's per-sample scale
-            grad_lines = grad_lines * input_line_scale(
+            grad_lines = grad_lines * input_scale(
                 ctx.line_sidelength, grad_lines.device
             )
             if ctx.input_dim == 2:

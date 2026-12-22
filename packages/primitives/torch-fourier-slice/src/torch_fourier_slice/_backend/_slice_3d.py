@@ -14,7 +14,7 @@ from ._common import (
     IDENTITY_MAGNIFICATION,
     Magnification,
     first_order_backward,
-    input_pixel_scale,
+    input_scale,
     radius_cutoff,
     reduce_to,
     sampling_scale,
@@ -80,7 +80,6 @@ def run_extract_slices_3d(
         has_shifts_2d=int(has_shifts_2d),
         has_weights=0,
         friedel_double=0,
-        skip_redundant=0,
         interp=interp_code(interpolation),
         ewald_curvature=float(ewald_curvature),
         has_shifts_3d=int(has_shifts_3d),
@@ -110,7 +109,6 @@ def run_insert_slices_3d(
     fftfreq_max: float | None = 0.5,
     interpolation: str = "linear",
     friedel_double: bool = False,
-    skip_redundant: bool = False,
     ewald_curvature: float = 0.0,
     shifts_3d: torch.Tensor | None = None,
     magnification: Magnification = IDENTITY_MAGNIFICATION,
@@ -121,8 +119,8 @@ def run_insert_slices_3d(
     frequency ``k`` lands at ``k * sidelength / h`` (``sampling_scale``).
     ``shifts_2d`` applies the *conjugate* phase ramp (adjoint of the forward shift).
     ``friedel_double`` also inserts the Hermitian counterpart on the x = 0 and
-    x = n/2 planes and ``skip_redundant`` counts each Hermitian pair of the input
-    once (both for reconstruction, see ``_input_pixel_scale`` in ``_common.mojo``).
+    x = n/2 planes and counts each Hermitian pair of the input once, with
+    ``_input_scale`` in ``_common.mojo`` (for reconstruction).
     Returns ``(volume, weight_volume)`` -- complex
     ``(bv, *volume_shape)`` and real weights if ``weights`` was given else
     ``None`` -- on the input device.
@@ -168,7 +166,6 @@ def run_insert_slices_3d(
         has_shifts_2d=int(has_shifts_2d),
         has_weights=int(weights is not None),
         friedel_double=int(bool(friedel_double)),
-        skip_redundant=int(bool(skip_redundant)),
         interp=interp_code(interpolation),
         ewald_curvature=float(ewald_curvature),
         has_shifts_3d=int(has_shifts_3d),
@@ -216,7 +213,6 @@ def run_insert_slices_3d_hermitian(
         fftfreq_max=fftfreq_max,
         interpolation=interpolation,
         friedel_double=True,
-        skip_redundant=True,
         ewald_curvature=ewald_curvature,
         shifts_3d=shifts_3d,
         magnification=magnification,
@@ -288,7 +284,6 @@ def run_slice_3d_pose_grad(
         has_shifts_2d=int(has_shifts_2d),
         has_weights=0,
         friedel_double=0,
-        skip_redundant=0,
         interp=interp_code(interpolation),
         ewald_curvature=float(ewald_curvature),
         has_shifts_3d=int(has_shifts_3d),
@@ -368,7 +363,6 @@ def run_slice_3d_weight_grad(
         has_shifts_2d=0,
         has_weights=0,
         friedel_double=0,
-        skip_redundant=0,
         interp=interp_code(interpolation),
         ewald_curvature=float(ewald_curvature),
         has_shifts_3d=0,
@@ -472,7 +466,6 @@ class ExtractSlices3D(torch.autograd.Function):
                 fftfreq_max=ctx.fftfreq_max,
                 interpolation=ctx.interpolation,
                 friedel_double=False,
-                skip_redundant=False,
                 ewald_curvature=ctx.ewald_curvature,
                 shifts_3d=shifts_3d,
                 magnification=ctx.magnification,
@@ -530,10 +523,9 @@ class InsertSlices3D(torch.autograd.Function):
     density. An unused output's gradient arrives as ``None`` and its part of the
     backward is skipped (``zero_unused_grads``).
 
-    The data-gradient is the exact transpose of the (friedel_double +
-    skip_redundant) scatter: symmetrise the volume gradient on the kx = 0 and
-    kx = n/2 planes, extract slices from it, then scale it by each input pixel's
-    weight (``input_pixel_scale``).
+    The data-gradient is the exact transpose of the friedel_double scatter:
+    symmetrise the volume gradient on the kx = 0 and kx = n/2 planes, extract
+    slices from it, then scale it by each input pixel's weight (``input_scale``).
     The same symmetrised volume gradient feeds the rotation/shift backward kernel.
 
     The weight volume depends on the rotations too (the weights are splatted at
@@ -612,8 +604,8 @@ class InsertSlices3D(torch.autograd.Function):
                 shifts_3d,
                 magnification=ctx.magnification,
             ).clone()
-            # adjoint of skip_redundant: each input pixel was scaled by its weight
-            grad_proj = grad_proj * input_pixel_scale(side, grad_proj.device)
+            # the insertion scaled each input pixel by its weight
+            grad_proj = grad_proj * input_scale(side, grad_proj.device)
             if ctx.input_dim == 3:
                 grad_proj = grad_proj[0]
 

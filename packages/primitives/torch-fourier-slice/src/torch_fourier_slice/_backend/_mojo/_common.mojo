@@ -97,7 +97,6 @@ struct SliceParams(Copyable, Movable):
     var interp: Int  # LINEAR / CUBIC code; read once at the boundary to pick the comptime kernel
     var has_weights: Int  # scatter only
     var friedel_double: Int  # scatter only
-    var skip_redundant: Int  # scatter only
     var ewald_curvature: Float32  # signed Ewald z-offset coeff; 0 = flat slice
     var has_shifts_3d: Int  # 3D (zyx, pre-rotation, volume-frame) shift present
     var bv_shift_3d: Int  # broadcast batch of the 3D shift
@@ -158,7 +157,6 @@ struct SliceParams(Copyable, Movable):
             Int32(self.has_shifts_2d),
             Int32(self.has_weights),
             Int32(self.friedel_double),
-            Int32(self.skip_redundant),
             self.ewald_curvature,
             Int32(self.has_shifts_3d),
             Int64(self.bv_shift_3d),
@@ -176,7 +174,7 @@ struct LineParams(Copyable, Movable):
     """Shapes and scalars for one central-line extraction / insertion call.
 
     The lines' counterpart of `SliceParams`, without the slice-only fields (the
-    Ewald curvature, the magnification and `skip_redundant`). The line length is
+    Ewald curvature and the magnification). The line length is
     `proj_sidelength`; the array the lines are cut from (a cubic volume or a
     square image) has edge `sidelength`. A 3D line uses the 3D shift fields, a
     2D line the 2D ones.
@@ -352,7 +350,6 @@ struct DeviceSliceParams(Copyable, DevicePassable, Movable):
     var has_shifts_2d: Int32
     var has_weights: Int32
     var friedel_double: Int32
-    var skip_redundant: Int32
     var ewald_curvature: Float32
     var has_shifts_3d: Int32
     var bv_shift_3d: Int64
@@ -387,7 +384,6 @@ struct DeviceSliceParams(Copyable, DevicePassable, Movable):
             interp,
             Int(self.has_weights),
             Int(self.friedel_double),
-            Int(self.skip_redundant),
             self.ewald_curvature,
             Int(self.has_shifts_3d),
             Int(self.bv_shift_3d),
@@ -984,28 +980,11 @@ def _is_hermitian_plane(x: Int, n: Int) -> Bool:
 
 
 @always_inline
-def _input_pixel_scale(y: Int, x: Int, n: Int) -> Float32:
-    """How much rfft pixel `(y, x)` of an n x n Hermitian image counts in a backprojection.
+def _input_scale(x: Int, n: Int) -> Float32:
+    """How much an input sample at rfft index `x` counts in an insertion.
 
-    0 for the redundant half (`y > n // 2`) of the `x = 0` column, 0.5 on the
-    `x = n/2` column (even `n`) and for self-mirror pixels on both columns, 1
-    otherwise. See "Hermitian bookkeeping" in `torch_fourier_slice/README.md`.
-    """
-    var self_mirror = y == 0 or (n % 2 == 0 and y == n // 2)
-    if x == 0 and y > n // 2:
-        return 0.0
-    if self_mirror and _is_hermitian_plane(x, n):
-        return 0.5
-    if n % 2 == 0 and x == n // 2:
-        return 0.5
-    return 1.0
-
-
-@always_inline
-def _input_line_scale(x: Int, n: Int) -> Float32:
-    """How much rfft sample `x` of a length-`n` Hermitian line counts in an insertion.
-
-    0.5 for the self-mirror DC and (even `n`) Nyquist samples, 1 otherwise. See
+    For slices and lines of side `n`: 0.5 at `x = 0` and (even `n`) `x = n/2`,
+    where the rfft stores both members of a conjugate pair, 1 otherwise. See
     "Hermitian bookkeeping" in `torch_fourier_slice/README.md`.
     """
     return 0.5 if _is_hermitian_plane(x, n) else 1.0
