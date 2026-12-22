@@ -193,6 +193,24 @@ def test_fourier_rescale_2d_target_shape(circle):
     assert new_spacing[1] == pytest.approx(2.0)
 
 
+@pytest.mark.parametrize("factor", [2, 3])
+@pytest.mark.parametrize(
+    "source_shape", [(8, 8), (7, 7), (8, 7), (7, 8), (6, 6, 6), (5, 5, 5), (5, 6, 6)]
+)
+def test_upscaling_by_an_integer_keeps_the_samples(source_shape, factor):
+    """Padding interpolates: the image's own samples, Nyquist frequency included,
+    are every factor-th one of the upscaled image."""
+    torch.manual_seed(0)
+    image = torch.randn(2, *source_shape, dtype=torch.float64)
+    rescale = fourier_rescale_2d if len(source_shape) == 2 else fourier_rescale_3d
+    rescaled, _ = rescale(image, target_shape=tuple(factor * n for n in source_shape))
+    # the centre [n // 2] stays at the centre
+    samples = [
+        slice(factor * n // 2 - factor * (n // 2), None, factor) for n in source_shape
+    ]
+    torch.testing.assert_close(rescaled[(..., *samples)], image)
+
+
 def test_fourier_rescale_3d_target_shape(sphere):
     # Test upscaling with target_shape
     rescaled, new_spacing = fourier_rescale_3d(image=sphere, target_shape=(56, 56, 56))
@@ -423,7 +441,8 @@ def _integer_frequencies(n: int, size: int, is_rfft: bool, fftshifted: bool):
 def test_fourier_rescale_dimension_keeps_each_frequency(is_rfft, fftshifted):
     """Every output index holds the input's value at the same frequency, or zero
     where the input has no such frequency, for all lengths and parities, along a
-    middle dimension of a batch."""
+    middle dimension of a batch. Only the Nyquist value of a padded even rfft
+    dimension is halved, as it then has a negative frequency of its own."""
     for n in range(1, 10):
         for target in range(1, 10):
             size = n // 2 + 1 if is_rfft else n
@@ -443,7 +462,8 @@ def test_fourier_rescale_dimension_keeps_each_frequency(is_rfft, fftshifted):
                 _integer_frequencies(target, target_size, is_rfft, fftshifted).tolist()
             ):
                 if f in source:
-                    expected[:, j] = dft[:, source.index(f)]
+                    halved = is_rfft and target > n and 2 * f == n
+                    expected[:, j] = dft[:, source.index(f)] / (2 if halved else 1)
             torch.testing.assert_close(
                 rescaled, expected, msg=f"source {n}, target {target}"
             )

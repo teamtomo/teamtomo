@@ -163,6 +163,8 @@ def test_tiltxcorr_preprocess_is_optional():
     tilt_series, tilt_angles, tilt_axis_angle, _ = _generate_shifted_tilt_series(
         shift_magnitude=2.0, d=128, n_points_on_plane=100, seed=42
     )
+    # a background gradient, which only the preprocessing removes
+    tilt_series = tilt_series + torch.linspace(0, 10, tilt_series.shape[-1])
     kwargs = dict(
         tilt_series=tilt_series,
         tilt_angles=tilt_angles,
@@ -174,4 +176,4 @@ def test_tiltxcorr_preprocess_is_optional():
     assert default_shifts.shape == no_preprocess_shifts.shape == (len(tilt_angles), 2)
     # turning preprocessing off must actually change the estimated shifts -
     # confirms the flag is wired through, not silently ignored
-    assert not torch.allclose(default_shifts, no_preprocess_shifts)
+    assert (default_shifts - no_preprocess_shifts).abs().max() > 0.5

@@ -53,6 +53,10 @@ def fourier_rescale_dimension(
 ) -> torch.Tensor:
     """Resize a single dimension of a DFT by padding or cropping.
 
+    Padding an rfft dimension of even real length halves its Nyquist values. Each
+    stands for both the positive and the negative frequency, which are one at the
+    source length but two at any longer one, where ``irfftn`` counts both.
+
     Parameters
     ----------
     dft : torch.Tensor
@@ -96,6 +100,10 @@ def fourier_rescale_dimension(
             return dft[tuple(indices)]
         else:
             # Pad: Add zeros for higher frequencies
+            if source_dim_length % 2 == 0:
+                below = dft.narrow(dim, 0, current_dft_size - 1)
+                nyquist = dft.narrow(dim, current_dft_size - 1, 1)
+                dft = torch.cat([below, nyquist / 2], dim=dim)
             pad_size = target_dft_size - current_dft_size
             pad_spec = [0, 0] * (dft.ndim - dim - 1) + [0, pad_size] + [0, 0] * dim
             return F.pad(dft, pad_spec, mode="constant", value=0)
