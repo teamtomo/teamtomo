@@ -139,6 +139,28 @@ def test_tilted_slab_gives_uniform_phase(tilt):
     assert clipped.angle().mean() < 0.9 * expected_phase
 
 
+def test_detector_smaller_than_the_box_crops_the_full_simulation():
+    """A detector narrower than the box images what the full box would image
+    there, including content that starts outside it and tilts into view."""
+    tilt, depth, width, detector = 60.0, 16, 96, 32
+    volume = torch.zeros(depth, detector, width)
+    # x offset ~ +25, outside the detector's +-16 px; z offset ~ -6. At 60
+    # degrees it images at x ~ 0.5 * 25 - 0.87 * 6 ~ +7.
+    volume[1:4, 12:20, width // 2 + 24 : width // 2 + 28] = 5.0
+
+    full, exit_z = tilted_multislice(volume, tilt, PIXEL_SIZE, VOLTAGE)
+    wave, exit_z_detector = tilted_multislice(
+        volume, tilt, PIXEL_SIZE, VOLTAGE, image_shape=(detector, detector)
+    )
+    assert wave.shape == (detector, detector)
+    assert exit_z_detector < exit_z  # fewer slices reach the smaller detector
+    crop = full[:, width // 2 - detector // 2 : width // 2 + detector // 2]
+    image = _image(wave, 1.0 + exit_z_detector / 1e4)
+    expected = _image(crop.contiguous(), 1.0 + exit_z / 1e4)
+    assert torch.allclose(image, expected, atol=1e-3)
+    assert image.std() > 1e-3  # the tilted-in block is there
+
+
 def test_padding_matches_periodic_result_away_from_the_edges(specimen):
     wave, _ = tilted_multislice(specimen, 30.0, PIXEL_SIZE, VOLTAGE, padding=0)
     padded, _ = tilted_multislice(specimen, 30.0, PIXEL_SIZE, VOLTAGE)
@@ -168,6 +190,7 @@ def test_gradient_reaches_the_potential(specimen):
         ({"potential": torch.zeros(4, 4)}, "shape"),
         ({"tilt_deg": 90.0}, "tilt_deg"),
         ({"pixel_size": 0.0}, "pixel_size"),
+        ({"image_shape": (0, 8)}, "image_shape"),
         ({"padding": -1}, "padding"),
         ({"subslices": 0}, "subslices"),
     ],

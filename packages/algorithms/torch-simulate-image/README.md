@@ -42,6 +42,11 @@ ctf = CtfConfig(defocus_um=3.0 + exit_z / 1e4, voltage_kv=300.0)
 The tilt axis is **y**, as in `torch_tilt_series.TiltSeries`, so a reconstruction of the
 simulated tilt series shares a frame with the input volume.
 
+The box sets the cost: slices grow as `d / cos(tilt) + w * tan(tilt)`, so a box only as
+thick as the specimen layer is the main saving. For particles beyond the detector to tilt
+into view at high tilt, make the box wider in x than the detector and pass
+`image_shape=(H, W)`; only beam paths that reach the detector are propagated.
+
 ## Examples
 
 Minimal API usage (voltage lives on `CtfConfig` and is reused for dose
