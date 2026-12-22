@@ -6,7 +6,9 @@ from torch_exposure.detector import (
     apply_gain,
     correct_defects,
     find_hot_pixels,
+    find_reference_orientation,
     orient_reference,
+    orientation_from_motioncor,
     remove_hot_pixels,
     subtract_dark,
 )
@@ -22,7 +24,9 @@ __all__ = [
     "apply_gain",
     "correct_defects",
     "find_hot_pixels",
+    "find_reference_orientation",
     "orient_reference",
+    "orientation_from_motioncor",
     "remove_hot_pixels",
     "subtract_dark",
 ]
