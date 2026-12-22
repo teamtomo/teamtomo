@@ -75,7 +75,7 @@ def solvent_potential_from_structure_3d(
     ice_potential_V : float
         Bulk amorphous-ice mean inner potential in volts.
     batch_size : int
-        Number of atoms processed together in `distance_to_surface`.
+        Maximum number of atoms processed together in `distance_to_surface`.
 
     Returns
     -------
@@ -163,7 +163,7 @@ def solvated_potential_from_structure_3d(
     scattering_factors, bonded_fallback, per_voxel_averaging, batch_size
         Passed to `potential_from_structure_3d`.
     solvent_batch_size : int
-        Number of atoms processed together in `distance_to_surface`.
+        Maximum number of atoms processed together in `distance_to_surface`.
 
     Returns
     -------

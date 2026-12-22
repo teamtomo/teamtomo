@@ -17,6 +17,10 @@ if TYPE_CHECKING:
 # Sentinel for voxels never updated by an atom neighborhood.
 _DIST_INIT = 1.0e6
 
+# Cap on (centres x stencil offsets) per batch. At about 100 bytes per candidate
+# this bounds the working memory of a batch near 1 GB at any voxel size.
+_MAX_CANDIDATES = 2**23
+
 
 def voxel_centers_zyx(grid_config: GridConfig) -> torch.Tensor:
     """Return voxel-center coordinates for a 3D ``GridConfig``.
@@ -78,8 +82,8 @@ def distance_to_surface(
         Distance beyond each atom's surface (Angstroms) within which voxels are
         updated.
     batch_size : int
-        Number of atoms processed together. Memory grows with ``batch_size``
-        times the number of voxels within ``r_asymptote + radius`` of an atom.
+        Maximum number of atoms processed together. Fine grids, where each atom
+        reaches many voxels, use smaller batches to bound the memory.
     vdw_radii : Mapping[int, float] | None
         Radius table keyed by atomic number. Defaults to `VDW_RADII_A`.
     default_radius : float | None
@@ -135,6 +139,7 @@ def distance_to_surface(
     stencil = _ball_offsets(
         r_asymptote + float(radii.max()), grid_config.voxel_size, device
     )
+    batch_size = _limit_batch_size(batch_size, stencil.shape[0])
 
     # Pass 1: minimum surface distance per voxel.
     for start in range(0, n_atoms, batch_size):
@@ -150,7 +155,10 @@ def distance_to_surface(
         dist_flat.scatter_reduce_(0, flat.reshape(-1), dist.reshape(-1), "amin")
 
     # Pass 2: lowest atom index reaching that minimum (first-listed atom wins).
-    nearest_index = torch.full((n_voxels + 1,), n_atoms, device=device)
+    # MPS has no scatter-min for int64, so the indices are int32.
+    nearest_index = torch.full(
+        (n_voxels + 1,), n_atoms, device=device, dtype=torch.int32
+    )
     for start in range(0, n_atoms, batch_size):
         stop = min(start + batch_size, n_atoms)
         flat, dist = _chunk_candidates(
@@ -161,7 +169,8 @@ def distance_to_surface(
             r_asymptote=r_asymptote,
             n_voxels=n_voxels,
         )
-        atom_index = torch.arange(start, stop, device=device)[:, None]
+        atom_index = torch.arange(start, stop, device=device, dtype=torch.int32)
+        atom_index = atom_index[:, None]
         atom_index = torch.where(
             dist == dist_flat[flat], atom_index, torch.full_like(atom_index, n_atoms)
         )
@@ -171,8 +180,13 @@ def distance_to_surface(
 
     # Index n_atoms (unvisited) maps to Z = 0.
     z_lookup = torch.cat([z_numbers, z_numbers.new_zeros(1)])
-    nearest_z = z_lookup[nearest_index[:-1]]
+    nearest_z = z_lookup[nearest_index[:-1].to(torch.int64)]
     return dist_flat[:-1].reshape(shape), nearest_z.reshape(shape)
+
+
+def _limit_batch_size(batch_size: int, n_offsets: int) -> int:
+    """Largest batch up to ``batch_size`` that stays within `_MAX_CANDIDATES`."""
+    return max(1, min(batch_size, _MAX_CANDIDATES // n_offsets))
 
 
 def _ball_offsets(
@@ -188,13 +202,15 @@ def _ball_offsets(
     torch.Tensor
         Shape ``(n_offsets, 3)``, int64.
     """
-    spacing = voxel_size.to(device=device, dtype=torch.float64)
+    # MPS has no float64 and cannot cast to it while copying to the CPU, so the
+    # copy and the cast are separate steps.
+    spacing = voxel_size.cpu().to(torch.float64)
     reach = radius + 0.5 * float(torch.linalg.norm(spacing))
     half_widths = [math.ceil(reach / s) for s in spacing.tolist()]
-    axes = [torch.arange(-k, k + 1, device=device) for k in half_widths]
+    axes = [torch.arange(-k, k + 1) for k in half_widths]
     offsets = torch.stack(torch.meshgrid(*axes, indexing="ij"), dim=-1).reshape(-1, 3)
     keep = torch.linalg.norm(offsets * spacing, dim=-1) <= reach
-    return offsets[keep]
+    return offsets[keep].to(device)
 
 
 def _flat_index(

@@ -27,6 +27,13 @@ from torch_calculate_electrostatic_potential import (
     vdw_probe_occupancy,
     vdw_radii_for_atomic_numbers,
 )
+from torch_calculate_electrostatic_potential.solvent import geometry, shang_sigworth
+
+_DEVICES = (
+    ["cpu"]
+    + (["cuda"] if torch.cuda.is_available() else [])
+    + (["mps"] if torch.backends.mps.is_available() else [])
+)
 
 
 def _grid(shape=(21, 21, 21), voxel=1.0):
@@ -176,12 +183,15 @@ def test_constant_solvent_potential_scales_occupancy():
 def test_shang_sigworth_solvent_potential_zeros_interior():
     dist = torch.tensor([-1.0, 0.0, 5.0])
     z = torch.tensor([8, 8, 8], dtype=torch.int64)
-    pot = shang_sigworth_solvent_potential(
-        dist, z, ice_potential_V=3.6, probe_radius=1.4
-    )
+    mask = vdw_probe_occupancy(dist, probe_radius=1.4)
+    pot = shang_sigworth_solvent_potential(dist, z, ice_potential_V=3.6, mask=mask)
     assert pot[0].item() == 0.0
     assert pot[1].item() == 0.0
     assert pot[2].item() > 3.0  # near bulk MIP
+
+    with pytest.warns(FutureWarning, match="mask will become required"):
+        no_mask = shang_sigworth_solvent_potential(dist, z, ice_potential_V=3.6)
+    assert torch.equal(no_mask, pot)
 
 
 def test_compose_solvated_equals_dry_plus_solvent():
@@ -243,9 +253,6 @@ def test_vdw_probe_occupancy_from_dist_map():
     dist = torch.tensor([-1.0, 1.0, 2.0])
     occ = vdw_probe_occupancy(dist, probe_radius=1.4)
     assert torch.equal(occ, torch.tensor([0.0, 0.0, 1.0]))
-
-
-_DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
 
 
 @pytest.mark.parametrize("device", _DEVICES)
@@ -364,13 +371,16 @@ def test_shang_sigworth_mask_isolated_atom_is_all_solvent():
     assert torch.all(mask)
 
 
-def test_shang_sigworth_mask_excludes_only_the_interior():
+@pytest.mark.parametrize("device", _DEVICES)
+def test_shang_sigworth_mask_excludes_only_the_interior(device):
     positions, z = _carbon_cube(n=7, spacing=2.0)  # atoms from -6 to +6 A
-    grid = _grid(shape=(31, 31, 31))  # voxel (15, 15, 15) is the origin
+    # Voxel (15, 15, 15) is the origin.
+    grid = _grid_on(_grid(shape=(31, 31, 31)), device)
     dist, nearest = distance_to_surface(
         positions, z, grid, vdw_radii=SHANG_SIGWORTH_RADII_A
     )
     mask = shang_sigworth_mask(dist, nearest, grid.voxel_size)
+    assert mask.device.type == device
     assert not mask[15, 15, 15]  # protein interior
     assert not mask[15, 15, 20]  # just inside the outermost atom layer
     assert mask[15, 15, 22]  # 1 A outside a surface atom centre (dist < 0)
@@ -380,6 +390,37 @@ def test_shang_sigworth_mask_excludes_only_the_interior():
     probe_only = dist >= 1.7
     assert mask.sum() > probe_only.sum()
     assert torch.all(mask[probe_only])
+
+
+def test_batches_shrink_to_the_candidate_limit(monkeypatch):
+    positions, z = _carbon_cube(n=3, spacing=2.0)
+    grid = _grid(shape=(15, 15, 15))
+
+    def dist_nearest_mask():
+        dist, nearest = distance_to_surface(
+            positions, z, grid, vdw_radii=SHANG_SIGWORTH_RADII_A
+        )
+        return dist, nearest, shang_sigworth_mask(dist, nearest, 1.0)
+
+    expected = dist_nearest_mask()
+
+    limit = 10_000
+    n_candidates = {geometry: [], shang_sigworth: []}
+    flat_index = geometry._flat_index
+    for module, sizes in n_candidates.items():
+
+        def record(index_zyx, *args, sizes=sizes):
+            sizes.append(index_zyx[..., 0].numel())
+            return flat_index(index_zyx, *args)
+
+        monkeypatch.setattr(module, "_flat_index", record)
+    monkeypatch.setattr(geometry, "_MAX_CANDIDATES", limit)
+    limited = dist_nearest_mask()
+
+    for sizes in n_candidates.values():
+        assert 0 < max(sizes) <= limit
+    for got, want in zip(limited, expected, strict=True):
+        assert torch.equal(got, want)
 
 
 def test_shang_sigworth_mask_validates_inputs():

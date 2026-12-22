@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from .geometry import _ball_offsets, _flat_index
+from .geometry import _ball_offsets, _flat_index, _limit_batch_size
 from .vdw import DEFAULT_VDW_RADIUS_A, SHANG_SIGWORTH_RADII_A, _resolve_atom_radii
 
 if TYPE_CHECKING:
@@ -141,12 +141,24 @@ def shang_sigworth_mask(
     describes the water at the protein surface. Cavities wide enough to hold
     boundary points are filled with water.
 
+    Warnings
+    --------
+    The mask is only correct for a ``dist_map`` computed with matching settings,
+    and a mismatch cannot be detected here. Call `distance_to_surface` with:
+
+    - the same ``vdw_radii`` and ``default_radius``. The defaults differ: pass
+      ``vdw_radii=SHANG_SIGWORTH_RADII_A`` there to match the default here.
+      Otherwise ``r_shrink`` is wrong.
+    - ``r_asymptote >= probe_radius + boundary_width``. Otherwise the boundary
+      band is cut short and too much volume stays excluded.
+
+    `solvent_potential_from_structure_3d` takes care of both.
+
     Parameters
     ----------
     dist_map : torch.Tensor
         Surface distances in Angstroms, shape ``(D, H, W)``, from
-        `distance_to_surface` with ``r_asymptote >= probe_radius +
-        boundary_width``.
+        `distance_to_surface` with settings that match this call (see Warnings).
     nearest_atomic_numbers : torch.Tensor
         Nearest-atom Z map, same shape as ``dist_map``.
     voxel_size : float | Sequence[float] | torch.Tensor
@@ -163,7 +175,8 @@ def shang_sigworth_mask(
         Radius for elements missing from ``vdw_radii``, as passed to
         `distance_to_surface`.
     batch_size : int
-        Number of boundary points processed together.
+        Maximum number of boundary points processed together. Fine grids use
+        smaller batches to bound the memory.
 
     Returns
     -------
@@ -182,7 +195,8 @@ def shang_sigworth_mask(
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
     device = dist_map.device
-    spacing = torch.as_tensor(voxel_size, dtype=torch.float64, device=device)
+    dtype = dist_map.dtype
+    spacing = torch.as_tensor(voxel_size, dtype=dtype, device=device)
     if spacing.ndim == 0:
         spacing = spacing.expand(3)
     if spacing.shape != (3,):
@@ -206,12 +220,13 @@ def shang_sigworth_mask(
         radii=vdw_radii,
         default_radius=default_radius,
         device=device,
-        dtype=torch.float64,
+        dtype=dtype,
         warn=False,
     ).clamp(min=0.0)
-    r_shrink_sq = (dist_map[boundary].to(torch.float64) + nearest_radius) ** 2
+    r_shrink_sq = (dist_map[boundary] + nearest_radius) ** 2
     stencil = _ball_offsets(float(r_shrink_sq.max().sqrt()), spacing, device)
     stencil_dist_sq = ((stencil * spacing) ** 2).sum(dim=-1)
+    batch_size = _limit_batch_size(batch_size, stencil.shape[0])
 
     grid_shape = torch.tensor(dist_map.shape, device=device)
     n_voxels = dist_map.numel()
