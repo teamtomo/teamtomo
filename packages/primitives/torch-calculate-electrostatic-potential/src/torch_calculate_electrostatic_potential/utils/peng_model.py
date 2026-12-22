@@ -232,10 +232,7 @@ def resolve_scattering_parameters(
 
     # Built on the host and moved once: per-atom writes to a GPU tensor cost one
     # transfer each.
-    elemental_a, elemental_b = get_peng_scattering_parameters(
-        atomic_numbers.cpu(), dtype=torch.float64
-    )
-    a, b = elemental_a.numpy(), elemental_b.numpy()
+    a, b = get_peng_scattering_parameters(atomic_numbers.cpu(), dtype=torch.float64)
     atoms_by_key: defaultdict[tuple[str, str], list[int]] = defaultdict(list)
     for index, key in enumerate(zip(molecule_types, bonded_environments, strict=True)):
         atoms_by_key[key].append(index)
@@ -258,8 +255,8 @@ def resolve_scattering_parameters(
                     f"{provider.n_terms} Gaussian terms, but the potential "
                     f"kernel currently requires {PENG_GAUSSIAN_TERM_COUNT}"
                 )
-            a[indices] = provider.parameters_a[environment]
-            b[indices] = provider.parameters_b[environment]
+            a[indices] = torch.tensor(provider.parameters_a[environment], dtype=a.dtype)
+            b[indices] = torch.tensor(provider.parameters_b[environment], dtype=b.dtype)
             continue
         unsupported.extend((index, reason) for index in indices)
 
@@ -280,8 +277,8 @@ def resolve_scattering_parameters(
         warnings.warn(f"{message}; using elemental fallback", UserWarning, stacklevel=2)
     resolved_device = atomic_numbers.device if device is None else device
     return (
-        torch.from_numpy(a).to(device=resolved_device, dtype=dtype),
-        torch.from_numpy(b).to(device=resolved_device, dtype=dtype),
+        a.to(device=resolved_device, dtype=dtype),
+        b.to(device=resolved_device, dtype=dtype),
     )
 
 
