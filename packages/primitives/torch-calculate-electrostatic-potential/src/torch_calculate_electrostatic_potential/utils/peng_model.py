@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
@@ -229,38 +230,44 @@ def resolve_scattering_parameters(
     if bonded_fallback not in ("elemental", "error"):
         raise ValueError(f"unknown bonded_fallback mode: {bonded_fallback!r}")
 
-    a, b = get_peng_scattering_parameters(atomic_numbers, device, dtype)
-    unsupported: list[str] = []
-    for index, (environment, molecule_type) in enumerate(
-        zip(bonded_environments, molecule_types, strict=True)
-    ):
-        provider = providers.get(molecule_type.strip().lower())
+    # Built on the host and moved once: per-atom writes to a GPU tensor cost one
+    # transfer each.
+    elemental_a, elemental_b = get_peng_scattering_parameters(
+        atomic_numbers.cpu(), dtype=torch.float64
+    )
+    a, b = elemental_a.numpy(), elemental_b.numpy()
+    atoms_by_key: defaultdict[tuple[str, str], list[int]] = defaultdict(list)
+    for index, key in enumerate(zip(molecule_types, bonded_environments, strict=True)):
+        atoms_by_key[key].append(index)
+
+    unsupported: list[tuple[int, str]] = []
+    for (molecule_type, environment), indices in atoms_by_key.items():
+        provider_name = molecule_type.strip().lower()
+        provider = providers.get(provider_name)
         if provider is None:
-            unsupported.append(f"atom {index}: molecule type {molecule_type!r}")
-            continue
-        if (
+            reason = f"molecule type {molecule_type!r}"
+        elif (
             environment not in provider.parameters_a
             or environment not in provider.parameters_b
         ):
-            unsupported.append(
-                f"atom {index}: {molecule_type.strip().lower()} key {environment!r}"
-            )
+            reason = f"{provider_name} key {environment!r}"
+        else:
+            if provider.n_terms != PENG_GAUSSIAN_TERM_COUNT:
+                raise ValueError(
+                    f"provider {provider_name!r} defines "
+                    f"{provider.n_terms} Gaussian terms, but the potential "
+                    f"kernel currently requires {PENG_GAUSSIAN_TERM_COUNT}"
+                )
+            a[indices] = provider.parameters_a[environment]
+            b[indices] = provider.parameters_b[environment]
             continue
-        if provider.n_terms != PENG_GAUSSIAN_TERM_COUNT:
-            raise ValueError(
-                f"provider {molecule_type.strip().lower()!r} defines "
-                f"{provider.n_terms} Gaussian terms, but the potential "
-                f"kernel currently requires {PENG_GAUSSIAN_TERM_COUNT}"
-            )
-        a[index] = torch.as_tensor(
-            provider.parameters_a[environment], device=a.device, dtype=a.dtype
-        )
-        b[index] = torch.as_tensor(
-            provider.parameters_b[environment], device=b.device, dtype=b.dtype
-        )
+        unsupported.extend((index, reason) for index in indices)
 
     if unsupported:
-        detail = "; ".join(unsupported[:3])
+        unsupported.sort()
+        detail = "; ".join(
+            f"atom {index}: {reason}" for index, reason in unsupported[:3]
+        )
         if len(unsupported) > 3:
             detail += f"; and {len(unsupported) - 3} more"
         message = (
@@ -271,7 +278,11 @@ def resolve_scattering_parameters(
         if bonded_fallback == "error":
             raise ValueError(message)
         warnings.warn(f"{message}; using elemental fallback", UserWarning, stacklevel=2)
-    return a, b
+    resolved_device = atomic_numbers.device if device is None else device
+    return (
+        torch.from_numpy(a).to(device=resolved_device, dtype=dtype),
+        torch.from_numpy(b).to(device=resolved_device, dtype=dtype),
+    )
 
 
 def _load_bonded_providers() -> dict[str, BondedScatteringFactorTable]:
