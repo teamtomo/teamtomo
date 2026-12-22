@@ -183,6 +183,27 @@ def test_custom_bonded_provider_is_selected_per_atom():
     assert b[:, 0].tolist() == [3.0, 4.0]
 
 
+def test_bonded_lookup_ignores_the_default_device():
+    providers = {
+        "protein": BondedScatteringFactorTable(
+            parameters_a={"X": [1.0] * 5},
+            parameters_b={"X": [3.0] * 5},
+        )
+    }
+    atomic_numbers = torch.tensor([6, 7])
+    with torch.device("meta"):
+        a, b = resolve_scattering_parameters(
+            atomic_numbers,
+            scattering_factors=providers,
+            bonded_environments=("X", "X"),
+            molecule_types=("protein", "protein"),
+            bonded_fallback="error",
+        )
+    assert a.device == b.device == atomic_numbers.device
+    assert a[:, 0].tolist() == [1.0, 1.0]
+    assert b[:, 0].tolist() == [3.0, 3.0]
+
+
 def test_bonded_lookup_mixes_repeated_keys_and_fallback_rows():
     providers = {
         "protein": BondedScatteringFactorTable(

@@ -255,8 +255,12 @@ def resolve_scattering_parameters(
                     f"{provider.n_terms} Gaussian terms, but the potential "
                     f"kernel currently requires {PENG_GAUSSIAN_TERM_COUNT}"
                 )
-            a[indices] = torch.tensor(provider.parameters_a[environment], dtype=a.dtype)
-            b[indices] = torch.tensor(provider.parameters_b[environment], dtype=b.dtype)
+            a[indices] = torch.tensor(
+                provider.parameters_a[environment], dtype=a.dtype, device=a.device
+            )
+            b[indices] = torch.tensor(
+                provider.parameters_b[environment], dtype=b.dtype, device=b.device
+            )
             continue
         unsupported.extend((index, reason) for index in indices)
 
