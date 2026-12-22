@@ -183,6 +183,64 @@ def test_custom_bonded_provider_is_selected_per_atom():
     assert b[:, 0].tolist() == [3.0, 4.0]
 
 
+def test_bonded_lookup_ignores_the_default_device():
+    providers = {
+        "protein": BondedScatteringFactorTable(
+            parameters_a={"X": [1.0] * 5},
+            parameters_b={"X": [3.0] * 5},
+        )
+    }
+    atomic_numbers = torch.tensor([6, 7])
+    with torch.device("meta"):
+        a, b = resolve_scattering_parameters(
+            atomic_numbers,
+            scattering_factors=providers,
+            bonded_environments=("X", "X"),
+            molecule_types=("protein", "protein"),
+            bonded_fallback="error",
+        )
+    assert a.device == b.device == atomic_numbers.device
+    assert a[:, 0].tolist() == [1.0, 1.0]
+    assert b[:, 0].tolist() == [3.0, 3.0]
+
+
+def test_bonded_lookup_mixes_repeated_keys_and_fallback_rows():
+    providers = {
+        "protein": BondedScatteringFactorTable(
+            parameters_a={"X": [1.0, 2.0, 3.0, 4.0, 5.0]},
+            parameters_b={"X": [6.0, 7.0, 8.0, 9.0, 10.0]},
+        )
+    }
+    atomic_numbers = torch.tensor([6, 7, 8, 6, 7])
+    with pytest.warns(UserWarning) as record:
+        a, b = resolve_scattering_parameters(
+            atomic_numbers,
+            scattering_factors=providers,
+            bonded_environments=("Y", "X", "X", "Y", "X"),
+            molecule_types=("protein", "protein", "dna", "protein", " Protein "),
+            dtype=torch.float64,
+        )
+
+    message = str(record[0].message)
+    assert "3/5 atoms" in message
+    assert message.index("atom 0:") < message.index("atom 2:")
+    assert message.index("atom 2:") < message.index("atom 3:")
+    elemental_a, elemental_b = get_peng_scattering_parameters(
+        atomic_numbers, dtype=torch.float64
+    )
+    bonded = torch.tensor([False, True, False, False, True])
+    assert a.shape == b.shape == (5, 5)
+    assert a.device == atomic_numbers.device
+    assert torch.equal(a[~bonded], elemental_a[~bonded])
+    assert torch.equal(b[~bonded], elemental_b[~bonded])
+    assert torch.equal(
+        a[bonded], torch.tensor([[1.0, 2.0, 3.0, 4.0, 5.0]] * 2).double()
+    )
+    assert torch.equal(
+        b[bonded], torch.tensor([[6.0, 7.0, 8.0, 9.0, 10.0]] * 2).double()
+    )
+
+
 def test_high_level_api_accepts_custom_protein_and_rna_factors():
     structure = AtomicStructure.from_dataframe(
         _frame(
