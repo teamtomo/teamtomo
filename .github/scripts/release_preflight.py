@@ -223,9 +223,11 @@ def check_pypi(
     """Every project must exist on PyPI, and the target version must be free.
 
     A project with a pending publisher still 404s until its first upload, and the
-    pending publisher cannot be seen from outside PyPI. With
-    ``new_packages_registered`` the maintainer vouches for the registration, and
-    projects missing from PyPI are reported as warnings instead of problems.
+    pending publisher cannot be seen from outside PyPI. PyPI also allows only one
+    pending publisher per repository and workflow (pypi/warehouse#16920), so with
+    several new packages all but one are bootstrapped by rerunning their publish
+    jobs. With ``new_packages_registered`` the maintainer takes that on, and projects
+    missing from PyPI are reported as warnings instead of problems.
     """
     check = Check("PyPI")
 
@@ -246,8 +248,8 @@ def check_pypi(
         )
         check.warnings.extend(f"    {package}" for package in unpublished)
     elif unpublished:
-        # A first upload via trusted publishing fails with 403 unless a pending
-        # publisher was registered beforehand. skip-existing does not mask a 403.
+        # A first upload via trusted publishing fails with a 400 unless a pending
+        # publisher was registered beforehand. skip-existing does not mask it.
         check.problems.append(
             f"{len(unpublished)} package(s) not on PyPI and need a pending publisher"
         )
@@ -257,7 +259,10 @@ def check_pypi(
             "    owner=teamtomo repo=teamtomo workflow=deploy.yml environment=(blank)"
         )
         check.problems.append(
-            "    once registered, rerun with --new-packages-registered"
+            "    only one can be pending at a time; see notes/release-instructions.md"
+        )
+        check.problems.append(
+            "    once one is registered, rerun with --new-packages-registered"
         )
     else:
         check.notes.append("every package already exists on PyPI")
@@ -328,8 +333,8 @@ def main() -> int:
         "--new-packages-registered",
         action="store_true",
         help=(
-            "every package not yet on PyPI has a pending publisher; warn about "
-            "them instead of failing"
+            "packages not yet on PyPI are being bootstrapped through pending "
+            "publishers; warn about them instead of failing"
         ),
     )
     args = parser.parse_args()
