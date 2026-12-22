@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -4082,7 +4082,6 @@ dependencies = [
     { name = "alnfile" },
     { name = "dynamotable" },
     { name = "eerfile" },
-    { name = "emfile" },
     { name = "etomofiles" },
     { name = "imodmodel" },
     { name = "mdocfile" },
@@ -4164,7 +4163,6 @@ requires-dist = [
     { name = "alnfile", editable = "packages/io/alnfile" },
     { name = "dynamotable", editable = "packages/io/dynamotable" },
     { name = "eerfile", editable = "packages/io/eerfile" },
-    { name = "emfile", editable = "packages/io/emfile" },
     { name = "etomofiles", editable = "packages/io/etomofiles" },
     { name = "imodmodel", editable = "packages/io/imodmodel" },
     { name = "mdocfile", editable = "packages/io/mdocfile" },
