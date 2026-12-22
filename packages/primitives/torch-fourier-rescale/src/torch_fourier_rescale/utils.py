@@ -144,3 +144,43 @@ def fourier_rescale_dimension(
             pad_spec.extend([0, 0] * dim)
 
             return F.pad(dft, pad_spec, mode="constant", value=0)
+
+
+def make_rfft_hermitian(
+    dft: torch.Tensor, image_shape: tuple[int, ...], fftshifted: bool = True
+) -> torch.Tensor:
+    """Make an rfft exactly that of a real image, as ``irfftn`` would read it.
+
+    A real image's DFT satisfies ``F[-k] == conj(F[k])``. An rfft stores both ``k``
+    and ``-k`` only where the last dimension's frequency is its own negative: at zero
+    and, for an even length, at Nyquist. Each value there is averaged with the
+    conjugate of its mirror; every other value is free, and is kept.
+
+    Parameters
+    ----------
+    dft : torch.Tensor
+        The rfft, with one dimension per entry of ``image_shape`` after any batch
+        dimensions
+    image_shape : tuple[int, ...]
+        Shape of the image in real space
+    fftshifted : bool
+        Whether the zero frequency of the full (not rfft) dimensions is in the
+        centre, at index ``n // 2``. If False, it is at index 0.
+
+    Returns
+    -------
+    torch.Tensor
+        A new tensor: ``dft`` is not modified
+    """
+    *full_lengths, w = image_shape
+    dims = tuple(range(-len(full_lengths), 0))
+    # flip sends index i to n - 1 - i. The mirror of i is -i with DC at index 0 and
+    # 2 * (n // 2) - i with DC at n // 2 (mod n): one further, except centred odd n.
+    shifts = tuple(0 if fftshifted and n % 2 == 1 else 1 for n in full_lengths)
+
+    dft = dft.clone()
+    for column in (0,) if w % 2 == 1 else (0, w // 2):
+        values = dft[..., column]
+        mirrored = torch.roll(torch.flip(values, dims), shifts, dims)
+        dft[..., column] = (values + mirrored.conj()) / 2
+    return dft

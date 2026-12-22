@@ -9,6 +9,7 @@ from .utils import (
     calculate_new_spacing,
     calculate_target_shape_from_spacing,
     fourier_rescale_dimension,
+    make_rfft_hermitian,
     normalize_spacing,
 )
 
@@ -147,11 +148,15 @@ def fourier_rescale_rfft_2d(
     Returns
     -------
     torch.Tensor
-        The rescaled DFT. When cropping it may be a (non-contiguous) view of
-        ``dft``: clone it before modifying either in place.
+        The rescaled DFT, which is the rfft of a real image: an even target
+        dimension's Nyquist frequency is its own negative, so where both of its
+        signs are stored they are averaged. It is a new tensor, or ``dft`` itself
+        if the shape does not change.
     """
     h, w = image_shape
     target_h, target_w = target_shape
+    if (target_h, target_w) == (h, w):
+        return dft
 
     # Handle height dimension (regular FFT dimension)
     if target_h != h:
@@ -170,4 +175,4 @@ def fourier_rescale_rfft_2d(
             dft, dim=-1, source_dim_length=w, target_dim_length=target_w, is_rfft=True
         )
 
-    return dft
+    return make_rfft_hermitian(dft, (target_h, target_w), fftshifted=fftshift)

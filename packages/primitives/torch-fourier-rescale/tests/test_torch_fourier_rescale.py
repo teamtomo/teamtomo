@@ -353,6 +353,12 @@ def test_fourier_rescale_rfft_2d_with_even_odd_arrays(source_shape, target_shape
     )
     torch.testing.assert_close(unshifted, torch.fft.ifftshift(dft_rescaled, dim=(-2,)))
 
+    # It is the rfft of a real image, so a round trip through one keeps it
+    real = torch.fft.irfftn(unshifted, s=target_shape, dim=(-2, -1))
+    torch.testing.assert_close(
+        unshifted, torch.fft.rfftn(real, dim=(-2, -1)), rtol=0, atol=1e-3
+    )
+
 
 @pytest.mark.parametrize(
     "source_shape,target_shape",
@@ -407,6 +413,12 @@ def test_fourier_rescale_rfft_3d_with_even_odd_arrays(source_shape, target_shape
     )
     torch.testing.assert_close(
         unshifted, torch.fft.ifftshift(dft_rescaled, dim=(-3, -2))
+    )
+
+    # It is the rfft of a real image, so a round trip through one keeps it
+    real = torch.fft.irfftn(unshifted, s=target_shape, dim=(-3, -2, -1))
+    torch.testing.assert_close(
+        unshifted, torch.fft.rfftn(real, dim=(-3, -2, -1)), rtol=0, atol=1e-3
     )
 
 
