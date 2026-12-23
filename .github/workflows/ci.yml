@@ -1,6 +1,7 @@
 # --- Testing workflow for all packages in workspace ---
 #
-# This CI workflow runs on pushes to the main branch, pull requests, and on a schedule (weekly).
+# This CI workflow runs on pushes to the main branch, pull requests, and nightly. The nightly
+# run (and a manual one) also runs the tests marked slow, which download models and data.
 # It tests the entire package leveraging the uv workspace to recursively run tests across all
 # known packages and across multiple Python versions (3.12, 3.13, 3.14). Not 3.11: the
 # workspace lock starts at 3.12 (torch-local-resolution requires it), see #216.
@@ -15,10 +16,12 @@ on:
   pull_request:
   workflow_dispatch:
   schedule:
-    - cron: "0 0 * * 0"
+    - cron: "0 3 * * *"
 
+# Keyed on the event too, so the long nightly run and pushes to main never cancel
+# each other; a new push still cancels the older push run on the same ref.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -55,7 +58,8 @@ jobs:
   test:
     name: Test All Packages | Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The nightly and manual runs add the slow tests: 48 of them took 40 min locally.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 120 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -151,6 +155,37 @@ jobs:
       # -n auto runs one pytest-xdist worker per physical core (2 on the runners;
       # one per logical CPU was slower). XDG_CONFIG_HOME is unset because the runner
       # sets it while astropy's default config directory exists, and workers that
-      # create that directory at the same time make astropy warn about it.
+      # create that directory at the same time make astropy warn about it. The root
+      # configuration deselects the slow tests; the nightly and manual runs select
+      # them too.
       - name: Run all tests
-        run: env -u XDG_CONFIG_HOME uv run pytest -c pyproject.toml -rs -n auto
+        env:
+          MARKERS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'slow or not slow' || 'not slow' }}
+        run: env -u XDG_CONFIG_HOME uv run pytest -c pyproject.toml -rs -n auto -m "$MARKERS"
+
+  # GitHub emails a scheduled run's failure only to whoever last edited its cron
+  # line, so the team hears about it through one open issue instead.
+  report-nightly-failure:
+    name: Report nightly failure
+    needs: [lint, test]
+    if: failure() && github.event_name == 'schedule' && github.repository == 'teamtomo/teamtomo'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open the nightly-failure issue, or comment on the open one
+        run: |
+          gh label create nightly-failure --color B60205 \
+            --description "The nightly CI run failed" --force
+          issue=$(gh issue list --label nightly-failure --state open --limit 1 \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --label nightly-failure --title "Nightly CI run failed" \
+              --body "The nightly run, which includes the tests marked slow, failed: $RUN_URL. Later failures are added here as comments until this issue is closed."
+          fi
