@@ -12,7 +12,7 @@ class Exposure:
     Motion correction turns an exposure into a micrograph, as reconstruction turns
     a tilt series into a tomogram.
 
-    Parameters
+    Attributes
     ----------
     frames : torch.Tensor
         ``(t, h, w)`` frames, row 0 at the bottom (as IMOD displays them).
