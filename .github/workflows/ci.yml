@@ -28,8 +28,7 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      # The lowest supported Python, from .python-version, so mypy checks
-      # against it.
+      # mypy targets the Python it runs on: use the lowest supported one.
       - uses: actions/setup-python@v7.1.0
         id: python
         with:
@@ -38,8 +37,8 @@ jobs:
         with:
           enable-cache: false
 
-      # Keyed on the exact Python too: the hook environments are built on it, and
-      # pre-commit rebuilds them when it changes, which a cache hit would never save.
+      # Keyed on the exact Python: pre-commit rebuilds the hook environments when it
+      # changes, and a cache hit never saves the rebuilt ones.
       - name: Cache pre-commit environments
         uses: actions/cache@v6
         with:
@@ -48,8 +47,8 @@ jobs:
 
       # Runs the same hooks as `pre-commit install` locally (ruff, ruff-format,
       # mypy, validate-pyproject, typos). Each hook runs in its own pre-commit
-      # environment, so the workspace is not installed: mypy sees neither torch
-      # nor the other packages and treats them as Any (#407).
+      # environment and never sees the workspace, so it is not installed here.
+      # mypy therefore treats torch and the other packages as Any (#407).
       - name: Run pre-commit hooks
         run: uvx --python ${{ steps.python.outputs.python-version }} pre-commit run --all-files
 
@@ -71,7 +70,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       # No uv cache: it holds CUDA torch (4 GB), which restores no faster than uv
-      # downloads it, and it pushed the small caches below out of the 10 GB limit.
+      # downloads it, and would push the small caches below out of the 10 GB limit.
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: false
