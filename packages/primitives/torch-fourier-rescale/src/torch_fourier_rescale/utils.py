@@ -10,8 +10,9 @@ def normalize_spacing(spacing: int | float | tuple, ndim: int) -> tuple[float, .
     """Normalize spacing input to a tuple of the correct dimension."""
     if isinstance(spacing, int | float | numbers.Real):
         return (float(spacing),) * ndim
-    else:
-        return tuple(float(s) for s in spacing)
+    if len(spacing) != ndim:
+        raise ValueError(f"spacing must have {ndim} entries, got {spacing}")
+    return tuple(float(s) for s in spacing)
 
 
 def calculate_target_shape_from_spacing(
@@ -23,7 +24,7 @@ def calculate_target_shape_from_spacing(
     return tuple(
         int(np.round(src_sh * (src_sp / tgt_sp)))
         for src_sh, src_sp, tgt_sp in zip(
-            source_shape, source_spacing, target_spacing, strict=False
+            source_shape, source_spacing, target_spacing, strict=True
         )
     )
 
@@ -37,7 +38,7 @@ def calculate_new_spacing(
     return tuple(
         src_sp * (src_sh / tgt_sh)
         for src_sp, src_sh, tgt_sh in zip(
-            source_spacing, source_shape, target_shape, strict=False
+            source_spacing, source_shape, target_shape, strict=True
         )
     )
 
