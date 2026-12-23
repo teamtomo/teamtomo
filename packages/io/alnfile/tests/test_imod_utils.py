@@ -64,6 +64,19 @@ def test_translation_calculation(simple_df):
     assert abs(xf[0, 1, 2] - expected_dy) < 1e-6  # DY
 
 
+def test_same_xf_as_aretomo(data_dir, file_no_local):
+    """The .xf file was made with the code that writes them in AreTomo2.
+
+    That is ``CSaveXF::mSaveForWarp``, compiled on its own and given the .aln file.
+    """
+    a11, a12, a21, a22, dx, dy = np.loadtxt(data_dir / "global_no_local.xf").T
+    expected = np.stack([a11, a12, dx, a21, a22, dy], axis=-1).reshape(-1, 2, 3)
+    xf = alnfile.df_to_xf(alnfile.read(file_no_local))
+    # AreTomo writes 3 decimals for the matrix and 2 for the shifts
+    np.testing.assert_allclose(xf[..., :2], expected[..., :2], atol=6e-4)
+    np.testing.assert_allclose(xf[..., 2], expected[..., 2], atol=6e-3)
+
+
 def test_yx_matrices_are_the_same_transform_of_yx_points(simple_df):
     """With ``yx=True`` the matrices map yx points as the xy ones map xy points."""
     point_xy = np.array([3.0, -7.0])

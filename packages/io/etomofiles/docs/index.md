@@ -6,7 +6,8 @@
 [![CI](https://github.com/teamtomo/etomofiles/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/etomofiles/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/teamtomo/etomofiles/branch/main/graph/badge.svg)](https://codecov.io/gh/teamtomo/etomofiles)
 
-A Python package for reading IMOD etomo alignment files into pandas DataFrames.
+A Python package for reading IMOD etomo alignment files into pandas DataFrames, and for
+writing `.xf` and `.tlt` files.
 
 ## Overview
 
@@ -74,3 +75,53 @@ xf_yx = etomofiles.df_to_xf(df, yx=True)  # yx
 # Each matrix is [[A22, A21, DY], [A12, A11, DX]]
 ```
 
+## Writing files
+
+`write_xf` and `write_tlt` write files in the same format as IMOD. `.rawtlt` and
+`.xtilt` files have the format of `.tlt` files. The other files of an etomo
+directory (e.g. `.edf`) can't be written.
+
+```python
+etomofiles.write_xf("TS_001.xf", xf_matrices)  # (n, 2, 3) matrices
+etomofiles.write_xf("TS_001.xf", xf_yx, yx=True)  # the same file
+etomofiles.write_tlt("TS_001.tlt", df["tlt"])
+```
+
+To make the matrices from the tilt axis angle and the shifts of each image, use
+`alignment_to_xf`. `xf_to_alignment` does the inverse:
+
+```python
+xf_matrices = etomofiles.alignment_to_xf(rotation, shifts)
+rotation, shifts = etomofiles.xf_to_alignment(xf_matrices)
+```
+
+- `rotation` is the angle of the tilt axis in degrees, counterclockwise from the
+  y axis, as in IMOD.
+- `shifts` are the xy positions in the raw images, in pixels from their centres, of
+  the point that is moved to the centre. With `yx=True`, both the shifts and the
+  matrices are in yx order.
+
+IMOD and RELION expect a line in the `.xf` file for each image of the tilt series. If
+some images have no transform, give the 0-based indices of those that do and the
+number of images. The others get the identity:
+
+```python
+etomofiles.write_xf("TS_001.xf", xf_matrices, idx_tilt=[1, 2, 4], n_images=5)
+```
+
+### From AreTomo
+
+[`alnfile`](https://pypi.org/project/alnfile) makes the matrices from an AreTomo
+`.aln` file:
+
+```python
+import alnfile
+import etomofiles
+
+aln = alnfile.read("TS_001.aln")
+etomofiles.write_xf("TS_001.xf", alnfile.df_to_xf(aln))
+etomofiles.write_tlt("TS_001.tlt", aln["tilt"])
+```
+
+This writes only the images that AreTomo aligned. If it left out dark images, use
+`idx_tilt` and `n_images` as above.
