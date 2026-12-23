@@ -16,7 +16,10 @@ def read(filename: PathLike) -> pd.DataFrame:
     Returns
     -------
     df : pd.DataFrame
-        dataframe containing info from mdoc file
+        dataframe with one row per ZValue section of the mdoc file. The values of
+        the FrameSet or MontSection it belongs to are repeated on each of its rows,
+        in columns prefixed with 'FrameSet_' or 'MontSection_'. A FrameSet or
+        MontSection without ZValue sections gets a row of its own.
     """
     return Mdoc.from_file(filename).to_dataframe()
 
@@ -24,7 +27,8 @@ def read(filename: PathLike) -> pd.DataFrame:
 def write(df: pd.DataFrame, filename: PathLike) -> None:
     """Write a pandas dataframe to an mdoc file.
 
-    Note this only works for tilt series mdoc files, not montages or frame sets.
+    FrameSet and MontSection sections are written from the columns `read` puts them
+    in, once for each run of consecutive rows that share one.
 
     Parameters
     ----------
