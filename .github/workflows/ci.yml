@@ -148,5 +148,9 @@ jobs:
       # reason, so the log shows only the GPU tests skip (no GPU on CI). The root
       # pytest configuration, which deploy.yml uses too, makes every warning an
       # error: a silent fallback from the Mojo kernels to torch fails the run.
+      # -n auto runs one pytest-xdist worker per physical core (2 on the runners;
+      # one per logical CPU was slower). XDG_CONFIG_HOME is unset because the runner
+      # sets it while astropy's default config directory exists, and workers that
+      # create that directory at the same time make astropy warn about it.
       - name: Run all tests
-        run: uv run pytest -c pyproject.toml -rs
+        run: env -u XDG_CONFIG_HOME uv run pytest -c pyproject.toml -rs -n auto
