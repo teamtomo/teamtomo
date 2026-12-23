@@ -34,6 +34,9 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          # Saved only from main: PR-scoped caches are visible only to their PR, and
+          # 4 GB each, they pushed main's out of the 10 GB Actions cache limit.
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: |
             **/pyproject.toml
             uv.lock
@@ -73,6 +76,9 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          # Saved only from main: PR-scoped caches are visible only to their PR, and
+          # 4 GB each, they pushed main's out of the 10 GB Actions cache limit.
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: |
             **/pyproject.toml
             uv.lock
@@ -151,4 +157,4 @@ jobs:
       # pytest configuration, which deploy.yml uses too, makes every warning an
       # error: a silent fallback from the Mojo kernels to torch fails the run.
       - name: Run all tests
-        run: uv run pytest -c pyproject.toml -rs --cov=packages/ --cov-report=xml
+        run: uv run pytest -c pyproject.toml -rs
