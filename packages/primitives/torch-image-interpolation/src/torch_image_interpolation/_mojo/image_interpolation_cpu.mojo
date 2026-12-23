@@ -10,9 +10,11 @@ write the same memory (see "Atomic-free parallel scatter" below). How many
 workers a launch gets -- often one, on the calling thread -- is decided by
 `_n_workers`.
 
-Every entry point takes `(bufs, params)`: `bufs` is a tuple of contiguous
-float32 CPU tensors (see each docstring for the order) and `params` a
-`KernelParams` NamedTuple read by field name. Outputs that are accumulated into
+Every entry point takes `(bufs, params)`: `bufs` is a tuple describing the
+float32 CPU buffers (see each docstring for the order) -- a `StridedTensor`
+description for the inputs a kernel only reads (see `_common.mojo`), a raw
+address for the rest -- and `params` a `KernelParams` NamedTuple read by field
+name. Outputs that are accumulated into
 (gradient images, inserted images / weights) are prepared by the caller.
 """
 
@@ -28,12 +30,23 @@ from teamtomo_spline import BSPLINE, CATMULL_ROM
 
 from _common import (
     CUBIC,
+    DENSE,
     LINEAR,
     NEAREST,
+    STRIDED,
+    UNIT_X,
+    Coords,
     F32Ptr,
+    Image,
     InterpParams,
+    Samples,
+    _contiguous_image,
+    _image_layout,
     _ptr,
+    _read_coords,
+    _read_image,
     _read_params,
+    _read_samples,
 )
 from _deform import (
     DeformParams,
@@ -135,9 +148,9 @@ def _run_chunked[
 @always_inline
 def _slab_of[
     ndim: Int, interp: Int
-](coords: F32Ptr, s: Int, p: InterpParams, slab_w: Int) -> Int:
+](coords: Coords, s: Int, p: InterpParams, slab_w: Int) -> Int:
     """Slab index of sample `s` along axis 0, or -1 if it lies outside the image."""
-    var x = coords[unsafe_offset=s * ndim]
+    var x = coords.ptr[unsafe_offset=coords.offset(s, 0)]
     var d0 = p.dim(0)
     if not _inside(x, d0):
         return -1
@@ -169,7 +182,7 @@ struct Partition:
 
 def _partition[
     ndim: Int, interp: Int
-](coords: F32Ptr, p: InterpParams, n_workers: Int) -> Partition:
+](coords: Coords, p: InterpParams, n_workers: Int) -> Partition:
     """Counting-sort the samples by slab (parallel over chunks of samples)."""
     comptime T = _taps[interp]()
     var d0 = p.dim(0)
@@ -252,42 +265,53 @@ def _run_partitioned[
 
 
 def _sample_forward_cpu[
-    ndim: Int, interp: Int
-](img: F32Ptr, coords: F32Ptr, dst: F32Ptr, p: InterpParams):
+    ndim: Int, interp: Int, layout: Int
+](img: Image, coords: Coords, dst: F32Ptr, p: InterpParams):
     @__parameter
     def body(s: Int):
-        _sample_one[ndim, interp](img, coords, dst, s, p)
+        _sample_one[ndim, interp, layout=layout](img, coords, dst, s, p)
 
     _run_chunked[body](p.n, _n_workers(p))
+
+
+def _sample_forward_ndim[layout: Int](img: Image, coords: Coords, samples: F32Ptr, p: InterpParams):
+    """Run the `(ndim, interp)` specialisation of the launch."""
+    if p.ndim == 3:
+        if p.interp == NEAREST:
+            _sample_forward_cpu[3, NEAREST, layout](img, coords, samples, p)
+        elif p.interp == LINEAR:
+            _sample_forward_cpu[3, LINEAR, layout](img, coords, samples, p)
+        else:
+            _sample_forward_cpu[3, CUBIC, layout](img, coords, samples, p)
+    elif p.ndim == 2:
+        if p.interp == NEAREST:
+            _sample_forward_cpu[2, NEAREST, layout](img, coords, samples, p)
+        elif p.interp == LINEAR:
+            _sample_forward_cpu[2, LINEAR, layout](img, coords, samples, p)
+        else:
+            _sample_forward_cpu[2, CUBIC, layout](img, coords, samples, p)
+    else:
+        if p.interp == NEAREST:
+            _sample_forward_cpu[1, NEAREST, layout](img, coords, samples, p)
+        elif p.interp == LINEAR:
+            _sample_forward_cpu[1, LINEAR, layout](img, coords, samples, p)
+        else:
+            _sample_forward_cpu[1, CUBIC, layout](img, coords, samples, p)
 
 
 def sample_forward(bufs: PythonObject, params_obj: PythonObject) raises -> PythonObject:
     """Interpolate: samples = image[coords]; bufs = (image, coords, samples)."""
     var p = _read_params(params_obj)
-    var img = _ptr(bufs[0])
-    var coords = _ptr(bufs[1])
+    var strided = params_obj.strided
+    var img = _read_image(_ptr(bufs[0]), strided, p)
+    var coords = _read_coords(_ptr(bufs[1]), strided, p)
     var samples = _ptr(bufs[2])
-    if p.ndim == 3:
-        if p.interp == NEAREST:
-            _sample_forward_cpu[3, NEAREST](img, coords, samples, p)
-        elif p.interp == LINEAR:
-            _sample_forward_cpu[3, LINEAR](img, coords, samples, p)
-        else:
-            _sample_forward_cpu[3, CUBIC](img, coords, samples, p)
-    elif p.ndim == 2:
-        if p.interp == NEAREST:
-            _sample_forward_cpu[2, NEAREST](img, coords, samples, p)
-        elif p.interp == LINEAR:
-            _sample_forward_cpu[2, LINEAR](img, coords, samples, p)
-        else:
-            _sample_forward_cpu[2, CUBIC](img, coords, samples, p)
+    if not strided:
+        _sample_forward_ndim[DENSE](img, coords, samples, p)
+    elif _image_layout(img, p) == UNIT_X:
+        _sample_forward_ndim[UNIT_X](img, coords, samples, p)
     else:
-        if p.interp == NEAREST:
-            _sample_forward_cpu[1, NEAREST](img, coords, samples, p)
-        elif p.interp == LINEAR:
-            _sample_forward_cpu[1, LINEAR](img, coords, samples, p)
-        else:
-            _sample_forward_cpu[1, CUBIC](img, coords, samples, p)
+        _sample_forward_ndim[STRIDED](img, coords, samples, p)
     return PythonObject(0)
 
 
@@ -297,18 +321,18 @@ def sample_forward(bufs: PythonObject, params_obj: PythonObject) raises -> Pytho
 
 
 def _sample_backward_cpu[
-    ndim: Int, interp: Int
+    ndim: Int, interp: Int, layout: Int
 ](
-    img: F32Ptr,
-    coords: F32Ptr,
-    gout: F32Ptr,
-    gimg: F32Ptr,
+    img: Image,
+    coords: Coords,
+    gout: Samples,
+    gimg: Image,
     gcoords: F32Ptr,
     p: InterpParams,
 ):
     @__parameter
     def body(s: Int):
-        _sample_backward_one[ndim, interp, atomic=False](
+        _sample_backward_one[ndim, interp, atomic=False, layout=layout](
             img, coords, gout, gimg, gcoords, s, p
         )
 
@@ -327,6 +351,38 @@ def _sample_backward_cpu[
     _run_partitioned[body](part, workers)
 
 
+def _sample_backward_ndim[layout: Int](
+    img: Image,
+    coords: Coords,
+    gout: Samples,
+    gimg: Image,
+    gcoords: F32Ptr,
+    p: InterpParams,
+):
+    """Run the `(ndim, interp)` specialisation of the launch."""
+    if p.ndim == 3:
+        if p.interp == NEAREST:
+            _sample_backward_cpu[3, NEAREST, layout](img, coords, gout, gimg, gcoords, p)
+        elif p.interp == LINEAR:
+            _sample_backward_cpu[3, LINEAR, layout](img, coords, gout, gimg, gcoords, p)
+        else:
+            _sample_backward_cpu[3, CUBIC, layout](img, coords, gout, gimg, gcoords, p)
+    elif p.ndim == 2:
+        if p.interp == NEAREST:
+            _sample_backward_cpu[2, NEAREST, layout](img, coords, gout, gimg, gcoords, p)
+        elif p.interp == LINEAR:
+            _sample_backward_cpu[2, LINEAR, layout](img, coords, gout, gimg, gcoords, p)
+        else:
+            _sample_backward_cpu[2, CUBIC, layout](img, coords, gout, gimg, gcoords, p)
+    else:
+        if p.interp == NEAREST:
+            _sample_backward_cpu[1, NEAREST, layout](img, coords, gout, gimg, gcoords, p)
+        elif p.interp == LINEAR:
+            _sample_backward_cpu[1, LINEAR, layout](img, coords, gout, gimg, gcoords, p)
+        else:
+            _sample_backward_cpu[1, CUBIC, layout](img, coords, gout, gimg, gcoords, p)
+
+
 def sample_backward(
     bufs: PythonObject, params_obj: PythonObject
 ) raises -> PythonObject:
@@ -338,32 +394,18 @@ def sample_backward(
     valid buffer.
     """
     var p = _read_params(params_obj)
-    var img = _ptr(bufs[0])
-    var coords = _ptr(bufs[1])
-    var gout = _ptr(bufs[2])
-    var gimg = _ptr(bufs[3])
+    var strided = params_obj.strided
+    var img = _read_image(_ptr(bufs[0]), strided, p)
+    var coords = _read_coords(_ptr(bufs[1]), strided, p)
+    var gout = _read_samples(_ptr(bufs[2]), strided, p)
+    var gimg = Image(_ptr(bufs[3]), img.shape, img.strides)
     var gcoords = _ptr(bufs[4])
-    if p.ndim == 3:
-        if p.interp == NEAREST:
-            _sample_backward_cpu[3, NEAREST](img, coords, gout, gimg, gcoords, p)
-        elif p.interp == LINEAR:
-            _sample_backward_cpu[3, LINEAR](img, coords, gout, gimg, gcoords, p)
-        else:
-            _sample_backward_cpu[3, CUBIC](img, coords, gout, gimg, gcoords, p)
-    elif p.ndim == 2:
-        if p.interp == NEAREST:
-            _sample_backward_cpu[2, NEAREST](img, coords, gout, gimg, gcoords, p)
-        elif p.interp == LINEAR:
-            _sample_backward_cpu[2, LINEAR](img, coords, gout, gimg, gcoords, p)
-        else:
-            _sample_backward_cpu[2, CUBIC](img, coords, gout, gimg, gcoords, p)
+    if not strided:
+        _sample_backward_ndim[DENSE](img, coords, gout, gimg, gcoords, p)
+    elif _image_layout(img, p) == UNIT_X:
+        _sample_backward_ndim[UNIT_X](img, coords, gout, gimg, gcoords, p)
     else:
-        if p.interp == NEAREST:
-            _sample_backward_cpu[1, NEAREST](img, coords, gout, gimg, gcoords, p)
-        elif p.interp == LINEAR:
-            _sample_backward_cpu[1, LINEAR](img, coords, gout, gimg, gcoords, p)
-        else:
-            _sample_backward_cpu[1, CUBIC](img, coords, gout, gimg, gcoords, p)
+        _sample_backward_ndim[STRIDED](img, coords, gout, gimg, gcoords, p)
     return PythonObject(0)
 
 
@@ -373,11 +415,13 @@ def sample_backward(
 
 
 def _insert_forward_cpu[
-    ndim: Int, interp: Int
-](values: F32Ptr, coords: F32Ptr, img: F32Ptr, wimg: F32Ptr, p: InterpParams):
+    ndim: Int, interp: Int, layout: Int
+](values: Samples, coords: Coords, img: Image, wimg: F32Ptr, p: InterpParams):
     @__parameter
     def body(s: Int):
-        _insert_one[ndim, interp, atomic=False](values, coords, img, wimg, s, p)
+        _insert_one[ndim, interp, atomic=False, layout=layout](
+            values, coords, img, wimg, s, p
+        )
 
     var workers = _n_scatter_workers(
         p, (p.c * p.inner + p.has_weights) * p.spatial_size()
@@ -390,6 +434,37 @@ def _insert_forward_cpu[
     _run_partitioned[body](part, workers)
 
 
+def _insert_forward_ndim[layout: Int](
+    values: Samples,
+    coords: Coords,
+    img: Image,
+    wimg: F32Ptr,
+    p: InterpParams,
+):
+    """Run the `(ndim, interp)` specialisation of the launch."""
+    if p.ndim == 3:
+        if p.interp == NEAREST:
+            _insert_forward_cpu[3, NEAREST, layout](values, coords, img, wimg, p)
+        elif p.interp == LINEAR:
+            _insert_forward_cpu[3, LINEAR, layout](values, coords, img, wimg, p)
+        else:
+            _insert_forward_cpu[3, CUBIC, layout](values, coords, img, wimg, p)
+    elif p.ndim == 2:
+        if p.interp == NEAREST:
+            _insert_forward_cpu[2, NEAREST, layout](values, coords, img, wimg, p)
+        elif p.interp == LINEAR:
+            _insert_forward_cpu[2, LINEAR, layout](values, coords, img, wimg, p)
+        else:
+            _insert_forward_cpu[2, CUBIC, layout](values, coords, img, wimg, p)
+    else:
+        if p.interp == NEAREST:
+            _insert_forward_cpu[1, NEAREST, layout](values, coords, img, wimg, p)
+        elif p.interp == LINEAR:
+            _insert_forward_cpu[1, LINEAR, layout](values, coords, img, wimg, p)
+        else:
+            _insert_forward_cpu[1, CUBIC, layout](values, coords, img, wimg, p)
+
+
 def insert_forward(bufs: PythonObject, params_obj: PythonObject) raises -> PythonObject:
     """Splat: image += splat(values); weights += splat(1). bufs = (values, coords, image, weights).
 
@@ -397,31 +472,15 @@ def insert_forward(bufs: PythonObject, params_obj: PythonObject) raises -> Pytho
     data). `weights` is only touched when `has_weights`.
     """
     var p = _read_params(params_obj)
-    var values = _ptr(bufs[0])
-    var coords = _ptr(bufs[1])
-    var img = _ptr(bufs[2])
+    var strided = params_obj.strided
+    var values = _read_samples(_ptr(bufs[0]), strided, p)
+    var coords = _read_coords(_ptr(bufs[1]), strided, p)
+    var img = _contiguous_image(_ptr(bufs[2]), p)
     var wimg = _ptr(bufs[3])
-    if p.ndim == 3:
-        if p.interp == NEAREST:
-            _insert_forward_cpu[3, NEAREST](values, coords, img, wimg, p)
-        elif p.interp == LINEAR:
-            _insert_forward_cpu[3, LINEAR](values, coords, img, wimg, p)
-        else:
-            _insert_forward_cpu[3, CUBIC](values, coords, img, wimg, p)
-    elif p.ndim == 2:
-        if p.interp == NEAREST:
-            _insert_forward_cpu[2, NEAREST](values, coords, img, wimg, p)
-        elif p.interp == LINEAR:
-            _insert_forward_cpu[2, LINEAR](values, coords, img, wimg, p)
-        else:
-            _insert_forward_cpu[2, CUBIC](values, coords, img, wimg, p)
+    if not strided:
+        _insert_forward_ndim[DENSE](values, coords, img, wimg, p)
     else:
-        if p.interp == NEAREST:
-            _insert_forward_cpu[1, NEAREST](values, coords, img, wimg, p)
-        elif p.interp == LINEAR:
-            _insert_forward_cpu[1, LINEAR](values, coords, img, wimg, p)
-        else:
-            _insert_forward_cpu[1, CUBIC](values, coords, img, wimg, p)
+        _insert_forward_ndim[UNIT_X](values, coords, img, wimg, p)
     return PythonObject(0)
 
 
@@ -432,11 +491,11 @@ def insert_forward(bufs: PythonObject, params_obj: PythonObject) raises -> Pytho
 
 
 def _insert_backward_cpu[
-    ndim: Int, interp: Int
+    ndim: Int, interp: Int, layout: Int
 ](
-    values: F32Ptr,
-    coords: F32Ptr,
-    gimg: F32Ptr,
+    values: Samples,
+    coords: Coords,
+    gimg: Image,
     gwimg: F32Ptr,
     gvalues: F32Ptr,
     gcoords: F32Ptr,
@@ -444,11 +503,44 @@ def _insert_backward_cpu[
 ):
     @__parameter
     def body(s: Int):
-        _insert_backward_one[ndim, interp](
+        _insert_backward_one[ndim, interp, layout=layout](
             values, coords, gimg, gwimg, gvalues, gcoords, s, p
         )
 
     _run_chunked[body](p.n, _n_workers(p))
+
+
+def _insert_backward_ndim[layout: Int](
+    values: Samples,
+    coords: Coords,
+    gimg: Image,
+    gwimg: F32Ptr,
+    gvalues: F32Ptr,
+    gcoords: F32Ptr,
+    p: InterpParams,
+):
+    """Run the `(ndim, interp)` specialisation of the launch."""
+    if p.ndim == 3:
+        if p.interp == NEAREST:
+            _insert_backward_cpu[3, NEAREST, layout](values, coords, gimg, gwimg, gvalues, gcoords, p)
+        elif p.interp == LINEAR:
+            _insert_backward_cpu[3, LINEAR, layout](values, coords, gimg, gwimg, gvalues, gcoords, p)
+        else:
+            _insert_backward_cpu[3, CUBIC, layout](values, coords, gimg, gwimg, gvalues, gcoords, p)
+    elif p.ndim == 2:
+        if p.interp == NEAREST:
+            _insert_backward_cpu[2, NEAREST, layout](values, coords, gimg, gwimg, gvalues, gcoords, p)
+        elif p.interp == LINEAR:
+            _insert_backward_cpu[2, LINEAR, layout](values, coords, gimg, gwimg, gvalues, gcoords, p)
+        else:
+            _insert_backward_cpu[2, CUBIC, layout](values, coords, gimg, gwimg, gvalues, gcoords, p)
+    else:
+        if p.interp == NEAREST:
+            _insert_backward_cpu[1, NEAREST, layout](values, coords, gimg, gwimg, gvalues, gcoords, p)
+        elif p.interp == LINEAR:
+            _insert_backward_cpu[1, LINEAR, layout](values, coords, gimg, gwimg, gvalues, gcoords, p)
+        else:
+            _insert_backward_cpu[1, CUBIC, layout](values, coords, gimg, gwimg, gvalues, gcoords, p)
 
 
 def insert_backward(
@@ -461,33 +553,17 @@ def insert_backward(
     `need_grad_coords` (using `grad_weights` too when `has_grad_weights`).
     """
     var p = _read_params(params_obj)
-    var values = _ptr(bufs[0])
-    var coords = _ptr(bufs[1])
-    var gimg = _ptr(bufs[2])
+    var strided = params_obj.strided
+    var values = _read_samples(_ptr(bufs[0]), strided, p)
+    var coords = _read_coords(_ptr(bufs[1]), strided, p)
+    var gimg = _contiguous_image(_ptr(bufs[2]), p)
     var gwimg = _ptr(bufs[3])
     var gvalues = _ptr(bufs[4])
     var gcoords = _ptr(bufs[5])
-    if p.ndim == 3:
-        if p.interp == NEAREST:
-            _insert_backward_cpu[3, NEAREST](values, coords, gimg, gwimg, gvalues, gcoords, p)
-        elif p.interp == LINEAR:
-            _insert_backward_cpu[3, LINEAR](values, coords, gimg, gwimg, gvalues, gcoords, p)
-        else:
-            _insert_backward_cpu[3, CUBIC](values, coords, gimg, gwimg, gvalues, gcoords, p)
-    elif p.ndim == 2:
-        if p.interp == NEAREST:
-            _insert_backward_cpu[2, NEAREST](values, coords, gimg, gwimg, gvalues, gcoords, p)
-        elif p.interp == LINEAR:
-            _insert_backward_cpu[2, LINEAR](values, coords, gimg, gwimg, gvalues, gcoords, p)
-        else:
-            _insert_backward_cpu[2, CUBIC](values, coords, gimg, gwimg, gvalues, gcoords, p)
+    if not strided:
+        _insert_backward_ndim[DENSE](values, coords, gimg, gwimg, gvalues, gcoords, p)
     else:
-        if p.interp == NEAREST:
-            _insert_backward_cpu[1, NEAREST](values, coords, gimg, gwimg, gvalues, gcoords, p)
-        elif p.interp == LINEAR:
-            _insert_backward_cpu[1, LINEAR](values, coords, gimg, gwimg, gvalues, gcoords, p)
-        else:
-            _insert_backward_cpu[1, CUBIC](values, coords, gimg, gwimg, gvalues, gcoords, p)
+        _insert_backward_ndim[UNIT_X](values, coords, gimg, gwimg, gvalues, gcoords, p)
     return PythonObject(0)
 
 
@@ -576,7 +652,7 @@ def apply_deformation_field(
 ) raises -> PythonObject:
     """Resample frames through per-frame spline shift fields.
 
-    bufs = (frames, shifts, out, acc); see `_deform.mojo`.
+    bufs = addresses of (frames, shifts, out, acc); see `_deform.mojo`.
     """
     var p = read_deform_params(params_obj)
     var kind = Int(py=params_obj.spline)
@@ -786,7 +862,8 @@ def apply_deformation_field_backward(
 ) raises -> PythonObject:
     """Adjoint of `apply_deformation_field`; see `_deform_grad.mojo`.
 
-    bufs = (frames, shifts, grad_out, grad_acc, grad_frames, grad_rows).
+    bufs = addresses of (frames, shifts, grad_out, grad_acc, grad_frames,
+    grad_rows).
     """
     var p = read_deform_params(params_obj)
     if p.t == 0 or p.h == 0 or p.w == 0:
