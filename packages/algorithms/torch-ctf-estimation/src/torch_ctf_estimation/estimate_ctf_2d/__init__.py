@@ -19,6 +19,9 @@ from torch_ctf_estimation.estimate_ctf_2d.refine_defocus_and_thickness_2d import
 from torch_ctf_estimation.estimate_ctf_2d.search_astigmatism_2d import (
     search_astigmatism_2d,
 )
+from torch_ctf_estimation.estimate_ctf_2d.search_linear_gradient_2d import (
+    search_linear_gradient_2d,
+)
 
 __all__ = [
     "estimate_ctf_2d",
@@ -28,4 +31,5 @@ __all__ = [
     "estimate_thickness_2d",
     "refine_defocus_and_thickness_2d",
     "search_astigmatism_2d",
+    "search_linear_gradient_2d",
 ]
