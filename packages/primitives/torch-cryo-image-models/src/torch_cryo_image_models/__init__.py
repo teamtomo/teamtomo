@@ -1,8 +1,8 @@
-"""Dose-fractionated exposures: frames, metadata and detector corrections."""
+"""Data models for cryo-EM/ET images, their metadata and preprocessing."""
 
 from importlib.metadata import PackageNotFoundError, version
 
-from torch_exposure.detector import (
+from torch_cryo_image_models.detector import (
     apply_gain,
     correct_defects,
     find_hot_pixels,
@@ -12,10 +12,10 @@ from torch_exposure.detector import (
     remove_hot_pixels,
     subtract_dark,
 )
-from torch_exposure.exposure import Exposure
+from torch_cryo_image_models.exposure import Exposure
 
 try:
-    __version__ = version("torch-exposure")
+    __version__ = version("torch-cryo-image-models")
 except PackageNotFoundError:
     __version__ = "uninstalled"
 

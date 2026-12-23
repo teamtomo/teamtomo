@@ -26,7 +26,7 @@ dependencies = [
     "torch-cubic-spline-grids",
     "torch-find-peaks",
     "torch-tilt-series",
-    "torch-exposure",
+    "torch-cryo-image-models",
     "torch-2dtm",
     "torch-motion-correction",
     "torch-cryoeraser",
@@ -80,7 +80,7 @@ torch-fourier-shell-correlation = { workspace = true }
 torch-cubic-spline-grids = { workspace = true }
 torch-find-peaks = { workspace = true }
 torch-tilt-series = { workspace = true }
-torch-exposure = { workspace = true }
+torch-cryo-image-models = { workspace = true }
 torch-2dtm = { workspace = true }
 torch-motion-correction = { workspace = true }
 torch-cryoeraser = { workspace = true }

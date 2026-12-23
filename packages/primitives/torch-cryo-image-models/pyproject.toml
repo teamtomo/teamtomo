@@ -12,10 +12,10 @@ fallback-version = "0.1.0"
 [tool.hatch.version.raw-options]
 search_parent_directories = true
 # Parse tags of the form: <package-name>@v<semver>
-tag_regex = "^torch-exposure@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
+tag_regex = "^torch-cryo-image-models@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
 # Constrain git-describe so it only considers this package's tags, not other workspace tags.
 # See https://github.com/ofek/hatch-vcs/issues/71
-git_describe_command = "git describe --dirty --tags --long --match 'torch-exposure@v[0-9]*.[0-9]*.[0-9]*'"
+git_describe_command = "git describe --dirty --tags --long --match 'torch-cryo-image-models@v[0-9]*.[0-9]*.[0-9]*'"
 
 # read more about configuring hatch at:
 # https://hatch.pypa.io/latest/config/build/
@@ -25,9 +25,9 @@ sources = ["src"]
 
 # https://peps.python.org/pep-0621/
 [project]
-name = "torch-exposure"
+name = "torch-cryo-image-models"
 dynamic = ["version"]
-description = "Dose-fractionated exposures: frames and metadata, gain, defect and hot-pixel correction"
+description = "Data models for cryo-EM/ET images (exposures, tilt series), their metadata and preprocessing"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
@@ -69,7 +69,7 @@ dev = [
 # https://peps.python.org/pep-0621/#entry-points
 # same as console_scripts entry point
 # [project.scripts]
-# torch-exposure-cli = "torch_exposure:main_cli"
+# torch-cryo-image-models-cli = "torch_cryo_image_models:main_cli"
 
 # https://docs.astral.sh/ruff
 [tool.ruff]
@@ -129,7 +129,7 @@ exclude_lines = [
 ]
 
 [tool.coverage.run]
-source = ["torch_exposure"]
+source = ["torch_cryo_image_models"]
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here

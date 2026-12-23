@@ -24,12 +24,12 @@ members = [
     "torch-2dtm",
     "torch-affine-utils",
     "torch-calculate-electrostatic-potential",
+    "torch-cryo-image-models",
     "torch-cryoeraser",
     "torch-ctf",
     "torch-ctf-estimation",
     "torch-cubic-spline-grids",
     "torch-estimate-tomogram-misalignment",
-    "torch-exposure",
     "torch-find-peaks",
     "torch-fit-in-map",
     "torch-fourier-filter",
@@ -4118,12 +4118,12 @@ dependencies = [
     { name = "torch-2dtm" },
     { name = "torch-affine-utils" },
     { name = "torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models" },
     { name = "torch-cryoeraser" },
     { name = "torch-ctf" },
     { name = "torch-ctf-estimation" },
     { name = "torch-cubic-spline-grids" },
     { name = "torch-estimate-tomogram-misalignment" },
-    { name = "torch-exposure" },
     { name = "torch-find-peaks" },
     { name = "torch-fit-in-map" },
     { name = "torch-fourier-filter" },
@@ -4203,12 +4203,12 @@ requires-dist = [
     { name = "torch-2dtm", editable = "packages/algorithms/torch-2dtm" },
     { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-cryoeraser", editable = "packages/algorithms/torch-cryoeraser" },
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
     { name = "torch-estimate-tomogram-misalignment", editable = "packages/algorithms/torch-estimate-tomogram-misalignment" },
-    { name = "torch-exposure", editable = "packages/primitives/torch-exposure" },
     { name = "torch-find-peaks", editable = "packages/primitives/torch-find-peaks" },
     { name = "torch-fit-in-map", editable = "packages/algorithms/torch-fit-in-map" },
     { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
@@ -4743,6 +4743,48 @@ test = [
 ]
 
 [[package]]
+name = "torch-cryo-image-models"
+source = { editable = "packages/primitives/torch-cryo-image-models" }
+dependencies = [
+    { name = "torch" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "torch" }]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[[package]]
 name = "torch-cryoeraser"
 source = { editable = "packages/algorithms/torch-cryoeraser" }
 dependencies = [
@@ -5012,48 +5054,6 @@ requires-dist = [
     { name = "pooch" },
     { name = "torch" },
 ]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "ipython" },
-    { name = "mypy" },
-    { name = "pdbpp" },
-    { name = "pre-commit" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "rich" },
-    { name = "ruff" },
-]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
-
-[[package]]
-name = "torch-exposure"
-source = { editable = "packages/primitives/torch-exposure" }
-dependencies = [
-    { name = "torch" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "ipython" },
-    { name = "mypy" },
-    { name = "pdbpp" },
-    { name = "pre-commit" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "rich" },
-    { name = "ruff" },
-]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "torch" }]
 
 [package.metadata.requires-dev]
 dev = [

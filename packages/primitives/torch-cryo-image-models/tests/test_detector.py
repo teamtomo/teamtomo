@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from torch_exposure import (
+from torch_cryo_image_models import (
     apply_gain,
     correct_defects,
     find_hot_pixels,
