@@ -36,7 +36,9 @@ def _tilt_in_box(
     return affine_transform_image_3d(volume, matrices=matrix, interpolation="trilinear")
 
 
-def _image(wave: torch.Tensor, defocus_um: float) -> torch.Tensor:
+def _image(
+    wave: torch.Tensor, defocus_um: float, pixel_size: float = PIXEL_SIZE
+) -> torch.Tensor:
     ctf = calculate_ctf_2d(
         defocus=defocus_um,
         astigmatism=0.0,
@@ -45,7 +47,7 @@ def _image(wave: torch.Tensor, defocus_um: float) -> torch.Tensor:
         spherical_aberration=2.7,
         amplitude_contrast=0.0,
         phase_shift=0.0,
-        pixel_size=PIXEL_SIZE,
+        pixel_size=pixel_size,
         image_shape=tuple(wave.shape),
         rfft=False,
         fftshift=False,
@@ -144,6 +146,18 @@ def test_tilted_slab_gives_uniform_phase(tilt):
     in_box = _tilt_in_box(slab - potential, tilt) + potential
     clipped = multislice(in_box, PIXEL_SIZE, VOLTAGE)
     assert clipped.angle().mean() < 0.9 * expected_phase
+
+
+def test_default_padding_keeps_thick_ice_flat_at_fine_pixels():
+    """Featureless ice images flat. At fine pixels the periodic edge's fringes
+    spread ~λL / (2 px²) pixels over the path, past a fixed 16 px pad."""
+    pixel_size, ice = 0.5, 3.6
+    slab = torch.full((300, 32, 32), ice)  # 150 A of ice
+    wave, exit_z = tilted_multislice(
+        slab, (32, 32), 70.0, pixel_size, VOLTAGE, fill_value=ice
+    )
+    image = _image(wave, 3.0 + exit_z / 1e4, pixel_size)
+    assert (image / image.mean() - 1).abs().max() < 2e-3
 
 
 def test_detector_smaller_than_the_box_crops_the_full_simulation():

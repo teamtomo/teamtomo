@@ -13,6 +13,7 @@ from torch_scattering import fresnel_propagator, interaction_parameter, multisli
 __all__ = ["tilted_multislice"]
 
 _PLANES_PER_BATCH = 16
+_MIN_PADDING = 16
 
 
 def tilted_multislice(
@@ -23,7 +24,7 @@ def tilted_multislice(
     voltage: float,
     detector_rotation_deg: float | int = 0.0,
     fill_value: float = 0.0,
-    padding: int = 16,
+    padding: int | None = None,
     subslices: int = 1,
     interpolation: Literal["trilinear", "nearest"] = "trilinear",
 ) -> tuple[torch.Tensor, float]:
@@ -76,13 +77,16 @@ def tilted_multislice(
         layer stays a layer instead of ending at the box edges; above and
         below the slab is vacuum. Set it to the bulk solvent potential for a
         specimen in ice.
-    padding : int
+    padding : int | None
         Pixels added on each side of the field of view while
         propagating, and cropped afterwards. The field of view is periodic,
         and partway through a tilted slab its two edges have gained different
         phase; without padding the step where they meet diffracts into the
-        image edge. 0 keeps the field of view periodic, as
-        `torch_scattering.multislice` does.
+        image. None (the default) pads ``16 + λL / (2 * pixel_size**2)``
+        pixels, how far a wave at Nyquist spreads sideways over the
+        propagation length ``L`` (the slab's path through the field of view,
+        about ``d / cos(tilt) + W * tan(tilt)``), plus a margin. 0 keeps the
+        field of view periodic, as `torch_scattering.multislice` does.
     subslices : int
         Planes averaged per slice, spread evenly over its thickness. More
         than 1 reduces aliasing along the beam at high tilt.
@@ -130,25 +134,22 @@ def tilted_multislice(
     # columns: the volume-frame directions of the detector z, y and x axes
     inverse_rotation = rotation.T.to(device=device, dtype=real_dtype)
     beam = inverse_rotation[:, 0]
+    wavelength = calculate_relativistic_electron_wavelength(voltage * 1e3) * 1e10
 
-    height, width = detector_h + 2 * padding, detector_w + 2 * padding
-    y = (
-        torch.arange(height, device=device, dtype=real_dtype)
-        - padding
-        - detector_h // 2
-    )
-    x = torch.arange(width, device=device, dtype=real_dtype) - padding - detector_w // 2
-    yx = torch.stack(torch.meshgrid(y, x, indexing="ij"), dim=-1)
-    # volume coordinates of the field of view on the detector plane through
-    # the centre; plane s of the beam lies at plane_origin + s * beam
-    plane_origin = centre + yx @ inverse_rotation[:, 1:].T
+    if padding is None:
+        unpadded = _plane_origin(centre, inverse_rotation, detector_shape, 0)
+        first, last = _slab_slice_range(unpadded, beam, d)
+        path_length = (last - first + 1) * pixel_size
+        spread = wavelength * path_length / (2 * pixel_size**2)
+        padding = _MIN_PADDING + math.ceil(spread)
+    plane_origin = _plane_origin(centre, inverse_rotation, detector_shape, padding)
+    height, width = plane_origin.shape[:2]
 
     first, last = _slab_slice_range(plane_origin, beam, d)
     subslice_offsets = (
         torch.arange(subslices, device=device, dtype=real_dtype) + 0.5
     ) / subslices - 0.5
 
-    wavelength = calculate_relativistic_electron_wavelength(voltage * 1e3) * 1e10
     sigma = interaction_parameter(voltage)
     frequencies = fftfreq_norm(
         (height, width), rfft=False, spacing=pixel_size, device=device
@@ -199,7 +200,7 @@ def _validate(
     detector_shape: tuple[int, int],
     tilt_deg: float | int,
     pixel_size: float,
-    padding: int,
+    padding: int | None,
     subslices: int,
 ) -> None:
     if potential.ndim != 3:
@@ -212,10 +213,31 @@ def _validate(
         raise ValueError(
             f"detector_shape must be two positive sizes, got {detector_shape}"
         )
-    if padding < 0:
+    if padding is not None and padding < 0:
         raise ValueError(f"padding must be non-negative, got {padding}")
     if subslices < 1:
         raise ValueError(f"subslices must be at least 1, got {subslices}")
+
+
+def _plane_origin(
+    centre: torch.Tensor,
+    inverse_rotation: torch.Tensor,
+    detector_shape: tuple[int, int],
+    padding: int,
+) -> torch.Tensor:
+    """Volume coordinates of the padded field of view, `(H, W, 3)`.
+
+    The field of view lies on the detector plane through the volume centre;
+    plane s along the beam lies at ``plane_origin + s * beam``.
+    """
+    axes = [
+        torch.arange(n + 2 * padding, device=centre.device, dtype=centre.dtype)
+        - padding
+        - n // 2
+        for n in detector_shape
+    ]
+    yx = torch.stack(torch.meshgrid(*axes, indexing="ij"), dim=-1)
+    return centre + yx @ inverse_rotation[:, 1:].T
 
 
 def _slab_slice_range(
