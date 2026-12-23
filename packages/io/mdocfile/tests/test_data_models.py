@@ -1,6 +1,7 @@
 from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 
+import pandas as pd
 import pytest
 
 from mdocfile.data_models import Mdoc, MdocGlobalData, MdocSectionData
@@ -237,6 +238,28 @@ UnknownCustomField = some_value
     mdoc2 = Mdoc.from_dataframe(df)
     assert mdoc2.section_data[0].model_extra["CountsPerElectron"] == "42.0"
     assert mdoc2.section_data[0].model_extra["UnknownCustomField"] == "some_value"
+
+
+@pytest.mark.parametrize(
+    "header, sections, expected",
+    [
+        ("", ["PixelSpacing = 2.5", "PixelSpacing = 2.5"], [2.5, 2.5]),
+        ("", ["PixelSpacing = 2.5", "PixelSpacing = 2.6"], [2.5, 2.6]),
+        ("", ["", "PixelSpacing = 2.6"], [None, 2.6]),
+        ("PixelSpacing = 5", ["", ""], [5, 5]),
+        ("PixelSpacing = 5", ["PixelSpacing = 2.5", ""], [2.5, 5]),
+    ],
+)
+def test_dataframe_keeps_per_section_global_keys(header, sections, expected):
+    """A section's own PixelSpacing is kept, and otherwise taken from the header."""
+    mdoc_str = f"DataMode = 1\n{header}\n\n" + "\n\n".join(
+        f"[ZValue = {i}]\n{section}" for i, section in enumerate(sections)
+    )
+    df = Mdoc.from_string(mdoc_str).to_dataframe()
+    round_trip = Mdoc.from_string(Mdoc.from_dataframe(df).to_string()).to_dataframe()
+    for result in (df, round_trip):
+        spacings = [None if pd.isna(v) else v for v in result["PixelSpacing"]]
+        assert spacings == expected
 
 
 def test_to_string_writes_integers_booleans_and_nan_like_serialem(
