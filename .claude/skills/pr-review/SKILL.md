@@ -7,14 +7,12 @@ description: Review a teamtomo change for correctness and for how it fits the li
 
 Review a change on two axes: is it **correct**, and is it **folded in** to the
 library rather than **patched on** top of it. Agents reliably check the first
-and forget the second, so give integration the same weight. A small patch that
-fits the existing structure is good. Flag a patch only
+and forget the second, so give integration the same weight. Flag a patch only
 when it duplicates, works around or diverges from code the library already
-has.
+has; a small patch that fits is good.
 
-The target is a PR number (`gh pr view N`, `gh pr diff N`), a branch, or, with
-no argument, the current branch against `main` of `teamtomo/teamtomo` (find
-its remote with `git remote -v`, then `git diff <remote>/main...HEAD`).
+The target is a PR number or a branch; with no argument, review the current
+branch against `teamtomo/teamtomo` `main`.
 
 ## Steps
 
@@ -26,11 +24,9 @@ its remote with `git remote -v`, then `git diff <remote>/main...HEAD`).
    surrounding module already does.
 2. **Find the neighbours.** Get an overview of the library from CLAUDE.md
    "Layout" and `grep -H '^description' packages/*/*/pyproject.toml`. For
-   every new function, class, helper or parameter in the diff, use it to pick
-   where an equivalent would live, then search there: those packages'
-   `__all__`, the touched package's other modules, and a `grep` of the
-   workspace for the concept (e.g. `fftfreq`, `dft_center`, `circle`,
-   `_mask`). Done when each new definition has either an existing owner (a
+   every new function, class, helper or parameter in the diff, search the
+   packages where an equivalent would live and the workspace for the concept
+   (e.g. `fftfreq`, `_mask`). Done when each new definition has either an existing owner (a
    path) or "none found" with the search terms you used.
 3. **Apply every rule below** to every changed file.
 4. **Report.**
@@ -52,8 +48,8 @@ its remote with `git remote -v`, then `git diff <remote>/main...HEAD`).
 - **Device.** Primitives run on their input's device and never create tensors
   on a default device; check every `torch.zeros`, `arange`, `tensor` and
   `linspace` for `device=`.
-- **Tests.** New behaviour has a test that would fail without the change, and
-  Fourier code is tested on an even and an odd size.
+- **Tests.** New behaviour has a test (CLAUDE.md "Tests"), and Fourier code
+  is tested on an even and an odd size.
 
 ### Integration
 
@@ -76,8 +72,8 @@ its remote with `git remote -v`, then `git diff <remote>/main...HEAD`).
 - **Comments and docstrings** follow CLAUDE.md "Conventions": comments state
   the why, not the history; exported functions have numpy-style docstrings
   that document every parameter.
-- **Dependencies.** A changed `pyproject.toml` dependency comes with an
-  updated `uv.lock`.
+- **Dependencies.** After a `pyproject.toml` dependency change,
+  `uv lock --check` passes.
 - **Kernels.** A change to `_mojo/`, `_backend/`, `_mojo_backend/` or the
   pinned `mojo` / `max` versions says in the PR which GPUs it was tested on
   (CONTRIBUTING, "Testing the Mojo kernels on a GPU").
