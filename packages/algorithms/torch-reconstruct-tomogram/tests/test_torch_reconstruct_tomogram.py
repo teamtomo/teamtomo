@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rz
-from torch_fourier_slice._gridding import gridding_correction
+from torch_fourier_slice import gridding_correction
 from torch_tilt_series import TiltSeries, load_tilt_series_images
 
 import torch_reconstruct_tomogram
@@ -11,7 +11,6 @@ from torch_reconstruct_tomogram import (
     reconstruct_subvolume,
     reconstruct_tomogram,
 )
-from torch_reconstruct_tomogram.reconstruct import _sinc2_crop
 
 DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
 
@@ -283,18 +282,6 @@ def test_reconstruct_subvolume_clamps_insertion_weights(tmp_path, monkeypatch):
     assert torch.allclose(sparsely_sampled, 0.25 * fully_sampled, atol=1e-6)
 
 
-@pytest.mark.parametrize(("n", "sidelength"), [(16, 8), (18, 9)])
-def test_gridding_correction_is_cropped_trilinear_correction(n, sidelength):
-    """The correction is torch-fourier-slice's separable trilinear one for the
-    padded box, cropped to the kept region."""
-    lo = n // 2 - sidelength // 2
-    crop = slice(lo, lo + sidelength)
-    expected = gridding_correction(n, "linear")[crop, crop, crop]
-    torch.testing.assert_close(
-        _sinc2_crop(n, sidelength, torch.device("cpu")), expected
-    )
-
-
 @pytest.mark.parametrize("function", ["subvolume", "tomogram"])
 @pytest.mark.parametrize("device", DEVICES)
 def test_preloaded_images_equal_images_from_disk(function, device, tmp_path):
@@ -478,15 +465,13 @@ def test_preprocessing_defaults_and_kwargs(tmp_path, monkeypatch):
 @pytest.mark.parametrize("device", DEVICES)
 def test_gridding_correction_divides_by_sinc2(device, tmp_path):
     """On by default; the corrected result is the uncorrected one over sinc^2."""
-    import torch_reconstruct_tomogram.reconstruct as reconstruct_module
-
     tilt_series = make_tilt_series(tmp_path, device)
     point = torch.zeros(3, device=device)
     corrected = reconstruct_subvolume(tilt_series, point, sidelength=8)
     uncorrected = reconstruct_subvolume(
         tilt_series, point, sidelength=8, gridding_correction=False
     )
-    sinc2 = reconstruct_module._sinc2_crop(16, 8, torch.device(device))
+    sinc2 = gridding_correction(16, "linear", device=device, crop=8)
     assert not torch.allclose(corrected, uncorrected)
     torch.testing.assert_close(corrected, uncorrected / sinc2)
 

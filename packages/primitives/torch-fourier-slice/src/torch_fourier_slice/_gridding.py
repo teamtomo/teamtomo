@@ -48,18 +48,48 @@ def _kernel_transform(frequency: torch.Tensor, interpolation: str) -> torch.Tens
 
 def gridding_correction(
     sidelength: int,
-    interpolation: str,
+    interpolation: str = "linear",
     device: torch.device | str | None = None,
     ndim: int = 3,
+    crop: int | None = None,
 ) -> torch.Tensor:
-    """``(d,) * ndim`` de-apodization array for ``interpolation``.
+    """De-apodization array for an interpolation kernel.
 
-    Divide a centered real-space volume (``ndim=3``) or image (``ndim=2``) by this
-    to undo the apodization the interpolation kernel imposes. Built as an outer
-    product of the per-axis 1D transform, so it never materialises an intermediate
-    coordinate grid.
+    Divide a centred real-space volume (``ndim=3``) or image (``ndim=2``) by
+    this to undo the apodization that inserting into, or extracting from, its
+    DFT with ``interpolation`` imposes. Built as an outer product of the
+    per-axis 1D transform, so it never materialises a coordinate grid.
+
+    Parameters
+    ----------
+    sidelength : int
+        Side of the (padded) box the DFT was interpolated in; sets the
+        frequencies, ``fftshift(fftfreq(sidelength))``.
+    interpolation : str
+        ``"linear"`` or ``"cubic"``, the kernel the insertion or extraction
+        used.
+    device : torch.device | str | None
+        Device of the returned array.
+    ndim : int
+        Number of spatial dimensions, 2 or 3.
+    crop : int | None
+        Return only the central ``crop`` samples per axis, with the box centre
+        ``sidelength // 2`` at ``crop // 2``: the correction for a padded
+        reconstruction cropped back to ``crop`` after the inverse transform,
+        evaluated at crop size. ``None`` returns the whole box.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(n,) * ndim`` correction, ``n`` being ``crop`` or ``sidelength``,
+        equal to 1 at the centre.
     """
+    if crop is not None and not 1 <= crop <= sidelength:
+        raise ValueError(f"crop must be in [1, {sidelength}], got {crop}")
     frequency = torch.fft.fftshift(torch.fft.fftfreq(sidelength, device=device))
+    if crop is not None:
+        lo = sidelength // 2 - crop // 2
+        frequency = frequency[lo : lo + crop]
     k = _kernel_transform(frequency, interpolation)
     correction = k
     for _ in range(ndim - 1):

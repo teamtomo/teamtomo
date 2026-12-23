@@ -1,12 +1,12 @@
 """(sub-)tomogram reconstruction in pytorch."""
 
-import functools
 from typing import Any
 
 import einops
 import numpy as np
 import torch
 from torch_fourier_rescale import fourier_rescale_rfft_2d
+from torch_fourier_slice import gridding_correction as _gridding_correction
 from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
 from torch_tilt_series import (
     TiltSeries,
@@ -17,28 +17,13 @@ from torch_tilt_series import (
 from torch_reconstruct_tomogram.projection import _extract_particle_tilt_series
 
 _PAD_FACTOR = 2.0
+_INTERPOLATION = "linear"
 
 
 def _writable(data):
     if isinstance(data, np.ndarray) and not data.flags.writeable:
         data = data.copy()
     return data
-
-
-@functools.lru_cache(maxsize=8)
-def _sinc2_crop(n: int, sidelength: int, device: torch.device) -> torch.Tensor:
-    """Trilinear gridding correction over the central sidelength^3 crop.
-
-    Insertion interpolates trilinearly, a tent along each axis, so its real-space
-    apodization is the separable product sinc(kz)^2 * sinc(ky)^2 * sinc(kx)^2 at
-    the padded box's frequencies (as in torch-fourier-slice's backproject), not
-    sinc(|k|)^2. Equal to cropping that n^3 correction to [lo:lo + sidelength]
-    per axis, with lo = n // 2 - sidelength // 2, but only evaluated at crop size.
-    """
-    lo = n // 2 - sidelength // 2
-    freq = torch.fft.fftshift(torch.fft.fftfreq(n, device=device))[lo : lo + sidelength]
-    k = torch.sinc(freq) ** 2
-    return einops.einsum(k, k, k, "d, h, w -> d h w")
 
 
 def _reconstruct_subvolume(
@@ -99,7 +84,7 @@ def _reconstruct_subvolume(
         volume_shape=(sidelength_padded_output,) * 3,
         rotation_matrices=rotation_matrices,
         fftfreq_max=0.5,
-        interpolation="linear",
+        interpolation=_INTERPOLATION,
     )
 
     # one weight volume per position, clamped (as torch-fourier-slice's
@@ -122,9 +107,10 @@ def _reconstruct_subvolume(
     idx = (torch.arange(sidelength, device=device) - sidelength // 2) % n
     patches = patches[..., idx[:, None, None], idx[None, :, None], idx[None, None, :]]
 
-    # gridding correction, evaluated only over the kept region
     if gridding_correction:
-        patches = patches / _sinc2_crop(n, sidelength, device)
+        patches = patches / _gridding_correction(
+            n, _INTERPOLATION, device=device, crop=sidelength
+        )
     [patches] = einops.unpack(patches, ps, "* d h w")
 
     return patches
