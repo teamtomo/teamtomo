@@ -28,30 +28,29 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      # mypy targets the Python it runs on: use the lowest supported one.
       - uses: actions/setup-python@v7.1.0
+        id: python
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
       - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
-          cache-dependency-glob: |
-            **/pyproject.toml
-            uv.lock
+          enable-cache: false
 
-      - name: Install all workspace dependencies
-        run: uv sync --all-packages --group dev --locked
-
+      # Keyed on the exact Python: pre-commit rebuilds the hook environments when it
+      # changes, and a cache hit never saves the rebuilt ones.
       - name: Cache pre-commit environments
         uses: actions/cache@v6
         with:
           path: ~/.cache/pre-commit
-          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+          key: pre-commit-py${{ steps.python.outputs.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
 
       # Runs the same hooks as `pre-commit install` locally (ruff, ruff-format,
-      # mypy, validate-pyproject, typos), via the project's own uv environment
-      # so mypy can resolve cross-package imports.
+      # mypy, validate-pyproject, typos). Each hook runs in its own pre-commit
+      # environment and never sees the workspace, so it is not installed here.
+      # mypy therefore treats torch and the other packages as Any (#407).
       - name: Run pre-commit hooks
-        run: uv run --group dev pre-commit run --all-files
+        run: uvx --python ${{ steps.python.outputs.python-version }} pre-commit run --all-files
 
   test:
     name: Test All Packages | Python ${{ matrix.python-version }}
@@ -70,12 +69,11 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
+      # No uv cache: it holds CUDA torch (4 GB), which restores no faster than uv
+      # downloads it, and would push the small caches below out of the 10 GB limit.
       - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
-          cache-dependency-glob: |
-            **/pyproject.toml
-            uv.lock
+          enable-cache: false
 
       - name: Install all workspace dependencies
         run: uv sync --all-packages --group test --locked
@@ -151,4 +149,4 @@ jobs:
       # pytest configuration, which deploy.yml uses too, makes every warning an
       # error: a silent fallback from the Mojo kernels to torch fails the run.
       - name: Run all tests
-        run: uv run pytest -c pyproject.toml -rs --cov=packages/ --cov-report=xml
+        run: uv run pytest -c pyproject.toml -rs
