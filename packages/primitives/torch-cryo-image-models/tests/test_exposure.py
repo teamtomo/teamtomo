@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from torch_exposure import Exposure
+from torch_cryo_image_models import Exposure
 
 
 @pytest.mark.parametrize(

@@ -1,8 +1,10 @@
-# torch-exposure
+# torch-cryo-image-models
 
-The frames of one dose-fractionated exposure and their metadata, and the detector
-corrections applied to them before motion correction. Motion correction turns an
-exposure into a micrograph, as reconstruction turns a tilt series into a tomogram.
+Data models for cryo-EM and cryo-ET images, with their metadata and the
+preprocessing applied to them. It holds `Exposure`, the frames of one
+dose-fractionated exposure, and the detector corrections applied to them before
+motion correction. Motion correction turns an exposure into a micrograph, as
+reconstruction turns a tilt series into a tomogram.
 
 - `Exposure`: `(t, h, w)` frames with their pixel spacing, dose per frame (one value
   or one per frame), pre-exposure and voltage.
@@ -53,7 +55,7 @@ MotionCor2 and RELION. Raw frames are integers: convert them to floating point
 first. Hot pixels are found on the corrected frames.
 
 ```python
-from torch_exposure import (
+from torch_cryo_image_models import (
     Exposure,
     apply_gain,
     correct_defects,
