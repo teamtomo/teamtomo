@@ -34,6 +34,7 @@ specialised with no per-sample branching on either.
 from std.atomic import Atomic, Ordering
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.python import PythonObject
+from std.sys import inlined_assembly
 
 from layout import Coord, Idx, TileTensor
 from layout.tile_layout import Layout, TensorLayout, row_major
@@ -387,6 +388,43 @@ def strided_samples(
 def _atomic_add(p: F32Ptr, offset: Int, v: Float32):
     """Relaxed atomic `p[offset] += v` (lowers to the right CPU / GPU atomic)."""
     _ = Atomic.fetch_add[ordering=Ordering.RELAXED](p.unsafe_offset(offset), v)
+
+
+@always_inline
+def _red_add_vector[n: Int](p: F32Ptr, offset: Int, v: SIMD[DType.float32, n]):
+    """`p[offset : offset + n] += v` as one relaxed vector reduction.
+
+    NVIDIA sm_90+ only (`red.global.add.v{2,4}.f32`, PTX 8.1), and the address
+    must be aligned to `4 * n` bytes. Ada and older have no vector float
+    atomics.
+    """
+    comptime assert n == 2 or n == 4, "red.global.add takes v2 or v4 f32"
+    var at = p.unsafe_offset(offset)
+    comptime if n == 4:
+        inlined_assembly[
+            "red.relaxed.gpu.global.add.v4.f32 [$0], {$1, $2, $3, $4};",
+            NoneType,
+            constraints="l,f,f,f,f,~{memory}",
+        ](at, v[0], v[1], v[2], v[3])
+    else:
+        inlined_assembly[
+            "red.relaxed.gpu.global.add.v2.f32 [$0], {$1, $2};",
+            NoneType,
+            constraints="l,f,f,~{memory}",
+        ](at, v[0], v[1])
+
+
+@always_inline
+def _add_vector[
+    atomic: Bool, n: Int
+](p: F32Ptr, offset: Int, v: SIMD[DType.float32, n]):
+    """`p[offset : offset + n] += v`: one vector reduction (sm_90+), or a plain
+    vector add where the caller guarantees disjoint writes (see `_add`)."""
+    comptime if atomic:
+        _red_add_vector[n](p, offset, v)
+    else:
+        var at = p.unsafe_offset(offset)
+        at.unsafe_store(val=at.unsafe_load[width=n]() + v)
 
 
 @always_inline

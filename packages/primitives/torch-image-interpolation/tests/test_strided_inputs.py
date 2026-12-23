@@ -274,10 +274,13 @@ def test_sample_runs_no_copy(device, layout):
 def _dense_images():
     """Non-contiguous images whose gradient can share their strides."""
     x = random_image(3, torch.complex64, 2, shape=SHAPES[3])
+    wide = random_image(3, torch.complex64, 4, shape=SHAPES[3])
     big = torch.zeros(x.numel() + 7, dtype=x.dtype)
     big[7:] = x.flatten()
     return {
         "channels-last": x.movedim(0, -1).contiguous().movedim(-1, 0),
+        # 8 floats per voxel: more than one vector add (see `_scatter_pixels`)
+        "channels-last, 4 channels": wide.movedim(0, -1).contiguous().movedim(-1, 0),
         "axes reversed": x.permute(3, 2, 1, 0).contiguous().permute(3, 2, 1, 0),
         "spatial axes swapped": x.transpose(1, 3).contiguous().transpose(1, 3),
         "at an offset, channels-last": big[7:]
