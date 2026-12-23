@@ -448,25 +448,27 @@ def test_from_aretomo_output(tmp_path):
     assert ts.pixel_spacing == pixel_spacing
 
 
-def test_from_etomo_directory(tmp_path):
-    pytest.importorskip("etomofiles")
+def write_etomo_directory(path, xf, xtilt=(0.0, 0.0, 0.0), tilt_axis_angle=0.0):
+    """Three-view ETOMO project; `xf` rows are A11 A12 A21 A22 DX DY."""
     mrcfile = pytest.importorskip("mrcfile")
-
-    (tmp_path / "ts.edf").write_text(
-        "Setup.DatasetName=ts\nSetup.RawImageStackExt=st\nSetup.ImageRotationA=0.0\n"
+    (path / "ts.edf").write_text(
+        "Setup.DatasetName=ts\nSetup.RawImageStackExt=st\n"
+        f"Setup.ImageRotationA={tilt_axis_angle}\n"
     )
-    (tmp_path / "ts.tlt").write_text("-30.0\n0.0\n30.0\n")
-    (tmp_path / "ts.rawtlt").write_text("-30.0\n0.0\n30.0\n")
-    (tmp_path / "ts.xtilt").write_text("0.0\n0.0\n0.0\n")
-    (tmp_path / "ts.xf").write_text(
-        "1.0 0.0 0.0 1.0  1.0  2.0\n"
-        "1.0 0.0 0.0 1.0  0.0  0.0\n"
-        "1.0 0.0 0.0 1.0 -1.0 -2.0\n"
-    )
+    (path / "ts.tlt").write_text("-30.0\n0.0\n30.0\n")
+    (path / "ts.rawtlt").write_text("-30.0\n0.0\n30.0\n")
+    np.savetxt(path / "ts.xtilt", xtilt)
+    np.savetxt(path / "ts.xf", xf)
     # etomofiles.read() reads the MRC header to determine image count, even
     # though torch_tilt_series never reads the pixel data itself.
     images = np.zeros((3, 16, 16), dtype=np.float32)
-    mrcfile.write(tmp_path / "ts.st", images, overwrite=True)
+    mrcfile.write(path / "ts.st", images, overwrite=True)
+
+
+def test_from_etomo_directory(tmp_path):
+    pytest.importorskip("etomofiles")
+    shifts_xy = [[1.0, 2.0], [0.0, 0.0], [-1.0, -2.0]]
+    write_etomo_directory(tmp_path, xf=[[1.0, 0.0, 0.0, 1.0, *d] for d in shifts_xy])
 
     pixel_spacing = 2.0
     ts = TiltSeries.from_etomo_directory(tmp_path, pixel_spacing=pixel_spacing)
@@ -485,24 +487,51 @@ def test_from_etomo_directory(tmp_path):
 
 def test_from_etomo_directory_reads_xtilt(tmp_path):
     pytest.importorskip("etomofiles")
-    mrcfile = pytest.importorskip("mrcfile")
-
-    (tmp_path / "ts.edf").write_text(
-        "Setup.DatasetName=ts\nSetup.RawImageStackExt=st\nSetup.ImageRotationA=0.0\n"
+    write_etomo_directory(
+        tmp_path, xf=[[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]] * 3, xtilt=[-0.37, -0.30, -0.25]
     )
-    (tmp_path / "ts.tlt").write_text("-30.0\n0.0\n30.0\n")
-    (tmp_path / "ts.rawtlt").write_text("-30.0\n0.0\n30.0\n")
-    (tmp_path / "ts.xtilt").write_text("-0.37\n-0.30\n-0.25\n")
-    (tmp_path / "ts.xf").write_text(
-        "1.0 0.0 0.0 1.0  0.0  0.0\n"
-        "1.0 0.0 0.0 1.0  0.0  0.0\n"
-        "1.0 0.0 0.0 1.0  0.0  0.0\n"
-    )
-    images = np.zeros((3, 16, 16), dtype=np.float32)
-    mrcfile.write(tmp_path / "ts.st", images, overwrite=True)
 
     ts = TiltSeries.from_etomo_directory(tmp_path, pixel_spacing=2.0)
     assert torch.allclose(ts.x_tilts, torch.tensor([-0.37, -0.30, -0.25]), atol=1e-5)
+
+
+def test_from_etomo_directory_aligns_images_like_xf(tmp_path):
+    """detector2scope moves an image point as its view's .xf does, whatever the
+    nominal tilt axis in the .edf."""
+    pytest.importorskip("etomofiles")
+    angles = [83.5, 84.0, 84.5]
+    cos, sin = np.cos(np.deg2rad(angles)), np.sin(np.deg2rad(angles))
+    shifts_xy = np.array([[3.0, -7.0], [0.0, 0.0], [-11.0, 5.0]])
+    write_etomo_directory(
+        tmp_path,
+        xf=np.column_stack([cos, sin, -sin, cos, shifts_xy]),
+        tilt_axis_angle=80.0,
+    )
+
+    pixel_spacing = 2.0
+    ts = TiltSeries.from_etomo_directory(tmp_path, pixel_spacing=pixel_spacing)
+    assert torch.allclose(ts.tilt_axis_angle, torch.tensor(angles))
+
+    x, y = 2000.0, -1500.0  # pixels from the image centre
+    aligned_x = cos * x + sin * y + shifts_xy[:, 0]
+    aligned_y = -sin * x + cos * y + shifts_xy[:, 1]
+    expected = torch.as_tensor(np.stack([aligned_y, aligned_x], -1) * pixel_spacing)
+    point_zyxw = torch.tensor([0.0, y * pixel_spacing, x * pixel_spacing, 1.0])
+    aligned = (ts.detector2scope @ point_zyxw)[:, 1:3]
+    assert torch.allclose(aligned, expected.float(), atol=1e-2)
+
+
+def test_from_etomo_directory_raises_without_xf_for_a_kept_view(tmp_path):
+    pytest.importorskip("etomofiles")
+    write_etomo_directory(tmp_path, xf=[[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]] * 2)
+    with pytest.raises(ValueError, match=r"no \.xf transform for view\(s\) 3"):
+        TiltSeries.from_etomo_directory(tmp_path, pixel_spacing=2.0)
+
+    # an excluded view is dropped, so it does not need one
+    with open(tmp_path / "ts.edf", "a") as edf:
+        edf.write("Setup.AxisA.ExcludeProjections=3\n")
+    ts = TiltSeries.from_etomo_directory(tmp_path, pixel_spacing=2.0)
+    assert torch.equal(ts.image_indices, torch.tensor([0, 1]))
 
 
 @pytest.mark.parametrize("pixel_spacing", [None, 3.5])

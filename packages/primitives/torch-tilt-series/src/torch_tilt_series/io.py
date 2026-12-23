@@ -85,11 +85,13 @@ def from_etomo_directory(
 
     Reads the IMOD alignment files with `etomofiles` and drops excluded views.
     The IMOD `.xf` transforms (which map images back to the aligned frame) are
-    inverted to this package's forward model, and the shifts are converted from
-    pixels to Angstroms. The global `XAXISTILT` (sign flipped to match this
-    package's `Rx` convention) is added to the per-view x-tilts; if all views
-    then share one value it is stored as a scalar. The raw stack path is
-    resolved relative to `etomo_dir` unless absolute.
+    inverted to this package's forward model. They give both the per-view
+    `tilt_axis_angle` and the shifts, which are converted from pixels to
+    Angstroms; the nominal tilt axis in the `.edf` is not used. The global
+    `XAXISTILT` (sign flipped to match this package's `Rx` convention) is added
+    to the per-view x-tilts; if all views then share one value it is stored as a
+    scalar. The raw stack path is resolved relative to `etomo_dir` unless
+    absolute.
 
     Parameters
     ----------
@@ -106,6 +108,12 @@ def from_etomo_directory(
     tilt_series : TiltSeries
         Tilt series for the non-excluded views, with identity
         `sample2levelled`/`levelled2tomo`.
+
+    Raises
+    ------
+    ValueError
+        If a non-excluded view has no `.xf` transform, because the file is missing
+        or has too few lines.
     """
     import etomofiles
 
@@ -116,6 +124,13 @@ def from_etomo_directory(
     # df_to_xf(df, yx=True) returns (n_tilts, 2, 3) array
     # Each matrix is [[A22, A21, DY], [A12, A11, DX]] (ready for torch-tomogram yz)
     xf = etomofiles.df_to_xf(df, yx=True)
+    views_without_xf = df["idx_tilt"][np.isnan(xf).any(axis=(1, 2))] + 1
+    if len(views_without_xf) > 0:
+        raise ValueError(
+            f"{etomo_dir} has no .xf transform for view(s) "
+            f"{', '.join(map(str, views_without_xf))} -> finish the alignment in "
+            "etomo, or exclude these views."
+        )
     m, shifts = xf[:, :, :2], xf[:, :, 2]
     # Convert IMOD's backward projection model to this package's forward model
     # (scope2detector, see TiltSeries docstring).
@@ -134,6 +149,9 @@ def from_etomo_directory(
     #  Negate shifts for forward projection model
     corrected_shifts = -np.einsum("nji,nj->ni", m, shifts)
     corrected_shifts = np.ascontiguousarray(corrected_shifts)
+
+    # The .xf rotation takes the tilt axis to y: A11 = cos(angle), A12 = sin(angle)
+    tilt_axis_angle = np.rad2deg(np.arctan2(m[:, 1, 0], m[:, 1, 1]))
 
     # Convert shifts from pixels to Angstroms
     corrected_shifts_ang = corrected_shifts * pixel_spacing
@@ -160,7 +178,7 @@ def from_etomo_directory(
     # reframing sets `ts.sample2levelled`/`ts.levelled2tomo` afterwards.
     return TiltSeries(
         tilt_angles=df["tlt"].to_numpy(),
-        tilt_axis_angle=df["tilt_axis_angle"].to_numpy(),
+        tilt_axis_angle=tilt_axis_angle,
         sample_translations=corrected_shifts_ang,
         x_tilts=x_tilts,
         image_path=tilt_stack_path,
