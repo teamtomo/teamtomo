@@ -1,6 +1,7 @@
 # --- Testing workflow for all packages in workspace ---
 #
-# This CI workflow runs on pushes to the main branch, pull requests, and on a schedule (weekly).
+# This CI workflow runs on pushes to the main branch, pull requests, and nightly. The nightly
+# run (and a manual one) also runs the tests marked slow, which download models and data.
 # It tests the entire package leveraging the uv workspace to recursively run tests across all
 # known packages and across multiple Python versions (3.12, 3.13, 3.14). Not 3.11: the
 # workspace lock starts at 3.12 (torch-local-resolution requires it), see #216.
@@ -15,7 +16,7 @@ on:
   pull_request:
   workflow_dispatch:
   schedule:
-    - cron: "0 0 * * 0"
+    - cron: "0 3 * * *"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -151,6 +152,10 @@ jobs:
       # -n auto runs one pytest-xdist worker per physical core (2 on the runners;
       # one per logical CPU was slower). XDG_CONFIG_HOME is unset because the runner
       # sets it while astropy's default config directory exists, and workers that
-      # create that directory at the same time make astropy warn about it.
+      # create that directory at the same time make astropy warn about it. The root
+      # configuration deselects the slow tests; the nightly and manual runs select
+      # them too.
       - name: Run all tests
-        run: env -u XDG_CONFIG_HOME uv run pytest -c pyproject.toml -rs -n auto
+        env:
+          MARKERS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'slow or not slow' || 'not slow' }}
+        run: env -u XDG_CONFIG_HOME uv run pytest -c pyproject.toml -rs -n auto -m "$MARKERS"
