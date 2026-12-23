@@ -90,7 +90,7 @@ def _backproject(
         dim=(-3, -2, -1),
     )
     # undo the apodization the interpolation kernel imposed during insertion
-    volume = volume / gridding_correction(box, interpolation, volume.device)
+    volume = volume / gridding_correction(box, interpolation, device=volume.device)
     if pad > 0:
         volume = F.pad(volume, pad=[-pad] * 6)
     return volume.to(dtype)

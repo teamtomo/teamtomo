@@ -254,6 +254,13 @@ projections = project_3d_to_2d_multichannel(volume, rotation_matrices)
 # shape is (10, 5, 30, 30)
 ```
 
+## Changed in 0.8.0
+
+- `gridding_correction()` is public: the correction the real-space functions
+  divide by, for code that calls the Fourier-space functions directly. Its
+  `crop` option returns only the central crop of a padded box, for a
+  reconstruction cropped after the inverse transform.
+
 ## Changed in 0.7.0
 
 The Mojo kernels are now the backend of the whole package, with the same

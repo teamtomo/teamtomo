@@ -86,7 +86,7 @@ def _project(
     box = volume.shape[-1]
 
     # de-apodize *before* the transform so the interpolation puts it back
-    volume = volume / gridding_correction(box, interpolation, volume.device)
+    volume = volume / gridding_correction(box, interpolation, device=volume.device)
 
     # the centre voxel (n // 2) to the origin; for odd n only ifftshift does that
     volume_rfft = torch.fft.rfftn(
@@ -321,7 +321,7 @@ def _project_2d(
     box = image.shape[-1]
 
     # de-apodize *before* the transform so the interpolation puts it back
-    image = image / gridding_correction(box, interpolation, image.device, ndim=2)
+    image = image / gridding_correction(box, interpolation, device=image.device, ndim=2)
 
     # the centre pixel (n // 2) to the origin; for odd n only ifftshift does that
     image_rfft = torch.fft.rfftn(torch.fft.ifftshift(image, dim=(-2, -1)), dim=(-2, -1))

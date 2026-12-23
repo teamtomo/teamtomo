@@ -22,6 +22,9 @@ padding, the FFTs and the gridding correction:
 - `project_3d_to_2d` / `backproject_2d_to_3d` (+ ``_multichannel``);
 - `project_2d_to_1d` (+ ``_multichannel``), posed by a direction.
 
+`gridding_correction` is that correction on its own, for callers that use the
+Fourier layer directly.
+
 **Fourier layer**: rfft in and out, with **DC at the array origin** (as
 ``torch.fft.rfftn`` returns it, not fftshifted). Each extraction (gather) has
 its adjoint insertion (scatter):
@@ -49,6 +52,7 @@ __author__ = "Alister Burt"
 __email__ = "alisterburt@gmail.com"
 
 from ._backend._loader import mojo_kernels_available
+from ._gridding import gridding_correction
 
 # names removed in 0.7.0: importable, and raise with the replacement when called
 from ._removed import (
@@ -115,6 +119,7 @@ __all__ = [
     "extract_central_slices_rfft_3d",
     "extract_central_slices_rfft_3d_multichannel",
     "get_backend",
+    "gridding_correction",
     "insert_central_lines_rfft_2d",
     "insert_central_lines_rfft_2d_multichannel",
     "insert_central_lines_rfft_3d",

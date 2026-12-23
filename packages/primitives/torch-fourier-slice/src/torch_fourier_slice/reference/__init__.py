@@ -10,6 +10,8 @@ kernels can't be used (see `torch_fourier_slice.backend`). It is also the
 reference the kernels are tested against.
 
 The code itself is in ``_slice.py``, ``_line.py`` and ``_rfft.py``.
+`gridding_correction` has no backend and is re-exported as it is, so it is
+not in ``__all__``, which lists the pinned functions.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from .. import backproject as _backproject
 from .. import extraction as _extraction
 from .. import insertion as _insertion
 from .. import project as _project
+from .._gridding import gridding_correction as gridding_correction
 from ..backend import use_backend
 
 if TYPE_CHECKING:
