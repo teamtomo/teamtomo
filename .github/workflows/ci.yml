@@ -2,10 +2,11 @@
 #
 # This CI workflow runs on pushes to the main branch, pull requests, and nightly. The nightly
 # run (and a manual one) also runs the tests marked slow, which download models and data.
-# A pull request tests only the packages it changes and the packages that depend on them
-# (.github/scripts/affected_packages.py), or nothing if it changes only docs or tooling; every
-# other run tests every package. Each run covers Python 3.12, 3.13 and 3.14. Not 3.11: the
-# workspace lock starts at 3.12 (torch-local-resolution requires it), see #216.
+# A pull request tests only the packages it changes, the packages that depend on them and
+# the root tests/ (.github/scripts/affected_packages.py), or nothing if it changes only docs
+# or other workflows; every other run tests every package. Each run covers Python 3.12,
+# 3.13 and 3.14. Not 3.11: the workspace lock starts at 3.12 (torch-local-resolution
+# requires it), see #216.
 # NOTE: Deployment is handled by the separate deploy.yaml workflow triggered on package
 # tags; this CI workflow only runs tests and does not publish packages.
 

@@ -4,10 +4,10 @@
 
 A package is affected when a file under its directory changed, or when it depends
 (through its dependencies, extras or dependency groups) on an affected package,
-transitively. Prints the affected package directories, space-separated; "." when
-everything must be tested (a lockfile, root configuration or CI change, a file
-this script doesn't recognise, or --all); nothing when no tests are needed (only
-documentation changed).
+transitively. Prints the affected package directories and the root tests/,
+space-separated; "." when everything must be tested (a lockfile, root
+configuration, CI or scripts/ change, a file this script doesn't recognise, or
+--all); nothing when no tests are needed (only documentation changed).
 """
 
 import argparse
@@ -26,9 +26,13 @@ GLOBAL = (
     ".github/workflows/ci.yml",
     ".github/scripts/affected_packages.py",
     "src/",  # the teamtomo meta-package
+    "scripts/",  # tests/ tests some of them
 )
-# A change here can't affect any test: documentation, the other workflows, and the
-# release and maintenance scripts (GLOBAL is checked first).
+# The root tests, run with any package: they import every package through the
+# meta-package, which a package's tests never do.
+ROOT_TESTS = "tests"
+# A change here can't affect any test: documentation and the other workflows
+# (GLOBAL is checked first).
 NOT_TESTED = (
     ".md",
     "docs/",
@@ -37,7 +41,6 @@ NOT_TESTED = (
     "LICENSE",
     "CITATION.cff",
     ".github/",
-    "scripts/",
 )
 
 
@@ -104,6 +107,18 @@ def affected(
     return with_dependents(seeds, deps)
 
 
+def pytest_paths(
+    changed: list[str], paths: dict[str, Path], deps: dict[str, set[str]]
+) -> list[str]:
+    """The pytest paths for the changed files: ["."] for everything, [] for none."""
+    selected = affected(changed, paths, deps)
+    if selected is None:
+        return ["."]
+    if not selected:
+        return []
+    return sorted(paths[name].as_posix() for name in selected) + [ROOT_TESTS]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
@@ -115,8 +130,9 @@ def main() -> None:
     args = parser.parse_args()
 
     paths, deps = workspace()
-    selected = None
-    if not args.all:
+    if args.all:
+        selected = ["."]
+    else:
         diff = subprocess.run(
             [
                 "git",
@@ -131,17 +147,10 @@ def main() -> None:
             text=True,
             check=True,
         )
-        selected = affected(diff.stdout.split(), paths, deps)
+        selected = pytest_paths(diff.stdout.split(), paths, deps)
 
-    if selected is None:
-        print(f"all {len(paths)} packages", file=sys.stderr)
-        print(".")
-    else:
-        print(
-            f"{len(selected)} of {len(paths)} packages: {' '.join(sorted(selected))}",
-            file=sys.stderr,
-        )
-        print(" ".join(paths[name].as_posix() for name in sorted(selected)))
+    print(" ".join(selected) or "no tests", file=sys.stderr)
+    print(" ".join(selected))
 
 
 if __name__ == "__main__":
