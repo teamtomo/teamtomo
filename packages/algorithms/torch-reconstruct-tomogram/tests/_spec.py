@@ -1,4 +1,4 @@
-"""The straightforward reconstruction pipeline, as a slow test reference.
+"""The straightforward reconstruction pipeline, as a slow, readable spec.
 
 This is the pipeline ``torch_reconstruct_tomogram.reconstruct`` computes, one
 step per pass with nothing pruned, fused or chunked (it is the package's
@@ -185,7 +185,7 @@ def reconstruct_tomogram(
     """Tomogram from already-loaded (and preprocessed) images.
 
     ``batch_size`` patches at a time (all at once by default); only the
-    benchmarks set it, to fit the reference in memory at realistic sizes.
+    benchmarks set it, to fit the spec in memory at realistic sizes.
     """
     pixel_spacing = tilt_series.pixel_spacing
     if output_pixel_spacing is None:

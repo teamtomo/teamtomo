@@ -4,8 +4,8 @@ Each patch is reconstructed in a box padded to twice its size: its tilt-image
 crops are Fourier-transformed, inserted as central slices, divided by the
 insertion weights and inverse-transformed, then the central box is kept and
 gridding-corrected. The steps are arranged for speed and peak memory (the
-same pipeline written plainly, one step per pass, is the test reference
-``tests/_reference.py``):
+same pipeline written plainly, one step per pass, is the spec
+``tests/_spec.py``):
 
 * the images are zero-padded once and each crop is a block copy out of an
   ``unfold`` view; the zero padding stands in for out-of-image masks.

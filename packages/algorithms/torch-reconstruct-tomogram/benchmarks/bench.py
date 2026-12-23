@@ -1,4 +1,4 @@
-"""Time and peak memory of the reconstruction against the test reference.
+"""Time and peak memory of the reconstruction against the spec.
 
 Each (case, device, implementation, ``max_memory_gb``) runs in its own process,
 one after another, so its peak memory is its own and no two runs compete for
@@ -18,7 +18,7 @@ Cases (41 tilts of 1024 x 1024 at 10 A, white noise):
 Implementations:
 
 * ``package``: ``torch_reconstruct_tomogram``, once per ``--max-memory-gb``.
-* ``reference``: the same pipeline written plainly in ``tests/_reference.py``
+* ``spec``: the same pipeline written plainly in ``tests/_spec.py``
   (16 patches at a time for the tomogram, all subvolumes at once).
 
 Time is the median of ``--repeats`` calls after one warm-up call. Peak memory
@@ -49,7 +49,7 @@ QUICK = {
 }
 N_TILTS = 41
 TOMOGRAM_SIDELENGTH = 64
-REFERENCE_TOMOGRAM_BATCH = 16
+SPEC_TOMOGRAM_BATCH = 16
 
 
 def synthetic_tilt_series(image_size, device):
@@ -111,7 +111,7 @@ def run_one(case, device, impl, max_memory_gb, quick, repeats):
     import torch_reconstruct_tomogram as trt
 
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tests"))
-    import _reference
+    import _spec
 
     cfg = (QUICK if quick else CASES)[case]
     ts, images = synthetic_tilt_series(cfg["image_size"], device)
@@ -124,13 +124,13 @@ def run_one(case, device, impl, max_memory_gb, quick, repeats):
     def call():
         if case == "tomogram":
             shape = cfg["volume_shape"]
-            if impl == "reference":
-                return _reference.reconstruct_tomogram(
+            if impl == "spec":
+                return _spec.reconstruct_tomogram(
                     ts,
                     images,
                     shape,
                     TOMOGRAM_SIDELENGTH,
-                    batch_size=REFERENCE_TOMOGRAM_BATCH,
+                    batch_size=SPEC_TOMOGRAM_BATCH,
                 )
             return trt.reconstruct_tomogram(
                 ts,
@@ -140,10 +140,8 @@ def run_one(case, device, impl, max_memory_gb, quick, repeats):
                 preprocess=False,
                 max_memory_gb=max_memory_gb,
             )
-        if impl == "reference":
-            return _reference.reconstruct_subvolume(
-                ts, images, points, cfg["sidelength"]
-            )
+        if impl == "spec":
+            return _spec.reconstruct_subvolume(ts, images, points, cfg["sidelength"])
         return trt.reconstruct_subvolume(
             ts,
             points,
@@ -185,8 +183,8 @@ def main():
     p.add_argument(
         "--impls",
         nargs="+",
-        default=["reference", "package"],
-        choices=["reference", "package"],
+        default=["spec", "package"],
+        choices=["spec", "package"],
     )
     p.add_argument("--max-memory-gb", nargs="+", type=float, default=[2.0])
     p.add_argument("--repeats", type=int, default=3)
@@ -204,7 +202,7 @@ def main():
     rows = []
     for case in args.cases:
         for device in args.devices:
-            runs = [("reference", 0.0)] if "reference" in args.impls else []
+            runs = [("spec", 0.0)] if "spec" in args.impls else []
             if "package" in args.impls:
                 runs += [("package", gb) for gb in args.max_memory_gb]
             for impl, gb in runs:
@@ -235,19 +233,19 @@ def main():
         "| range (s) | speed-up | peak memory (GB) |"
     )
     print("|---|---|---|---:|---:|---:|---:|---:|")
-    reference = {}
+    spec = {}
     for r in rows:
         impl = r["impl"]
-        gb = "" if impl == "reference" else f"{r['max_memory_gb']:g}"
+        gb = "" if impl == "spec" else f"{r['max_memory_gb']:g}"
         if "error" in r:
             print(
                 f"| {r['case']} | {r['device']} | {impl} | {gb} | error: {r['error']} | | | |"
             )
             continue
         t = statistics.median(r["times"])
-        if impl == "reference":
-            reference[r["case"], r["device"]] = t
-        ref = reference.get((r["case"], r["device"]))
+        if impl == "spec":
+            spec[r["case"], r["device"]] = t
+        ref = spec.get((r["case"], r["device"]))
         speedup = f"{ref / t:.2f}x" if ref else ""
         print(
             f"| {r['case']} | {r['device']} | {impl} | {gb} | {t:.2f} | "

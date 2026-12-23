@@ -28,7 +28,7 @@ After preprocessing (and also with `preprocess=False`), the border of each image
 whose working memory fits `max_memory_gb` (default 2). The result does not depend
 on it; the images and the output come on top. `benchmarks/bench.py` times both
 functions, and their peak memory, against the same pipeline written plainly
-(`tests/_reference.py`), which the tests also check them against.
+(`tests/_spec.py`), which the tests also check them against.
 
 ## Installation
 
