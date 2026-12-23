@@ -53,7 +53,7 @@ dependencies = [
 # dependency groups (e.g. for `uv sync --group test`)
 [dependency-groups]
 # add dependencies used for testing here
-test = ["pytest", "pytest-cov", "pyarrow"]
+test = ["pytest", "pyarrow"]
 # add anything else you like to have in your dev environment here
 dev = [
     { include-group = "test" },
@@ -124,22 +124,6 @@ pretty = true
 # [[tool.mypy.overrides]]
 # module = ["numpy.*",]
 # ignore_errors = true
-
-# https://coverage.readthedocs.io/en/6.4/config.html
-[tool.coverage.report]
-exclude_lines = [
-    "pragma: no cover",
-    "if TYPE_CHECKING:",
-    "@overload",
-    "except ImportError",
-    "\\.\\.\\.",
-    "raise NotImplementedError()",
-    "pass",
-]
-show_missing = true
-
-[tool.coverage.run]
-source = ["mmdf"]
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here

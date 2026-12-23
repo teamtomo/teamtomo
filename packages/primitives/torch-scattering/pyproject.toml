@@ -58,7 +58,6 @@ repository = "https://github.com/teamtomo/teamtomo"
 test = [
     "pandas",
     "pytest",
-    "pytest-cov",
     "torch-calculate-electrostatic-potential",
     "torch-structure-manipulation",
 ]
@@ -139,22 +138,6 @@ module = [
     "torch_grid_utils.*",
 ]
 ignore_missing_imports = true
-
-# https://coverage.readthedocs.io/
-[tool.coverage.report]
-show_missing = true
-exclude_lines = [
-    "pragma: no cover",
-    "if TYPE_CHECKING:",
-    "@overload",
-    "except ImportError",
-    "\\.\\.\\.",
-    "raise NotImplementedError()",
-    "pass",
-]
-
-[tool.coverage.run]
-source = ["torch_scattering"]
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here

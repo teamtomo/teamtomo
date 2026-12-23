@@ -49,7 +49,7 @@ dependencies = ["torch", "numpy>=2.3", "scipy", "einops"]
 # "extras" (e.g. for `pip install .[test]`)
 [dependency-groups]
 # add dependencies used for testing here
-test = ["pytest", "pytest-cov"]
+test = ["pytest"]
 # add anything else you like to have in your dev environment here
 dev = [
     { include-group = "test" },
@@ -100,22 +100,6 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["D", "S"]
 "docs/**/*.py" = ["D", "A"]
-
-# https://coverage.readthedocs.io/
-[tool.coverage.report]
-show_missing = true
-exclude_lines = [
-    "pragma: no cover",
-    "if TYPE_CHECKING:",
-    "@overload",
-    "except ImportError",
-    "\\.\\.\\.",
-    "raise NotImplementedError()",
-    "pass",
-]
-
-[tool.coverage.run]
-source = ["torch_cryoeraser"]
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here

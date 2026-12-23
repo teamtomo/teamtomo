@@ -65,7 +65,7 @@ homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
 
 [dependency-groups]
-test = ["pytest", "pytest-cov"]
+test = ["pytest"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -115,21 +115,6 @@ disallow_any_generics = false
 disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
-
-[tool.coverage.report]
-show_missing = true
-exclude_lines = [
-    "pragma: no cover",
-    "if TYPE_CHECKING:",
-    "@overload",
-    "except ImportError",
-    "\\.\\.\\.",
-    "raise NotImplementedError()",
-    "pass",
-]
-
-[tool.coverage.run]
-source = ["torch_ctf_estimation"]
 
 [tool.check-manifest]
 ignore = [".pre-commit-config.yaml", ".ruff_cache/**/*", "tests/**/*"]

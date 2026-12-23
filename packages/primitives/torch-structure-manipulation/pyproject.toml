@@ -43,7 +43,7 @@ homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
 
 [dependency-groups]
-test = ["pytest", "pytest-cov"]
+test = ["pytest"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -80,9 +80,6 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["roma", "roma.*"]
 ignore_missing_imports = true
-
-[tool.coverage.run]
-source = ["torch_structure_manipulation"]
 
 [tool.check-manifest]
 ignore = [".ruff_cache/**/*", "tests/**/*"]

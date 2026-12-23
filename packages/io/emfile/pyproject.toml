@@ -48,7 +48,7 @@ classifiers = [
 dependencies = ["numpy>=2.3"]
 
 [dependency-groups]
-test = ["pytest", "pytest-cov"]
+test = ["pytest"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -95,5 +95,3 @@ files = "src/**/"
 show_error_codes = true
 pretty = true
 
-[tool.coverage.run]
-source = ["emfile"]

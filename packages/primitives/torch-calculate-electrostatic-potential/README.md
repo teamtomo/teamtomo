@@ -213,8 +213,6 @@ uv sync --all-packages --group test
 uv run pytest packages/primitives/torch-calculate-electrostatic-potential
 ```
 
-With coverage: `pytest --cov=torch_calculate_electrostatic_potential --cov-report=html`.
-
 ## Requirements
 
 - Python >= 3.12

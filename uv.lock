@@ -180,13 +180,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit-uv" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -202,14 +200,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit-uv" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "annotated-doc"
@@ -796,12 +790,10 @@ dev = [
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -813,13 +805,9 @@ dev = [
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "eerfile"
@@ -842,13 +830,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -870,14 +856,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "einops"
@@ -901,12 +883,10 @@ dev = [
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -918,13 +898,9 @@ dev = [
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "etomofiles"
@@ -943,13 +919,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit-uv" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -967,14 +941,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit-uv" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "exceptiongroup"
@@ -1504,13 +1474,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -1529,14 +1497,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest", specifier = ">=6.0" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest", specifier = ">=6.0" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest", specifier = ">=6.0" }]
 
 [[package]]
 name = "iniconfig"
@@ -2138,13 +2102,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -2161,14 +2123,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest", specifier = ">=6.0" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest", specifier = ">=6.0" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest", specifier = ">=6.0" }]
 
 [[package]]
 name = "mdurl"
@@ -2350,14 +2308,12 @@ dev = [
     { name = "pre-commit" },
     { name = "pyarrow" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pyarrow" },
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -2375,14 +2331,12 @@ dev = [
     { name = "pre-commit" },
     { name = "pyarrow" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pyarrow" },
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [[package]]
@@ -3543,20 +3497,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pytest-cov"
-version = "7.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "coverage" },
-    { name = "pluggy" },
-    { name = "pytest" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/5e/f7/c933acc76f5208b3b00089573cf6a2bc26dc80a8aece8f52bb7d6b1855ca/pytest_cov-7.0.0.tar.gz", hash = "sha256:33c97eda2e049a0c5298e91f519302a1334c26ac65c1a483d6206fd458361af1", size = 54328, upload-time = "2025-09-09T10:57:02.113Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ee/49/1377b49de7d0c1ce41292161ea0f721913fa8722c19fb9c1e3aa0367eecb/pytest_cov-7.0.0-py3-none-any.whl", hash = "sha256:3b8e9558b16cc1479da72058bdecf8073661c7f57f7d3c5f22a1c23507f2d861", size = 22424, upload-time = "2025-09-09T10:57:00.695Z" },
-]
-
-[[package]]
 name = "python-dateutil"
 version = "2.9.0.post0"
 source = { registry = "https://pypi.org/simple" }
@@ -4016,13 +3956,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -4041,14 +3979,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "sympy"
@@ -4134,7 +4068,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "scipy" },
@@ -4153,7 +4086,6 @@ examples = [
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "scipy" },
     { name = "ttsim3d" },
     { name = "urllib3" },
@@ -4216,7 +4148,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "scipy" },
@@ -4235,7 +4166,6 @@ examples = [
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "scipy" },
     { name = "ttsim3d", specifier = ">=0.4.2" },
     { name = "urllib3" },
@@ -4261,12 +4191,10 @@ dev = [
     { name = "pre-commit" },
     { name = "pylint" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -4287,13 +4215,9 @@ dev = [
     { name = "pre-commit" },
     { name = "pylint" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "teamtomo-mojo-utils"
@@ -4310,12 +4234,10 @@ dev = [
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -4331,13 +4253,9 @@ dev = [
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "teamtomo-orientation-distribution"
@@ -4356,13 +4274,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -4380,14 +4296,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "tifffile"
@@ -4574,13 +4486,11 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "scipy" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "scipy" },
 ]
 
@@ -4598,13 +4508,11 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "scipy" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "scipy" },
 ]
 
@@ -4622,12 +4530,10 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -4642,13 +4548,9 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-calculate-electrostatic-potential"
@@ -4670,7 +4572,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "torch-fourier-rescale" },
@@ -4678,7 +4579,6 @@ dev = [
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-fourier-rescale" },
 ]
 
@@ -4700,7 +4600,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
@@ -4708,7 +4607,6 @@ dev = [
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
 ]
 
@@ -4732,7 +4630,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pooch" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "tifffile" },
 ]
@@ -4743,7 +4640,6 @@ examples = [
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -4764,7 +4660,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pooch" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "tifffile" },
 ]
@@ -4773,10 +4668,7 @@ examples = [
     { name = "pooch" },
     { name = "tifffile" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-ctf"
@@ -4795,13 +4687,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -4819,14 +4709,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-ctf-estimation"
@@ -4859,13 +4745,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -4894,14 +4778,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-cubic-spline-grids"
@@ -4920,13 +4800,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -4944,14 +4822,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest", specifier = ">=6.0" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest", specifier = ">=6.0" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest", specifier = ">=6.0" }]
 
 [[package]]
 name = "torch-estimate-tomogram-misalignment"
@@ -4968,13 +4842,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -4990,14 +4862,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-find-peaks"
@@ -5020,13 +4888,11 @@ dev = [
     { name = "pooch" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -5048,14 +4914,10 @@ dev = [
     { name = "pooch", specifier = ">=1.8.2" },
     { name = "pre-commit" },
     { name = "pytest", specifier = ">=8.3.5" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff", specifier = ">=0.11.4" },
 ]
-test = [
-    { name = "pytest", specifier = ">=8.3.5" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest", specifier = ">=8.3.5" }]
 
 [[package]]
 name = "torch-fit-in-map"
@@ -5086,7 +4948,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "scipy" },
@@ -5095,7 +4956,6 @@ test = [
     { name = "mmdf" },
     { name = "mrcfile" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "scipy" },
 ]
 
@@ -5126,7 +4986,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "scipy" },
@@ -5135,7 +4994,6 @@ test = [
     { name = "mmdf", editable = "packages/io/mmdf" },
     { name = "mrcfile" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "scipy" },
 ]
 
@@ -5168,14 +5026,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-fourier-rescale"
@@ -5193,13 +5047,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -5216,14 +5068,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-fourier-shell-correlation"
@@ -5241,13 +5089,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -5264,14 +5110,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-fourier-shift"
@@ -5290,7 +5132,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
@@ -5300,7 +5141,6 @@ docs = [
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -5318,7 +5158,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
@@ -5326,10 +5165,7 @@ docs = [
     { name = "mkdocs-material" },
     { name = "mkdocstrings", extras = ["python"] },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-fourier-slice"
@@ -5353,7 +5189,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "scipy" },
@@ -5367,7 +5202,6 @@ test = [
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "scipy" },
     { name = "teamtomo-mojo-utils" },
     { name = "torch-fourier-shell-correlation" },
@@ -5395,7 +5229,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "scipy" },
@@ -5409,7 +5242,6 @@ test = [
     { name = "matplotlib" },
     { name = "numpy", specifier = ">=2.3" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "scipy" },
     { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
@@ -5434,13 +5266,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -5458,14 +5288,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-image-interpolation"
@@ -5486,14 +5312,12 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "teamtomo-mojo-utils" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "teamtomo-mojo-utils" },
 ]
 
@@ -5514,14 +5338,12 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
 ]
 
@@ -5542,12 +5364,10 @@ dev = [
     { name = "ipython" },
     { name = "mypy" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -5565,13 +5385,9 @@ dev = [
     { name = "ipython" },
     { name = "mypy" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-motion-correction"
@@ -5598,13 +5414,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -5630,14 +5444,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-reconstruct-tomogram"
@@ -5660,13 +5470,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit-uv" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -5688,14 +5496,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit-uv" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-refine-tilt-axis-angle"
@@ -5712,13 +5516,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -5734,14 +5536,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-scattering"
@@ -5762,7 +5560,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "torch-calculate-electrostatic-potential" },
@@ -5771,7 +5568,6 @@ dev = [
 test = [
     { name = "pandas" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-calculate-electrostatic-potential" },
     { name = "torch-structure-manipulation" },
 ]
@@ -5793,7 +5589,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
@@ -5802,7 +5597,6 @@ dev = [
 test = [
     { name = "pandas" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
 ]
@@ -5826,13 +5620,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 train = [
     { name = "einops" },
@@ -5861,14 +5653,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 train = [
     { name = "einops" },
     { name = "imageio" },
@@ -5896,13 +5684,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -5920,14 +5706,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-simulate-image"
@@ -5954,7 +5736,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "roma" },
     { name = "ruff" },
@@ -5992,7 +5773,6 @@ examples = [
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-calculate-electrostatic-potential" },
     { name = "torch-scattering" },
 ]
@@ -6020,7 +5800,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "roma" },
     { name = "ruff" },
@@ -6058,7 +5837,6 @@ examples = [
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
     { name = "torch-scattering", editable = "packages/primitives/torch-scattering" },
 ]
@@ -6081,13 +5859,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -6106,14 +5882,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-structure-manipulation"
@@ -6132,13 +5904,11 @@ dev = [
     { name = "mypy" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -6156,14 +5926,10 @@ dev = [
     { name = "mypy" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-subpixel-crop"
@@ -6183,13 +5949,11 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -6208,14 +5972,10 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-tilt-series"
@@ -6248,7 +6008,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit-uv" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "warpxmlfile" },
@@ -6258,7 +6017,6 @@ test = [
     { name = "etomofiles" },
     { name = "mrcfile" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "warpxmlfile" },
 ]
 
@@ -6288,7 +6046,6 @@ dev = [
     { name = "pdbpp" },
     { name = "pre-commit-uv" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
     { name = "warpxmlfile" },
@@ -6298,7 +6055,6 @@ test = [
     { name = "etomofiles", editable = "packages/io/etomofiles" },
     { name = "mrcfile" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "warpxmlfile" },
 ]
 
@@ -6323,14 +6079,12 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "torch-fourier-shift" },
     { name = "torch-fourier-slice" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-fourier-shift" },
     { name = "torch-fourier-slice" },
 ]
@@ -6354,14 +6108,12 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
     { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
     { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
 ]
@@ -6381,12 +6133,10 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -6402,13 +6152,9 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-tsa-fiducial-tracking"
@@ -6426,13 +6172,11 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "torch-image-interpolation" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-image-interpolation" },
 ]
 
@@ -6450,13 +6194,11 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
 ]
 
@@ -6473,12 +6215,10 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -6492,13 +6232,9 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
 ]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
+test = [{ name = "pytest" }]
 
 [[package]]
 name = "torch-tsa-projection-matching"
@@ -6513,13 +6249,11 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "torch-image-interpolation" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-image-interpolation" },
 ]
 
@@ -6534,13 +6268,11 @@ dev = [
     { name = "ipython" },
     { name = "pdbpp" },
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "rich" },
     { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
 ]
 test = [
     { name = "pytest" },
-    { name = "pytest-cov" },
     { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
 ]
 

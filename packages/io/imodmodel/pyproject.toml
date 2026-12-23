@@ -30,7 +30,7 @@ dependencies = [
 # dependency groups (e.g. for `uv sync --group test`)
 # https://peps.python.org/pep-0735/
 [dependency-groups]
-test = ["pytest>=6.0", "pytest-cov"]
+test = ["pytest>=6.0"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -119,15 +119,6 @@ disallow_any_generics = false
 disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
-
-# https://coverage.readthedocs.io/en/6.4/config.html
-[tool.coverage.report]
-exclude_lines = [
-    "pragma: no cover",
-    "if TYPE_CHECKING:",
-    "@overload",
-    "except ImportError",
-]
 
 # https://github.com/mgedmin/check-manifest#configuration
 [tool.check-manifest]

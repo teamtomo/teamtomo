@@ -58,7 +58,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 # https://peps.python.org/pep-0735/
 [dependency-groups]
-test = ["pytest", "pytest-cov"]
+test = ["pytest"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -118,22 +118,6 @@ pretty = true
 [[tool.mypy.overrides]]
 module = ["mojo.*"]
 ignore_missing_imports = true
-
-# https://coverage.readthedocs.io/
-[tool.coverage.report]
-show_missing = true
-exclude_lines = [
-    "pragma: no cover",
-    "if TYPE_CHECKING:",
-    "@overload",
-    "except ImportError",
-    "\\.\\.\\.",
-    "raise NotImplementedError()",
-    "pass",
-]
-
-[tool.coverage.run]
-source = ["teamtomo_mojo_utils"]
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here
