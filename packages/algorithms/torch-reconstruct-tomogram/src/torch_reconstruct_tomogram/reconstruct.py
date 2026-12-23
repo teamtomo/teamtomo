@@ -98,6 +98,7 @@ def _reconstruct_subvolume(
         volume_shape=(sidelength_padded_output,) * 3,
         rotation_matrices=rotation_matrices,
         fftfreq_max=0.5,
+        interpolation="linear",
     )
 
     # one weight volume per position, clamped (as torch-fourier-slice's
