@@ -1,4 +1,4 @@
-# Fast implementations of algorithms, checked against a plain-torch reference
+# Fast implementations of algorithms, checked against a plain-torch spec
 
 Status: proposal + proof of concept on `packages/algorithms/torch-reconstruct-tomogram`.
 Measured on an Apple M4 Pro (10 performance cores,
@@ -6,8 +6,9 @@ Measured on an Apple M4 Pro (10 performance cores,
 
 **Outcome (see section 6):** the restructured torch pipeline replaced the
 reference in the package; there is no backend switch. The old
-pipeline lives on as the slow test reference (`tests/_reference.py`) that the
-parity tests and benchmarks compare against. Sections 4-5 describe the PoC as it
+pipeline lives on as the slow test spec (`tests/_spec.py`) that the
+parity tests and benchmarks compare against; "spec" rather than "reference",
+which names the plain-torch backends. Sections 4-5 describe the PoC as it
 was built (with `"reference"`/`"fused"` backends), and section 5 remains the
 pattern for the first algorithm that needs a kernel.
 
@@ -155,10 +156,10 @@ above the loaded images, and the tomogram output alone is 2 GB):
 | subvolumes | mps | auto | compiled-fused | 1.70 | 7.57 | 3.31 |
 
 Re-run on the idle machine (load average 2.2 at start), after the merge: the
-package against the test reference, `bench_ab.py --pairs 5` (since merged into
+package against the test spec, `bench_ab.py --pairs 5` (since merged into
 the package's `benchmarks/bench.py`), same sizes:
 
-| case | device | reference (median s) | package (median s) | speed-up (median, range) |
+| case | device | spec (median s) | package (median s) | speed-up (median, range) |
 |---|---|---:|---:|---|
 | tomogram slab | CPU | 17.98 | 11.77 | 1.52x (1.52-1.53) |
 | tomogram slab | MPS | 3.12 | 1.77 | 1.76x (1.75-1.77) |
@@ -257,16 +258,16 @@ reference's internals pin `use_backend("reference")` themselves.
 4. Golden outputs (small stored volumes) only for the *reference itself*, to make
    intended changes of results explicit in review; not used to test fast paths.
 5. When a fast path is plain torch and replaces the reference outright (as
-   here), the previous pipeline moves to `tests/_reference.py`: the parity tests
-   hold the package to it, and a change of behaviour goes into the reference
+   here), the previous pipeline moves to `tests/_spec.py`, the spec: the parity tests
+   hold the package to it, and a change of behaviour goes into the spec
    first. No fingerprint is needed.
 
-**The reference is a readable spec, not ground truth.** It can be wrong like
+**The spec is readable, not ground truth.** It can be wrong like
 any code; what it buys is that the behaviour is written down once in the
 plainest form, so a fast path's restructuring can be checked against it case by
 case. Behaviour tests (a point comes out at the right voxel, odd sizes centre
 correctly, ...) stay the primary check of correctness. When a bug turns up, it
-is fixed in the reference and the fast path in the same PR, with a behaviour
+is fixed in the spec and the fast path in the same PR, with a behaviour
 test that pins the fix; the parity tests then keep the two from drifting
 apart again. The cost is a second copy of the pipeline under `tests/` (about
 250 lines here) and about 2 s of CI.
@@ -290,7 +291,8 @@ really a missing primitive variant.
 1. **The fused code replaces the reference** in torch-reconstruct-tomogram:
    every step is still readable torch over public primitives, so there is no
    backend switch, `reference/` submodule or fingerprint test. The previous
-   pipeline is the test reference. The two-implementation pattern of section 5
+   pipeline is the test spec (`tests/_spec.py`), not called the reference
+   because that word names the plain-torch backends. The two-implementation pattern of section 5
    waits for the first algorithm that needs a kernel.
 2. **Backend names:** the primitives' `"torch"` backend becomes `"reference"`
    (with `"torch"` as a deprecated alias), matching eerfile, so one word means
