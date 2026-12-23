@@ -45,7 +45,7 @@ def refine_defocus_and_thickness_2d(
     initial_thickness_angstroms: float,
     frequency_fit_range_angstroms: tuple[float, float],
     pixel_spacing_angstroms: float,
-    voltage_kev: float = 300.0,
+    voltage_kv: float = 300.0,
     spherical_aberration_mm: float = 2.7,
     amplitude_contrast_fraction: float = 0.07,
     n_iterations: int = 100,
@@ -78,8 +78,8 @@ def refine_defocus_and_thickness_2d(
         Fit band in Angstroms.
     pixel_spacing_angstroms : float
         Pixel size after any rescale.
-    voltage_kev : float, optional
-        Acceleration voltage in keV. Default 300.0.
+    voltage_kv : float, optional
+        Acceleration voltage in kV. Default 300.0.
     spherical_aberration_mm : float, optional
         Spherical aberration in mm. Default 2.7.
     amplitude_contrast_fraction : float, optional
@@ -241,7 +241,7 @@ def refine_defocus_and_thickness_2d(
                 phase_shift_deg=phase_shift_deg,
                 image_shape=image_shape,
                 pixel_spacing_angstroms=pixel_spacing_angstroms,
-                voltage_kev=voltage_kev,
+                voltage_kv=voltage_kv,
                 spherical_aberration_mm=spherical_aberration_mm,
                 amplitude_contrast_fraction=amplitude_contrast_fraction,
                 env_2d=env_2d,
@@ -286,7 +286,7 @@ def refine_defocus_and_thickness_2d(
                 phase_shift_deg=phase_shift_deg,
                 image_shape=image_shape,
                 pixel_spacing_angstroms=pixel_spacing_angstroms,
-                voltage_kev=voltage_kev,
+                voltage_kv=voltage_kv,
                 spherical_aberration_mm=spherical_aberration_mm,
                 amplitude_contrast_fraction=amplitude_contrast_fraction,
                 env_2d=env_2d,

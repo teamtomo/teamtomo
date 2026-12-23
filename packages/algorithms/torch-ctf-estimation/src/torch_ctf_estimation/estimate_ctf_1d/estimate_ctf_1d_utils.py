@@ -70,7 +70,7 @@ def compute_final_1d_l2_cross_correlation(
     *,
     envelope_B: float | None,
     phase_shift_deg: float,
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast: float,
     pixel_spacing_angstroms: float,
@@ -87,7 +87,7 @@ def compute_final_1d_l2_cross_correlation(
     ctf2 = (
         calculate_ctf_1d(
             defocus=d,
-            voltage=voltage_kev,
+            voltage=voltage_kv,
             spherical_aberration=spherical_aberration_mm,
             amplitude_contrast=amplitude_contrast,
             phase_shift=phase_shift_deg,
@@ -121,7 +121,7 @@ def _average_power_to_1d_rfft(
     equiphase_astigmatism_um: float | None,
     equiphase_astigmatism_angle_deg: float | None,
     equiphase_phase_shift_deg: float | None,
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast: float,
     pixel_spacing_angstroms: float,
@@ -162,7 +162,7 @@ def _average_power_to_1d_rfft(
         astigmatism_um=equiphase_astigmatism_um,
         astigmatism_angle_deg=equiphase_astigmatism_angle_deg,
         phase_shift_deg=equiphase_phase_shift_deg,
-        voltage_kev=voltage_kev,
+        voltage_kv=voltage_kv,
         spherical_aberration_mm=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         laser_params=laser_params,
@@ -182,7 +182,7 @@ def get_background_result(
     equiphase_astigmatism_um: float | None = None,
     equiphase_astigmatism_angle_deg: float | None = None,
     equiphase_phase_shift_deg: float | None = None,
-    voltage_kev: float = 300.0,
+    voltage_kv: float = 300.0,
     spherical_aberration_mm: float = 2.7,
     amplitude_contrast: float = 0.07,
     laser_params: Optional["LaserParams"] = None,
@@ -219,7 +219,7 @@ def get_background_result(
         Astigmatism angle (degrees) for equiphase.
     equiphase_phase_shift_deg : float, optional
         Phase shift (degrees) for equiphase.
-    voltage_kev : float
+    voltage_kv : float
         Acceleration voltage for equiphase optics. Default 300.0.
     spherical_aberration_mm : float
         Spherical aberration (mm) for equiphase. Default 2.7.
@@ -246,7 +246,7 @@ def get_background_result(
             equiphase_astigmatism_um=equiphase_astigmatism_um,
             equiphase_astigmatism_angle_deg=equiphase_astigmatism_angle_deg,
             equiphase_phase_shift_deg=equiphase_phase_shift_deg,
-            voltage_kev=voltage_kev,
+            voltage_kv=voltage_kv,
             spherical_aberration_mm=spherical_aberration_mm,
             amplitude_contrast=amplitude_contrast,
             pixel_spacing_angstroms=pixel_spacing_angstroms,
@@ -296,7 +296,7 @@ def get_background_result(
         equiphase_astigmatism_um=equiphase_astigmatism_um,
         equiphase_astigmatism_angle_deg=equiphase_astigmatism_angle_deg,
         equiphase_phase_shift_deg=equiphase_phase_shift_deg,
-        voltage_kev=voltage_kev,
+        voltage_kv=voltage_kv,
         spherical_aberration_mm=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         laser_params=laser_params,
@@ -316,7 +316,7 @@ def fit_background_spline_1d(
     equiphase_astigmatism_um: float | None = None,
     equiphase_astigmatism_angle_deg: float | None = None,
     equiphase_phase_shift_deg: float | None = None,
-    voltage_kev: float = 300.0,
+    voltage_kv: float = 300.0,
     spherical_aberration_mm: float = 2.7,
     amplitude_contrast: float = 0.07,
     laser_params: Optional["LaserParams"] = None,
@@ -351,7 +351,7 @@ def fit_background_spline_1d(
         Astigmatism angle (degrees) for equiphase.
     equiphase_phase_shift_deg : float, optional
         Phase shift (degrees) for equiphase.
-    voltage_kev : float
+    voltage_kv : float
         Acceleration voltage for equiphase optics. Default 300.0.
     spherical_aberration_mm : float
         Spherical aberration (mm) for equiphase. Default 2.7.
@@ -377,7 +377,7 @@ def fit_background_spline_1d(
         equiphase_astigmatism_um=equiphase_astigmatism_um,
         equiphase_astigmatism_angle_deg=equiphase_astigmatism_angle_deg,
         equiphase_phase_shift_deg=equiphase_phase_shift_deg,
-        voltage_kev=voltage_kev,
+        voltage_kv=voltage_kv,
         spherical_aberration_mm=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         pixel_spacing_angstroms=pixel_spacing_angstroms,
@@ -503,7 +503,7 @@ def grid_search_defocus_and_envelope_1d(
     fit_mask: torch.Tensor,
     image_sidelength: int | tuple[int, int],
     defocus_range_microns: tuple[float, float] | None,
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast: float,
     pixel_spacing_angstroms: float,
@@ -536,7 +536,7 @@ def grid_search_defocus_and_envelope_1d(
     defocus_range_microns : tuple[float, float] or None
         (low, high) defoci in microns for the grid. If None, a wide internal
         search range is used; refinement is not clamped unless bounds are set.
-    voltage_kev, spherical_aberration_mm, amplitude_contrast : float
+    voltage_kv, spherical_aberration_mm, amplitude_contrast : float
         CTF parameters.
     pixel_spacing_angstroms : float
         Isotropic pixel spacing in angstroms.
@@ -598,7 +598,7 @@ def grid_search_defocus_and_envelope_1d(
         ctf2 = (
             calculate_ctf_1d(
                 defocus=test_defoci,
-                voltage=voltage_kev,
+                voltage=voltage_kv,
                 spherical_aberration=spherical_aberration_mm,
                 amplitude_contrast=amplitude_contrast,
                 phase_shift=fixed_phase_shift_deg,
@@ -620,7 +620,7 @@ def grid_search_defocus_and_envelope_1d(
             ctf2_p = (
                 calculate_ctf_1d(
                     defocus=test_defoci,
-                    voltage=voltage_kev,
+                    voltage=voltage_kv,
                     spherical_aberration=spherical_aberration_mm,
                     amplitude_contrast=amplitude_contrast,
                     phase_shift=p,
@@ -727,7 +727,7 @@ def refine_defocus_and_b_factor_1d(
     spatial_freqs: torch.Tensor,
     fit_mask: torch.Tensor,
     image_sidelength: int | tuple[int, int],
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast: float,
     pixel_spacing_angstroms: float,
@@ -763,7 +763,7 @@ def refine_defocus_and_b_factor_1d(
         Real-space ``(h, w)`` of the 2D images prior to rfft calculation, or
         ``N`` for square ``(N, N)`` images. The 1D profile has
         ``min(h, w) // 2 + 1`` samples.
-    voltage_kev, spherical_aberration_mm, amplitude_contrast : float
+    voltage_kv, spherical_aberration_mm, amplitude_contrast : float
         CTF parameters.
     pixel_spacing_angstroms : float
         Isotropic pixel spacing in angstroms.
@@ -861,7 +861,7 @@ def refine_defocus_and_b_factor_1d(
         ctf2 = (
             calculate_ctf_1d(
                 defocus=defocus_param.unsqueeze(0),
-                voltage=voltage_kev,
+                voltage=voltage_kv,
                 spherical_aberration=spherical_aberration_mm,
                 amplitude_contrast=amplitude_contrast,
                 phase_shift=phase_val if (u_param is not None) else 0,

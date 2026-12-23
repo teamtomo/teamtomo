@@ -18,7 +18,7 @@ def default_optical_params(**overrides):
     """Build OpticalParams with test defaults; overrides merged in."""
     p = {
         "pixel_spacing_angstroms": 1.0,
-        "voltage_kev": 300.0,
+        "voltage_kv": 300.0,
         "spherical_aberration_mm": 2.7,
         "amplitude_contrast_fraction": 0.1,
     }

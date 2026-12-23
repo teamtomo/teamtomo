@@ -51,7 +51,7 @@ def _astigmatic_image(shape: tuple[int, int], angle_deg: float) -> torch.Tensor:
 def _optical() -> OpticalParams:
     return OpticalParams(
         pixel_spacing_angstroms=PIXEL_A,
-        voltage_kev=300.0,
+        voltage_kv=300.0,
         spherical_aberration_mm=2.7,
         amplitude_contrast_fraction=0.07,
         target_pixel_spacing_angstroms=PIXEL_A,
@@ -88,7 +88,7 @@ def test_search_recovers_model_spectrum(angle_deg):
         phase_shift_deg=0.0,
         frequency_fit_range_angstroms=(30.0, 5.0),
         pixel_spacing_angstroms=PIXEL_A,
-        voltage_kev=300.0,
+        voltage_kv=300.0,
         spherical_aberration_mm=2.7,
         amplitude_contrast_fraction=0.07,
         max_astigmatism_um=0.25,
@@ -107,7 +107,7 @@ def test_search_rejects_bad_steps():
         "phase_shift_deg": 0.0,
         "frequency_fit_range_angstroms": (30.0, 5.0),
         "pixel_spacing_angstroms": PIXEL_A,
-        "voltage_kev": 300.0,
+        "voltage_kv": 300.0,
         "spherical_aberration_mm": 2.7,
         "amplitude_contrast_fraction": 0.07,
     }

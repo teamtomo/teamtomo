@@ -72,7 +72,7 @@ def estimate_thickness_2d(
     initial_envelope_B: float = 0.0,
     n_iterations: int = 100,
     thickness_lr: float = 50.0,
-    voltage_kev: float = 300.0,
+    voltage_kv: float = 300.0,
     spherical_aberration_mm: float = 2.7,
     amplitude_contrast_fraction: float = 0.10,
     laser_params: LaserParams | None = None,
@@ -117,8 +117,8 @@ def estimate_thickness_2d(
         Adam learning rate for the thickness spline control points.  Units are
         Angstroms; a value of ~50 is appropriate for 100 Å-scale changes.
         Default 50.0.
-    voltage_kev : float
-        Acceleration voltage in keV. Default 300.0.
+    voltage_kv : float
+        Acceleration voltage in kV. Default 300.0.
     spherical_aberration_mm : float
         Spherical aberration in mm. Default 2.7.
     amplitude_contrast_fraction : float
@@ -224,7 +224,7 @@ def estimate_thickness_2d(
                 phase_shift_deg=phase_shift_deg,
                 image_shape=image_shape,
                 pixel_spacing_angstroms=pixel_spacing_angstroms,
-                voltage_kev=voltage_kev,
+                voltage_kv=voltage_kv,
                 spherical_aberration_mm=spherical_aberration_mm,
                 amplitude_contrast_fraction=amplitude_contrast_fraction,
                 env_2d=env_2d,
@@ -278,7 +278,7 @@ def estimate_thickness_2d(
                 phase_shift_deg=phase_shift_deg,
                 image_shape=image_shape,
                 pixel_spacing_angstroms=pixel_spacing_angstroms,
-                voltage_kev=voltage_kev,
+                voltage_kv=voltage_kv,
                 spherical_aberration_mm=spherical_aberration_mm,
                 amplitude_contrast_fraction=amplitude_contrast_fraction,
                 env_2d=env_2d,

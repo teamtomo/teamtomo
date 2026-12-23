@@ -29,7 +29,7 @@ def compute_ctf2_t(
     astig_angle_clamped: torch.Tensor,
     image_shape: tuple[int, int],
     pixel_spacing_angstroms: float,
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast_fraction: float,
     env_2d: torch.Tensor,
@@ -49,7 +49,7 @@ def compute_ctf2_t(
             defocus=defocus_t,
             astigmatism=astig_clamped,
             astigmatism_angle=astig_angle_clamped,
-            voltage=voltage_kev,
+            voltage=voltage_kv,
             spherical_aberration=spherical_aberration_mm,
             amplitude_contrast=amplitude_contrast_fraction,
             pixel_size=pixel_spacing_angstroms,
@@ -74,7 +74,7 @@ def compute_ctf2_t(
     else:
         ctf_t = calculate_ctf_2d(
             defocus=defocus_t,
-            voltage=voltage_kev,
+            voltage=voltage_kv,
             spherical_aberration=spherical_aberration_mm,
             amplitude_contrast=amplitude_contrast_fraction,
             phase_shift=phase_shift_t,
@@ -100,7 +100,7 @@ def compute_thickness_ctf_ps_t(
     phase_shift_deg: float,
     image_shape: tuple[int, int],
     pixel_spacing_angstroms: float,
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast_fraction: float,
     env_2d: torch.Tensor,
@@ -131,8 +131,8 @@ def compute_thickness_ctf_ps_t(
         (H, W) of the patches.
     pixel_spacing_angstroms : float
         Pixel size in Angstroms.
-    voltage_kev : float
-        Acceleration voltage in keV.
+    voltage_kv : float
+        Acceleration voltage in kV.
     spherical_aberration_mm : float
         Spherical aberration in mm.
     amplitude_contrast_fraction : float
@@ -161,7 +161,7 @@ def compute_thickness_ctf_ps_t(
             defocus=defocus_t,
             astigmatism=astig_clamped,
             astigmatism_angle=astig_angle_clamped,
-            voltage=voltage_kev,
+            voltage=voltage_kv,
             spherical_aberration=spherical_aberration_mm,
             amplitude_contrast=amplitude_contrast_fraction,
             pixel_size=pixel_spacing_angstroms,
@@ -186,7 +186,7 @@ def compute_thickness_ctf_ps_t(
             defocus=defocus_t,
             astigmatism=astig_clamped,
             astigmatism_angle=astig_angle_clamped,
-            voltage=voltage_kev,
+            voltage=voltage_kv,
             spherical_aberration=spherical_aberration_mm,
             amplitude_contrast=amplitude_contrast_fraction,
             phase_shift=phase_shift_deg,
@@ -232,7 +232,7 @@ def mean_pearson_r_final_2d(
     astig_angle_clamped: torch.Tensor,
     image_shape: tuple[int, int],
     pixel_spacing_angstroms: float,
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast_fraction: float,
     env_2d: torch.Tensor,
@@ -259,7 +259,7 @@ def mean_pearson_r_final_2d(
                 astig_angle_clamped=astig_angle_clamped,
                 image_shape=image_shape,
                 pixel_spacing_angstroms=pixel_spacing_angstroms,
-                voltage_kev=voltage_kev,
+                voltage_kv=voltage_kv,
                 spherical_aberration_mm=spherical_aberration_mm,
                 amplitude_contrast_fraction=amplitude_contrast_fraction,
                 env_2d=env_2d,

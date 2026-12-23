@@ -38,7 +38,7 @@ def test_gof_1d_recovers_known_thin_cutoff():
     model = simulate_thin_power_1d(
         n_samples=n,
         defocus_um=defocus_um,
-        voltage_kev=voltage,
+        voltage_kv=voltage,
         spherical_aberration_mm=cs,
         amplitude_contrast=ac,
         pixel_spacing_angstroms=pixel,
@@ -54,7 +54,7 @@ def test_gof_1d_recovers_known_thin_cutoff():
         freq[band],
         model[band],
         defocus_um=defocus_um,
-        voltage_kev=voltage,
+        voltage_kv=voltage,
         window_cycles=1.0,
     )
     assert abs(result.fit_res_A - cutoff_A) < 0.8
@@ -72,7 +72,7 @@ def test_gof_cycles_recovers_known_abs_ctf_cutoff():
     model = simulate_thin_abs_ctf_1d(
         n_samples=n,
         defocus_um=defocus_um,
-        voltage_kev=voltage,
+        voltage_kv=voltage,
         spherical_aberration_mm=cs,
         amplitude_contrast=ac,
         pixel_spacing_angstroms=pixel,
@@ -86,7 +86,7 @@ def test_gof_cycles_recovers_known_abs_ctf_cutoff():
         data[band],
         freq[band],
         model[band],
-        voltage_kev=voltage,
+        voltage_kv=voltage,
         equalize=True,
         cycles_per_window=1.0,
     )

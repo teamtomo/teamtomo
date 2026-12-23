@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -17,8 +17,9 @@ class OpticalParams(BaseModel):
     ----------
     pixel_spacing_angstroms : float
         Pixel spacing of the input image in Å.
-    voltage_kev : float
-        Acceleration voltage in kV. Default 300.0.
+    voltage_kv : float
+        Acceleration voltage in kV. Default 300.0. The key `voltage_kev`, its
+        name before, is still accepted.
     spherical_aberration_mm : float
         Spherical aberration (Cs) in mm. Default 2.7.
     amplitude_contrast_fraction : float
@@ -29,7 +30,9 @@ class OpticalParams(BaseModel):
     """
 
     pixel_spacing_angstroms: float
-    voltage_kev: float = 300.0
+    voltage_kv: float = Field(
+        default=300.0, validation_alias=AliasChoices("voltage_kv", "voltage_kev")
+    )
     spherical_aberration_mm: float = 2.7
     amplitude_contrast_fraction: float = 0.07
     target_pixel_spacing_angstroms: float = Field(

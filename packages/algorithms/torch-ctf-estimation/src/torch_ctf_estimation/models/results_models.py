@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import torch
@@ -480,7 +480,7 @@ class Defocus1DResults(BaseModel):
         Best cross-correlation for each entry of `test_defoci` (maximised over
         the other searched parameters).
     ctf_model : CTF
-        Final CTF parameters: defocus (µm), voltage (keV), spherical aberration
+        Final CTF parameters: defocus (µm), voltage (kV), spherical aberration
         (mm), amplitude contrast fraction, phase shift (degrees) and optional
         envelope B-factor (Å²).
     low_frequency_fit : float or None
@@ -531,13 +531,5 @@ class Defocus1DResults(BaseModel):
         if isinstance(value, CubicBSplineGrid1d):
             return value.to_dict()
         if isinstance(value, CTF):
-            parameters = {
-                field.name: getattr(value, field.name) for field in fields(value)
-            }
-            return {
-                name: parameter.tolist()
-                if isinstance(parameter, torch.Tensor)
-                else parameter
-                for name, parameter in parameters.items()
-            }
+            return value.to_dict()
         return handler(value)

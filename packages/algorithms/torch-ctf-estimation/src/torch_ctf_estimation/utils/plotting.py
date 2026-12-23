@@ -73,7 +73,7 @@ def _simulated_ctf2_fit_band(
             calculate_total_phase_shift(
                 defocus_um=torch.tensor(defocus_um, device=ctf_device, dtype=ctf_dtype),
                 fftfreq_grid_angstrom_squared=fftfreq_sq,
-                voltage_kv=results1d.ctf_model.voltage_kev,
+                voltage_kv=results1d.ctf_model.voltage_kv,
                 spherical_aberration_mm=results1d.ctf_model.spherical_aberration_mm,
                 amplitude_contrast_fraction=results1d.ctf_model.amplitude_contrast_fraction,
                 phase_shift_degrees=torch.tensor(
@@ -218,7 +218,7 @@ def plot_1d_spectrum(results1d: Defocus1DResults) -> None:
     # Display CTF parameters as text
     ctf_info = [
         f"Defocus: {results1d.ctf_model.defocus_um:.3f} μm",
-        f"Voltage: {results1d.ctf_model.voltage_kev:.1f} keV",
+        f"Voltage: {results1d.ctf_model.voltage_kv:.1f} kV",
         f"Cs: {results1d.ctf_model.spherical_aberration_mm:.2f} mm",
         f"Amplitude contrast: {results1d.ctf_model.amplitude_contrast_fraction:.3f}",
         f"Phase shift: {results1d.ctf_model.phase_shift_degrees:.1f}°",

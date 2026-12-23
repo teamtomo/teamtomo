@@ -56,7 +56,7 @@ def search_astigmatism_2d(
     phase_shift_deg: float,
     frequency_fit_range_angstroms: tuple[float, float],
     pixel_spacing_angstroms: float,
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast_fraction: float,
     max_astigmatism_um: float,
@@ -89,7 +89,7 @@ def search_astigmatism_2d(
         ``(low, high)`` resolution band in Angstroms.
     pixel_spacing_angstroms : float
         Pixel spacing of the spectra.
-    voltage_kev, spherical_aberration_mm, amplitude_contrast_fraction : float
+    voltage_kv, spherical_aberration_mm, amplitude_contrast_fraction : float
         Optics for the CTF model.
     max_astigmatism_um : float
         Largest torch-ctf astigmatism (half of ``defocus_u - defocus_v``) searched.
@@ -163,7 +163,7 @@ def search_astigmatism_2d(
             astig_angle_clamped=angle_deg,
             image_shape=image_shape,
             pixel_spacing_angstroms=pixel_spacing_angstroms,
-            voltage_kev=voltage_kev,
+            voltage_kv=voltage_kv,
             spherical_aberration_mm=spherical_aberration_mm,
             amplitude_contrast_fraction=amplitude_contrast_fraction,
             env_2d=env_2d,

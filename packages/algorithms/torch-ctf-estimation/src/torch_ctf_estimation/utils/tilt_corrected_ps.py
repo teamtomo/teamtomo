@@ -325,7 +325,7 @@ def tilt_corrected_mean_ps_1d(
             astigmatism_um=astig,
             astigmatism_angle_deg=astig_ang,
             phase_shift_deg=phase_deg,
-            voltage_kev=optical_params.voltage_kev,
+            voltage_kv=optical_params.voltage_kv,
             spherical_aberration_mm=optical_params.spherical_aberration_mm,
             amplitude_contrast=optical_params.amplitude_contrast_fraction,
             laser_params=laser_params,

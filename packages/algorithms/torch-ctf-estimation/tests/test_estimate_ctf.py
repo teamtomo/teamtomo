@@ -21,7 +21,7 @@ def default_optical_params(**overrides):
     """Build OpticalParams with test defaults; overrides merged in."""
     p = {
         "pixel_spacing_angstroms": 1.0,
-        "voltage_kev": 300.0,
+        "voltage_kv": 300.0,
         "spherical_aberration_mm": 2.7,
         "amplitude_contrast_fraction": 0.1,
     }
@@ -88,7 +88,7 @@ def test_estimate_ctf_3d_image():
     image = torch.randn(4, 256, 256)
     optical = default_optical_params(
         pixel_spacing_angstroms=1.5,
-        voltage_kev=200.0,
+        voltage_kv=200.0,
         spherical_aberration_mm=2.0,
         amplitude_contrast_fraction=0.07,
     )
@@ -484,7 +484,7 @@ def test_compute_ctf2_t_amplitude_is_abs_ctf():
         "astig_angle_clamped": torch.tensor(15.0),
         "image_shape": image_shape,
         "pixel_spacing_angstroms": 1.4,
-        "voltage_kev": 300.0,
+        "voltage_kv": 300.0,
         "spherical_aberration_mm": 2.7,
         "amplitude_contrast_fraction": 0.07,
         "env_2d": ones,
@@ -686,7 +686,7 @@ def test_estimate_ctf_1d_odd_even_unbiased(n, use_equiphase):
         ps,
         n,
         frequency_fit_range_angstroms=(40.0, 7.0),
-        voltage_kev=300.0,
+        voltage_kv=300.0,
         spherical_aberration_mm=2.7,
         amplitude_contrast=0.07,
         pixel_spacing_angstroms=3.0,

@@ -39,7 +39,7 @@ from torch_ctf_estimation.models import CTFFittingParams, OpticalParams
 image = torch.randn(1024, 1024)
 optical = OpticalParams(
     pixel_spacing_angstroms=1.0,
-    voltage_kev=300.0,
+    voltage_kv=300.0,
     spherical_aberration_mm=2.7,
     amplitude_contrast_fraction=0.07,
 )
@@ -64,6 +64,17 @@ result = estimate_ctf_and_thickness(image, optical, fitting, thickness)
 result.result2d, result.thickness1d, result.thickness_joint
 ```
 
+## Unreleased
+
+- `CTF` (`ctf_model` of the 1D results) is now `torch_ctf.CTF`, a dataclass,
+  instead of a pydantic model. It is still importable from
+  `torch_ctf_estimation.models`. It adds `astigmatism_um` and
+  `astigmatism_angle_degrees`, both 0 in the 1D results, which serialize as two
+  extra keys.
+- `voltage_kev` is renamed `voltage_kv` everywhere, as the voltage is in kV:
+  `OpticalParams`, the estimation functions and the serialized `ctf_model`.
+  `OpticalParams` still accepts `voltage_kev`.
+
 ## Changed in 0.7.0
 
 - Requires `torch-ctf>=0.7.0` and `torch-grid-utils>=0.7.0`.
@@ -82,6 +93,3 @@ result.result2d, result.thickness1d, result.thickness_joint
   default) are unchanged.
 - The equiphase 1D profile is referenced to the mean defocus, so astigmatism no
   longer shifts the fitted 1D defocus.
-- `CTF` (`ctf_model` of the 1D results) is now `torch_ctf.CTF`, a dataclass,
-  instead of a pydantic model. It has the same fields and is still importable
-  from `torch_ctf_estimation.models`; the results serialize as before.

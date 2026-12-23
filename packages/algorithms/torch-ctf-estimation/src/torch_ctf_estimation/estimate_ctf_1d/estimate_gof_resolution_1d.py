@@ -36,19 +36,17 @@ class GofResolution1DResult(NamedTuple):
     window_pearson_r: torch.Tensor
 
 
-def electron_wavelength_angstrom(voltage_kev: float) -> float:
+def electron_wavelength_angstrom(voltage_kv: float) -> float:
     """Relativistic electron wavelength in Angstroms."""
-    lam_m = calculate_relativistic_electron_wavelength(voltage_kev * 1000.0)
+    lam_m = calculate_relativistic_electron_wavelength(voltage_kv * 1000.0)
     return float(lam_m.detach().cpu().item()) * 1.0e10
 
 
-def thickness_from_first_node_angstroms(
-    d_angstroms: float, voltage_kev: float
-) -> float:
+def thickness_from_first_node_angstroms(d_angstroms: float, voltage_kv: float) -> float:
     """T = 1 / (lambda * g^2) = d^2 / lambda (first CTF_t node)."""
     if d_angstroms <= 0.0 or not torch.isfinite(torch.tensor(d_angstroms)):
         return float("nan")
-    return (d_angstroms**2) / electron_wavelength_angstrom(voltage_kev)
+    return (d_angstroms**2) / electron_wavelength_angstrom(voltage_kv)
 
 
 def interpolate_cc_drop_angstroms(
@@ -89,10 +87,10 @@ def interpolate_cc_drop_angstroms(
     return s0 + frac * (s1 - s0)
 
 
-def ctf2_period_s2(defocus_um: float, voltage_kev: float) -> float:
+def ctf2_period_s2(defocus_um: float, voltage_kv: float) -> float:
     """Δ(s²) between consecutive CTF² maxima, ignoring Cs (Å⁻²)."""
     defocus_A = abs(defocus_um) * 1.0e4
-    lam = electron_wavelength_angstrom(voltage_kev)
+    lam = electron_wavelength_angstrom(voltage_kv)
     return 1.0 / max(lam * defocus_A, 1e-12)
 
 
@@ -127,7 +125,7 @@ def estimate_gof_resolution_1d(
     model_1d: torch.Tensor,
     *,
     defocus_um: float,
-    voltage_kev: float,
+    voltage_kv: float,
     window_cycles: float = 1.0,
     cc_threshold: float = 0.5,
 ) -> GofResolution1DResult:
@@ -135,7 +133,7 @@ def estimate_gof_resolution_1d(
     residual_1d = residual_1d.reshape(-1)
     spatial_freq = spatial_freq.reshape(-1).to(device=residual_1d.device)
     model_1d = model_1d.reshape(-1).to(device=residual_1d.device)
-    period = ctf2_period_s2(defocus_um, voltage_kev)
+    period = ctf2_period_s2(defocus_um, voltage_kv)
     r = moving_window_pearson(
         residual_1d,
         model_1d,
@@ -148,7 +146,7 @@ def estimate_gof_resolution_1d(
     fit_res = interpolate_cc_drop_angstroms(spacing[valid], r[valid], cc_threshold)
     return GofResolution1DResult(
         fit_res_A=fit_res,
-        thickness_from_node_A=thickness_from_first_node_angstroms(fit_res, voltage_kev),
+        thickness_from_node_A=thickness_from_first_node_angstroms(fit_res, voltage_kv),
         spacing_A=spacing[valid],
         window_pearson_r=r[valid],
     )
@@ -181,7 +179,7 @@ def simulate_thin_power_1d(
     *,
     n_samples: int,
     defocus_um: float,
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast: float,
     pixel_spacing_angstroms: float,
@@ -196,7 +194,7 @@ def simulate_thin_power_1d(
     """
     ctf = calculate_ctf_1d(
         defocus=defocus_um,
-        voltage=voltage_kev,
+        voltage=voltage_kv,
         spherical_aberration=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         phase_shift=phase_shift_deg,
@@ -212,7 +210,7 @@ def simulate_thin_abs_ctf_1d(
     *,
     n_samples: int,
     defocus_um: float,
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast: float,
     pixel_spacing_angstroms: float,
@@ -227,7 +225,7 @@ def simulate_thin_abs_ctf_1d(
     """
     ctf = calculate_ctf_1d(
         defocus=defocus_um,
-        voltage=voltage_kev,
+        voltage=voltage_kv,
         spherical_aberration=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         phase_shift=phase_shift_deg,
@@ -244,7 +242,7 @@ def simulate_thickness_abs_ctf_1d(
     n_samples: int,
     thickness_angstroms: float,
     defocus_um: float,
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast: float,
     pixel_spacing_angstroms: float,
@@ -261,7 +259,7 @@ def simulate_thickness_abs_ctf_1d(
         return_power_spectrum=False,
         sample_thickness_angstrom=thickness_angstroms,
         defocus=defocus_um,
-        voltage=voltage_kev,
+        voltage=voltage_kv,
         spherical_aberration=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         phase_shift=phase_shift_deg,
@@ -295,7 +293,7 @@ def estimate_gof_by_cycles(
     spatial_freq: torch.Tensor,
     model_1d: torch.Tensor,
     *,
-    voltage_kev: float,
+    voltage_kv: float,
     equalize: bool = True,
     cycles_per_window: float = 1.0,
     cc_threshold: float = 0.5,
@@ -350,7 +348,7 @@ def estimate_gof_by_cycles(
     fit_res = interpolate_cc_drop_angstroms(spacing, cc, cc_threshold)
     return GofResolution1DResult(
         fit_res_A=fit_res,
-        thickness_from_node_A=thickness_from_first_node_angstroms(fit_res, voltage_kev),
+        thickness_from_node_A=thickness_from_first_node_angstroms(fit_res, voltage_kv),
         spacing_A=spacing,
         window_pearson_r=cc,
     )
@@ -361,7 +359,7 @@ def simulate_thickness_power_1d(
     n_samples: int,
     thickness_angstroms: float,
     defocus_um: float,
-    voltage_kev: float,
+    voltage_kv: float,
     spherical_aberration_mm: float,
     amplitude_contrast: float,
     pixel_spacing_angstroms: float,
@@ -378,7 +376,7 @@ def simulate_thickness_power_1d(
         return_power_spectrum=True,
         sample_thickness_angstrom=thickness_angstroms,
         defocus=defocus_um,
-        voltage=voltage_kev,
+        voltage=voltage_kv,
         spherical_aberration=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         phase_shift=phase_shift_deg,

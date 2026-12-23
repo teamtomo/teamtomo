@@ -19,7 +19,7 @@ class CTF:
     ----------
     defocus_um : torch.Tensor
         Defocus in micrometers, positive is underfocused.
-    voltage_kev : torch.Tensor
+    voltage_kv : torch.Tensor
         Acceleration voltage in kilovolts (kV).
     spherical_aberration_mm : torch.Tensor
         Spherical aberration in millimeters (mm).
@@ -47,7 +47,7 @@ class CTF:
     """
 
     defocus_um: torch.Tensor
-    voltage_kev: torch.Tensor
+    voltage_kv: torch.Tensor
     spherical_aberration_mm: torch.Tensor
     amplitude_contrast_fraction: torch.Tensor
     phase_shift_degrees: torch.Tensor
@@ -79,6 +79,21 @@ class CTF:
             raise ValueError(
                 f"CTF parameter shapes do not broadcast: {shapes}"
             ) from error
+
+    def to_dict(self) -> dict[str, float | list | None]:
+        """The parameters as plain Python values, for JSON or YAML.
+
+        Returns
+        -------
+        dict[str, float | list | None]
+            Every field by name: a float for a scalar, a (nested) list for a
+            tensor with dimensions, and None for an unknown `envelope_B`.
+        """
+        return {
+            parameter.name: None if value is None else value.tolist()
+            for parameter in fields(self)
+            for value in [getattr(self, parameter.name)]
+        }
 
     def to(self, device: torch.device | str) -> "CTF":
         """A new CTF with every tensor on the device.
