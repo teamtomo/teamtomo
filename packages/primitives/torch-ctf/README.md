@@ -45,6 +45,12 @@ antisymmetric phase from beam tilt and odd Zernikes. Odd aberrations multiply th
 real CTF by `exp(+i chi_a)` as in RELION, so beam tilt and odd Zernike
 coefficients mean the same as they do there.
 
+### Unreleased
+
+- `CTF`, a dataclass of CTF parameters with astigmatism, is new. It replaces the
+  `CTF` model of `torch-ctf-estimation`, so that estimation results and the
+  packages that use them share one type.
+
 ### Changed in 0.7.0
 
 Before 0.7.0 the CTF had the opposite sign: `-sin(chi)`, starting at
@@ -75,9 +81,6 @@ Also changed in 0.7.0:
 - `calculate_ctfp_and_ctfq_2d` with `discontinuity_angle=0` now makes the
   `kx = 0` column Hermitian, as intended. It reads the frequency grid as
   `[ky, kx]`; before, it read it the wrong way round and changed nothing.
-- `CTF`, a dataclass of CTF parameters, is new. It replaces the `CTF` model of
-  `torch-ctf-estimation`, so that estimation results and the packages that use
-  them share one type.
 
 ## CTF parameters
 

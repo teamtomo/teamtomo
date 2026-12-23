@@ -10,7 +10,10 @@ class CTF:
     """CTF parameters of an image, or of a stack of images such as a tilt series.
 
     Every parameter is a tensor: a scalar for one image, or one value per image,
-    e.g. `(n_tilts,)` for a tilt series. Scalars are shared by all images.
+    e.g. `(n_tilts,)` for a tilt series. Scalars are shared by all images. Floats
+    and sequences are converted to tensors, on the device of `defocus_um` when it
+    is a tensor; tensors are kept as they are, so gradients flow through them. The
+    shapes must broadcast against each other.
 
     Attributes
     ----------
@@ -25,7 +28,10 @@ class CTF:
     phase_shift_degrees : torch.Tensor
         Angle of phase shift applied to CTF in degrees.
     envelope_B : torch.Tensor | None
-        B-factor of the CTF envelope in Angströms squared (Å²), if known.
+        B-factor of the CTF envelope in Angströms squared (Å²), if known. The
+        envelope is `exp(-B s² / 4)` on the CTF, i.e. `exp(-B s² / 2)` on CTF² as
+        torch-ctf-estimation fits it, with `s` the spatial frequency in 1/Å; a
+        positive B damps high frequencies.
     astigmatism_um : torch.Tensor
         Astigmatism in micrometers, `(defocus_u - defocus_v) / 2`, so that
         `defocus_um` is the mean defocus. May be negative, which is the same as
@@ -50,6 +56,29 @@ class CTF:
     astigmatism_angle_degrees: torch.Tensor = field(
         default_factory=lambda: torch.tensor(0.0)
     )
+
+    def __post_init__(self) -> None:
+        """Make every parameter a tensor and check that their shapes broadcast."""
+        defocus = self.defocus_um
+        device = defocus.device if isinstance(defocus, torch.Tensor) else None
+        for parameter in fields(self):
+            value = getattr(self, parameter.name)
+            if value is not None and not isinstance(value, torch.Tensor):
+                value = torch.as_tensor(
+                    value, dtype=torch.get_default_dtype(), device=device
+                )
+                setattr(self, parameter.name, value)
+        shapes = {
+            parameter.name: tuple(value.shape)
+            for parameter in fields(self)
+            if (value := getattr(self, parameter.name)) is not None
+        }
+        try:
+            torch.broadcast_shapes(*shapes.values())
+        except RuntimeError as error:
+            raise ValueError(
+                f"CTF parameter shapes do not broadcast: {shapes}"
+            ) from error
 
     def to(self, device: torch.device | str) -> "CTF":
         """A new CTF with every tensor on the device."""

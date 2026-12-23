@@ -896,3 +896,44 @@ def test_ctf_to(device, envelope_B):
         else:
             assert value.device.type == device
             assert value.shape == getattr(ctf, name).shape
+
+
+def test_ctf_converts_floats_and_sequences_to_tensors():
+    ctf = CTF(
+        defocus_um=[2.0, 2.1, 2.2],
+        voltage_kev=300,
+        spherical_aberration_mm=2.7,
+        amplitude_contrast_fraction=0.07,
+        phase_shift_degrees=0.0,
+    )
+    for name, value in vars(ctf).items():
+        if name == "envelope_B":
+            assert value is None
+        else:
+            assert isinstance(value, torch.Tensor)
+            assert value.dtype == torch.get_default_dtype()
+    assert ctf.defocus_um.shape == (3,)
+    assert ctf.to("meta").voltage_kev.device.type == "meta"
+
+
+def test_ctf_keeps_tensors_and_their_gradients():
+    defocus = torch.tensor([2.0, 2.1], requires_grad=True)
+    ctf = CTF(
+        defocus_um=defocus,
+        voltage_kev=300.0,
+        spherical_aberration_mm=2.7,
+        amplitude_contrast_fraction=0.07,
+        phase_shift_degrees=0.0,
+    )
+    assert ctf.defocus_um is defocus
+
+
+def test_ctf_rejects_shapes_that_do_not_broadcast():
+    with pytest.raises(ValueError, match="do not broadcast"):
+        CTF(
+            defocus_um=torch.tensor([2.0, 2.1, 2.2]),
+            voltage_kev=torch.tensor([300.0] * 5),
+            spherical_aberration_mm=2.7,
+            amplitude_contrast_fraction=0.07,
+            phase_shift_degrees=0.0,
+        )
