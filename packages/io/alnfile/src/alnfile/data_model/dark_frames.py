@@ -11,9 +11,11 @@ class DarkFrameInfo(BaseModel):
     Attributes
     ----------
     section_idx : int
-        Zero-indexed position in original acquisition order (pre-filtering).
+        Zero-indexed position in the tilt series sorted by tilt angle, dark images
+        included.
     val2 : int
-        One-indexed position.
+        Image number in the raw tilt stack, counted from the same number (0 or 1,
+        depending on the AreTomo version) as ``sec`` in the global alignments.
     angle : float
         Nominal tilt angle for the excluded image (degrees).
     """
