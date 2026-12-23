@@ -26,6 +26,7 @@ product taps. Edge handling mirrors the torch path of this package:
 """
 
 from std.math import floor
+from std.sys.info import _is_sm_9x_or_newer
 
 from layout.tile_layout import TensorLayout
 
@@ -39,6 +40,7 @@ from _common import (
     _add,
     _cubic_kernel,
     _cubic_kernel_derivative,
+    _add_vector,
     _stride,
 )
 
@@ -408,11 +410,105 @@ def _sample_backward_channels[
     c: Int,
     st: Stencil[ndim, interp],
     mut gc: Array[Float32, 3],
+    vector: Int,
 ):
+    """`vector`: see `_vector_width`; 0 for one atomic per float."""
+    comptime if grad_image_needed and _vectors_scatter[atomic]():
+        if vector != 0:
+            if vector == 4:
+                _scatter_pixels[ndim, interp, atomic, 4, W](
+                    grad_out, go, gstep, grad_img, c, st
+                )
+            else:
+                _scatter_pixels[ndim, interp, atomic, 2, W](
+                    grad_out, go, gstep, grad_img, c, st
+                )
+            comptime if grad_coords_needed:
+                for ch in range(c):
+                    _sample_backward_taps[ndim, interp, atomic, False, True, W](
+                        img, grad_out, grad_img, go + ch * gstep, ch * cstride, st, gc
+                    )
+            return
     for ch in range(c):
         _sample_backward_taps[
             ndim, interp, atomic, grad_image_needed, grad_coords_needed, W
         ](img, grad_out, grad_img, go + ch * gstep, ch * cstride, st, gc)
+
+
+# ---------------------------------------------------------------------------
+# Vector reductions of a channels-last image gradient (NVIDIA sm_90+)
+#
+# A channels-last image keeps a pixel's channels in one run of `c * W` floats.
+# One float atomic per tap per channel packs a point's atomics onto few L2
+# sectors, where atomics to one sector serialise: that made scattering a
+# channels-last gradient ~1.5x slower than a planar one on an RTX 6000 Ada.
+# sm_90+ can add 2 or 4 floats in one reduction (`_red_add_vector`), so the run
+# is added `vector` floats at a time: a quarter (or half) the atomics. Ada and
+# older have no vector float atomics; there `_layouts.copies` copies the image
+# instead when only its gradient is needed. The CPU's partitioned scatter, which
+# adds without atomics, takes the same path with plain vector adds.
+# ---------------------------------------------------------------------------
+
+
+@always_inline
+def _vectors_scatter[atomic: Bool]() -> Bool:
+    """Whether a scatter adds a pixel's channels as vectors (see above)."""
+    return not atomic or _is_sm_9x_or_newer()
+
+
+@always_inline
+def _vector_width[
+    IL: TensorLayout, //, ndim: Int
+](grad_img: Tensor[IL], p: InterpParams) -> Int:
+    """4 or 2 if the image gradient's pixels can take vector reductions, else 0.
+
+    It can when it is channels-last with more than one channel (channel stride
+    one voxel), the run of `c * inner` floats is a multiple of the width, and
+    every tap's address is aligned to it: the base address and every spatial
+    stride (in floats) a multiple of the width.
+    """
+    if p.c < 2 or _stride[0](grad_img) != 1:
+        return 0
+    var run = p.c * p.inner
+    var address = Int(grad_img.ptr.unsafe_offset(0))
+    comptime for halvings in range(2):
+        comptime width = 4 >> halvings
+        if run % width == 0 and address % (4 * width) == 0:
+            var aligned = True
+            comptime for a in range(ndim):
+                if (_stride[4 - ndim + a](grad_img) * p.inner) % width != 0:
+                    aligned = False
+            if aligned:
+                return width
+    return 0
+
+
+@always_inline
+def _scatter_pixels[
+    ndim: Int, interp: Int, atomic: Bool, VEC: Int, W: Int
+](
+    grad_out: F32Ptr,
+    go: Int,
+    gstep: Int,
+    grad_img: F32Ptr,
+    c: Int,
+    st: Stencil[ndim, interp],
+):
+    """`grad_img[tap's pixel] += grad_out[go] * weight`, `VEC` floats at a time.
+
+    Float `j` of a pixel's run is part `j % W` of channel `j // W`.
+    """
+    for j0 in range(0, c * W, VEC):
+        var g = SIMD[DType.float32, VEC](0)
+        comptime for k in range(VEC):
+            var j = j0 + k
+            g[k] = grad_out[unsafe_offset=(go + (j // W) * gstep) * W + j % W]
+        comptime for i in range(st.NT):
+            _add_vector[atomic, VEC](
+                grad_img,
+                st.offset[i]() * W + j0,
+                g * SIMD[DType.float32, VEC](st.weight[i]()),
+            )
 
 
 @always_inline
@@ -453,19 +549,22 @@ def _sample_backward_impl[
         var go = s * _stride[0](grad_out)
         var gstep = _stride[1](grad_out)
         var gimg_p = grad_img.ptr
+        var vector = 0
+        comptime if grad_image_needed and _vectors_scatter[atomic]():
+            vector = _vector_width[ndim](grad_img, p)
         comptime if W == 0:
             if p.inner == 2:
                 _sample_backward_channels[
                     ndim, interp, atomic, grad_image_needed, grad_coords_needed, 2
-                ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc)
+                ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc, vector)
             else:
                 _sample_backward_channels[
                     ndim, interp, atomic, grad_image_needed, grad_coords_needed, 1
-                ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc)
+                ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc, vector)
         else:
             _sample_backward_channels[
                 ndim, interp, atomic, grad_image_needed, grad_coords_needed, W
-            ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc)
+            ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc, vector)
     comptime if grad_coords_needed:
         comptime for a in range(ndim):
             grad_coords[unsafe_offset=s * ndim + a] = gc[a]

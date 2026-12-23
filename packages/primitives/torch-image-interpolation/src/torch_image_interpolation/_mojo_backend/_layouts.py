@@ -82,7 +82,9 @@ CONTIGUOUS = Strided(None, None, None)
 #: point. On Metal and the CPU in place was faster at every size. A backward
 #: launch writing only the image gradient copies at any number of points: at
 #: 1M points fwd+bwd took 3.64 ms in place against 2.54 ms copied (7.44 against
-#: 5.35 ms the other way round with the coordinates' gradient too).
+#: 5.35 ms the other way round with the coordinates' gradient too). That was on
+#: sm_89, which scatters one float atomic per channel; sm_90+ adds a pixel's
+#: channels as one vector reduction (`_mojo/_interp.mojo`), unmeasured there.
 PACK_BICUBIC_DEVICES = ("cuda",)
 PACK_BICUBIC_PIXELS_PER_POINT = 9.3
 
