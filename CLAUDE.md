@@ -74,3 +74,8 @@ Branch from `main` on a fork and open the PR against `teamtomo/teamtomo`.
 Run pre-commit and the affected packages' tests first. Keep the description
 short: what changed, why, and anything a reviewer must know (for a kernel
 change, which GPUs you tested on).
+
+Write the title and description as in
+[.claude/skills/pr-description/SKILL.md](.claude/skills/pr-description/SKILL.md),
+and review a change as in
+[.claude/skills/pr-review/SKILL.md](.claude/skills/pr-review/SKILL.md).
