@@ -119,8 +119,40 @@ def _feature_info(name: str) -> FeatureInfo:
     )
 
 
-FEATURES: dict[str, FeatureInfo] = {name: _feature_info(name) for name in _FEATURES}
+# feature: (description, the feature it is the complement of)
+_COMPLEMENTS: dict[str, tuple[str, str]] = {
+    "sample": (
+        "The sample (lamella or cell): every voxel easymode's void network does "
+        "not mark as void, i.e. 1 - p(void)",
+        "void",
+    ),
+}
+
+
+def _complement_info(name: str) -> FeatureInfo:
+    description, of = _COMPLEMENTS[name]
+    base = _feature_info(of)
+    return FeatureInfo(
+        name=name,
+        description=description,
+        model=f"1 - {base.model}",
+        pixel_spacing=base.pixel_spacing,
+        default_threshold=1.0 - base.default_threshold,
+        citation=base.citation,
+        url=base.url,
+    )
+
+
+FEATURES: dict[str, FeatureInfo] = {
+    **{name: _feature_info(name) for name in _FEATURES},
+    **{name: _complement_info(name) for name in _COMPLEMENTS},
+}
 """Every feature ``torch-segment-tomogram`` can segment."""
+
+
+def complement_of(feature: str) -> str | None:
+    """The feature whose probabilities ``feature`` is one minus, if any."""
+    return _COMPLEMENTS[feature][1] if feature in _COMPLEMENTS else None
 
 
 def get_feature(feature: str) -> tuple[FeatureInfo, ModelSpec]:
@@ -129,4 +161,5 @@ def get_feature(feature: str) -> tuple[FeatureInfo, ModelSpec]:
         raise ValueError(
             f"unknown feature {feature!r}; valid features: {', '.join(FEATURES)}"
         )
-    return FEATURES[feature], get_model_spec(feature, _FEATURES[feature][1])
+    base = complement_of(feature) or feature
+    return FEATURES[feature], get_model_spec(base, _FEATURES[base][1])
