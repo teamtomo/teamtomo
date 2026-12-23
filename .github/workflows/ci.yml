@@ -56,7 +56,8 @@ jobs:
   test:
     name: Test All Packages | Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The nightly and manual runs add the slow tests: 48 of them took 40 min locally.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 120 || 30 }}
     strategy:
       fail-fast: false
       matrix:
