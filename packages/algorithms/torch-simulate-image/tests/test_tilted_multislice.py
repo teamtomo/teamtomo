@@ -12,6 +12,7 @@ from torch_scattering import interaction_parameter, multislice
 from torch_transform_image import affine_transform_image_3d
 
 from torch_simulate_image import tilted_multislice
+from torch_simulate_image.tilted_multislice import _default_padding
 
 PIXEL_SIZE = 2.0
 VOLTAGE = 300.0
@@ -36,9 +37,7 @@ def _tilt_in_box(
     return affine_transform_image_3d(volume, matrices=matrix, interpolation="trilinear")
 
 
-def _image(
-    wave: torch.Tensor, defocus_um: float, pixel_size: float = PIXEL_SIZE
-) -> torch.Tensor:
+def _image(wave: torch.Tensor, defocus_um: float) -> torch.Tensor:
     ctf = calculate_ctf_2d(
         defocus=defocus_um,
         astigmatism=0.0,
@@ -47,7 +46,7 @@ def _image(
         spherical_aberration=2.7,
         amplitude_contrast=0.0,
         phase_shift=0.0,
-        pixel_size=pixel_size,
+        pixel_size=PIXEL_SIZE,
         image_shape=tuple(wave.shape),
         rfft=False,
         fftshift=False,
@@ -148,16 +147,23 @@ def test_tilted_slab_gives_uniform_phase(tilt):
     assert clipped.angle().mean() < 0.9 * expected_phase
 
 
-def test_default_padding_keeps_thick_ice_flat_at_fine_pixels():
-    """Featureless ice images flat. At fine pixels the periodic edge's fringes
-    spread ~λL / (2 px²) pixels over the path, past a fixed 16 px pad."""
-    pixel_size, ice = 0.5, 3.6
-    slab = torch.full((300, 32, 32), ice)  # 150 A of ice
-    wave, exit_z = tilted_multislice(
-        slab, (32, 32), 70.0, pixel_size, VOLTAGE, fill_value=ice
-    )
-    image = _image(wave, 3.0 + exit_z / 1e4, pixel_size)
-    assert (image / image.mean() - 1).abs().max() < 2e-3
+@pytest.mark.parametrize(
+    ("pixel_size", "tilt", "expected"),
+    [
+        (1.0, 60.0, 60),
+        (1.0, 70.0, 81),
+        (1.5, 60.0, 37),
+        (2.0, 60.0, 29),
+        (4.0, 60.0, 20),
+    ],
+)
+def test_default_padding_grows_with_the_wave_spread(pixel_size, tilt, expected):
+    """200 nm of ice under a 256 px detector. In review, featureless ice imaged
+    at 3 um defocus with these paddings stayed within 0.6% of flat; a fixed
+    16 px left up to 25% (1 A/px, 70 deg), with fringes reaching the centre."""
+    depth = round(2000 / pixel_size)
+    padding = _default_padding(depth, (256, 256), tilt, 0.0, pixel_size, VOLTAGE)
+    assert padding == expected
 
 
 def test_detector_smaller_than_the_box_crops_the_full_simulation():

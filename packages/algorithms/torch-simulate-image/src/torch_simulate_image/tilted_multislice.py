@@ -130,18 +130,17 @@ def tilted_multislice(
     centre = dft_center((d, h, w), rfft=False, fftshift=True, device=device)
     centre = centre.to(real_dtype)
 
-    rotation = (Rz(float(detector_rotation_deg)) @ Ry(float(tilt_deg)))[:3, :3]
     # columns: the volume-frame directions of the detector z, y and x axes
-    inverse_rotation = rotation.T.to(device=device, dtype=real_dtype)
+    inverse_rotation = _inverse_rotation(tilt_deg, detector_rotation_deg).to(
+        device=device, dtype=real_dtype
+    )
     beam = inverse_rotation[:, 0]
-    wavelength = calculate_relativistic_electron_wavelength(voltage * 1e3) * 1e10
+    wavelength = _wavelength(voltage)
 
     if padding is None:
-        unpadded = _plane_origin(centre, inverse_rotation, detector_shape, 0)
-        first, last = _slab_slice_range(unpadded, beam, d)
-        path_length = (last - first + 1) * pixel_size
-        spread = wavelength * path_length / (2 * pixel_size**2)
-        padding = _MIN_PADDING + math.ceil(spread)
+        padding = _default_padding(
+            d, detector_shape, tilt_deg, detector_rotation_deg, pixel_size, voltage
+        )
     plane_origin = _plane_origin(centre, inverse_rotation, detector_shape, padding)
     height, width = plane_origin.shape[:2]
 
@@ -193,6 +192,40 @@ def tilted_multislice(
 
     exit_wave = wave[padding : padding + detector_h, padding : padding + detector_w]
     return exit_wave, (last + 1) * pixel_size
+
+
+def _inverse_rotation(
+    tilt_deg: float | int, detector_rotation_deg: float | int
+) -> torch.Tensor:
+    rotation = Rz(float(detector_rotation_deg)) @ Ry(float(tilt_deg))
+    return rotation[:3, :3].T
+
+
+def _wavelength(voltage: float) -> float:
+    """Relativistic electron wavelength in Angstroms, voltage in kilovolts."""
+    return calculate_relativistic_electron_wavelength(voltage * 1e3) * 1e10
+
+
+def _default_padding(
+    depth: int,
+    detector_shape: tuple[int, int],
+    tilt_deg: float | int,
+    detector_rotation_deg: float | int,
+    pixel_size: float,
+    voltage: float,
+) -> int:
+    """16 px plus how far a wave at Nyquist spreads sideways over the path.
+
+    The spread is ``λL / (2 * pixel_size**2)`` pixels, with ``L`` the slab's
+    path through the unpadded field of view.
+    """
+    inverse_rotation = _inverse_rotation(tilt_deg, detector_rotation_deg)
+    centre = torch.tensor([depth // 2, 0.0, 0.0])  # only z matters for the path
+    unpadded = _plane_origin(centre, inverse_rotation, detector_shape, 0)
+    first, last = _slab_slice_range(unpadded, inverse_rotation[:, 0], depth)
+    path_length = (last - first + 1) * pixel_size
+    spread = _wavelength(voltage) * path_length / (2 * pixel_size**2)
+    return _MIN_PADDING + math.ceil(spread)
 
 
 def _validate(
