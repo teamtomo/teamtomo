@@ -5628,7 +5628,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "einops" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "torch" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
     { name = "torch-estimate-tomogram-misalignment", editable = "packages/algorithms/torch-estimate-tomogram-misalignment" },

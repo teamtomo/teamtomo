@@ -13,8 +13,9 @@ if TYPE_CHECKING:
     from torch_tilt_series import TiltSeries
 
 # subvolume reconstruction as the pretrained networks saw it in training:
-# 2x oversampled, no CTF, Fourier weights clamped at 1, no gridding correction
-RECONSTRUCTION_KWARGS = {"weighting": "clamped", "gridding_correction": False}
+# 2x oversampled, no CTF, Fourier weights clamped at 1 (the only behaviour of
+# _reconstruct_subvolume), no gridding correction
+RECONSTRUCTION_KWARGS = {"gridding_correction": False}
 
 
 @dataclass
