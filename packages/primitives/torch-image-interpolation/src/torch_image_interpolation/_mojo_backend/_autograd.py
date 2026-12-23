@@ -97,7 +97,12 @@ class SampleFunction(torch.autograd.Function):
         # unless it scatters an image gradient into the image's own layout, which
         # the forward may have copied out of (see `_layouts.copies`).
         in_place = ctx.needs_input_grad[0] and not _layouts.copies(
-            image, coords.shape[0], ndim, interp, scatters=True
+            image,
+            coords.shape[0],
+            ndim,
+            interp,
+            grad_image=True,
+            grad_coords=ctx.needs_input_grad[1],
         )
         ctx.save_for_backward(image if in_place else read, coords)
         ctx.ndim = ndim

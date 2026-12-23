@@ -15,6 +15,8 @@ merge (a channel-first grid ``(ndim, h, w)`` permuted to ``(h, w, ndim)`` does)
 and a copy otherwise (e.g. a batch with its axes swapped).
 """
 
+import math
+
 import pytest
 import torch
 from _interpolation_cases import (
@@ -128,8 +130,9 @@ def _adjacent_images():
     + [(name, False) for name in _adjacent_images()],
 )
 def test_only_sparse_images_are_packed(monkeypatch, device, n, name, sparse):
-    """At any number of points, once for the forward and the backward launch."""
+    """At many points (500, not 10, for 240-480 pixels), once for both launches."""
     image = (_sparse_images() if sparse else _adjacent_images())[name]
+    packed = sparse and n == 500
     coords = spilling_coords(2, (n,), 1, 0.0, shape=image.shape[-2:])
     results = {}
     launches = _spy_launches(monkeypatch)
@@ -144,18 +147,23 @@ def test_only_sparse_images_are_packed(monkeypatch, device, n, name, sparse):
     close(results["reference"][1], results["mojo"][1], rtol=1e-3, atol=1e-3)
     assert [launch[0] for launch in launches] == ["sample_forward", "sample_backward"]
     (_, fwd, _), (_, bwd, _) = launches
-    assert _same_memory(fwd[0], img) != sparse
-    assert fwd[0].is_contiguous() == sparse
+    assert _same_memory(fwd[0], img) != packed
+    assert fwd[0].is_contiguous() == packed
     assert _same_memory(fwd[0], bwd[0])
 
 
 @pytest.mark.parametrize("device", MOJO_DEVICES)
-@pytest.mark.parametrize("image_grad", [False, True])
+@pytest.mark.parametrize(
+    ("image_grad", "coords_grad"), [(False, True), (True, True), (True, False)]
+)
 @pytest.mark.parametrize(("n", "packed"), [(10, False), (500, True)])
-def test_bicubic_gather_packs_channels_last(monkeypatch, device, image_grad, n, packed):
-    """At enough points, and not for the launch that scatters an image gradient.
+def test_bicubic_gather_packs_channels_last(
+    monkeypatch, device, image_grad, coords_grad, n, packed
+):
+    """The forward at enough points; the backward if only the image needs a gradient.
 
-    Only CUDA does so; here every device is made to.
+    With the coordinates' gradient too, the backward scatters the image gradient
+    in place. Only CUDA packs; here every device is made to.
     """
     monkeypatch.setattr(_layouts, "PACK_BICUBIC_DEVICES", (device,))
     image = _adjacent_images()["channels-last"]
@@ -164,20 +172,26 @@ def test_bicubic_gather_packs_channels_last(monkeypatch, device, image_grad, n, 
     launches = _spy_launches(monkeypatch)
     for backend, dev in (("reference", "cpu"), ("mojo", device)):
         img = on_device(image.detach(), dev).requires_grad_(image_grad)
-        crd = coords.detach().to(dev).requires_grad_(True)
+        crd = coords.detach().to(dev).requires_grad_(coords_grad)
         with use_backend(backend):
             out = SAMPLE[2](img, crd, interpolation="bicubic")
         out.sum().backward()
-        results[backend] = [out.detach().cpu(), crd.grad.cpu()]
-        if image_grad:
-            results[backend].append(img.grad.cpu())
+        results[backend] = [out.detach().cpu()]
+        results[backend] += [t.grad.cpu() for t in (img, crd) if t.requires_grad]
     for expected, actual in zip(results["reference"], results["mojo"], strict=True):
         close(expected, actual, rtol=1e-3, atol=1e-3)
     (_, fwd, _), (_, bwd, _) = launches
     assert fwd[0].is_contiguous() == packed
-    if image_grad:
+    if image_grad and coords_grad:
         assert _same_memory(bwd[0], img)
         assert img.grad.stride() == img.stride()
+    elif image_grad:
+        assert bwd[0].is_contiguous()
+        # the kernel's gradient is the copy's; autograd restrides it to the leaf's
+        assert bwd[3].is_contiguous()
+        assert img.grad.stride() == img.stride()
+        if packed:  # one copy for both
+            assert _same_memory(fwd[0], bwd[0])
     else:  # one copy for both
         assert _same_memory(fwd[0], bwd[0])
 
@@ -403,28 +417,68 @@ def test_strided_coordinates_or_samples_alone_are_unit_x():
     ],
 )
 def test_what_is_copied(layout, gather, scatter):
+    """At many points; ``scatter``: the backward writing both gradients."""
     image = _image_2d(layout)
     for interp in (0, 1, 2):
-        assert _layouts.copies(image, 10**6, 2, interp, scatters=False) == gather
-        assert _layouts.copies(image, 10**6, 2, interp, scatters=True) == scatter
+        for grads, expected in (((False, False), gather), ((True, True), scatter)):
+            got = _layouts.copies(
+                image, 10**6, 2, interp, grad_image=grads[0], grad_coords=grads[1]
+            )
+            assert got == expected
+
+
+def _fewest_points_that_copy(pixels, per_point):
+    return math.ceil(pixels / per_point)
+
+
+@pytest.mark.parametrize("interp", [0, 1, 2])
+@pytest.mark.parametrize("grad_coords", [False, True])
+def test_sparse_copy_threshold(interp, grad_coords):
+    """A sparse 2D image is read in place at few points, copied at many.
+
+    Unless the launch writes its gradient, which must be computed on a copy.
+    """
+    image = _image_2d("stepped", shape=(22, 50))
+    at = _fewest_points_that_copy(22 * 25, _layouts.SPARSE_PIXELS_PER_POINT[interp])
+
+    def copies(n, grad_image=False):
+        return _layouts.copies(
+            image, n, 2, interp, grad_image=grad_image, grad_coords=grad_coords
+        )
+
+    assert copies(at) and not copies(at - 1)
+    assert copies(1, grad_image=True)
+    volume = torch.zeros(2, 8, 8, 16)[..., ::2]
+    assert _layouts.copies(volume, 1, 3, interp, grad_image=False, grad_coords=False)
 
 
 def test_bicubic_copy_threshold(monkeypatch):
-    """A channels-last 2D image, bicubic, on a listed device, from enough points."""
-    image = _image_2d("channels-last", shape=(22, 25))
-    pixels = 22 * 25
-    per_point = _layouts.PACK_BICUBIC_PIXELS_PER_POINT
-    at = -(-pixels // per_point)  # the fewest points that copy
+    """A channels-last 2D image, bicubic, on a listed device.
 
-    def copies(n, interp=2, scatters=False):
-        return _layouts.copies(image, n, 2, interp, scatters=scatters)
+    The forward from enough points; the backward at any number if it writes the
+    image gradient but not the coordinates'.
+    """
+    image = _image_2d("channels-last", shape=(22, 25))
+    at = _fewest_points_that_copy(22 * 25, _layouts.PACK_BICUBIC_PIXELS_PER_POINT)
+
+    def copies(n, interp=2, grad_image=False, grad_coords=False):
+        return _layouts.copies(
+            image, n, 2, interp, grad_image=grad_image, grad_coords=grad_coords
+        )
 
     assert not copies(10**6)  # not a listed device
+    assert not copies(1, grad_image=True)
     monkeypatch.setattr(_layouts, "PACK_BICUBIC_DEVICES", ("cpu",))
     assert copies(at) and not copies(at - 1)
     assert not copies(10**6, interp=1)  # bilinear
-    assert not copies(10**6, scatters=True)  # the gradient is scattered in place
-    assert not _layouts.copies(_image_2d("transposed"), 10**6, 2, 2, scatters=False)
+    # the gradient is scattered in place, unless only the image needs one
+    assert not copies(10**6, grad_image=True, grad_coords=True)
+    assert copies(1, grad_image=True)
+    assert not copies(1, interp=1, grad_image=True)
+    transposed = _image_2d("transposed")
+    assert not _layouts.copies(
+        transposed, 10**6, 2, 2, grad_image=True, grad_coords=False
+    )
 
 
 @pytest.mark.parametrize(

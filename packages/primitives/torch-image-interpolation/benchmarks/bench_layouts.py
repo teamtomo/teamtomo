@@ -3,21 +3,28 @@
 ``_mojo_backend/_layouts.py`` copies a few image layouts to contiguous memory
 before a sample, where that measured faster than reading them in place. This
 script times both on the device at hand, over the number of points, so that
-the thresholds there (``PACK_BICUBIC_PIXELS_PER_POINT``, and which devices
-``PACK_BICUBIC_DEVICES`` lists) can be checked or re-derived:
+the thresholds there (``SPARSE_PIXELS_PER_POINT``,
+``PACK_BICUBIC_PIXELS_PER_POINT``, and which devices ``PACK_BICUBIC_DEVICES``
+lists) can be checked or re-derived:
 
 - ``stepped``: a ``(c, h, w)`` view of every other pixel of a larger image, in
-  which no voxel has a neighbour next to it in memory. Always copied today.
+  which no voxel has a neighbour next to it in memory. Copied from 1 point per
+  ``SPARSE_PIXELS_PER_POINT`` pixels.
 - ``channels-last``: a ``(c, h, w)`` view of an ``(h, w, c)`` image, sampled
   bicubically. Copied on the listed devices from 1 point per
-  ``PACK_BICUBIC_PIXELS_PER_POINT`` pixels.
+  ``PACK_BICUBIC_PIXELS_PER_POINT`` pixels, and whenever only the image needs a
+  gradient.
 
 Each row times ``sample_image_2d`` (Mojo backend) with the layout read in
 place and with the copy forced, the copy included: wall time per call after
 the device is synchronised, the median of ``--repeats`` calls. Output is CSV
 (``layout, interp, phase, points, pixels_per_point, in_place_ms, copied_ms``).
-``--backward`` also times forward+backward with a coordinate gradient (a
-gather in both passes; the copy is shared).
+``--backward`` also times forward+backward with the gradient of the
+coordinates (``grad_coords``: a gather in both passes, the copy shared), of the
+image (``grad_image``: the backward scatters it) and of both
+(``grad_image_coords``), the last two for the channels-last image only (a
+stepped image's gradient is always computed on a copy). A copied image's
+gradient is the copy's: contiguous.
 
 Usage:
 
@@ -103,14 +110,21 @@ def main(argv: list[str] | None = None) -> int:
         for interp in interps:
             for n in map(int, args.points.split(",")):
                 coords = torch.rand(n, 2, device=device) * (args.size - 1)
-                phases = ["forward"] + (["forward_backward"] if args.backward else [])
+                phases = ["forward"]
+                if args.backward:
+                    phases += ["grad_coords"]
+                    # a stepped image's gradient can't take its strides: copied
+                    if name != "stepped":
+                        phases += ["grad_image", "grad_image_coords"]
                 for phase in phases:
 
                     def run(image=image, coords=coords, interp=interp, phase=phase):
-                        crd = coords.requires_grad_(phase != "forward")
-                        out = sample_image_2d(image, crd, interpolation=interp)
+                        img = image.detach().requires_grad_("image" in phase)
+                        crd = coords.detach().requires_grad_("coords" in phase)
+                        out = sample_image_2d(img, crd, interpolation=interp)
                         if phase != "forward":
-                            torch.autograd.grad(out.sum(), crd)
+                            inputs = [t for t in (img, crd) if t.requires_grad]
+                            torch.autograd.grad(out.sum(), inputs)
 
                     row = []
                     for copy in (False, True):
