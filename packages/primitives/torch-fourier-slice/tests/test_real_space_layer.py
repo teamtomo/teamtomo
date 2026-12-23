@@ -153,6 +153,12 @@ def test_gridding_correction_rejects_crop_outside_the_box(crop):
         gridding_correction(16, "linear", crop=crop)
 
 
+@pytest.mark.parametrize("ndim", [0, 1, 4])
+def test_gridding_correction_rejects_unsupported_ndim(ndim):
+    with pytest.raises(ValueError, match="ndim"):
+        gridding_correction(16, "linear", ndim=ndim)
+
+
 def test_gridding_correction_rejects_unknown_interpolation():
     with pytest.raises(ValueError, match="interpolation"):
         gridding_correction(8, "nope")

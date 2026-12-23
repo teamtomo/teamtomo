@@ -49,6 +49,7 @@ def _kernel_transform(frequency: torch.Tensor, interpolation: str) -> torch.Tens
 def gridding_correction(
     sidelength: int,
     interpolation: str = "linear",
+    *,
     device: torch.device | str | None = None,
     ndim: int = 3,
     crop: int | None = None,
@@ -84,6 +85,8 @@ def gridding_correction(
         ``(n,) * ndim`` correction, ``n`` being ``crop`` or ``sidelength``,
         equal to 1 at the centre.
     """
+    if ndim not in (2, 3):
+        raise ValueError(f"ndim must be 2 or 3, got {ndim}")
     if crop is not None and not 1 <= crop <= sidelength:
         raise ValueError(f"crop must be in [1, {sidelength}], got {crop}")
     frequency = torch.fft.fftshift(torch.fft.fftfreq(sidelength, device=device))
