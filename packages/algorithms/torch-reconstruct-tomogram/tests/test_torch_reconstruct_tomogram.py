@@ -276,6 +276,18 @@ def test_reconstruct_subvolume_clamps_insertion_weights(tmp_path, monkeypatch):
     assert torch.allclose(sparsely_sampled, 0.25 * fully_sampled, atol=1e-6)
 
 
+def test_reconstruct_subvolume_is_differentiable_in_translations(tmp_path):
+    """Gradients flow back through the insertion to the tilt translations."""
+    tilt_series = make_tilt_series(tmp_path)
+    translations = torch.full((3, 2), 0.5, requires_grad=True)
+    tilt_series.sample_translations = translations
+    subvolume = reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8)
+    subvolume.pow(2).sum().backward()
+    assert translations.grad is not None
+    assert torch.isfinite(translations.grad).all()
+    assert translations.grad.abs().sum() > 0
+
+
 @pytest.mark.parametrize("function", ["subvolume", "tomogram"])
 @pytest.mark.parametrize("device", DEVICES)
 def test_preloaded_images_equal_images_from_disk(function, device, tmp_path):
