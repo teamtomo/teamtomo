@@ -31,15 +31,11 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
+      # No uv cache, as in the test job: the environment holds CUDA torch (4 GB),
+      # which restores no faster than uv downloads it.
       - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
-          # Saved only from main: PR-scoped caches are visible only to their PR, and
-          # 4 GB each, they pushed main's out of the 10 GB Actions cache limit.
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-          cache-dependency-glob: |
-            **/pyproject.toml
-            uv.lock
+          enable-cache: false
 
       - name: Install all workspace dependencies
         run: uv sync --all-packages --group dev --locked
