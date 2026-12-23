@@ -7,6 +7,7 @@ import pytest
 import tifffile
 from eerfile_test_data import VARIANTS, make_movie
 
+import eerfile
 from eerfile import _io
 from eerfile._tiff import EERFormatError, read_layout
 
@@ -39,6 +40,25 @@ def test_layout_matches_tifffile(tmp_path, variant, byteorder, integrated, whole
     )
     assert (layout.skipbits, layout.horzbits, layout.vertbits) == expected
     assert layout.single_strip
+
+
+@pytest.mark.parametrize("byteorder", "<>")
+@pytest.mark.parametrize("integrated", [False, True])
+@pytest.mark.parametrize("orientation", [None, 2, 8])
+def test_orientation(tmp_path, byteorder, integrated, orientation):
+    """The header has the orientation of the frames, which are read as stored."""
+    kwargs = {
+        "byteorder": byteorder,
+        "integrated_image": np.ones((24, 96), np.uint16) if integrated else None,
+    }
+    path, _ = make_movie(tmp_path / "m.eer", "65001", orientation=orientation, **kwargs)
+    expected = 1 if orientation is None else orientation
+    header = eerfile.read_header(path)
+    assert header.orientation == expected
+    assert header == eerfile.EERHeader.from_file(path)
+
+    untagged, _ = make_movie(tmp_path / "untagged.eer", "65001", **kwargs)
+    np.testing.assert_array_equal(eerfile.read(path), eerfile.read(untagged))
 
 
 def test_classic_tiff_and_strips(tmp_path):

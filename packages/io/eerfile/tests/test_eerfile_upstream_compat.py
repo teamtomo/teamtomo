@@ -2,11 +2,13 @@
 
 They mock tifffile and the frame reader, so they exercise the reference
 backend, which keeps 0.0.4's implementation; the autouse fixture selects it.
-They run unchanged but for one thing: ``read_frames`` now reads
-``series=0``, the EER frames without an integrated image stored before them.
+They run unchanged but for two things: ``read_frames`` now reads
+``series=0``, the EER frames without an integrated image stored before them, and
+the header has the orientation tag of the first frame, so its mocks are
+``MagicMock`` (which can be indexed).
 """
 
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 import pytest
@@ -259,7 +261,7 @@ class TestEERHeader:
     def test_eer_header_from_file(self, mock_tiff_file):
         """Test parsing EER header from file with dict metadata."""
         # Mock TiffFile with dict metadata (newer tifffile format)
-        mock_tiff = Mock()
+        mock_tiff = MagicMock()
         mock_tiff.eer_metadata = {
             "acquisitionID": "test_acquisition_123",
             "cameraName": "TestCamera",
@@ -294,7 +296,7 @@ class TestEERHeader:
     def test_eer_header_from_file_nested_dict(self, mock_tiff_file):
         """Test parsing EER header with nested dict structure."""
         # Mock TiffFile with nested dict metadata
-        mock_tiff = Mock()
+        mock_tiff = MagicMock()
         mock_tiff.eer_metadata = {
             "acquisitionID": "test_123",
             "numberOfFrames": "50",
@@ -319,7 +321,7 @@ class TestEERHeader:
     def test_eer_header_from_file_missing_fields(self, mock_tiff_file):
         """Test parsing EER header with missing optional fields."""
         # Mock TiffFile with minimal metadata
-        mock_tiff = Mock()
+        mock_tiff = MagicMock()
         mock_tiff.eer_metadata = {
             "numberOfFrames": "10",
             "sensorImageHeight": "128",
@@ -348,7 +350,7 @@ class TestEERHeader:
     def test_eer_header_from_file_items_list_structure(self, mock_tiff_file):
         """Test parsing EER header with items list structure (fallback case)."""
         # Mock TiffFile with items list structure (like XML items)
-        mock_tiff = Mock()
+        mock_tiff = MagicMock()
         mock_tiff.eer_metadata = {
             "items": [
                 {"name": "acquisitionID", "value": "test_items_123"},
@@ -378,7 +380,7 @@ class TestEERHeader:
     def test_eer_header_from_file_items_list_with_text(self, mock_tiff_file):
         """Test parsing EER header with items list using 'text' field."""
         # Mock TiffFile with items list using 'text' instead of 'value'
-        mock_tiff = Mock()
+        mock_tiff = MagicMock()
         mock_tiff.eer_metadata = {
             "item": [
                 {"name": "acquisitionID", "text": "test_text_123"},
@@ -413,7 +415,7 @@ class TestBasicFunctionality:
     def test_original_read_function(self, mock_tiff_file):
         """Test that the original read function still works."""
         mock_data = np.random.randint(0, 100, size=(10, 4, 4), dtype=np.uint16)
-        mock_tiff = Mock()
+        mock_tiff = MagicMock()
         mock_tiff.asarray.return_value = mock_data
         mock_tiff_file.return_value.__enter__.return_value = mock_tiff
 
