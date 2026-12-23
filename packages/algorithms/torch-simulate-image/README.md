@@ -43,6 +43,17 @@ ctf = CtfConfig(defocus_um=3.0 + exit_z / 1e4, voltage_kv=300.0)
 The tilt axis is **y**, as in `torch_tilt_series.TiltSeries`, so a reconstruction of the
 simulated tilt series shares a frame with the input volume.
 
+Propagators that need the tilted volume itself (`projection`, `firstborn` and `rytov` in
+`torch-scattering`) can use `tilt_volume`, which applies the same geometry as one resample
+inside the input's box. At high tilt that clips a thin box, so prefer
+`tilted_multislice` for multislice:
+
+```python
+from torch_simulate_image import tilt_volume
+
+tilted = tilt_volume(volume, tilt_deg=30.0, detector_rotation_deg=-5.0, fill_value=3.6)
+```
+
 The box sets the cost: slices grow as `d / cos(tilt) + w * tan(tilt)`, so a box only as
 thick as the specimen layer is the main saving. For particles beyond the detector to tilt
 into view at high tilt, make the box wider in x than the detector given as `detector_shape`; only beam paths

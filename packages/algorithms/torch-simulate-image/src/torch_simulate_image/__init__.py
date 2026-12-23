@@ -32,6 +32,7 @@ from torch_simulate_image.pipeline import (
     simulate_micrograph,
     simulate_micrograph_from_intensity,
 )
+from torch_simulate_image.tilt import tilt_volume
 from torch_simulate_image.tilted_multislice import tilted_multislice
 
 __all__ = [
@@ -55,5 +56,6 @@ __all__ = [
     "scale_to_expected_counts",
     "simulate_micrograph",
     "simulate_micrograph_from_intensity",
+    "tilt_volume",
     "tilted_multislice",
 ]
