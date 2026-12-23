@@ -64,6 +64,14 @@ result = estimate_ctf_and_thickness(image, optical, fitting, thickness)
 result.result2d, result.thickness1d, result.thickness_joint
 ```
 
+## Unreleased
+
+- `CTF` (`ctf_model` of the 1D results) is now `torch_ctf.CTF`, a dataclass,
+  instead of a pydantic model. It is still importable from
+  `torch_ctf_estimation.models`. It adds `astigmatism_um` and
+  `astigmatism_angle_degrees`, both 0 in the 1D results, which serialize as two
+  extra keys.
+
 ## Changed in 0.7.0
 
 - Requires `torch-ctf>=0.7.0` and `torch-grid-utils>=0.7.0`.

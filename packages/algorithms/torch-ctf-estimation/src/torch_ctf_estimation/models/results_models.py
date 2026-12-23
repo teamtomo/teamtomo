@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from torch_ctf import CTF
 from torch_cubic_spline_grids import CubicBSplineGrid1d, CubicCatmullRomGrid3d
 
 if TYPE_CHECKING:
@@ -38,27 +39,6 @@ class _GridSearch1DResult:
     test_B_values: torch.Tensor | None
     best_phase_shift: torch.Tensor | None = None
     test_phase_shift_values: torch.Tensor | None = None
-
-
-class CTF(BaseModel):
-    """CTF model."""
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-    defocus_um: torch.Tensor
-    voltage_kev: torch.Tensor
-    spherical_aberration_mm: torch.Tensor
-    amplitude_contrast_fraction: torch.Tensor
-    phase_shift_degrees: torch.Tensor
-    envelope_B: torch.Tensor | None = None
-
-    @field_serializer("*", mode="wrap")  # type: ignore[misc]
-    def _serialize_field(
-        self, value: Any, handler: SerializerFunctionWrapHandler
-    ) -> Any:
-        if isinstance(value, torch.Tensor):
-            return value.tolist()
-        return handler(value)
 
 
 class LinearDefocusModel(BaseModel):
@@ -500,7 +480,7 @@ class Defocus1DResults(BaseModel):
         Best cross-correlation for each entry of `test_defoci` (maximised over
         the other searched parameters).
     ctf_model : CTF
-        Final CTF parameters: defocus (µm), voltage (keV), spherical aberration
+        Final CTF parameters: defocus (µm), voltage (kV), spherical aberration
         (mm), amplitude contrast fraction, phase shift (degrees) and optional
         envelope B-factor (Å²).
     low_frequency_fit : float or None
@@ -549,5 +529,7 @@ class Defocus1DResults(BaseModel):
         if isinstance(value, torch.Tensor):
             return value.tolist()
         if isinstance(value, CubicBSplineGrid1d):
+            return value.to_dict()
+        if isinstance(value, CTF):
             return value.to_dict()
         return handler(value)

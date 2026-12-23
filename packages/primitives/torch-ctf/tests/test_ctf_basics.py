@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from torch_ctf import (
+    CTF,
     apply_odd_zernikes,
     calculate_additional_phase_shift,
     calculate_amplitude_contrast_equivalent_phase_shift,
@@ -868,3 +869,91 @@ def test_1d_ctf_image_sidelength_validates_n_samples():
         calculate_ctf_1d(
             **_CTF_1D_KWARGS, n_samples=10, oversampling_factor=1, image_sidelength=21
         )
+
+
+# "meta" runs everywhere: tensors on it have a device but no data
+@pytest.mark.parametrize(
+    "device", ["meta"] + (["cuda"] if torch.cuda.is_available() else [])
+)
+@pytest.mark.parametrize("envelope_B", [None, torch.tensor(50.0)])
+def test_ctf_to(device, envelope_B):
+    ctf = CTF(
+        defocus_um=torch.tensor([2.0, 2.1, 2.2]),
+        voltage_kev=torch.tensor(300.0),
+        spherical_aberration_mm=torch.tensor(2.7),
+        amplitude_contrast_fraction=torch.tensor(0.07),
+        phase_shift_degrees=torch.tensor(0.0),
+        envelope_B=envelope_B,
+        astigmatism_um=torch.tensor([0.05, -0.02, 0.0]),
+    )
+    moved = ctf.to(device)
+
+    assert moved is not ctf
+    assert ctf.defocus_um.device.type == "cpu"
+    for name, value in vars(moved).items():
+        if value is None:
+            assert name == "envelope_B" and envelope_B is None
+        else:
+            assert value.device.type == device
+            assert value.shape == getattr(ctf, name).shape
+
+
+def test_ctf_converts_floats_and_sequences_to_tensors():
+    ctf = CTF(
+        defocus_um=[2.0, 2.1, 2.2],
+        voltage_kev=300,
+        spherical_aberration_mm=2.7,
+        amplitude_contrast_fraction=0.07,
+        phase_shift_degrees=0.0,
+    )
+    for name, value in vars(ctf).items():
+        if name == "envelope_B":
+            assert value is None
+        else:
+            assert isinstance(value, torch.Tensor)
+            assert value.dtype == torch.get_default_dtype()
+    assert ctf.defocus_um.shape == (3,)
+    assert ctf.to("meta").voltage_kev.device.type == "meta"
+
+
+def test_ctf_keeps_tensors_and_their_gradients():
+    defocus = torch.tensor([2.0, 2.1], requires_grad=True)
+    ctf = CTF(
+        defocus_um=defocus,
+        voltage_kev=300.0,
+        spherical_aberration_mm=2.7,
+        amplitude_contrast_fraction=0.07,
+        phase_shift_degrees=0.0,
+    )
+    assert ctf.defocus_um is defocus
+
+
+def test_ctf_rejects_shapes_that_do_not_broadcast():
+    with pytest.raises(ValueError, match="do not broadcast"):
+        CTF(
+            defocus_um=torch.tensor([2.0, 2.1, 2.2]),
+            voltage_kev=torch.tensor([300.0] * 5),
+            spherical_aberration_mm=2.7,
+            amplitude_contrast_fraction=0.07,
+            phase_shift_degrees=0.0,
+        )
+
+
+def test_ctf_to_dict_gives_plain_values():
+    ctf = CTF(
+        defocus_um=torch.tensor([2.0, 2.5]),
+        voltage_kev=300.0,
+        spherical_aberration_mm=2.5,
+        amplitude_contrast_fraction=0.25,
+        phase_shift_degrees=0.0,
+    )
+    assert ctf.to_dict() == {
+        "defocus_um": [2.0, 2.5],
+        "voltage_kev": 300.0,
+        "spherical_aberration_mm": 2.5,
+        "amplitude_contrast_fraction": 0.25,
+        "phase_shift_degrees": 0.0,
+        "envelope_B": None,
+        "astigmatism_um": 0.0,
+        "astigmatism_angle_degrees": 0.0,
+    }
