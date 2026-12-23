@@ -4,15 +4,15 @@ import numbers
 
 import numpy as np
 import torch
-from torch.nn import functional as F
 
 
 def normalize_spacing(spacing: int | float | tuple, ndim: int) -> tuple[float, ...]:
     """Normalize spacing input to a tuple of the correct dimension."""
     if isinstance(spacing, int | float | numbers.Real):
         return (float(spacing),) * ndim
-    else:
-        return tuple(float(s) for s in spacing)
+    if len(spacing) != ndim:
+        raise ValueError(f"spacing must have {ndim} entries, got {spacing}")
+    return tuple(float(s) for s in spacing)
 
 
 def calculate_target_shape_from_spacing(
@@ -24,7 +24,7 @@ def calculate_target_shape_from_spacing(
     return tuple(
         int(np.round(src_sh * (src_sp / tgt_sp)))
         for src_sh, src_sp, tgt_sp in zip(
-            source_shape, source_spacing, target_spacing, strict=False
+            source_shape, source_spacing, target_spacing, strict=True
         )
     )
 
@@ -38,7 +38,7 @@ def calculate_new_spacing(
     return tuple(
         src_sp * (src_sh / tgt_sh)
         for src_sp, src_sh, tgt_sh in zip(
-            source_spacing, source_shape, target_shape, strict=False
+            source_spacing, source_shape, target_shape, strict=True
         )
     )
 
@@ -91,83 +91,51 @@ def fourier_rescale_dimension(
     """
     if target_dim_length == source_dim_length:
         return dft
-
-    # Normalize dimension index
-    if dim < 0:
-        dim = dft.ndim + dim
-
-    current_dft_size = dft.shape[dim]
-
     if is_rfft:
-        # For rfft dimension, we only have positive frequencies
-        target_dft_size = (target_dim_length // 2) + 1
+        return _rescale_rfft_dimension(dft, dim, source_dim_length, target_dim_length)
+    if fftshifted:
+        # DC at n // 2: move it to 0, rescale, and move it to target // 2
+        dft = torch.fft.ifftshift(dft, dim=dim)
+        dft = _rescale_full_dimension(dft, dim, target_dim_length)
+        return torch.fft.fftshift(dft, dim=dim)
+    return _rescale_full_dimension(dft, dim, target_dim_length)
 
-        if target_dft_size < current_dft_size:
-            # Crop: Keep only the required positive frequencies
-            indices = [slice(None)] * dft.ndim
-            indices[dim] = slice(0, target_dft_size)
-            return dft[tuple(indices)]
-        else:
-            # Pad: Add zeros for higher frequencies
-            if source_dim_length % 2 == 0:
-                below = dft.narrow(dim, 0, current_dft_size - 1)
-                nyquist = dft.narrow(dim, current_dft_size - 1, 1)
-                dft = torch.cat([below, nyquist / 2], dim=dim)
-            pad_size = target_dft_size - current_dft_size
-            pad_spec = [0, 0] * (dft.ndim - dim - 1) + [0, pad_size] + [0, 0] * dim
-            return F.pad(dft, pad_spec, mode="constant", value=0)
-    elif not fftshifted:
-        # DC at index 0: frequencies 0 .. (n - 1) // 2 come first and the n // 2
-        # negative ones last, so the highest frequencies are in the middle: crop
-        # them out, or pad zeros in there.
-        n, target = current_dft_size, target_dim_length
-        if target < n:
-            positive = dft.narrow(dim, 0, (target + 1) // 2)
-            negative = dft.narrow(dim, n - target // 2, target // 2)
-            return torch.cat([positive, negative], dim=dim)
-        positive = dft.narrow(dim, 0, (n + 1) // 2)
-        if n % 2 == 1:
-            negative = dft.narrow(dim, (n + 1) // 2, n // 2)
-            zeros = _zeros_along(dft, dim, target - n)
-            return torch.cat([positive, zeros, negative], dim=dim)
-        half_nyquist = dft.narrow(dim, n // 2, 1) / 2
-        negative = dft.narrow(dim, n // 2 + 1, n // 2 - 1)
-        zeros = _zeros_along(dft, dim, target - n - 1)
-        return torch.cat(
-            [positive, half_nyquist, zeros, half_nyquist, negative], dim=dim
-        )
-    else:
-        # For regular FFT dimensions (full frequency spectrum)
-        # NOTE: DC bin for fftshift'd array expected at index `N // 2`. Cropping and
-        #       padding must preserve position in new array (position `target // 2`).
-        #       New code here fixes previous bug where DC was placed at
-        #       `(source - target) // 2` from start which is wrong when source and
-        #       target have different parity.
-        if target_dim_length < source_dim_length:
-            # Crop: keep central target_dim_length samples around the DC.
-            crop_start = current_dft_size // 2 - target_dim_length // 2
-            crop_end = current_dft_size - target_dim_length - crop_start
-            indices = [slice(None)] * dft.ndim
-            if crop_end > 0:
-                indices[dim] = slice(crop_start, -crop_end)
-            else:
-                indices[dim] = slice(crop_start, None)
-            return dft[tuple(indices)]
-        else:
-            # Pad: zero-pad symmetrically so the original DC ends up at
-            # target // 2 of the padded array.
-            n = current_dft_size
-            pad_start = target_dim_length // 2 - n // 2
-            pad_end = (target_dim_length - n) - pad_start
-            before = _zeros_along(dft, dim, pad_start)
-            if n % 2 == 1:
-                after = _zeros_along(dft, dim, pad_end)
-                return torch.cat([before, dft, after], dim=dim)
-            # index 0 holds -n/2; its +n/2 twin lands just past the source block
-            half_nyquist = dft.narrow(dim, 0, 1) / 2
-            rest = dft.narrow(dim, 1, n - 1)
-            after = _zeros_along(dft, dim, pad_end - 1)
-            return torch.cat([before, half_nyquist, rest, half_nyquist, after], dim=dim)
+
+def _rescale_rfft_dimension(
+    dft: torch.Tensor, dim: int, source_length: int, target_length: int
+) -> torch.Tensor:
+    """Keep or zero-pad the non-negative frequencies 0 .. target_length // 2."""
+    n, target = dft.shape[dim], target_length // 2 + 1
+    if target_length < source_length:
+        return dft.narrow(dim, 0, target)
+    if source_length % 2 == 0:
+        half_nyquist = dft.narrow(dim, n - 1, 1) / 2
+        dft = torch.cat([dft.narrow(dim, 0, n - 1), half_nyquist], dim=dim)
+    return torch.cat([dft, _zeros_along(dft, dim, target - n)], dim=dim)
+
+
+def _rescale_full_dimension(
+    dft: torch.Tensor, dim: int, target_length: int
+) -> torch.Tensor:
+    """Crop or pad a full dimension with its zero frequency at index 0.
+
+    Frequencies 0 .. (n - 1) // 2 come first and the n // 2 negative ones last, so
+    the highest frequencies are in the middle: crop them out, or pad zeros in there.
+    """
+    n, target = dft.shape[dim], target_length
+    if target < n:
+        positive = dft.narrow(dim, 0, (target + 1) // 2)
+        negative = dft.narrow(dim, n - target // 2, target // 2)
+        return torch.cat([positive, negative], dim=dim)
+    positive = dft.narrow(dim, 0, (n + 1) // 2)
+    if n % 2 == 1:
+        negative = dft.narrow(dim, (n + 1) // 2, n // 2)
+        zeros = _zeros_along(dft, dim, target - n)
+        return torch.cat([positive, zeros, negative], dim=dim)
+    half_nyquist = dft.narrow(dim, n // 2, 1) / 2
+    negative = dft.narrow(dim, n // 2 + 1, n // 2 - 1)
+    zeros = _zeros_along(dft, dim, target - n - 1)
+    return torch.cat([positive, half_nyquist, zeros, half_nyquist, negative], dim=dim)
 
 
 def make_rfft_hermitian(

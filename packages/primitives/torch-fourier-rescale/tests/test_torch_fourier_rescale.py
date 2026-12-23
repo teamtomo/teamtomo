@@ -292,6 +292,16 @@ def test_providing_target_spacing_and_shape_2d():
     with pytest.raises(ValueError, match="Either target_spacing or target_shape"):
         fourier_rescale_2d(image=image, source_spacing=1)
 
+    # Test that a spacing with the wrong number of entries raises an error
+    with pytest.raises(ValueError, match="spacing must have 2 entries"):
+        fourier_rescale_2d(
+            image=image, source_spacing=(1.0, 1.0, 1.0), target_shape=(56, 56)
+        )
+    with pytest.raises(ValueError, match="spacing must have 2 entries"):
+        fourier_rescale_2d(
+            image=image, source_spacing=(1.0, 1.0, 1.0), target_spacing=(1.0, 1.0, 1.0)
+        )
+
 
 def test_providing_target_spacing_and_shape_3d():
     # Test that specifying both target_shape and target_spacing raises an error
@@ -313,6 +323,16 @@ def test_providing_target_spacing_and_shape_3d():
     # Test that specifying neither raises an error
     with pytest.raises(ValueError, match="Either target_spacing or target_shape"):
         fourier_rescale_3d(image=image, source_spacing=1)
+
+    # Test that a spacing with the wrong number of entries raises an error
+    with pytest.raises(ValueError, match="spacing must have 3 entries"):
+        fourier_rescale_3d(
+            image=image, source_spacing=(1.0, 1.0), target_shape=(56, 56, 56)
+        )
+    with pytest.raises(ValueError, match="spacing must have 3 entries"):
+        fourier_rescale_3d(
+            image=image, source_spacing=(1.0, 1.0), target_spacing=(1.0, 1.0)
+        )
 
 
 def test_preserve_mean_with_target_shape_2d(circle):
