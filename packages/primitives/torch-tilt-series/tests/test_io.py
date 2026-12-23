@@ -49,6 +49,49 @@ def test_load_tilt_series_images_requires_image_path():
         load_tilt_series_images(tilt_series)
 
 
+def test_aretomo_alignment_written_as_etomo_loads_the_same(tmp_path):
+    """alnfile, etomofiles and both loaders share one shift and axis convention."""
+    alnfile = pytest.importorskip("alnfile")
+    etomofiles = pytest.importorskip("etomofiles")
+    mrcfile = pytest.importorskip("mrcfile")
+    rows = [(1, 84.4, 13.38, 21.8, -30.0), (2, 84.4, -5.0, 80.8, 0.0)]
+    header = (
+        "# AreTomo Alignment / Priims bprmMn\n# RawSize = 8 8 2\n# NumPatches = 0\n"
+        "# AlphaOffset = 0.0\n# BetaOffset = 0.0\n# Thickness = 100\n"
+        "# SEC ROT GMAG TX TY SMEAN SFIT SCALE BASE TILT\n"
+    )
+    (tmp_path / "ts.aln").write_text(
+        header
+        + "".join(
+            f"{sec} {rot} 1.0 {tx} {ty} 1.0 1.0 1.0 0.0 {tilt}\n"
+            for sec, rot, tx, ty, tilt in rows
+        )
+    )
+    aln = alnfile.read(tmp_path / "ts.aln")
+    xf = alnfile.df_to_xf(aln)
+    assert xf.shape == (2, 2, 3)
+    np.testing.assert_allclose(
+        etomofiles.alignment_to_xf(aln["rot"], aln[["tx", "ty"]]), xf
+    )
+
+    etomofiles.write_xf(tmp_path / "ts.xf", xf)
+    etomofiles.write_tlt(tmp_path / "ts.tlt", aln["tilt"])
+    etomofiles.write_tlt(tmp_path / "ts.rawtlt", aln["tilt"])
+    etomofiles.write_tlt(tmp_path / "ts.xtilt", [0.0, 0.0])
+    (tmp_path / "ts.edf").write_text(
+        "Setup.DatasetName=ts\nSetup.RawImageStackExt=st\nSetup.ImageRotationA=84.4\n"
+    )
+    mrcfile.write(tmp_path / "ts.st", np.zeros((2, 8, 8), dtype=np.float32))
+
+    aretomo = TiltSeries.from_aretomo_output(tmp_path / "ts.aln", pixel_spacing=2.0)
+    etomo = TiltSeries.from_etomo_directory(tmp_path, pixel_spacing=2.0)
+    assert torch.allclose(etomo.tilt_angles, aretomo.tilt_angles)
+    assert torch.allclose(etomo.tilt_axis_angle, aretomo.tilt_axis_angle, atol=1e-3)
+    assert torch.allclose(
+        etomo.sample_translations, aretomo.sample_translations, atol=2e-3
+    )
+
+
 def _warp_xml(
     n_tilts=3,
     use_tilt=None,

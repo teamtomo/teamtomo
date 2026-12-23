@@ -188,6 +188,8 @@ def test_rewrite_pyproject_reports_numpy_pins():
 def test_rewrite_workflow():
     text = (
         'python-version: ["3.11", "3.12", "3.13"]\n'
+        # only the lowest and highest: the lowest moves up rather than going away
+        'python-version: ["3.11", "3.13"]\n'
         'python-version: "3.11"\n'
         'python-version: "3.13"\n'
         "python-version: ${{ matrix.python-version }}\n"
@@ -195,11 +197,12 @@ def test_rewrite_workflow():
     new, changes, _ = nep29.rewrite_workflow(text, FLOORS)
     assert new == (
         'python-version: ["3.12", "3.13"]\n'
+        'python-version: ["3.12", "3.13"]\n'
         'python-version: "3.12"\n'
         'python-version: "3.13"\n'
         "python-version: ${{ matrix.python-version }}\n"
     )
-    assert len(changes) == 2
+    assert len(changes) == 3
 
 
 def test_rewrite_python_version_file_and_readme():
