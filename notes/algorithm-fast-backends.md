@@ -32,7 +32,7 @@ eerfile (#266), teamtomo-mojo-utils, #312 (shared cubic weights), CONTRIBUTING.m
 ## 2. Where reconstruction spends time and memory
 
 Realistic case: 41 tilts of 1024 x 1024 at 10 A, `reconstruct_tomogram(volume_shape=(512, 1024, 1024), sidelength=64)`:
-2048 patches of 96^3 (64 + 2 x 16 blend margin), each reconstructed in a **192^3** padded box.
+2048 patches of 96³ (64 + 2 x 16 blend margin), each reconstructed in a **192³** padded box.
 So every tomogram reconstructs ~27x its own voxel count in Fourier space; the
 per-patch pipeline is what matters.
 
@@ -45,7 +45,7 @@ not kept; 32 patches/chunk; single run, machine possibly already shared):
 | fftshift / rescale (identity here) / ifftshift | 0.9 (2%) | 0.7 (2%) |
 | Fourier insertion (data + per-patch weights), Mojo | 7.7 (14%) | 6.8 (19%) |
 | weight threshold + divide | 3.7 (7%) | 4.5 (12%) |
-| `irfftn` 192^3 | 35.2 (64%) | 13.5 (37%) |
+| `irfftn` 192³ | 35.2 (64%) | 13.5 (37%) |
 | crop + gridding correction | 0.8 (2%) | 1.8 (5%) |
 
 (Absolute numbers from the synchronised stage profile are inflated vs end to end,
@@ -53,11 +53,11 @@ but the shares hold: **the 3D inverse FFT dominates, then insertion, then
 memory-bound elementwise passes**.)
 
 Memory: per patch in a chunk the reference holds the complex volume (8 B/voxel of
-the 192^3 rfft), a weight volume *per patch* (4 B), the thresholded copy of the
-weights (4 B) and the full 192^3 real `irfftn` output (~8 B/rfft voxel): ~85 MB
-per 96^3 patch. `reconstruct_tomogram(batch_size=None)` (the default) runs **all
+the 192³ rfft), a weight volume *per patch* (4 B), the thresholded copy of the
+weights (4 B) and the full 192³ real `irfftn` output (~8 B/rfft voxel): ~85 MB
+per 96³ patch. `reconstruct_tomogram(batch_size=None)` (the default) runs **all
 2048 patches at once (~170 GB)**, and `reconstruct_subvolume` has no batching at
-all: 128 subvolumes of 96^3 need ~11 GB.
+all: 128 subvolumes of 96³ need ~11 GB.
 
 **What the primitives' fast backends already win** (tfs Mojo vs tfs torch, same
 reference pipeline): see the table in section 4. Insertion is the one primitive
@@ -82,7 +82,7 @@ now the package's `reconstruct.py`):
 
 1. **Pruned inverse FFT.** Keep only the central 96 of 192 voxels per axis: run
    `ifft` over h, crop, `ifft` over d, crop, `irfft` over w, crop. 2/3 of the
-   transform work and no full-size real intermediate (192^3 irfftn+crop: 21.6 -> 15.5
+   transform work and no full-size real intermediate (192³ irfftn+crop: 21.6 -> 15.5
    ms/patch CPU, 7.6 -> 4.1 MPS).
 2. **Sub-pixel shift moved into the insertion** (`shifts_2d`, negated since the
    insertion applies the adjoint ramp): drops a full pass + a complex `exp` per pixel.
@@ -114,7 +114,7 @@ the end of this section; CUDA is still to do.
 
 Interleaved A/B (`bench_ab.py`, 5 alternating pairs in one process,
 median of per-pair ratios; tomogram = 128 x 1024 x 1024 slab, 512 patches, batch 16;
-subvolumes = 48 x 96^3):
+subvolumes = 48 x 96³):
 
 | case | device | reference (median s) | fused (median s) | speed-up (median, range) |
 |---|---|---:|---:|---|
@@ -124,8 +124,8 @@ subvolumes = 48 x 96^3):
 | 48 subvolumes | MPS | 17.5 | 14.8 | 1.13x (0.67-3.0), GPU heavily contended |
 
 Full matrix (`bench_reconstruct.py`; realistic sizes; tomogram
-512 x 1024 x 1024 from 41 x 1024^2 at `batch_size=16` for both; 128 subvolumes of
-96^3, reference unbatched since it has no batching, fused budget-chunked; peak memory
+512 x 1024 x 1024 from 41 x 1024² at `batch_size=16` for both; 128 subvolumes of
+96³, reference unbatched since it has no batching, fused budget-chunked; peak memory
 above the loaded images, and the tomogram output alone is 2 GB):
 
 | case | device | tfs backend | implementation | time (s) | first call (s) | peak mem (GB) |
@@ -171,7 +171,7 @@ The shared-machine MPS ratios (3x, 1.13x) were contention artefacts; trust these
 Reading it:
 
 - **Subvolumes are where (a) matters most.** The reference has no batching, so
-  memory grows ~85 MB per 96^3 subvolume: 7.2 GB for 128 on CPU (the first call
+  memory grows ~85 MB per 96³ subvolume: 7.2 GB for 128 on CPU (the first call
   swapped: 72 s), and out of memory on MPS. The fused path does them in
   1.9-2.3 GB and 0.5 s on MPS.
 - **Tomogram**: 1.4x CPU / 1.25x MPS in the single runs, 1.55x / 3x interleaved
