@@ -17,22 +17,47 @@ exit wave ψ → objective aperture → CTF → intensity → dose weight / enve
 
 ## Specimen tilt
 
-`tilt_volume` implements the cryo-ET stage geometry, `Rz(detector_rotation) @ Ry(tilt)`, as a
-single resample:
+`tilted_multislice` simulates the exit wave of a tilted specimen in the cryo-ET stage
+geometry, `Rz(detector_rotation) @ Ry(tilt)`. It cuts slices perpendicular to the beam
+straight from the untilted volume, adding slices as the tilt grows, so a slab is never
+clipped by a fixed box; `fill_value` is a layer of ice that extends past the box in x
+and y. It returns the exit wave and the distance from the volume centre to the exit
+plane, which moves with the tilt; add it to the defocus to keep focus on the specimen
+centre:
 
 ```python
-from torch_simulate_image import tilt_volume
+from torch_simulate_image import CtfConfig, tilted_multislice
 
-tilted = tilt_volume(
-    volume,                        # (d, h, w) electrostatic potential, zyx
-    tilt_deg=30.0,                 # stage tilt about y
+exit_wave, exit_z = tilted_multislice(
+    potential,                     # (d, h, w) untilted potential, zyx
+    (512, 512),                    # detector (H, W), centred on the tilt axis
+    tilt_deg=60.0,
+    pixel_size=4.0,
+    voltage=300.0,
     detector_rotation_deg=-5.0,    # tilt-axis angle as recorded in an mdoc, from +y
-    fill_value=3.6,                # pad out-of-bounds voxels with bulk ice
+    fill_value=3.6,                # bulk ice potential, in volts
 )
+ctf = CtfConfig(defocus_um=3.0 + exit_z / 1e4, voltage_kv=300.0)
 ```
 
 The tilt axis is **y**, as in `torch_tilt_series.TiltSeries`, so a reconstruction of the
 simulated tilt series shares a frame with the input volume.
+
+Propagators that need the tilted volume itself (`projection`, `firstborn` and `rytov` in
+`torch-scattering`) can use `tilt_volume`, which applies the same geometry as one resample
+inside the input's box. At high tilt that clips a thin box, so prefer
+`tilted_multislice` for multislice:
+
+```python
+from torch_simulate_image import tilt_volume
+
+tilted = tilt_volume(volume, tilt_deg=30.0, detector_rotation_deg=-5.0, fill_value=3.6)
+```
+
+The box sets the cost: slices grow as `d / cos(tilt) + w * tan(tilt)`, so a box only as
+thick as the specimen layer is the main saving. For particles beyond the detector to tilt
+into view at high tilt, make the box wider in x than the detector given as `detector_shape`; only beam paths
+that reach the detector are propagated.
 
 ## Examples
 

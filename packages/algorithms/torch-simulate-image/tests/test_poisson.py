@@ -83,3 +83,13 @@ def test_poisson_sample_consecutive_cuda_draws_are_independent(seed):
     first = poisson_sample(expected, config, draw_index=0)
     second = poisson_sample(expected, config, draw_index=1)
     assert abs(_noise_correlation(first, second, expected)) < 0.02
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="requires MPS")
+def test_poisson_sample_on_mps_matches_the_cpu_draw():
+    """MPS has no torch.poisson; the counts come back on MPS, equal to the CPU's."""
+    expected = torch.full((64, 64), 8.0)
+    config = PoissonConfig(apply=True, seed=0)
+    on_mps = poisson_sample(expected.to("mps"), config, draw_index=3)
+    assert on_mps.device.type == "mps"
+    assert torch.equal(on_mps.cpu(), poisson_sample(expected, config, draw_index=3))

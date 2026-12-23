@@ -24,6 +24,13 @@ def tilt_volume(
     so a reconstruction of the simulated tilt series shares a frame with the
     input volume.
 
+    The tilted volume keeps the input's box, so at high tilt a thin box (a
+    slab of ice) loses its corners and its ice path stays as long as at zero
+    tilt. For multislice use `tilted_multislice`, which samples slices along
+    the beam from the untilted volume and has neither limit; `tilt_volume` is
+    for propagators that need the tilted volume itself, such as
+    ``torch_scattering.projection``, ``firstborn`` and ``rytov``.
+
     Parameters
     ----------
     volume : torch.Tensor
