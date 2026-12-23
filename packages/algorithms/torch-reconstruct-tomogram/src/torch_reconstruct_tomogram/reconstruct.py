@@ -27,25 +27,18 @@ def _writable(data):
 
 @functools.lru_cache(maxsize=8)
 def _sinc2_crop(n: int, sidelength: int, device: torch.device) -> torch.Tensor:
-    """sinc(|k|)^2 gridding correction over the central sidelength^3 crop.
+    """Trilinear gridding correction over the central sidelength^3 crop.
 
-    Equal to cropping `sinc(fftfreq_norm((n,) * 3, rfft=False, fftshift=True))**2`
-    to [lo:lo + sidelength] per axis, with lo = n // 2 - sidelength // 2, but
-    only evaluated at crop size. |k| is radial, so this is not separable.
+    Insertion interpolates trilinearly, a tent along each axis, so its real-space
+    apodization is the separable product sinc(kz)^2 * sinc(ky)^2 * sinc(kx)^2 at
+    the padded box's frequencies (as in torch-fourier-slice's backproject), not
+    sinc(|k|)^2. Equal to cropping that n^3 correction to [lo:lo + sidelength]
+    per axis, with lo = n // 2 - sidelength // 2, but only evaluated at crop size.
     """
     lo = n // 2 - sidelength // 2
     freq = torch.fft.fftshift(torch.fft.fftfreq(n, device=device))[lo : lo + sidelength]
-    s = sidelength
-    grid = torch.stack(
-        [
-            einops.repeat(freq, "d -> d h w", h=s, w=s),
-            einops.repeat(freq, "h -> d h w", d=s, w=s),
-            einops.repeat(freq, "w -> d h w", d=s, h=s),
-        ],
-        dim=-1,
-    )
-    grid = einops.reduce(grid**2, "... f -> ...", reduction="sum") ** 0.5
-    return torch.sinc(grid) ** 2
+    k = torch.sinc(freq) ** 2
+    return einops.einsum(k, k, k, "d, h, w -> d h w")
 
 
 def _reconstruct_subvolume(
@@ -106,6 +99,7 @@ def _reconstruct_subvolume(
         volume_shape=(sidelength_padded_output,) * 3,
         rotation_matrices=rotation_matrices,
         fftfreq_max=0.5,
+        interpolation="linear",
     )
 
     # one weight volume per position, clamped (as torch-fourier-slice's

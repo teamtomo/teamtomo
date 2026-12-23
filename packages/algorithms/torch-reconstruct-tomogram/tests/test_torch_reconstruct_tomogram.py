@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rz
+from torch_fourier_slice._gridding import gridding_correction
 from torch_tilt_series import TiltSeries, load_tilt_series_images
 
 import torch_reconstruct_tomogram
@@ -10,6 +11,7 @@ from torch_reconstruct_tomogram import (
     reconstruct_subvolume,
     reconstruct_tomogram,
 )
+from torch_reconstruct_tomogram.reconstruct import _sinc2_crop
 
 DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
 
@@ -279,6 +281,18 @@ def test_reconstruct_subvolume_clamps_insertion_weights(tmp_path, monkeypatch):
     fully_sampled = reconstruct_with_weight(1.0)
     sparsely_sampled = reconstruct_with_weight(0.25)
     assert torch.allclose(sparsely_sampled, 0.25 * fully_sampled, atol=1e-6)
+
+
+@pytest.mark.parametrize(("n", "sidelength"), [(16, 8), (18, 9)])
+def test_gridding_correction_is_cropped_trilinear_correction(n, sidelength):
+    """The correction is torch-fourier-slice's separable trilinear one for the
+    padded box, cropped to the kept region."""
+    lo = n // 2 - sidelength // 2
+    crop = slice(lo, lo + sidelength)
+    expected = gridding_correction(n, "linear")[crop, crop, crop]
+    torch.testing.assert_close(
+        _sinc2_crop(n, sidelength, torch.device("cpu")), expected
+    )
 
 
 @pytest.mark.parametrize("function", ["subvolume", "tomogram"])
