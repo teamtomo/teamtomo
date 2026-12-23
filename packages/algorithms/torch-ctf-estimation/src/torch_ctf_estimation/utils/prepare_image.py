@@ -65,7 +65,7 @@ def prepare_image_for_ctf(
     pixel_spacing_angstroms : float
         Source pixel spacing in Angstroms.
     target_pixel_spacing_angstroms : float
-        Requested fitting spacing, e.g. from :func:`fitting_pixel_spacing`. The
+        Requested fitting spacing, e.g. from `fitting_pixel_spacing`. The
         image is never upsampled: `max(target, source)` is requested.
     device : torch.device | None, optional
         Device for the output tensor. If None, uses `image.device`.

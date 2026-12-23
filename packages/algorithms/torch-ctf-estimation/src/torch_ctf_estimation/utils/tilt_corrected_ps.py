@@ -227,11 +227,14 @@ def _mean_tilt_corrected_ps_2d_rfft(
     # the warp repeats the edge value; those reads are left out, and the mean
     # divides by the number of patches that read inside Nyquist. Pixels that no
     # patch reads inside Nyquist keep the plain mean.
-    real_shape = image_shape_from_dft_shape(
+    real_h, real_w = image_shape_from_dft_shape(
         (ph, pw_r), rfft=True, image_shape=image_shape, assume_square=True
     )
     max_frequency = (
-        fftfreq_grid(real_shape, rfft=True, device=device).abs().amax(dim=-1).to(dtype)
+        fftfreq_grid((real_h, real_w), rfft=True, device=device)
+        .abs()
+        .amax(dim=-1)
+        .to(dtype)
     )
     accum = torch.zeros((ph, pw_r), device=device, dtype=dtype)
     accum_inside = torch.zeros_like(accum)
