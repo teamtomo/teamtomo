@@ -34,9 +34,10 @@ its adjoint insertion (scatter):
   `insert_central_lines_rfft_2d`.
 
 All are differentiable w.r.t. their volume/slice/line data, their pose
-(rotations or directions), their 2D / 3D shifts, and -- for the insertions --
-their weights. The Mojo kernels give first derivatives; for higher orders or
-``torch.func`` transforms use the reference backend.
+(rotations or directions), their 2D / 3D shifts, the slices' magnification
+(``transform_matrix``), and -- for the insertions -- their weights. The Mojo
+kernels give first derivatives; for higher orders or ``torch.func`` transforms
+use the reference backend.
 """
 
 from importlib.metadata import PackageNotFoundError, version

@@ -6,7 +6,7 @@ Central slices: 2D slices -> 3D volume
 The rfft-level adjoint operator: scatter 2D central slices into a 3D rfft volume
 (Hermitian, DC at origin), optionally accumulating per-pixel weights for a
 Wiener-style normalization. Differentiable w.r.t. the slices, weights,
-rotation_matrices, and 2D / 3D shifts.
+rotation_matrices, 2D / 3D shifts and transform_matrix.
 
 Two rank forms share one Mojo kernel; the Python layer only squeezes / transposes:
 
@@ -22,9 +22,9 @@ applies the *conjugate* shift phase ramps and the same magnification and
 each magnified sample covers, so the weight volume stays the unmagnified sampling
 density. On the data it cancels in a reconstruction (data / weights), which keeps
 the input slices' own ``1 / |det A|``: multiply it by ``|det A|`` to recover the
-unmagnified volume, as `backproject.backproject_2d_to_3d` does. Unlike the
-extraction, the insertion gets no gradient w.r.t. ``transform_matrix``: one that
-requires grad raises.
+unmagnified volume, as `backproject.backproject_2d_to_3d` does. Both volumes are
+differentiable w.r.t. ``transform_matrix``, through the sample positions and the
+scale.
 
 ``volume_shape`` is the real-space ``(d, d, d)`` shape of the volume (cubic,
 any side). The volume and the slices share a pixel size, so slice frequency
@@ -166,7 +166,7 @@ def _insert_slices_3d(
             ewald_flip_sign,
             ewald_px_size,
         ),
-        magnification_params(transform_matrix, differentiable=False),
+        magnification_params(transform_matrix),
     )
 
 
@@ -191,7 +191,7 @@ def insert_central_slices_rfft_3d(
     The adjoint of `extract_central_slices_rfft_3d`: scatters the slices into
     a Hermitian rfft volume and accumulates their weights alongside, for a
     reconstruction as data / weights. Differentiable w.r.t. the slices,
-    ``weights``, ``rotation_matrices`` and both shifts.
+    ``weights``, ``rotation_matrices``, both shifts and ``transform_matrix``.
 
     Parameters
     ----------
@@ -227,8 +227,8 @@ def insert_central_slices_rfft_3d(
         ``1 / |det A|`` scale (the adjoint). On the weights the scale is the
         area each magnified sample covers, so the weight volume stays the
         unmagnified sampling density; on the data it cancels in data / weights,
-        which keeps the slices' own ``1 / |det A|``. Not differentiable: one
-        that requires grad raises.
+        which keeps the slices' own ``1 / |det A|``. Differentiable, through
+        both volumes.
     apply_ewald_curvature : bool
         If True, bend the central slice onto an Ewald sphere. If False (default),
         use a flat central slice.
@@ -331,8 +331,8 @@ def insert_central_slices_rfft_3d_multichannel(
         ``1 / |det A|`` scale (the adjoint). On the weights the scale is the
         area each magnified sample covers, so the weight volume stays the
         unmagnified sampling density; on the data it cancels in data / weights,
-        which keeps the slices' own ``1 / |det A|``. Not differentiable: one
-        that requires grad raises.
+        which keeps the slices' own ``1 / |det A|``. Differentiable, through
+        both volumes.
     apply_ewald_curvature : bool
         If True, bend the central slice onto an Ewald sphere. If False (default),
         use a flat central slice.

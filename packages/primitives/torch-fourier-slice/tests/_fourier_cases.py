@@ -49,7 +49,12 @@ def random_shifts(*shape, seed=2):
 
 
 def linear_loss(output, seed=3):
-    """A fixed random linear functional of a (complex) output, to backpropagate."""
+    """A fixed random linear functional of a (complex) output, to backpropagate.
+
+    Summed over the outputs of a function with several.
+    """
+    if isinstance(output, tuple):
+        return sum(linear_loss(o, seed + i) for i, o in enumerate(output))
     generator = torch.Generator().manual_seed(seed)
     output = torch.view_as_real(output) if output.is_complex() else output
     return (output * torch.randn(output.shape, generator=generator)).sum()
@@ -100,7 +105,7 @@ def gradients_of(function, inputs, kwargs, output_index=None):
     """Gradients of ``linear_loss`` w.r.t. each tensor in ``inputs`` (name -> tensor).
 
     For a function with several outputs, ``output_index`` picks the one the loss is
-    taken over.
+    taken over (all of them by default).
     """
     leaves = {name: t.clone().requires_grad_(True) for name, t in inputs.items()}
     output = function(**leaves, **kwargs)
@@ -135,25 +140,44 @@ def insertion_inputs(weighted=True):
     return inputs
 
 
-# a stretch and a shear, for the transform_matrix gradient
+# for the transform_matrix gradient; the identity has one too
 MATRIX_GRADIENT_CASES = {
+    "identity": torch.eye(2),
     "stretch": torch.tensor([[1.04, 0.0], [0.0, 0.97]]),
     "shear": torch.tensor([[1.0, 0.05], [0.02, 1.01]]),
 }
 
 
+# the single-array functions that take a transform_matrix
+MATRIX_TARGETS = [
+    "extract_central_slices_rfft_3d",
+    "project_3d_to_2d",
+    "insert_central_slices_rfft_3d",
+    "backproject_2d_to_3d",
+]
+
+
 def matrix_gradient_inputs(target, sidelength):
-    """Differentiable inputs of ``target`` at ``sidelength``, a matrix included."""
+    """Inputs of ``target`` at ``sidelength``: the differentiable ones but the
+    matrix, and the other arguments the call needs."""
     generator = torch.Generator().manual_seed(11)
-    volume = torch.randn((sidelength,) * 3, generator=generator)
-    inputs = {
+    poses = {
         "rotation_matrices": random_rotations(N_POSES, seed=4),
         "shifts_2d": random_shifts(N_POSES, 2),
         "shifts_3d": random_shifts(N_POSES, 3),
     }
-    if target == "extract_central_slices_rfft_3d":
-        return {"volume_rfft": torch.fft.rfftn(volume), **inputs}
-    return {"volume": volume, **inputs}
+    if target in ("extract_central_slices_rfft_3d", "project_3d_to_2d"):
+        volume = torch.randn((sidelength,) * 3, generator=generator)
+        if target == "project_3d_to_2d":
+            return {"volume": volume, **poses}, {}
+        return {"volume_rfft": torch.fft.rfftn(volume), **poses}, {}
+    images = torch.randn(N_POSES, sidelength, sidelength, generator=generator)
+    if target == "backproject_2d_to_3d":
+        return {"images": images, **poses}, {}
+    image_rfft = torch.fft.rfftn(images, dim=(-2, -1))
+    weights = torch.rand(image_rfft.shape, generator=generator)
+    inputs = {"image_rfft": image_rfft, "weights": weights, **poses}
+    return inputs, {"volume_shape": (sidelength,) * 3}
 
 
 # per line dimension: the array lines are cut from, and the name of the shift

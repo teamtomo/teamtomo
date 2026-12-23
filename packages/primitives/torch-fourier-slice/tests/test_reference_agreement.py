@@ -14,6 +14,7 @@ from _fourier_cases import (
     LINE_KINDS,
     MAGNIFICATION,
     MATRIX_GRADIENT_CASES,
+    MATRIX_TARGETS,
     N_CHANNELS,
     N_POSES,
     ODD_SIDES,
@@ -313,18 +314,15 @@ def test_magnified_slices_gradients_agree(implementation, interpolation):
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
 @pytest.mark.parametrize("matrix", MATRIX_GRADIENT_CASES)
 @pytest.mark.parametrize("sidelength", [16, 15])
-@pytest.mark.parametrize(
-    "target", ["extract_central_slices_rfft_3d", "project_3d_to_2d"]
-)
+@pytest.mark.parametrize("target", MATRIX_TARGETS)
 def test_transform_matrix_gradient_agree(
     implementation, target, sidelength, matrix, interpolation
 ):
     """Every gradient, the matrix's included, at the default cutoff."""
-    inputs = {
-        **matrix_gradient_inputs(target, sidelength),
-        "transform_matrix": MATRIX_GRADIENT_CASES[matrix],
-    }
+    inputs, kwargs = matrix_gradient_inputs(target, sidelength)
+    inputs["transform_matrix"] = MATRIX_GRADIENT_CASES[matrix]
     kwargs = {
+        **kwargs,
         "interpolation": interpolation,
         "apply_ewald_curvature": True,
         "ewald_px_size": 0.1,
@@ -350,6 +348,35 @@ def test_transform_matrix_gradient_agree_multichannel(implementation, output_sha
     actual = gradients_of(_on(implementation, name), inputs, kwargs)
     for key in inputs:
         assert_close(actual[key], expected[key], rtol=_rtol(implementation, 1e-4))
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+@pytest.mark.parametrize("output_index", [0, 1, None])
+@pytest.mark.parametrize("weighted", [True, False])
+@pytest.mark.parametrize("volume_side", [SIDELENGTH, 24])
+def test_insert_transform_matrix_gradient_agree_multichannel(
+    implementation, volume_side, weighted, output_index
+):
+    """The matrix's gradient through the data volume, the weight volume and both,
+    with per-volume poses and shifts, unit weights and oversampling included."""
+    inputs = {
+        "image_rfft": random_image_rfft(N_POSES, N_CHANNELS),
+        "rotation_matrices": random_rotations(N_POSES, seed=4, batch=(N_CHANNELS,)),
+        "shifts_2d": random_shifts(N_CHANNELS, N_POSES, 2),
+        "shifts_3d": random_shifts(N_CHANNELS, N_POSES, 3),
+        "transform_matrix": MATRIX_GRADIENT_CASES["shear"],
+    }
+    if weighted:
+        inputs["weights"] = random_line_weights(N_POSES, N_CHANNELS, SIDELENGTH)
+    kwargs = {"volume_shape": (volume_side,) * 3, "interpolation": "cubic"}
+    name = "insert_central_slices_rfft_3d_multichannel"
+    expected = gradients_of(getattr(reference, name), inputs, kwargs, output_index)
+    actual = gradients_of(_on(implementation, name), inputs, kwargs, output_index)
+    assert_close(
+        actual["transform_matrix"],
+        expected["transform_matrix"],
+        rtol=_rtol(implementation, 1e-4),
+    )
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
@@ -383,13 +410,22 @@ def test_backproject_multichannel_agree(implementation):
         "shifts_2d": random_shifts(N_CHANNELS, N_POSES, 2),
         "interpolation": "cubic",
     }
+    name = "backproject_2d_to_3d_multichannel"
+    function, other = getattr(reference, name), _on(implementation, name)
     assert_close(
-        reference.backproject_2d_to_3d_multichannel(images, rotations, **kwargs),
-        _on(implementation, "backproject_2d_to_3d_multichannel")(
-            images, rotations, **kwargs
-        ),
+        function(images, rotations, **kwargs),
+        other(images, rotations, **kwargs),
         rtol=_rtol(implementation, 1e-5),
     )
+    inputs = {
+        "images": images,
+        "rotation_matrices": rotations,
+        "transform_matrix": MATRIX_GRADIENT_CASES["shear"],
+    }
+    expected = gradients_of(function, inputs, kwargs)
+    actual = gradients_of(other, inputs, kwargs)
+    for key in inputs:
+        assert_close(actual[key], expected[key], rtol=_rtol(implementation, 1e-4))
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
