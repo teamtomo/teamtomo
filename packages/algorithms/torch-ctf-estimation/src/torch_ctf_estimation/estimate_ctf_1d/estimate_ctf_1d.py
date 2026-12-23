@@ -214,6 +214,7 @@ def estimate_ctf_1d(
             frequencies_1d=fftfreq_to_spatial_frequency(
                 bg_result.freqs, pixel_spacing_angstroms
             ),
+            pixel_spacing_angstroms=pixel_spacing_angstroms,
             powerspectrum_1d=bg_result.rotationally_averaged_power_spectrum,
             background_model=bg_result.background_model,
             test_defoci=None,
@@ -332,6 +333,7 @@ def estimate_ctf_1d(
         frequencies_1d=fftfreq_to_spatial_frequency(
             bg_result.freqs, pixel_spacing_angstroms
         ),
+        pixel_spacing_angstroms=pixel_spacing_angstroms,
         powerspectrum_1d=bg_result.rotationally_averaged_power_spectrum,
         background_model=bg_result.background_model,
         test_defoci=grid_result.test_defoci,

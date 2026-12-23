@@ -55,7 +55,16 @@ mean_ps, result1d, result2d = estimate_ctf(image, optical, fitting)
 Images are downsampled for fitting so that Nyquist sits at the high-resolution
 limit of the fit range (2.5 Å per pixel in the example above), and never upsampled.
 You get a warning if the image itself does not reach that limit. Patches are given
-in Å, so they cover the same area whatever the fit range.
+in Å, so they cover the same area whatever the fit range, and
+`result1d.pixel_spacing_angstroms` is the pixel spacing of `mean_ps`. A finer
+limit means more pixels per patch: a fit to 3 Å takes about three times as long as
+one to 6 Å.
+
+At high defocus the Thon rings get close together. Two samples per ring at the fit
+limit `d` need a patch of about `4 λ Δf / d` Å, with `λ` the electron wavelength
+(0.0197 Å at 300 kV) and `Δf` the defocus. The default 768 Å patch holds up to
+about 4.9 µm of defocus for a fit to 5 Å and 2.9 µm for a fit to 3 Å; at 8 µm and
+5 Å use about 1300 Å.
 
 To also estimate sample thickness, use `estimate_ctf_and_thickness` with a
 `ThicknessParams`:
@@ -68,6 +77,24 @@ thickness = ThicknessParams(refine_dim="2d")
 result = estimate_ctf_and_thickness(image, optical, fitting, thickness)
 result.result2d, result.thickness1d, result.thickness_joint
 ```
+
+## Changed in 0.8.0
+
+- `OpticalParams.target_pixel_spacing_angstroms` is removed. Images are
+  downsampled so that Nyquist sits at the high-resolution limit of the fit range
+  (the defocus or thickness range, whichever is finer), and never upsampled. Fits
+  to 5 Å used to stop at 6 Å.
+- `CTFFittingParams.patch_sidelength` (pixels) is now `patch_sidelength_angstroms`
+  (default 768 Å, the old 256 px at 3 Å), and `laser_axis_mask_width` (cycles per
+  pixel) is now `laser_axis_mask_width_inverse_angstroms` (default 1/30 Å⁻¹, the old
+  0.1 at 3 Å). The 2D background blur has a fixed width in 1/Å as well.
+- `prepare_image_for_ctf` requires `target_pixel_spacing_angstroms`;
+  `fitting_pixel_spacing` gives the spacing `estimate_ctf` uses.
+- Unknown or removed fields of `OpticalParams`, `CTFFittingParams`, `LaserParams`
+  and `ThicknessParams` raise a `ValidationError` instead of being ignored.
+- `Defocus1DResults.pixel_spacing_angstroms` records the pixel spacing of the
+  fitted spectrum.
+- The tilt-corrected thickness spectrum leaves out reads past Nyquist.
 
 ## Changed in 0.7.0
 

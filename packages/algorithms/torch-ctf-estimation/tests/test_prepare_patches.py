@@ -55,7 +55,7 @@ def test_fitting_pixel_spacing_reaches_fit_range(finest, source, expected):
 
 
 def test_fitting_pixel_spacing_warns_beyond_source_nyquist():
-    with pytest.warns(UserWarning, match="image only reaches 8 Å"):
+    with pytest.warns(UserWarning, match=r"fit range extends to 5 Å.*Nyquist \(8 Å"):
         assert fitting_pixel_spacing(5.0, 4.0) == 4.0
 
 

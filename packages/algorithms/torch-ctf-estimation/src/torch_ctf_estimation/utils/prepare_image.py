@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 def fitting_pixel_spacing(
     finest_resolution_angstroms: float,
     pixel_spacing_angstroms: float,
+    fit_range_name: str = "The fit range",
 ) -> float:
     """Pixel spacing that puts Nyquist at the high-resolution limit of the fit.
 
@@ -26,6 +27,9 @@ def fitting_pixel_spacing(
         High-resolution limit of the fit range in Angstroms.
     pixel_spacing_angstroms : float
         Source pixel spacing in Angstroms.
+    fit_range_name : str, optional
+        Name of the fit range for the warning, e.g.
+        `"CTFFittingParams.frequency_fit_range_angstroms"`.
 
     Returns
     -------
@@ -37,9 +41,10 @@ def fitting_pixel_spacing(
     source_nyquist = 2 * pixel_spacing_angstroms
     if finest_resolution_angstroms < source_nyquist * (1 - 1e-6):
         warnings.warn(
-            f"The fit range extends to {finest_resolution_angstroms:g} Å, but the "
-            f"image only reaches {source_nyquist:g} Å (Nyquist at "
-            f"{pixel_spacing_angstroms:g} Å per pixel). Fitting stops at Nyquist.",
+            f"{fit_range_name} extends to {finest_resolution_angstroms:g} Å, beyond "
+            f"the image's Nyquist ({source_nyquist:g} Å at "
+            f"{pixel_spacing_angstroms:g} Å per pixel). 1D fits stop at Nyquist; "
+            "2D fits reach past it only in the corners of the spectrum.",
             stacklevel=2,
         )
     return max(finest_resolution_angstroms / 2, pixel_spacing_angstroms)

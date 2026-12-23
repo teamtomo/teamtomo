@@ -128,8 +128,9 @@ class CTFFittingParams(_EarlyStoppingMixin):
     mask_laser_axis : bool
         Zero strips along the laser axis in the power spectra. Only applies when
         `LaserParams` are given. Default False.
-    laser_axis_mask_width : float
-        Width of each masked strip in fftfreq units. Default 0.1.
+    laser_axis_mask_width_inverse_angstroms : float
+        Width of each masked strip in 1/Å, so it covers the same strip at any
+        fitting pixel size. Default 1/30 (the old 0.1 cycles per pixel at 3 Å).
     use_amplitude_2d : bool
         If True, 2D defocus/astigmatism fits sqrt(patch power) against |CTF|
         instead of power against CTF². 1D defocus and thickness stay on power.
@@ -146,7 +147,8 @@ class CTFFittingParams(_EarlyStoppingMixin):
         patience counter. Default 1e-5.
     """
 
-    # e.g. the removed patch_sidelength (pixels) must not be dropped silently
+    # e.g. the removed patch_sidelength and laser_axis_mask_width (both per pixel)
+    # must not be dropped silently
     model_config = ConfigDict(extra="forbid")
 
     defocus_grid_resolution: tuple[int, int, int]
@@ -241,7 +243,14 @@ class CTFFittingParams(_EarlyStoppingMixin):
     phase_shift_quadratic_perpendicular_axis: bool = False
     initial_phase_shift: float = 0.0
     mask_laser_axis: bool = False
-    laser_axis_mask_width: float = 0.1
+    laser_axis_mask_width_inverse_angstroms: float = Field(
+        default=1 / 30,
+        ge=0.0,
+        description=(
+            "Width of each masked laser-axis strip in 1/Å (the old 0.1 cycles per "
+            "pixel at 3 Å)."
+        ),
+    )
     use_amplitude_2d: bool = Field(
         default=False,
         description=(
@@ -289,6 +298,9 @@ class LaserParams(BaseModel):
     dual_laser : bool
         Whether a dual-laser setup is used. Default is True.
     """
+
+    # a misspelt field must raise, not fall back to the default
+    model_config = ConfigDict(extra="forbid")
 
     model_laser: bool = False
     NA: float = 0.055
@@ -338,7 +350,11 @@ class ThicknessParams(_EarlyStoppingMixin):
         astigmatism does not smear Thon rings in the 1D profile. Default False.
     frequency_fit_range_angstroms : tuple[float, float] or None
         Fit band `(low, high)` in Å for thickness (1D grid, joint 1D, joint 2D).
-        If None, `CTFFittingParams.frequency_fit_range_angstroms` is used.
+        If None, `CTFFittingParams.frequency_fit_range_angstroms` is used. The
+        defocus and thickness fits share one fitting pixel size, so a finer
+        limit here than the defocus one also fits defocus at a finer pixel, and
+        `estimate_ctf_and_thickness` can then return a slightly different
+        defocus from `estimate_ctf`.
     defocus_range_microns : tuple[float, float] or None
         Defocus clamp (µm) for joint thickness refine. If None,
         `CTFFittingParams.defocus_range_microns` is used.
@@ -353,6 +369,9 @@ class ThicknessParams(_EarlyStoppingMixin):
         Minimum absolute relative change of the smoothed loss that resets the
         patience counter. Default 1e-5.
     """
+
+    # a misspelt field must raise, not fall back to the default
+    model_config = ConfigDict(extra="forbid")
 
     refine_dim: Literal["none", "thickness", "1d", "2d"] = "2d"
     thickness_range_angstroms: tuple[float, float] = (300.0, 4000.0)
@@ -385,7 +404,8 @@ class ThicknessParams(_EarlyStoppingMixin):
         default=None,
         description=(
             "Fit band (low, high) in Å for thickness (1D grid, joint 1D, joint 2D). "
-            "If None, fitting_config.frequency_fit_range_angstroms is used."
+            "If None, CTFFittingParams.frequency_fit_range_angstroms is used. A "
+            "finer limit than the defocus one also fits defocus at a finer pixel."
         ),
     )
     defocus_range_microns: tuple[float, float] | None = Field(
