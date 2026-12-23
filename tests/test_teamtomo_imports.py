@@ -79,7 +79,7 @@ def test_wip_packages_available():
     """Verify WIP packages are in the namespace."""
     from teamtomo import wip
 
-    assert hasattr(wip, "torch_tilt_series")
+    assert hasattr(wip, "torch_cryo_image_models")
 
 
 IO_PACKAGES = [

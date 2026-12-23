@@ -45,7 +45,7 @@ classifiers = [
 # add your package dependencies here
 dependencies = [
     "torch",
-    "torch-tilt-series>=0.7.0",
+    "torch-cryo-image-models",
 ]
 
 # https://peps.python.org/pep-0621/#dependencies-optional-dependencies

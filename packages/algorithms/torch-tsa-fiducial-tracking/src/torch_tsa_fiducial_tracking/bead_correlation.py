@@ -2,7 +2,7 @@
 
 import torch
 import torch.nn.functional as F
-from torch_tilt_series import preprocess_tilt_series_images
+from torch_cryo_image_models import preprocess_tilt_series_images
 
 
 def bead_template(

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 
-from torch_tilt_series import TiltSeries, from_warp_xml, load_tilt_series_images
+from torch_cryo_image_models import TiltSeries, from_warp_xml, load_tilt_series_images
 
 
 def test_load_tilt_series_images_uses_path_and_indices(tmp_path):

@@ -1,7 +1,8 @@
 """Load a tilt series from AreTomo output.
 
 Reads the alignment from an AreTomo `.aln` file and projects a 3D point into every
-tilt image. Needs the optional IO dependencies: `pip install torch-tilt-series[io]`.
+tilt image. Needs the optional IO dependencies:
+`pip install torch-cryo-image-models[io]`.
 Replace the paths and pixel spacing with your own.
 """
 
@@ -9,7 +10,7 @@ from pathlib import Path
 
 import torch
 
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 # Paths to AreTomo alignment file and raw tilt stack
 ALN_PATH = Path("/path/to/your/alignment.aln")

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rz
-from torch_tilt_series import TiltSeries, load_tilt_series_images
+from torch_cryo_image_models import TiltSeries, load_tilt_series_images
 
 import torch_reconstruct_tomogram
 from torch_reconstruct_tomogram import (

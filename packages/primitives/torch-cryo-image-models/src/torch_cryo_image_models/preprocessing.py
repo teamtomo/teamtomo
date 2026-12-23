@@ -6,7 +6,7 @@ import torch.nn.functional as F
 from torch_fourier_filter.bandpass import bandpass_filter
 from torch_grid_utils.shapes_2d import rectangle
 
-from torch_tilt_series.utils import normalize_on_central_crop, subtract_plane
+from torch_cryo_image_models.utils import normalize_on_central_crop, subtract_plane
 
 
 def preprocess_tilt_series_images(
@@ -56,11 +56,11 @@ def preprocess_tilt_series_images(
         is silently clamped down to fit small images.
     subtract_background : bool
         If True (default), fit-and-subtract a linear background plane per
-        image (see `torch_tilt_series.utils.subtract_plane`) before
+        image (see `torch_cryo_image_models.utils.subtract_plane`) before
         filtering.
     normalize : bool
         If True (default), normalize on the central crop (see
-        `torch_tilt_series.utils.normalize_on_central_crop`) after
+        `torch_cryo_image_models.utils.normalize_on_central_crop`) after
         filtering.
 
     Returns

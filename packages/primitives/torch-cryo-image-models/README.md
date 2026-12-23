@@ -1,10 +1,31 @@
 # torch-cryo-image-models
 
+[![License](https://img.shields.io/pypi/l/torch-cryo-image-models.svg?color=green)](https://github.com/teamtomo/teamtomo/blob/main/packages/primitives/torch-cryo-image-models/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/torch-cryo-image-models.svg?color=green)](https://pypi.org/project/torch-cryo-image-models)
+[![Python Version](https://img.shields.io/pypi/pyversions/torch-cryo-image-models.svg?color=green)](https://python.org)
+[![CI](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml)
+
 Data models for cryo-EM and cryo-ET images, with their metadata and the
-preprocessing applied to them. It holds `Exposure`, the frames of one
-dose-fractionated exposure, and the detector corrections applied to them before
-motion correction. Motion correction turns an exposure into a micrograph, as
-reconstruction turns a tilt series into a tomogram.
+preprocessing applied to them: `Exposure`, the frames of one dose-fractionated
+exposure, with the detector corrections applied before motion correction, and
+`TiltSeries`, the alignment geometry of a tilt series, with the loading and
+preprocessing of its images. Motion correction turns an exposure into a
+micrograph, as reconstruction turns a tilt series into a tomogram.
+
+## Installation
+
+```bash
+pip install torch-cryo-image-models
+```
+
+To load alignment data from AreTomo, ETOMO or Warp files, or raw tilt images via
+`load_tilt_series_images()`, install the optional IO dependencies:
+
+```bash
+pip install torch-cryo-image-models[io]
+```
+
+## Exposures and detector corrections
 
 - `Exposure`: `(t, h, w)` frames with their pixel spacing, dose per frame (one value
   or one per frame), pre-exposure and voltage.
@@ -25,9 +46,9 @@ The gain and dark conventions are those of
 [RELION](https://doi.org/10.1107/S205225251801463X); the hot-pixel detection and
 the defect fills come from [RIPPLE](https://github.com/Lucaslab-Berkeley/RIPPLE).
 
-## Orientation
+### Orientation
 
-This package works on arrays and reads no files. Frames are expected with row 0 at
+The detector corrections work on arrays and read no files. Frames are expected with row 0 at
 the bottom, as IMOD displays them and as MotionCor2, RELION and RIPPLE read them
 (TIFF frames flipped upside down, EER and MRC frames as stored). An EPU `.gain` is
 a TIFF; used with EER frames, it is read without the TIFF flip, as RELION and RIPPLE
@@ -48,7 +69,7 @@ orientation = orientations[0]  # if correlations[0] stands clearly above the res
 
 A defect mask has no orientation of its own: give it in the frames' orientation.
 
-## Order of the corrections
+### Order of the corrections
 
 The dark is subtracted before the gain is applied, `(raw - dark) * gain`, as in
 MotionCor2 and RELION. Raw frames are integers: convert them to floating point
@@ -74,3 +95,37 @@ frames = apply_gain(frames, gain)
 frames = correct_defects(frames, defects)
 frames = remove_hot_pixels(frames)
 ```
+
+## Tilt series
+
+`TiltSeries` holds cryo-ET tilt series alignment geometry in PyTorch, and the
+package loads and preprocesses the raw tilt images it describes:
+
+* loading alignment metadata from AreTomo (`.aln`), ETOMO directories and Warp
+  XML files using [`alnfile`](https://github.com/teamtomo/alnfile),
+  [`etomofiles`](https://github.com/teamtomo/etomofiles) and `warpxmlfile`
+* storing tilt series alignment parameters (tilt angles, tilt axis angles,
+  translations, x-tilts) and coordinate-space transforms (see the `TiltSeries`
+  docstring)
+* computing projection matrices and projecting 3D points into 2D detector
+  coordinates
+* `load_tilt_series_images()`: loading the raw tilt images a `TiltSeries` points
+  to (`image_path`/`image_indices`), via [`mrcfile`](https://github.com/ccpem/mrcfile)
+* `normalize_on_central_crop()` / `subtract_plane()`: normalization and linear
+  background subtraction building blocks
+* `preprocess_tilt_series_images()`: a full per-image preprocessing pipeline -
+  background plane subtraction, a bandpass filter (mirror-padded and soft-masked
+  to suppress edge artifacts), and central-crop normalization
+
+All 3D/2D positions are in `zyx`/`yx` coordinates, in Angstroms, relative to the
+tomogram/detector center. Translations are stored in Angstroms as `(y, x)`.
+
+Subtilt/subvolume extraction and full volume reconstruction live in
+[`torch-reconstruct-tomogram`](../../algorithms/torch-reconstruct-tomogram/README.md).
+See the [`examples/`](examples/) folder for loading a tilt series from AreTomo
+output.
+
+## License
+
+This project is licensed under the BSD 3-Clause License - see the LICENSE file
+for details.

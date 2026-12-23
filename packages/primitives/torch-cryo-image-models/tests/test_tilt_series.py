@@ -3,8 +3,8 @@ import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rz, T
 
-import torch_tilt_series
-from torch_tilt_series import TiltSeries
+import torch_cryo_image_models
+from torch_cryo_image_models import TiltSeries
 
 DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
 
@@ -22,7 +22,7 @@ def make_tilt_series(device="cpu"):
 
 
 def test_imports_with_version():
-    assert isinstance(torch_tilt_series.__version__, str)
+    assert isinstance(torch_cryo_image_models.__version__, str)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -464,7 +464,7 @@ def test_from_etomo_directory(tmp_path):
         "1.0 0.0 0.0 1.0 -1.0 -2.0\n"
     )
     # etomofiles.read() reads the MRC header to determine image count, even
-    # though torch_tilt_series never reads the pixel data itself.
+    # though torch_cryo_image_models never reads the pixel data itself.
     images = np.zeros((3, 16, 16), dtype=np.float32)
     mrcfile.write(tmp_path / "ts.st", images, overwrite=True)
 

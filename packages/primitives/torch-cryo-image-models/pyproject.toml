@@ -1,4 +1,3 @@
-
 # https://peps.python.org/pep-0517/
 [build-system]
 requires = ["hatchling", "hatch-vcs"]
@@ -7,13 +6,13 @@ build-backend = "hatchling.build"
 # https://hatch.pypa.io/latest/config/metadata/
 [tool.hatch.version]
 source = "vcs"
+tag-pattern = "^torch-cryo-image-models@v(?P<version>.+)$"
 fallback-version = "0.1.0"
 
 [tool.hatch.version.raw-options]
 search_parent_directories = true
-# Parse tags of the form: <package-name>@v<semver>
 tag_regex = "^torch-cryo-image-models@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
-# Constrain git-describe so it only considers this package's tags, not other workspace tags.
+# Constrain git-describe so it only considers TeamTomo's own tags, not other workspace tags.
 # See https://github.com/ofek/hatch-vcs/issues/71
 git_describe_command = "git describe --dirty --tags --long --match 'torch-cryo-image-models@v[0-9]*.[0-9]*.[0-9]*'"
 
@@ -33,6 +32,7 @@ requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
 authors = [
     { name = "Marten Chaillet", email = "martenchaillet@gmail.com" },
+    { name = "Davide Torre", email = "davidetorre99@gmail.com" },
     { name = "Josh Dickerson", email = "jdickerson@berkeley.edu" },
 ]
 # https://pypi.org/classifiers/
@@ -45,25 +45,29 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
 ]
-# Add your package dependencies here
-dependencies = ["torch"]
+# add your package dependencies here
+dependencies = [
+    "numpy>=2.3",
+    "einops",
+    "torch",
+    "torch-affine-utils>=0.7.0",
+    "torch-grid-utils",
+    "torch-fourier-filter",
+    "torch-cubic-spline-grids",
+]
+
+# https://peps.python.org/pep-0621/#dependencies-optional-dependencies
+# add dependencies for "extra" features here.  Not dev dependencies.
+[project.optional-dependencies]
+io = ["alnfile", "etomofiles", "mrcfile", "warpxmlfile"]
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
-
-# https://peps.python.org/pep-0735/
-[dependency-groups]
-test = ["pytest", "pytest-cov"]
-dev = [
-    { include-group = "test" },
-    "ipython",
-    "mypy",
-    "pdbpp",                    # https://github.com/pdbpp/pdbpp
-    "pre-commit",
-    "rich",                     # https://github.com/Textualize/rich
-    "ruff",
-]
+documentation = "https://github.com/teamtomo/teamtomo#readme"
+changelog = "https://github.com/teamtomo/teamtomo#changelog"
+"Bug Tracker" = "https://github.com/teamtomo/teamtomo/issues"
+"Source Code" = "https://github.com/teamtomo/teamtomo"
 
 # Entry points
 # https://peps.python.org/pep-0621/#entry-points
@@ -71,12 +75,36 @@ dev = [
 # [project.scripts]
 # torch-cryo-image-models-cli = "torch_cryo_image_models:main_cli"
 
+# [project.entry-points."some.group"]
+# tomatoes = "torch_cryo_image_models:main_tomatoes"
+
+# https://peps.python.org/pep-0735/
+# setup with `uv sync` or `pip install -e . --group dev`
+[dependency-groups]
+test = ["pytest", "pytest-cov", "mrcfile", "alnfile", "etomofiles", "warpxmlfile"]
+dev = [
+    { include-group = "test" },
+    "ipython",
+    "mypy",
+    "pdbpp",  # https://github.com/pdbpp/pdbpp
+    "pre-commit-uv",
+    "rich",  # https://github.com/Textualize/rich
+    "ruff",
+]
+
+[tool.uv.sources]
+torch-affine-utils = { workspace = true }
+torch-grid-utils = { workspace = true }
+torch-fourier-filter = { workspace = true }
+torch-cubic-spline-grids = { workspace = true }
+
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
 src = ["src"]
+fix = true
+# unsafe-fixes = true
 
-# https://docs.astral.sh/ruff/rules
 [tool.ruff.lint]
 pydocstyle = { convention = "numpy" }
 select = [
@@ -91,7 +119,7 @@ select = [
     "B",    # flake8-bugbear
     "A001", # flake8-builtins
     "RUF",  # ruff-specific rules
-    "TCH",  # flake8-type-checking
+    "TC",   # flake8-type-checking
     "TID",  # flake8-tidy-imports
 ]
 ignore = [
@@ -100,11 +128,12 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*.py" = ["D", "S"]
+"docs/*.py" = ["D", "A"]
 
 # https://docs.astral.sh/ruff/formatter/
 [tool.ruff.format]
 docstring-code-format = true
-skip-magic-trailing-comma = false
+skip-magic-trailing-comma = false  # default is false
 
 # https://mypy.readthedocs.io/en/stable/config_file.html
 [tool.mypy]
@@ -114,6 +143,12 @@ disallow_any_generics = false
 disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
+# plugins = ["pydantic.mypy"]
+
+# # module specific overrides
+# [[tool.mypy.overrides]]
+# module = ["numpy.*",]
+# ignore_errors = true
 
 # https://coverage.readthedocs.io/
 [tool.coverage.report]
@@ -123,6 +158,7 @@ exclude_lines = [
     "if TYPE_CHECKING:",
     "@overload",
     "except ImportError",
+    "raise AssertionError",
     "\\.\\.\\.",
     "raise NotImplementedError()",
     "pass",
@@ -135,4 +171,17 @@ source = ["torch_cryo_image_models"]
 # add files that you want check-manifest to explicitly ignore here
 # (files that are in the repo but shouldn't go in the package)
 [tool.check-manifest]
-ignore = [".pre-commit-config.yaml", ".ruff_cache/**/*", "tests/**/*"]
+ignore = [
+    ".pre-commit-config.yaml",
+    ".ruff_cache/**/*",
+    "tests/**/*",
+    "uv.lock",
+]
+
+# https://github.com/crate-ci/typos/blob/master/docs/reference.md
+[tool.typos.default]
+extend-ignore-identifiers-re = []
+
+[tool.typos.default.extend-words]
+perview = "perview"
+writeable = "writeable"

@@ -10,7 +10,7 @@ Gold fiducial tracking through cryo-ET tilt series in PyTorch.
 `torch-tsa-fiducial-tracking` finds gold beads and tracks them through a tilt
 series, starting from a coarse alignment (e.g. from `torch-tiltxcorr`). The
 tracks are fitted with `torch-tsa-fit-to-tracks`, so the result is a refined
-`torch_tilt_series.TiltSeries` together with the bead tracks: the TeamTomo
+`torch_cryo_image_models.TiltSeries` together with the bead tracks: the TeamTomo
 equivalent of IMOD's seeding, beadtrack and tiltalign steps.
 
 ## How it works

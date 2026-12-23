@@ -1,6 +1,6 @@
 import torch
 
-from torch_tilt_series.preprocessing import preprocess_tilt_series_images
+from torch_cryo_image_models.preprocessing import preprocess_tilt_series_images
 
 
 def test_preprocess_tilt_series_images_shape_preserved():

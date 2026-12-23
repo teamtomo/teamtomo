@@ -8,7 +8,7 @@ from pathlib import Path
 
 import mrcfile
 import torch
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 from torch_reconstruct_tomogram import reconstruct_tomogram
 

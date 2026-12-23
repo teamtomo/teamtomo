@@ -20,7 +20,7 @@ def tilt_volume(
     """Tilt a specimen volume about the microscope tilt axis.
 
     Applies ``Rz(detector_rotation) @ Ry(tilt)`` as a single resample about the
-    volume centre. The tilt axis is y, as in ``torch_tilt_series.TiltSeries``,
+    volume centre. The tilt axis is y, as in ``torch_cryo_image_models.TiltSeries``,
     so a reconstruction of the simulated tilt series shares a frame with the
     input volume.
 

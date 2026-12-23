@@ -31,7 +31,7 @@ tilted = tilt_volume(
 )
 ```
 
-The tilt axis is **y**, as in `torch_tilt_series.TiltSeries`, so a reconstruction of the
+The tilt axis is **y**, as in `torch_cryo_image_models.TiltSeries`, so a reconstruction of the
 simulated tilt series shares a frame with the input volume.
 
 ## Examples

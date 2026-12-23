@@ -45,7 +45,7 @@ _Note: File i/o packages remain separate from the monorepo_
 
 ### Work in progress packages
 
-- [ ] `torch-tilt-series` - renamed from torch-tomogram during migration, interface for tilt series data
+- [ ] `torch-tilt-series` - renamed from torch-tomogram during migration, interface for tilt series data; moved into torch-cryo-image-models
 
 ## Archiving old repositories
 

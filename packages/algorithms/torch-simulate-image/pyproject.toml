@@ -61,7 +61,7 @@ torch-fourier-shift = { workspace = true }
 torch-motion-correction = { workspace = true }
 torch-reconstruct-tomogram = { workspace = true }
 torch-refine-tilt-axis-angle = { workspace = true }
-torch-tilt-series = { workspace = true }
+torch-cryo-image-models = { workspace = true }
 torch-tiltxcorr = { workspace = true }
 
 [project.urls]
@@ -94,7 +94,7 @@ examples = [
     "torch-motion-correction",
     "torch-reconstruct-tomogram",
     "torch-refine-tilt-axis-angle",
-    "torch-tilt-series",
+    "torch-cryo-image-models",
     "torch-tiltxcorr",
 ]
 dev = [

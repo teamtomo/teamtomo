@@ -1,7 +1,7 @@
 """Least-squares 3D positions of points from their tracked 2D positions."""
 
 import torch
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 
 def affine_projection(tilt_series: TiltSeries) -> tuple[torch.Tensor, torch.Tensor]:
