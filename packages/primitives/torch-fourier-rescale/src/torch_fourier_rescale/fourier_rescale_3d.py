@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import numpy as np
-import torch
+from typing import TYPE_CHECKING
 
-from .utils import (
-    calculate_new_spacing,
-    calculate_target_shape_from_spacing,
-    fourier_rescale_dimension,
-    make_rfft_hermitian,
-    normalize_spacing,
-)
+from .fourier_rescale_nd import fourier_rescale_nd, fourier_rescale_rfft_nd
+
+if TYPE_CHECKING:
+    import torch
 
 
 def fourier_rescale_3d(
@@ -45,88 +41,11 @@ def fourier_rescale_3d(
     -------
     rescaled_image, (new_spacing_d, new_spacing_h, new_spacing_w)
     """
-    # Case 1: Spacing-based rescaling
-    if target_spacing is not None:
-        if source_spacing is None:
-            raise ValueError(
-                "source_spacing is required when target_spacing is specified"
-            )
-        if target_shape is not None:
-            raise ValueError("Cannot specify both target_spacing and target_shape")
-
-        # Normalize to tuples. Unpacking to exactly 3 names (rather than casting)
-        # gives a real runtime check: this raises if normalize_spacing(ndim=3)
-        # ever returns something other than 3 values.
-        source_d, source_h, source_w = normalize_spacing(source_spacing, 3)
-        source_spacing_3d: tuple[float, float, float] = (source_d, source_h, source_w)
-        target_d, target_h, target_w = normalize_spacing(target_spacing, 3)
-        target_spacing_3d: tuple[float, float, float] = (target_d, target_h, target_w)
-
-        # Early return if no change needed
-        if np.allclose(source_spacing_3d, target_spacing_3d, atol=1e-8):
-            return image, source_spacing_3d
-
-        # Calculate target_shape from spacing ratio
-        source_d_px, source_h_px, source_w_px = image.shape[-3:]
-        new_d, new_h, new_w = calculate_target_shape_from_spacing(
-            (source_d_px, source_h_px, source_w_px),
-            source_spacing_3d,
-            target_spacing_3d,
-        )
-        target_shape = (new_d, new_h, new_w)
-
-    # Case 2: Shape-based rescaling
-    elif target_shape is not None:
-        # Set default source_spacing if not provided
-        source_d, source_h, source_w = normalize_spacing(
-            1.0 if source_spacing is None else source_spacing, 3
-        )
-        source_spacing_3d = (source_d, source_h, source_w)
-
-    # Neither specified
-    else:
-        raise ValueError("Either target_spacing or target_shape must be specified")
-
-    # place image center at array indices [0, 0, 0] and compute its rfft3
-    # ifftshift moves the centre [n // 2] to [0]; fftshift would move [(n + 1) // 2]
-    # there, one sample off along odd dimensions
-    image = torch.fft.ifftshift(image, dim=(-3, -2, -1))
-    dft = torch.fft.rfftn(image, dim=(-3, -2, -1))
-
-    # Fourier pad/crop
-    image_d, image_h, image_w = image.shape[-3:]
-    dft = fourier_rescale_rfft_3d(
-        dft=dft,
-        image_shape=(image_d, image_h, image_w),
-        target_shape=target_shape,
-        fftshift=False,
+    rescaled, (d, h, w) = fourier_rescale_nd(
+        image, 3, source_spacing, target_spacing, target_shape, preserve_mean
     )
-    new_shape = target_shape
-
-    # transform back to real space and recenter
-    if preserve_mean:
-        # we changed the number of elements in the FT so set norm='forward' to
-        # deactivate default fft normalization by 1/n and normalize by correct factor
-        rescaled_image = torch.fft.irfftn(
-            dft, dim=(-3, -2, -1), s=new_shape, norm="forward"
-        )
-        rescaled_image = rescaled_image * (1 / np.prod(image.shape[-3:]))
-    else:
-        rescaled_image = torch.fft.irfftn(dft, dim=(-3, -2, -1), s=new_shape)
-    # fftshift moves [0] back to the centre [n // 2] for odd and even sizes
-    rescaled_image = torch.fft.fftshift(rescaled_image, dim=(-3, -2, -1))
-
-    # Calculate new spacing after rescaling
-    new_spacing_d, new_spacing_h, new_spacing_w = calculate_new_spacing(
-        source_spacing_3d, (image_d, image_h, image_w), new_shape
-    )
-    new_spacing: tuple[float, float, float] = (
-        new_spacing_d,
-        new_spacing_h,
-        new_spacing_w,
-    )
-
-    return rescaled_image, new_spacing
+    new_spacing: tuple[float, float, float] = (d, h, w)
+    return rescaled, new_spacing
 
 
 def fourier_rescale_rfft_3d(
@@ -159,37 +78,4 @@ def fourier_rescale_rfft_3d(
         signs are stored they are averaged. It is a new tensor, or ``dft`` itself
         if the shape does not change.
     """
-    d, h, w = image_shape
-    target_d, target_h, target_w = target_shape
-    if (target_d, target_h, target_w) == (d, h, w):
-        return dft
-
-    # Handle depth dimension (regular FFT dimension)
-    if target_d != d:
-        dft = fourier_rescale_dimension(
-            dft,
-            dim=-3,
-            source_dim_length=d,
-            target_dim_length=target_d,
-            is_rfft=False,
-            fftshifted=fftshift,
-        )
-
-    # Handle height dimension (regular FFT dimension)
-    if target_h != h:
-        dft = fourier_rescale_dimension(
-            dft,
-            dim=-2,
-            source_dim_length=h,
-            target_dim_length=target_h,
-            is_rfft=False,
-            fftshifted=fftshift,
-        )
-
-    # Handle width dimension (rfft dimension)
-    if target_w != w:
-        dft = fourier_rescale_dimension(
-            dft, dim=-1, source_dim_length=w, target_dim_length=target_w, is_rfft=True
-        )
-
-    return make_rfft_hermitian(dft, (target_d, target_h, target_w), fftshifted=fftshift)
+    return fourier_rescale_rfft_nd(dft, image_shape, target_shape, fftshift)
