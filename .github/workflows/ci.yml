@@ -28,26 +28,30 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      # The lowest supported Python, from .python-version, so mypy checks
+      # against it.
       - uses: actions/setup-python@v7.1.0
+        id: python
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: false
 
+      # Keyed on the exact Python too: the hook environments are built on it, and
+      # pre-commit rebuilds them when it changes, which a cache hit would never save.
       - name: Cache pre-commit environments
         uses: actions/cache@v6
         with:
           path: ~/.cache/pre-commit
-          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+          key: pre-commit-py${{ steps.python.outputs.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
 
       # Runs the same hooks as `pre-commit install` locally (ruff, ruff-format,
       # mypy, validate-pyproject, typos). Each hook runs in its own pre-commit
       # environment, so the workspace is not installed: mypy sees neither torch
-      # nor the other packages and treats them as Any (#407). Pinned to the
-      # pre-commit version in uv.lock.
+      # nor the other packages and treats them as Any (#407).
       - name: Run pre-commit hooks
-        run: uvx --python 3.12 pre-commit@4.5.1 run --all-files
+        run: uvx --python ${{ steps.python.outputs.python-version }} pre-commit run --all-files
 
   test:
     name: Test All Packages | Python ${{ matrix.python-version }}
