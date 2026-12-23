@@ -72,6 +72,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 [dependency-groups]
 test = [
     "pytest",
+    "pytest-cov",
     "torch-scattering",
     "torch-calculate-electrostatic-potential",
 ]
@@ -158,3 +159,17 @@ module = [
 ]
 ignore_missing_imports = true
 
+[tool.coverage.report]
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "@overload",
+    "except ImportError",
+    "\\.\\.\\.",
+    "raise NotImplementedError()",
+    "pass",
+]
+
+[tool.coverage.run]
+source = ["torch_simulate_image"]

@@ -141,6 +141,7 @@ git_describe_command = "git describe --dirty --tags --long --match 'teamtomo@v[0
 [dependency-groups]
 test = [
     "pytest",
+    "pytest-cov",
     "scipy",          # package 'torch-so3' testing dependency
     "urllib3",        # package 'torch-fourier-slice' testing dependency
     "ttsim3d>=0.4.2", # package 'torch-fourier-slice' testing dependency
@@ -148,6 +149,7 @@ test = [
 dev = [
     { include-group = "test" },
     "pytest",
+    "pytest-cov",
     "ipython",
     "mypy",
     "pdbpp",

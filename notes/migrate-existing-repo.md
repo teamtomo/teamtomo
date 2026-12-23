@@ -135,7 +135,7 @@ TeamTomo uses a standardized BSD 3-Clause License across all packages. Copy over
 cp LICENSE packages/${PACKAGE_CATEGORY}/${PACKAGE_NAME}/LICENSE
 ```
 
-Next, we need to update the `pyproject.toml` file for the package to ensure it is correctly configured for the monorepo environment. This includes setting the versioning scheme and repository URLs, and removing any coverage configuration.
+Next, we need to update the `pyproject.toml` file for the package to ensure it is correctly configured for the monorepo environment. This includes setting the versioning scheme, repository URLs, and verifying any coverage configuration.
 
 #### Update hatch versioning scheme
 
@@ -167,10 +167,14 @@ homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
 ```
 
-#### Remove coverage configuration (if present)
+#### Verify coverage source (if present)
 
-The monorepo does not collect coverage: delete the `[tool.coverage.*]` tables
-and drop `pytest-cov` from the `test` dependency group.
+Make sure `[tool.coverage.run]` has the correct source:
+
+```toml
+[tool.coverage.run]
+source = ["<PACKAGE_NAME>"]  # e.g., "torch_grid_utils"
+```
 
 #### Review and verify configuration
 
@@ -243,6 +247,10 @@ Run unit tests for the migrated package to ensure everything is working correctl
 
 ```bash
 uv run pytest packages/${PACKAGE_CATEGORY}/${PACKAGE_NAME}/tests/
+
+# With coverage
+uv run pytest packages/${PACKAGE_CATEGORY}/${PACKAGE_NAME}/tests/ \
+    --cov=${PACKAGE_MODULE} --cov-report=term-missing
 ```
 
 Verify that the package can be imported and used:
@@ -375,6 +383,22 @@ homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
 ```
 
+### Coverage Configuration
+
+**Before (may have incorrect name):**
+
+```toml
+[tool.coverage.run]
+source = ["torch_grids"]  # Wrong!
+```
+
+**After (corrected):**
+
+```toml
+[tool.coverage.run]
+source = ["torch_grid_utils"]  # Correct package name
+```
+
 ## CI/CD Considerations
 
 ### Monorepo CI/CD Strategy
@@ -383,6 +407,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 - **Testing**: Monorepo CI runs tests for all packages
 - **Linting**: Shared ruff/mypy configuration at root level
+- **Coverage**: Aggregated coverage across packages
 - **Releases**: Tag-based releases using package-specific tags
 
 ### Package-Specific Tags
@@ -482,7 +507,7 @@ Use this checklist to ensure complete migration:
 - [ ] `[tool.hatch.version]` updated with tag-pattern
 - [ ] `[tool.hatch.version.raw-options]` added with search_parent_directories
 - [ ] `[project.urls]` updated to monorepo URLs
-- [ ] `[tool.coverage.*]` tables and `pytest-cov` removed (if present)
+- [ ] `[tool.coverage.run]` source verified (if present)
 - [ ] Repository-specific files removed (not copied)
 
 ### Workspace Integration
@@ -496,6 +521,7 @@ Use this checklist to ensure complete migration:
 - [ ] Package builds: `uv build packages/<category>/<name>/`
 - [ ] Import works: `uv run python -c "import <package>"`
 - [ ] Type checking passes: `uv run mypy packages/<category>/<name>/src/`
+- [ ] Coverage runs correctly
 
 ### Cleanup
 - [ ] Migration documented in monorepo changelog/PR
@@ -598,6 +624,22 @@ ModuleNotFoundError: No module named '<package>'
    ]
    ```
 
+### Issue: Coverage source incorrect
+
+**Symptoms:**
+
+```
+Coverage.py warning: No data was collected
+```
+
+**Solution:**
+Update `[tool.coverage.run]` source to match actual module name:
+
+```toml
+[tool.coverage.run]
+source = ["torch_grid_utils"]  # Use underscore, not hyphen
+```
+
 ### Issue: Build fails with "no files found"
 
 **Symptoms:**
@@ -648,6 +690,14 @@ Here are the exact changes made to migrate `torch-grid-utils`:
 +repository = "https://github.com/teamtomo/teamtomo"
 ```
 
+**Fixed lines (coverage configuration):**
+
+```diff
+ [tool.coverage.run]
+-source = ["torch_grids"]
++source = ["torch_grid_utils"]
+```
+
 ### Migration Summary
 
 **Files kept in package:**
@@ -670,6 +720,7 @@ Here are the exact changes made to migrate `torch-grid-utils`:
 
 - 3 additions (tag-pattern, fallback-version, search_parent_directories)
 - 2 URL updates (homepage, repository)
+- 1 fix (coverage source)
 
 **Verification:**
 

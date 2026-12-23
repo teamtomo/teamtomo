@@ -62,7 +62,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 # https://peps.python.org/pep-0735/
 [dependency-groups]
-test = ["pytest", "torch-fourier-rescale"]
+test = ["pytest", "pytest-cov", "torch-fourier-rescale"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -127,6 +127,22 @@ disallow_any_generics = false
 disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
+
+# https://coverage.readthedocs.io/
+[tool.coverage.report]
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "@overload",
+    "except ImportError",
+    "\\.\\.\\.",
+    "raise NotImplementedError()",
+    "pass",
+]
+
+[tool.coverage.run]
+source = ["torch_calculate_electrostatic_potential"]
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here

@@ -40,7 +40,7 @@ keywords = ["IO", "dynamo", "table file", "cryo-EM", "cryo-ET"]
 dependencies = ["pandas>=1.0.5"]
 
 [dependency-groups]
-test = ["pytest"]
+test = ["pytest", "pytest-cov"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -97,3 +97,5 @@ disallow_subclassing_any = false
 show_error_codes = true
 pretty = true
 
+[tool.coverage.run]
+source = ["dynamotable"]

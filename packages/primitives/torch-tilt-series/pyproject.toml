@@ -80,7 +80,7 @@ changelog = "https://github.com/teamtomo/teamtomo#changelog"
 # https://peps.python.org/pep-0735/
 # setup with `uv sync` or `pip install -e . --group dev`
 [dependency-groups]
-test = ["pytest", "mrcfile", "alnfile", "etomofiles", "warpxmlfile"]
+test = ["pytest", "pytest-cov", "mrcfile", "alnfile", "etomofiles", "warpxmlfile"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -148,6 +148,23 @@ pretty = true
 # [[tool.mypy.overrides]]
 # module = ["numpy.*",]
 # ignore_errors = true
+
+# https://coverage.readthedocs.io/
+[tool.coverage.report]
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "@overload",
+    "except ImportError",
+    "raise AssertionError",
+    "\\.\\.\\.",
+    "raise NotImplementedError()",
+    "pass",
+]
+
+[tool.coverage.run]
+source = ["torch_tilt_series"]
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here

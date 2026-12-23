@@ -62,7 +62,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 # https://peps.python.org/pep-0735/
 [dependency-groups]
-test = ["pytest", "scipy", "mmdf", "mrcfile"]
+test = ["pytest", "pytest-cov", "scipy", "mmdf", "mrcfile"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -132,6 +132,21 @@ module = [
     "torch_so3.*",
 ]
 ignore_missing_imports = true
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "@overload",
+    "except ImportError",
+    "\\.\\.\\.",
+    "raise NotImplementedError()",
+    "pass",
+]
+
+[tool.coverage.run]
+source = ["torch_fit_in_map"]
 
 [tool.typos.default.extend-words]
 iy = "iy"
