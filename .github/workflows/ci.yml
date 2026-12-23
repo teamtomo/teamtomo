@@ -148,5 +148,6 @@ jobs:
       # reason, so the log shows only the GPU tests skip (no GPU on CI). The root
       # pytest configuration, which deploy.yml uses too, makes every warning an
       # error: a silent fallback from the Mojo kernels to torch fails the run.
+      # -n auto runs one pytest-xdist worker per core.
       - name: Run all tests
-        run: uv run pytest -c pyproject.toml -rs
+        run: uv run pytest -c pyproject.toml -rs -n auto
