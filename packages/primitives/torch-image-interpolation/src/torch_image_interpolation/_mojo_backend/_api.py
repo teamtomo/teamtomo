@@ -27,7 +27,7 @@ from ._autograd import (
     SampleFunction,
 )
 from ._kernels import PACKAGE, Kind, load_error, report_fallback
-from ._strided import resolved
+from ._layouts import resolved
 
 _SUPPORTED_DTYPES = (torch.float32, torch.complex64)
 
@@ -153,7 +153,7 @@ def _unsupported_input(
     # A lazy conjugate / negative view shares its base's memory and only carries
     # a flag: the kernels would read (and, inserting, write) the base's values.
     # Inputs that are only read are resolved before the launch (see
-    # `teamtomo_mojo_utils.strided.resolved`); a lazy image is left to torch,
+    # `_layouts.resolved`); a lazy image is left to torch,
     # which raises for a conjugated image it samples and inserts through the
     # view otherwise.
     if image.is_conj() or image.is_neg():
@@ -353,25 +353,17 @@ def sample_image(
     The kernel writes its ``(n, c)`` block straight into a tensor of that final
     shape, and the image and coordinates are read as they lie -- any strides,
     complex as interleaved float pairs -- so nothing is copied on the way in
-    and no views are created on the way out. Only an image whose voxels are
-    all apart in memory is copied (``_ops.pack_sparse``), and on CUDA a
-    channels-last one that is sampled bicubically (``_ops.pack_for_bicubic``).
+    and no views are created on the way out, except for the few layouts that
+    ``_layouts.image_for`` copies.
     """
     coords, batch_shape = _flatten_coordinates(coordinates, ndim)
     code = _INTERP_CODES["sample", ndim][interpolation]
-    if not image.is_contiguous():
-        image = _ops.pack_sparse(image)
-        if not image.requires_grad:
-            # the backward pass, if any, gathers too: one copy serves both. With an
-            # image gradient only `sample_forward` copies, and the backward pass
-            # reads and writes in the image's own layout.
-            image = _ops.pack_for_bicubic(image, coords.shape[0], ndim, code)
     out_shape = (
         (*batch_shape, image.shape[0]) if image.ndim == ndim + 1 else batch_shape
     )
     if torch.is_grad_enabled() and (image.requires_grad or coords.requires_grad):
         return SampleFunction.apply(image, coords, ndim, code, out_shape)
-    return _ops.sample_forward(image, coords, ndim, code, out_shape)
+    return _ops.sample_forward(image, coords, ndim, code, out_shape)[0]
 
 
 def insert_into_image(

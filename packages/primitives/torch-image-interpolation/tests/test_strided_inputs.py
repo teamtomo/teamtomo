@@ -1,31 +1,32 @@
-"""Non-contiguous inputs reach the Mojo kernels as they lie, without a copy.
+"""What a kernel launch is handed: non-contiguous inputs as they lie, no copies.
 
 The image a sample reads, the coordinates, the values an insertion adds and the
-gradient of the samples are handed to the kernels as strided descriptions
-(``teamtomo_mojo_utils.strided``). Each layout a caller commonly passes --
-permuted (channels-last), stepped slices with a storage offset, expanded
-(stride 0) -- must give the values and gradients of the torch backend, and must
-not be copied on the way in. The exception is a sparse image, one no axis of which
-steps one voxel: it is packed before it is sampled (``_ops.pack_sparse``). On
-CUDA so is a channels-last image sampled bicubically (``_ops.pack_for_bicubic``).
-Contiguous inputs are not described at all.
+gradient of the samples reach the kernels where they lie, described by their
+strides (``_mojo_backend/_layouts.py``, which makes every such decision). The
+exceptions are copied first: a sparse image, one no axis of which steps one
+voxel; on CUDA a channels-last image sampled bicubically at enough points; an
+image whose gradient can't share its strides. Contiguous inputs are not
+described at all. That the kernels read every layout correctly, on every
+device, is tested in ``test_backend_agreement.py``.
 
 The kernels index the coordinates and the samples with ONE batch axis: a
 ``(..., ndim)`` batch is flattened with ``reshape``, a view whenever its axes
 merge (a channel-first grid ``(ndim, h, w)`` permuted to ``(h, w, ndim)`` does)
-and a copy otherwise (e.g. a batch with its axes swapped). The layouts below
-are applied to ``(n, ndim)`` coordinates and ``(n, c)`` values accordingly.
+and a copy otherwise (e.g. a batch with its axes swapped).
 """
 
 import pytest
 import torch
 from _interpolation_cases import (
     INSERT,
-    INSERT_MODES,
-    MOJO,
+    MOJO_DEVICES,
     SAMPLE,
-    SAMPLE_MODES,
+    STRIDED_LAYOUTS,
     close,
+    grid_first,
+    grid_last,
+    laid_out,
+    on_device,
     random_image,
     requires_mojo,
     spilling_coords,
@@ -33,49 +34,17 @@ from _interpolation_cases import (
 from torch.utils._python_dispatch import TorchDispatchMode
 
 from torch_image_interpolation import use_backend
-from torch_image_interpolation._mojo_backend import _ops
+from torch_image_interpolation._mojo_backend import _layouts, _ops
 
 pytestmark = requires_mojo
 
-DEVICES = ["cpu", MOJO.param("cuda"), MOJO.param("mps")]
 SHAPES = {1: (37,), 2: (19, 23), 3: (11, 13, 17)}
 N = (40, 30)
-LAYOUTS = ["permuted", "stepped", "offset", "expanded"]
 
 
 def _tolerance(device):
     tol = 1e-4 if device == "cpu" else 1e-3
     return {"rtol": tol, "atol": tol}
-
-
-def _laid_out(x, layout):
-    """``x``'s values (``expanded``: its first entry along axis 0) in ``layout``.
-
-    Returns the view and, for comparison, the same values contiguous.
-    """
-    if layout == "permuted":  # e.g. channels-last: the axes' order in memory reversed
-        order = tuple(reversed(range(x.dim())))
-        view = x.permute(order).contiguous().permute(order)
-    elif layout == "stepped":  # every other element of a larger tensor, offset by 1
-        big = torch.zeros(tuple(2 * s + 1 for s in x.shape), dtype=x.dtype)
-        index = (slice(1, None, 2),) * x.dim()
-        big[index] = x
-        view = big[index]
-    elif layout == "offset":  # a contiguous view at a storage offset
-        big = torch.zeros(x.numel() + 5, dtype=x.dtype)
-        big[5:] = x.flatten()
-        view = big[5:].view(x.shape)
-    else:  # "expanded": stride 0 along axis 0
-        view = x[:1].expand(x.shape)
-    return view, view.contiguous()
-
-
-def _on(t, device):
-    """``t`` on ``device`` with its strides and storage offset kept."""
-    if device == "cpu":
-        return t
-    base = t.as_strided((t.untyped_storage().nbytes() // t.element_size(),), (1,), 0)
-    return base.to(device).as_strided(t.shape, t.stride(), t.storage_offset())
 
 
 def _spy_launches(monkeypatch):
@@ -100,127 +69,14 @@ def _same_memory(a, b):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("layout", LAYOUTS)
-@pytest.mark.parametrize("ndim", [1, 2, 3])
-@pytest.mark.parametrize("dtype", [torch.float32, torch.complex64])
-def test_strided_image_sample_matches_torch(device, layout, ndim, dtype):
-    image, dense = _laid_out(random_image(ndim, dtype, 2, shape=SHAPES[ndim]), layout)
-    coords = spilling_coords(ndim, N, 1, 0.15, shape=SHAPES[ndim])
-    for mode in SAMPLE_MODES[ndim]:
-        with use_backend("reference"):
-            ref = SAMPLE[ndim](dense, coords, interpolation=mode)
-        with use_backend("mojo"):
-            out = SAMPLE[ndim](
-                _on(image, device), coords.to(device), interpolation=mode
-            )
-        close(ref, out.cpu(), **_tolerance(device))
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("layout", LAYOUTS)
-@pytest.mark.parametrize("ndim", [2, 3])
-def test_strided_coordinates_sample_matches_torch(device, layout, ndim):
-    image = random_image(ndim, torch.float32, None, shape=SHAPES[ndim])
-    flat = spilling_coords(ndim, N, 1, 0.15, shape=SHAPES[ndim]).reshape(-1, ndim)
-    coords, dense = _laid_out(flat, layout)
-    for mode in SAMPLE_MODES[ndim]:
-        with use_backend("reference"):
-            ref = SAMPLE[ndim](image, dense, interpolation=mode)
-        with use_backend("mojo"):
-            out = SAMPLE[ndim](
-                image.to(device), _on(coords, device), interpolation=mode
-            )
-        close(ref, out.cpu(), **_tolerance(device))
-
-
-def _grid_first(coords):
-    """``(..., ndim)`` coordinates stored axis-first, as ``(ndim, ...)``."""
-    return coords.movedim(-1, 0).contiguous() if coords.dim() == 3 else coords
-
-
-def _grid_last(coords_first):
-    """The ``(..., ndim)`` view of axis-first coordinates."""
-    return coords_first.movedim(0, -1) if coords_first.dim() == 3 else coords_first
-
-
-def _sample_gradients(backend, device, image, coords, ndim, mode, conj_loss):
-    """Gradients of a loss on the samples w.r.t. the BASE tensors of the views.
-
-    ``image`` and ``coords`` are stored permuted; the functions get the views.
-    """
-    image_base = image.detach().to(device).requires_grad_(True)
-    coords_base = coords.detach().to(device).requires_grad_(True)
-    img = image_base.permute(tuple(reversed(range(image.dim()))))
-    crd = _grid_last(coords_base)
-    with use_backend(backend):
-        out = SAMPLE[ndim](img, crd, interpolation=mode)
-    if conj_loss:  # a lazy-conjugate gradient of the samples
-        weight = torch.linspace(-1, 1, out.numel(), device=device).reshape(out.shape)
-        loss = (out.conj() * weight).imag.sum()
-    else:  # an expanded (stride 0) gradient of the samples
-        loss = out.real.sum() + 2 * out.imag.sum() if out.is_complex() else out.sum()
-    loss.backward()
-    return (
-        image_base.grad.cpu(),
-        None if coords_base.grad is None else coords_base.grad.cpu(),
-    )
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("ndim", [1, 2, 3])
-@pytest.mark.parametrize(
-    ("dtype", "conj_loss"),
-    [(torch.float32, False), (torch.complex64, False), (torch.complex64, True)],
-)
-def test_strided_sample_gradients_match_torch(device, ndim, dtype, conj_loss):
-    """Permuted image and coordinates; an expanded or a conjugated grad_samples."""
-    # stored permuted: the views the functions get are channels-last-like
-    shape = SHAPES[ndim]
-    image = random_image(ndim, dtype, 2, shape=shape).permute(
-        tuple(reversed(range(ndim + 1)))
-    )
-    coords = _grid_first(spilling_coords(ndim, N, 1, 0.15, shape=shape))
-    for mode in SAMPLE_MODES[ndim]:
-        expected = _sample_gradients(
-            "reference", "cpu", image, coords, ndim, mode, conj_loss
-        )
-        actual = _sample_gradients("mojo", device, image, coords, ndim, mode, conj_loss)
-        close(expected[0], actual[0], **_tolerance(device))
-        if mode != "nearest":
-            close(expected[1], actual[1], rtol=1e-3, atol=1e-3)
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("layout", ["stepped", "expanded"])
-def test_non_dense_image_gradient_matches_torch(device, layout):
-    """An image whose gradient can't share its strides (copied in the backward)."""
-    base = random_image(2, torch.float32, 2, shape=SHAPES[2])
-    coords = spilling_coords(2, N, 1, 0.15, shape=SHAPES[2])
-    grads = {}
-    for backend, dev in (("reference", "cpu"), ("mojo", device)):
-        leaf = base.detach().to(dev).requires_grad_(True)
-        if layout == "stepped":
-            image = leaf[:, ::2, 1::2]
-        else:
-            image = leaf[:1].expand(base.shape)
-        with use_backend(backend):
-            out = SAMPLE[2](image, coords.to(dev), interpolation="bicubic")
-        (
-            out * torch.linspace(-1, 1, out.numel(), device=dev).reshape(out.shape)
-        ).sum().backward()
-        grads[backend] = leaf.grad.cpu()
-    close(grads["reference"], grads["mojo"], **_tolerance(device))
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize("device", MOJO_DEVICES)
+@pytest.mark.parametrize("layout", STRIDED_LAYOUTS)
 def test_sample_reads_strided_inputs_in_place(monkeypatch, device, layout):
     """The kernel is handed the caller's memory: same address, same strides."""
-    image, _ = _laid_out(random_image(3, torch.complex64, 2, shape=SHAPES[3]), layout)
+    image, _ = laid_out(random_image(3, torch.complex64, 2, shape=SHAPES[3]), layout)
     flat = spilling_coords(3, N, 1, 0.15, shape=SHAPES[3]).reshape(-1, 3)
-    coords, _ = _laid_out(flat, layout)
-    image, coords = _on(image, device), _on(coords, device)
+    coords, _ = laid_out(flat, layout)
+    image, coords = on_device(image, device), on_device(coords, device)
     launches = _spy_launches(monkeypatch)
     with use_backend("mojo"):
         SAMPLE[3](image, coords, interpolation="trilinear")
@@ -229,10 +85,14 @@ def test_sample_reads_strided_inputs_in_place(monkeypatch, device, layout):
     assert _same_memory(bufs[0], image) != (layout == "stepped")  # packed
     assert _same_memory(bufs[1], coords)
     if layout == "offset":  # contiguous: nothing to describe
-        assert params.strided is None
+        assert (params.layout, params.strided) == (_layouts.DENSE, _layouts.CONTIGUOUS)
     else:
-        described = [arg is not None for arg in params.strided]
-        assert described == [True, layout != "stepped", False]
+        assert params.strided.coords == coords.stride()
+        if layout == "stepped":  # packed
+            assert params.strided.image is None
+        else:
+            assert params.strided.image == image.stride()
+        assert params.strided.samples is None
 
 
 def _sparse_images():
@@ -260,7 +120,7 @@ def _adjacent_images():
     }
 
 
-@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("device", MOJO_DEVICES)
 @pytest.mark.parametrize("n", [10, 500])
 @pytest.mark.parametrize(
     ("name", "sparse"),
@@ -274,7 +134,7 @@ def test_only_sparse_images_are_packed(monkeypatch, device, n, name, sparse):
     results = {}
     launches = _spy_launches(monkeypatch)
     for backend, dev in (("reference", "cpu"), ("mojo", device)):
-        img = _on(image, dev)
+        img = on_device(image, dev)
         crd = coords.detach().to(dev).requires_grad_(True)
         with use_backend(backend):
             out = SAMPLE[2](img, crd, interpolation="bilinear")
@@ -289,7 +149,7 @@ def test_only_sparse_images_are_packed(monkeypatch, device, n, name, sparse):
     assert _same_memory(fwd[0], bwd[0])
 
 
-@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("device", MOJO_DEVICES)
 @pytest.mark.parametrize("image_grad", [False, True])
 @pytest.mark.parametrize(("n", "packed"), [(10, False), (500, True)])
 def test_bicubic_gather_packs_channels_last(monkeypatch, device, image_grad, n, packed):
@@ -297,13 +157,13 @@ def test_bicubic_gather_packs_channels_last(monkeypatch, device, image_grad, n, 
 
     Only CUDA does so; here every device is made to.
     """
-    monkeypatch.setattr(_ops, "_PACK_BICUBIC_DEVICES", (device,))
+    monkeypatch.setattr(_layouts, "PACK_BICUBIC_DEVICES", (device,))
     image = _adjacent_images()["channels-last"]
     coords = spilling_coords(2, (n,), 1, 0.0, shape=image.shape[-2:])
     results = {}
     launches = _spy_launches(monkeypatch)
     for backend, dev in (("reference", "cpu"), ("mojo", device)):
-        img = _on(image.detach(), dev).requires_grad_(image_grad)
+        img = on_device(image.detach(), dev).requires_grad_(image_grad)
         crd = coords.detach().to(dev).requires_grad_(True)
         with use_backend(backend):
             out = SAMPLE[2](img, crd, interpolation="bicubic")
@@ -322,13 +182,13 @@ def test_bicubic_gather_packs_channels_last(monkeypatch, device, image_grad, n, 
         assert _same_memory(fwd[0], bwd[0])
 
 
-@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("device", MOJO_DEVICES)
 def test_sample_backward_reads_strided_inputs_in_place(monkeypatch, device):
     """Channels-last image, permuted coordinates, expanded grad: no copies."""
     image = random_image(3, torch.float32, 2, shape=SHAPES[3])
     image = image.permute(1, 2, 3, 0).contiguous().permute(3, 0, 1, 2).to(device)
-    coords = _grid_last(_grid_first(spilling_coords(3, N, 1, 0.15, shape=SHAPES[3])))
-    coords = _on(coords, device)
+    coords = grid_last(grid_first(spilling_coords(3, N, 1, 0.15, shape=SHAPES[3])))
+    coords = on_device(coords, device)
     image.requires_grad_(True)
     coords.requires_grad_(True)
     launches = _spy_launches(monkeypatch)
@@ -344,7 +204,7 @@ def test_sample_backward_reads_strided_inputs_in_place(monkeypatch, device):
     assert image.grad.stride() == image.stride()
 
 
-@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("device", MOJO_DEVICES)
 def test_reshaped_samples_gradient_outlives_the_launch(monkeypatch, device):
     """A gradient that only a copy flattens is held by the launch that reads it."""
     image = random_image(2, torch.float32, 2, shape=SHAPES[2]).to(device)
@@ -358,7 +218,7 @@ def test_reshaped_samples_gradient_outlives_the_launch(monkeypatch, device):
     _, (_, bufs, params) = launches
     samples = bufs[2]
     assert samples.is_contiguous()  # the copy
-    assert params.strided is None
+    assert params.layout == _layouts.DENSE
     torch.testing.assert_close(samples, grad.reshape(-1, 2), rtol=0, atol=0)
     with use_backend("reference"):
         leaf = image.detach().cpu().requires_grad_(True)
@@ -382,14 +242,14 @@ class _RecordOps(TorchDispatchMode):
 _COPIES = {"copy_", "clone", "_to_copy", "contiguous"}
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("layout", [x for x in LAYOUTS if x != "stepped"])
+@pytest.mark.parametrize("device", MOJO_DEVICES)
+@pytest.mark.parametrize("layout", [x for x in STRIDED_LAYOUTS if x != "stepped"])
 def test_sample_runs_no_copy(device, layout):
     """No copying operator (``contiguous``, ``clone``, ``to``) runs in a sample."""
-    image, _ = _laid_out(random_image(3, torch.complex64, 2, shape=SHAPES[3]), layout)
+    image, _ = laid_out(random_image(3, torch.complex64, 2, shape=SHAPES[3]), layout)
     flat = spilling_coords(3, N, 1, 0.15, shape=SHAPES[3]).reshape(-1, 3)
-    coords, _ = _laid_out(flat, layout)
-    image, coords = _on(image, device), _on(coords, device)
+    coords, _ = laid_out(flat, layout)
+    image, coords = on_device(image, device), on_device(coords, device)
     with use_backend("mojo"):
         SAMPLE[3](image, coords, interpolation="trilinear")  # build / warm up
         with _RecordOps() as recorded:
@@ -397,58 +257,199 @@ def test_sample_runs_no_copy(device, layout):
     assert not _COPIES & set(recorded.ops), recorded.ops
 
 
+def _dense_images():
+    """Non-contiguous images whose gradient can share their strides."""
+    x = random_image(3, torch.complex64, 2, shape=SHAPES[3])
+    big = torch.zeros(x.numel() + 7, dtype=x.dtype)
+    big[7:] = x.flatten()
+    return {
+        "channels-last": x.movedim(0, -1).contiguous().movedim(-1, 0),
+        "axes reversed": x.permute(3, 2, 1, 0).contiguous().permute(3, 2, 1, 0),
+        "spatial axes swapped": x.transpose(1, 3).contiguous().transpose(1, 3),
+        "at an offset, channels-last": big[7:]
+        .view(*x.shape[1:], x.shape[0])
+        .movedim(-1, 0),
+    }
+
+
+@pytest.mark.parametrize("device", MOJO_DEVICES)
+@pytest.mark.parametrize("name", list(_dense_images()))
+def test_image_gradient_has_the_image_strides(monkeypatch, device, name):
+    """The image gradient is scattered with the image's stencil, in its layout.
+
+    ``empty_like`` / ``zeros_like`` keep a dense layout's strides: if they
+    didn't, the kernel would write the gradient at the image's offsets into a
+    buffer laid out otherwise.
+    """
+    image = _dense_images()[name]
+    coords = spilling_coords(3, N, 1, 0.15, shape=SHAPES[3])
+    grads = {}
+    launches = _spy_launches(monkeypatch)
+    for backend, dev in (("reference", "cpu"), ("mojo", device)):
+        img = on_device(image, dev).detach().requires_grad_(True)
+        with use_backend(backend):
+            out = SAMPLE[3](img, coords.to(dev), interpolation="trilinear")
+        w = torch.linspace(-1, 1, out.numel(), device=dev).reshape(out.shape)
+        (out * w).real.sum().backward()
+        grads[backend] = img.grad
+    (name, bwd, _) = launches[-1]
+    assert name == "sample_backward"
+    assert bwd[0].stride() == image.stride()  # read in place
+    assert bwd[3].stride() == image.stride()
+    assert grads["mojo"].stride() == image.stride()
+    close(grads["reference"], grads["mojo"].cpu(), **_tolerance(device))
+
+
 # ---------------------------------------------------------------------------
 # insertion
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize("device", MOJO_DEVICES)
+def test_insert_reads_strided_inputs_in_place(monkeypatch, device):
+    """Values given channel-first and axis-first coordinates are not copied."""
+    values_cf = random_image(1, torch.complex64, None, shape=(2, N[0] * N[1]))
+    coords = grid_last(grid_first(spilling_coords(2, N, 1, 0.15, shape=SHAPES[2])))
+    values = on_device(values_cf, device).T.reshape(*N, 2)
+    coords = on_device(coords, device)
+    image = torch.zeros((2, *SHAPES[2]), dtype=torch.complex64, device=device)
+    launches = _spy_launches(monkeypatch)
+    with use_backend("mojo"):
+        INSERT[2](values, coords, image, interpolation="bilinear")
+    ((name, bufs, params),) = launches
+    assert name == "insert_forward"
+    assert bufs[0].data_ptr() == values.data_ptr()
+    assert bufs[1].data_ptr() == coords.data_ptr()
+    assert params.layout == _layouts.UNIT_X
+    assert params.strided == (bufs[1].stride(), None, bufs[0].stride())
+
+
+# ---------------------------------------------------------------------------
+# the decisions of `_layouts`, on their own
+# ---------------------------------------------------------------------------
+
+
+def _image_2d(layout, c=4, shape=(20, 24)):
+    x = torch.zeros(c, *shape)
+    return {
+        "contiguous": x,
+        "channels-last": x.movedim(0, -1).contiguous().movedim(-1, 0),
+        "transposed": x.mT,
+        "cropped": x[:, 2:-2, 3:-3],
+        "expanded": x[:1].expand(c, -1, -1),
+        "stepped": x[..., ::2],
+    }[layout]
+
+
+@pytest.mark.parametrize(
+    ("layout", "code"),
+    [
+        ("contiguous", _layouts.DENSE),
+        ("channels-last", _layouts.STRIDED),
+        ("transposed", _layouts.STRIDED),
+        ("cropped", _layouts.UNIT_X),
+        ("expanded", _layouts.UNIT_X),
+        ("stepped", _layouts.STRIDED),
+    ],
+)
+def test_layout_of_an_image(layout, code):
+    """DENSE only if contiguous; UNIT_X if the x axis steps one voxel."""
+    image = _image_2d(layout)
+    coords = torch.zeros(10, 2)
+    got, strided = _layouts.layout_of(2, coords, image)
+    assert got == code
+    if code == _layouts.DENSE:
+        assert strided is _layouts.CONTIGUOUS
+    else:
+        assert strided == (None, (image.stride(0), 0, *image.stride()[1:]), None)
+
+
 @pytest.mark.parametrize("ndim", [1, 2, 3])
-@pytest.mark.parametrize("dtype", [torch.float32, torch.complex64])
-def test_strided_values_and_coordinates_insert_matches_torch(
-    device, layout, ndim, dtype
-):
-    flat = spilling_coords(ndim, N, 1, 0.15, shape=SHAPES[ndim])
-    coords, dense_coords = _laid_out(
-        flat.reshape(-1, ndim) if ndim > 1 else flat.flatten(), layout
-    )
-    values, dense_values = _laid_out(
-        random_image(1, dtype, None, shape=(N[0] * N[1], 2)), layout
-    )
-    for mode in INSERT_MODES[ndim]:
-        results = {}
-        for backend, dev, v, c in (
-            ("reference", "cpu", dense_values, dense_coords),
-            ("mojo", device, _on(values, device), _on(coords, device)),
-        ):
-            image = torch.zeros((2, *SHAPES[ndim]), dtype=dtype, device=dev)
-            with use_backend(backend):
-                out, weights = INSERT[ndim](v, c, image, interpolation=mode)
-            results[backend] = (out.cpu(), weights.cpu())
-        close(results["reference"][0], results["mojo"][0], **_tolerance(device))
-        close(results["reference"][1], results["mojo"][1], **_tolerance(device))
+def test_image_strides_are_right_aligned(ndim):
+    """``(c, s0, s1, s2)``: extent-1 axes, of stride 0, fill in front."""
+    multi = torch.zeros(3, *(5,) * ndim).transpose(0, -1)
+    single = torch.zeros((5,) * ndim).mT if ndim > 1 else torch.zeros(10)[::2]
+    coords = torch.zeros(4, ndim)
+    pad = (0,) * (3 - ndim)
+    _, strided = _layouts.layout_of(ndim, coords, multi)
+    assert strided.image == (multi.stride(0), *pad, *multi.stride()[1:])
+    _, strided = _layouts.layout_of(ndim, coords, single)
+    assert strided.image == (0, *pad, *single.stride())
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("dtype", [torch.float32, torch.complex64])
-def test_strided_insert_gradients_match_torch(device, dtype):
-    """Values given channel-first (transposed), permuted coordinates."""
-    ndim = 2
-    values_cf = random_image(1, dtype, None, shape=(2, N[0] * N[1]))  # (c, n)
-    coords = _grid_first(spilling_coords(ndim, N, 1, 0.15, shape=SHAPES[ndim]))
-    grads = {}
-    for backend, dev in (("reference", "cpu"), ("mojo", device)):
-        v_leaf = values_cf.detach().to(dev).requires_grad_(True)
-        c_leaf = coords.detach().to(dev).requires_grad_(True)
-        crd = _grid_last(c_leaf)  # (n0, n1, 2) view of axis-first coordinates
-        values = v_leaf.T.reshape(*crd.shape[:-1], 2)  # a view: (n0, n1, c)
-        image = torch.zeros((2, *SHAPES[ndim]), dtype=dtype, device=dev)
-        with use_backend(backend):
-            out, weights = INSERT[ndim](values, crd, image, interpolation="bilinear")
-        w = torch.linspace(-1, 1, out.numel(), device=dev).reshape(out.shape)
-        loss = (out * w).real.sum() + (weights * w[0].real).sum()
-        loss.backward()
-        grads[backend] = (v_leaf.grad.cpu(), c_leaf.grad.cpu())
-    close(grads["reference"][0], grads["mojo"][0], **_tolerance(device))
-    close(grads["reference"][1], grads["mojo"][1], rtol=1e-3, atol=1e-3)
+def test_strided_coordinates_or_samples_alone_are_unit_x():
+    coords = torch.zeros(2, 10).T
+    samples = torch.zeros(4, 10).T
+    image = torch.zeros(4, 6, 7)
+    assert _layouts.layout_of(2, coords, image) == (
+        _layouts.UNIT_X,
+        (coords.stride(), None, None),
+    )
+    assert _layouts.layout_of(2, torch.zeros(10, 2), image, samples) == (
+        _layouts.UNIT_X,
+        (None, None, samples.stride()),
+    )
+
+
+@pytest.mark.parametrize(
+    ("layout", "gather", "scatter"),
+    [
+        ("contiguous", False, False),
+        ("channels-last", False, False),
+        ("transposed", False, False),
+        ("cropped", False, True),  # its gradient can't share its strides
+        ("expanded", False, True),
+        ("stepped", True, True),  # sparse
+    ],
+)
+def test_what_is_copied(layout, gather, scatter):
+    image = _image_2d(layout)
+    for interp in (0, 1, 2):
+        assert _layouts.copies(image, 10**6, 2, interp, scatters=False) == gather
+        assert _layouts.copies(image, 10**6, 2, interp, scatters=True) == scatter
+
+
+def test_bicubic_copy_threshold(monkeypatch):
+    """A channels-last 2D image, bicubic, on a listed device, from enough points."""
+    image = _image_2d("channels-last", shape=(22, 25))
+    pixels = 22 * 25
+    per_point = _layouts.PACK_BICUBIC_PIXELS_PER_POINT
+    at = -(-pixels // per_point)  # the fewest points that copy
+
+    def copies(n, interp=2, scatters=False):
+        return _layouts.copies(image, n, 2, interp, scatters=scatters)
+
+    assert not copies(10**6)  # not a listed device
+    monkeypatch.setattr(_layouts, "PACK_BICUBIC_DEVICES", ("cpu",))
+    assert copies(at) and not copies(at - 1)
+    assert not copies(10**6, interp=1)  # bilinear
+    assert not copies(10**6, scatters=True)  # the gradient is scattered in place
+    assert not _layouts.copies(_image_2d("transposed"), 10**6, 2, 2, scatters=False)
+
+
+@pytest.mark.parametrize(
+    ("shape", "strides", "dense"),
+    [
+        ((3, 4), (4, 1), True),  # contiguous
+        ((3, 4), (1, 3), True),  # transposed
+        ((2, 3, 4), (1, 8, 2), True),  # channels-last
+        ((3, 4), (8, 2), False),  # stepped
+        ((3, 4), (0, 1), False),  # expanded
+        ((3, 1, 4), (4, 99, 1), True),  # an extent-1 axis may have any stride
+        ((3, 4), (5, 1), False),  # cropped
+    ],
+)
+def test_is_dense(shape, strides, dense):
+    assert _layouts.is_dense(shape, strides) == dense
+
+
+def test_resolved_keeps_a_plain_view_and_applies_lazy_bits():
+    x = torch.randn(4, 6, dtype=torch.complex64)
+    view = x.T
+    assert _layouts.resolved(view) is view
+    conj = _layouts.resolved(x.conj())
+    assert not conj.is_conj()
+    torch.testing.assert_close(conj, x.conj().resolve_conj())
+    neg = _layouts.resolved(x.conj().imag)
+    assert not neg.is_neg()
+    torch.testing.assert_close(neg, -x.imag)
