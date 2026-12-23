@@ -18,8 +18,10 @@ on:
   schedule:
     - cron: "0 3 * * *"
 
+# Keyed on the event too, so the long nightly run and pushes to main never cancel
+# each other; a new push still cancels the older push run on the same ref.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -160,3 +162,30 @@ jobs:
         env:
           MARKERS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'slow or not slow' || 'not slow' }}
         run: env -u XDG_CONFIG_HOME uv run pytest -c pyproject.toml -rs -n auto -m "$MARKERS"
+
+  # GitHub emails a scheduled run's failure only to whoever last edited its cron
+  # line, so the team hears about it through one open issue instead.
+  report-nightly-failure:
+    name: Report nightly failure
+    needs: [lint, test]
+    if: failure() && github.event_name == 'schedule' && github.repository == 'teamtomo/teamtomo'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open the nightly-failure issue, or comment on the open one
+        run: |
+          gh label create nightly-failure --color B60205 \
+            --description "The nightly CI run failed" --force
+          issue=$(gh issue list --label nightly-failure --state open --limit 1 \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --label nightly-failure --title "Nightly CI run failed" \
+              --body "The nightly run, which includes the tests marked slow, failed: $RUN_URL. Later failures are added here as comments until this issue is closed."
+          fi
