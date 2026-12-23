@@ -417,19 +417,37 @@ def test_device_move():
     assert "cuda" in str(ts.levelled2tomo.device)
 
 
-def test_from_aretomo_output(tmp_path):
+@pytest.mark.parametrize(
+    ("sec", "dark_frames", "image_indices"),
+    [
+        pytest.param([1, 2, 3], [], [0, 1, 2], id="raw-from-1"),
+        pytest.param([0, 1, 2], [], [0, 1, 2], id="raw-from-0"),
+        pytest.param([2, 3, 5], [(0, 1), (3, 4)], [1, 2, 4], id="raw-from-1-dark"),
+        pytest.param([1, 2, 4], [(0, 0), (3, 3)], [1, 2, 4], id="raw-from-0-dark"),
+        # a stack that is not in tilt order: dark position and section differ
+        pytest.param([4, 0, 2], [(0, 1), (3, 3)], [4, 0, 2], id="raw-unsorted-dark"),
+        pytest.param([0, 1, 2], [(0, 0), (3, 3)], [1, 2, 4], id="kept-from-0-dark"),
+        pytest.param([1, 2, 3], [(0, 1), (3, 4)], [1, 2, 4], id="kept-from-1-dark"),
+    ],
+)
+def test_from_aretomo_output(tmp_path, sec, dark_frames, image_indices):
     pytest.importorskip("alnfile")
 
+    dark_lines = "".join(
+        f"# DarkFrame = {position:4d} {section:4d} -60.00\n"
+        for position, section in dark_frames
+    )
     aln = (
         "# AreTomo Alignment / Priims bprmMn\n"
-        "# RawSize = 16 16 3\n"
+        f"# RawSize = 16 16 {len(sec) + len(dark_frames)}\n"
         "# NumPatches = 0\n"
+        f"{dark_lines}"
         "# AlphaOffset =     0.00\n"
         "# BetaOffset =      0.00\n"
         "# SEC     ROT      GMAG     TX       TY     SMEAN   SFIT  SCALE  BASE   TILT\n"
-        "    1   0.0000  1.00000   1.000   2.000   1.00   1.00  1.00  0.00  -30.00\n"
-        "    2   0.0000  1.00000   0.000   0.000   1.00   1.00  1.00  0.00    0.00\n"
-        "    3   0.0000  1.00000  -1.000  -2.000   1.00   1.00  1.00  0.00   30.00\n"
+        f"{sec[0]:5d} 0.0000  1.00000   1.000   2.000 1.00  1.00  1.00  0.00  -30.00\n"
+        f"{sec[1]:5d} 0.0000  1.00000   0.000   0.000 1.00  1.00  1.00  0.00    0.00\n"
+        f"{sec[2]:5d} 0.0000  1.00000  -1.000  -2.000 1.00  1.00  1.00  0.00   30.00\n"
     )
     aln_path = tmp_path / "ts.aln"
     aln_path.write_text(aln)
@@ -444,7 +462,7 @@ def test_from_aretomo_output(tmp_path):
     assert torch.allclose(ts.sample_translations, expected)
     # image loading metadata: never read here, only resolved
     assert ts.image_path == aln_path.with_suffix(".mrc")
-    assert torch.equal(ts.image_indices, torch.tensor([0, 1, 2]))
+    assert torch.equal(ts.image_indices, torch.tensor(image_indices))
     assert ts.pixel_spacing == pixel_spacing
 
 

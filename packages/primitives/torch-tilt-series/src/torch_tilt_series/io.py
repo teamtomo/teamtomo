@@ -7,12 +7,16 @@ TiltSeries points to, via mrcfile.
 """
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
 from torch_cubic_spline_grids import CubicBSplineGrid2d
 
 from torch_tilt_series.tilt_series import LocalShiftFn, TiltSeries, _writable
+
+if TYPE_CHECKING:
+    from alnfile.data_model import AlnData
 
 
 def from_aretomo_output(
@@ -26,8 +30,10 @@ def from_aretomo_output(
     Tilt angles (`tilt` column) and per-tilt tilt axis angles (`rot` column)
     are taken as-is, in degrees. The `tx`, `ty` shifts (pixels) are reordered
     to yx and multiplied by `pixel_spacing` to give `sample_translations` in
-    Angstroms. Only the sections listed in the .aln file are kept;
-    `image_indices` is set from its 1-based `sec` column, converted to 0-based.
+    Angstroms. Only the images listed in the .aln file are kept, not the ones
+    AreTomo rejected as dark. `image_indices` is their 0-based index in the raw
+    stack, whichever way the AreTomo version that wrote the file numbered them in
+    its `SEC` column.
 
     Parameters
     ----------
@@ -49,6 +55,7 @@ def from_aretomo_output(
         `x_tilts` of 0.
     """
     import alnfile
+    from alnfile.data_model import AlnData
 
     aln_path = Path(aln_path)
     df = alnfile.read(aln_path)
@@ -63,17 +70,37 @@ def from_aretomo_output(
     # Convert shifts from pixels to Angstroms
     corrected_shifts_yx_ang = corrected_shifts_yx * pixel_spacing
 
-    # Valid tilt indices into the raw (unfiltered) tilt stack, 0-indexed.
-    idx_valid = df["sec"].values - 1
     return TiltSeries(
         tilt_angles=df["tilt"].to_numpy(),
         tilt_axis_angle=df["rot"].to_numpy(),
         sample_translations=corrected_shifts_yx_ang,
         image_path=image_path,
-        image_indices=idx_valid,
+        image_indices=_raw_image_indices(AlnData.from_file(aln_path)),
         pixel_spacing=pixel_spacing,
         device=device,
     )
+
+
+def _raw_image_indices(aln: "AlnData") -> np.ndarray:
+    """0-based index in the raw tilt stack of each image kept in an .aln file.
+
+    What `SEC` counts depends on the AreTomo version: images of the raw stack, from
+    0 (AreTomo2) or from 1 (AreTomo3 2.0.7 and later), or only the kept images
+    (AreTomo3 1.0.10 to 2.0.6). The dark images are always listed by their number
+    in the raw stack, counted from the same number as `SEC`.
+    """
+    sec = np.array([tilt.sec for tilt in aln.GlobalAlignments])
+    dark_sec = np.array([dark.val2 for dark in aln.DarkFrames], dtype=int)
+    first = 0 if 0 in sec or 0 in dark_sec else 1
+
+    # A raw image is either kept or dark, so an overlap means SEC counts the kept
+    # images. The versions that do this write the raw stack in tilt order, which is
+    # the order of the dark images' `section_idx`.
+    if np.isin(sec, dark_sec).any():
+        dark_indices = [dark.section_idx for dark in aln.DarkFrames]
+        kept_indices = np.setdiff1d(np.arange(aln.RawSize[2]), dark_indices)
+        return kept_indices[sec - first]
+    return sec - first
 
 
 def from_etomo_directory(
