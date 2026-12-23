@@ -104,6 +104,10 @@ nav = [
       { "Overview" = "primitives/torch-subpixel-crop/index.md" },
       { "API reference" = "primitives/torch-subpixel-crop/api.md" },
     ] },
+    { "torch-tilt-series (moved)" = [
+      { "Overview" = "primitives/torch-tilt-series/index.md" },
+      { "API reference" = "primitives/torch-tilt-series/api.md" },
+    ] },
     { "torch-transform-image" = [
       { "Overview" = "primitives/torch-transform-image/index.md" },
       { "API reference" = "primitives/torch-transform-image/api.md" },

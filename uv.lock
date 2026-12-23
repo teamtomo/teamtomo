@@ -50,6 +50,7 @@ members = [
     "torch-so3",
     "torch-structure-manipulation",
     "torch-subpixel-crop",
+    "torch-tilt-series",
     "torch-tiltxcorr",
     "torch-transform-image",
     "torch-tsa-fiducial-tracking",
@@ -6292,6 +6293,57 @@ dev = [
     { name = "mypy" },
     { name = "pdbpp" },
     { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[[package]]
+name = "torch-tilt-series"
+source = { editable = "packages/primitives/torch-tilt-series" }
+dependencies = [
+    { name = "torch-cryo-image-models" },
+]
+
+[package.optional-dependencies]
+io = [
+    { name = "torch-cryo-image-models", extra = ["io"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit-uv" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-cryo-image-models", extras = ["io"], marker = "extra == 'io'", editable = "packages/primitives/torch-cryo-image-models" },
+]
+provides-extras = ["io"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit-uv" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "rich" },
