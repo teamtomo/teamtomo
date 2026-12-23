@@ -1,7 +1,7 @@
 import pytest
 import torch
 from torch_image_interpolation import insert_into_image_2d
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 from torch_tsa_projection_matching import (
     align_by_projection_matching,

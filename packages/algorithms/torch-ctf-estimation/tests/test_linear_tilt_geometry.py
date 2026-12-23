@@ -28,7 +28,7 @@ def _linear_result(angle_deg: float, magnitude: float) -> Defocus2DResults:
 
 # 1001 px at 1 A: one normalised unit is 1000 A = 0.1 um, so a 0.1 um gradient is a
 # slope of 1 (45 degrees). The tilt axis follows the TeamTomo convention of
-# torch-tilt-series (Rz(axis) @ Ry(tilt)), torch-tiltxcorr and
+# torch-cryo-image-models (Rz(axis) @ Ry(tilt)), torch-tiltxcorr and
 # torch-refine-tilt-axis-angle: the axis points along (-sin a, cos a) in (x, y) =
 # (column, row), so a = 0 is the y axis. Tilting about it moves the specimen up and
 # down along (cos a, sin a), which is where the defocus gradient points.

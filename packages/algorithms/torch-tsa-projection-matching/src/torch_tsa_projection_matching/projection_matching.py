@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F
-from torch_tilt_series import TiltSeries, preprocess_tilt_series_images
+from torch_cryo_image_models import TiltSeries, preprocess_tilt_series_images
 
 from torch_tsa_projection_matching.backprojection import (
     affine_projection,
@@ -112,7 +112,7 @@ def align_by_projection_matching(
         weakens the 3D constraint; one thinner than the specimen biases it.
     preprocess : bool
         Subtract a background plane, band-pass filter and normalize the
-        images first (`torch_tilt_series.preprocess_tilt_series_images`).
+        images first (`torch_cryo_image_models.preprocess_tilt_series_images`).
 
     Returns
     -------

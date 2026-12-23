@@ -6,13 +6,13 @@ from typing import Any
 import einops
 import numpy as np
 import torch
-from torch_fourier_rescale import fourier_rescale_rfft_2d
-from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
-from torch_tilt_series import (
+from torch_cryo_image_models import (
     TiltSeries,
     load_tilt_series_images,
     preprocess_tilt_series_images,
 )
+from torch_fourier_rescale import fourier_rescale_rfft_2d
+from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
 
 from torch_reconstruct_tomogram.projection import _extract_particle_tilt_series
 
@@ -233,7 +233,7 @@ def reconstruct_subvolume(
         `images.device`.
     preprocess : bool
         Preprocess the images with
-        `torch_tilt_series.preprocess_tilt_series_images`: plane subtraction,
+        `torch_cryo_image_models.preprocess_tilt_series_images`: plane subtraction,
         removal of the mean (no high- or low-pass by default) and central-crop
         normalization.
     edge_taper : float
@@ -354,7 +354,7 @@ def reconstruct_tomogram(
         alignment. The computation runs on `images.device`.
     preprocess : bool
         Preprocess the images with
-        `torch_tilt_series.preprocess_tilt_series_images`: plane subtraction,
+        `torch_cryo_image_models.preprocess_tilt_series_images`: plane subtraction,
         removal of the mean (no high- or low-pass by default) and central-crop
         normalization.
     edge_taper : float

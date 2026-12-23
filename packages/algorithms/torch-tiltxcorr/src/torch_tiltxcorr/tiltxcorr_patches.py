@@ -6,7 +6,7 @@ import torch
 import torch.nn.functional as F
 from torch_affine_utils.transforms_2d import R, S
 from torch_subpixel_crop import subpixel_crop_2d
-from torch_tilt_series import preprocess_tilt_series_images
+from torch_cryo_image_models import preprocess_tilt_series_images
 
 from torch_tiltxcorr.tiltxcorr import tiltxcorr
 from torch_tiltxcorr.utils import (

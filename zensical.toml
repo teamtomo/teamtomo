@@ -39,6 +39,11 @@ nav = [
       { "Overview" = "primitives/torch-calculate-electrostatic-potential/index.md" },
       { "API reference" = "primitives/torch-calculate-electrostatic-potential/api.md" },
     ] },
+    { "torch-cryo-image-models" = [
+      { "Overview" = "primitives/torch-cryo-image-models/index.md" },
+      { "API reference" = "primitives/torch-cryo-image-models/api.md" },
+      { "Examples" = [{ "Load a tilt series from AreTomo output" = "primitives/torch-cryo-image-models/examples/load_from_aretomo.md" }] },
+    ] },
     { "torch-ctf" = [
       { "Overview" = "primitives/torch-ctf/index.md" },
       { "API reference" = "primitives/torch-ctf/api.md" },
@@ -99,10 +104,9 @@ nav = [
       { "Overview" = "primitives/torch-subpixel-crop/index.md" },
       { "API reference" = "primitives/torch-subpixel-crop/api.md" },
     ] },
-    { "torch-tilt-series" = [
+    { "torch-tilt-series (moved)" = [
       { "Overview" = "primitives/torch-tilt-series/index.md" },
       { "API reference" = "primitives/torch-tilt-series/api.md" },
-      { "Examples" = [{ "Load a tilt series from AreTomo output" = "primitives/torch-tilt-series/examples/load_from_aretomo.md" }] },
     ] },
     { "torch-transform-image" = [
       { "Overview" = "primitives/torch-transform-image/index.md" },

@@ -1,33 +1,41 @@
-"""Tilt series data structure, projection and subtilt extraction for cryo-ET."""
+"""Deprecated: torch-tilt-series moved to torch-cryo-image-models.
 
+Every name, and the ``io``, ``preprocessing``, ``tilt_series`` and ``utils``
+submodules, are those of ``torch_cryo_image_models``, so existing imports keep
+working until they are switched over.
+"""
+
+import sys
+import warnings
 from importlib.metadata import PackageNotFoundError, version
+
+import torch_cryo_image_models
+from torch_cryo_image_models import (
+    TiltSeries,
+    load_tilt_series_images,
+    normalize_on_central_crop,
+    preprocess_tilt_series_images,
+    subtract_plane,
+)
 
 try:
     __version__ = version("torch-tilt-series")
 except PackageNotFoundError:
     __version__ = "uninstalled"
-__author__ = "Marten Chaillet, Davide Torre"
-__email__ = "martenchaillet@gmail.com, davidetorre99@gmail.com"
 
-from torch_tilt_series.io import (
-    from_aretomo_output,
-    from_etomo_directory,
-    from_warp_xml,
-    load_tilt_series_images,
+warnings.warn(
+    "torch-tilt-series moved to torch-cryo-image-models: import from "
+    "torch_cryo_image_models instead of torch_tilt_series",
+    DeprecationWarning,
+    stacklevel=2,
 )
-from torch_tilt_series.preprocessing import preprocess_tilt_series_images
-from torch_tilt_series.tilt_series import TiltSeries
-from torch_tilt_series.utils import normalize_on_central_crop, subtract_plane
 
-TiltSeries.from_aretomo_output = classmethod(  # type: ignore[attr-defined]
-    lambda cls, *args, **kwargs: from_aretomo_output(*args, **kwargs)
-)
-TiltSeries.from_etomo_directory = classmethod(  # type: ignore[attr-defined]
-    lambda cls, *args, **kwargs: from_etomo_directory(*args, **kwargs)
-)
-TiltSeries.from_warp_xml = classmethod(  # type: ignore[attr-defined]
-    lambda cls, *args, **kwargs: from_warp_xml(*args, **kwargs)
-)
+# `import torch_tilt_series.io` finds the moved module here, so code written
+# against the old layout gets the very same objects.
+for _name in ("io", "preprocessing", "tilt_series", "utils"):
+    _module = getattr(torch_cryo_image_models, _name)
+    sys.modules[f"{__name__}.{_name}"] = _module
+    globals()[_name] = _module
 
 __all__ = [
     "TiltSeries",

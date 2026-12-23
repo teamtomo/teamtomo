@@ -45,7 +45,7 @@ classifiers = [
 # add your package dependencies here
 dependencies = [
     "torch",
-    "torch-tilt-series",
+    "torch-cryo-image-models",
     "torch-tsa-fit-to-tracks",
     "torch-subpixel-crop",
     "torch-find-peaks",

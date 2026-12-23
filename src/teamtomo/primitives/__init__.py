@@ -12,6 +12,11 @@ except ImportError:
     torch_calculate_electrostatic_potential = None  # type: ignore[assignment]
 
 try:
+    import torch_cryo_image_models
+except ImportError:
+    torch_cryo_image_models = None  # type: ignore[assignment]
+
+try:
     import torch_ctf
 except ImportError:
     torch_ctf = None  # type: ignore[assignment]
@@ -86,14 +91,10 @@ try:
 except ImportError:
     torch_transform_image = None  # type: ignore[assignment]
 
-try:
-    import torch_tilt_series
-except ImportError:
-    torch_tilt_series = None  # type: ignore[assignment]
-
 __all__ = [
     "torch_affine_utils",
     "torch_calculate_electrostatic_potential",
+    "torch_cryo_image_models",
     "torch_ctf",
     "torch_cubic_spline_grids",
     "torch_find_peaks",
@@ -108,6 +109,5 @@ __all__ = [
     "torch_so3",
     "torch_structure_manipulation",
     "torch_subpixel_crop",
-    "torch_tilt_series",
     "torch_transform_image",
 ]
