@@ -199,3 +199,23 @@ def test_thickness_fit_range_sets_the_fitting_pixel_spacing():
         device=torch.device("cpu"),
     )
     assert result.pixel_spacing_angstroms == pytest.approx(2.0)
+
+
+def test_nyquist_warning_names_the_thickness_fit_range():
+    """Only the range that goes past Nyquist is named in the warning."""
+    with pytest.warns(UserWarning) as record:
+        estimate_ctf_and_thickness(
+            torch.randn(512, 512),
+            default_optical_params(pixel_spacing_angstroms=2.0),
+            default_fitting_params(
+                defocus_grid_resolution=(1, 1, 1),
+                frequency_fit_range_angstroms=(30.0, 5.0),
+            ),
+            default_thickness_params(frequency_fit_range_angstroms=(30.0, 3.0)),
+            device=torch.device("cpu"),
+        )
+    messages = [str(w.message) for w in record]
+    assert len(messages) == 1
+    assert messages[0].startswith(
+        "ThicknessParams.frequency_fit_range_angstroms extends to 3 Å"
+    )

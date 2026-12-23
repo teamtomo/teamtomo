@@ -7,6 +7,9 @@ from torch_ctf import calculate_ctf_2d
 from torch_ctf.ctf_aberrations import apply_astigmatism_to_defocus
 
 from torch_ctf_estimation.estimate_ctf import estimate_ctf
+from torch_ctf_estimation.estimate_ctf_2d.estimate_background_2d import (
+    estimate_background_2d,
+)
 from torch_ctf_estimation.estimate_ctf_2d.estimate_ctf_2d_utils import (
     _principal_defocus,
 )
@@ -14,6 +17,7 @@ from torch_ctf_estimation.models import (
     CTFFittingParams,
     LaserParams,
     OpticalParams,
+    ThicknessParams,
 )
 
 
@@ -72,6 +76,8 @@ def test_estimate_ctf_spectrum_reaches_fit_range():
     )
     finest = 1 / result1d.frequencies_1d.max().item()
     assert finest == pytest.approx(5.0, rel=1e-3)
+    # 500 px at 1 A rescale to 200 px, exactly 2.5 A: the spacing of mean_ps
+    assert result1d.pixel_spacing_angstroms == pytest.approx(2.5)
 
 
 @pytest.mark.parametrize("high_resolution", [5.0, 8.0])
@@ -375,7 +381,9 @@ def test_estimate_ctf_raises_when_rescaled_image_smaller_than_patch():
     """estimate_ctf raises ValueError when the image is smaller than a patch."""
     image = torch.randn(256, 256)
     with pytest.raises(
-        ValueError, match=r"Rescaled image size.*smaller than patch_sidelength"
+        ValueError,
+        match=r"image \(256 x 256 Å\) is smaller than patch_sidelength_angstroms "
+        r"\(384 Å\)",
     ):
         estimate_ctf(
             image,
@@ -484,7 +492,7 @@ def test_estimate_ctf_mask_laser_axis_without_lpp_model():
         default_fitting_params(
             defocus_range_microns=(0.5, 5.0),
             mask_laser_axis=True,
-            laser_axis_mask_width=0.1,
+            laser_axis_mask_width_inverse_angstroms=1 / 30,
         ),
         laser_params=LaserParams(
             model_laser=False,
@@ -495,6 +503,29 @@ def test_estimate_ctf_mask_laser_axis_without_lpp_model():
     )
     assert result2d.defocus_model_type == "grid"
     assert result2d.defocus_model.data.shape[1:] == (1, 2, 2)
+
+
+def test_background_blur_width_is_fixed_in_inverse_angstroms():
+    """768 Å patches at 3 and 6 Å per pixel get the same background.
+
+    Both sample frequency every 1/768 Å⁻¹, so the same radial spectrum gives the
+    same samples, and a blur fixed in 1/Å must treat them alike.
+    """
+
+    def ringed_spectrum(n, pixel_spacing):
+        ky = torch.fft.fftfreq(n, d=pixel_spacing).reshape(-1, 1)
+        kx = torch.fft.rfftfreq(n, d=pixel_spacing).reshape(1, -1)
+        k = torch.sqrt(ky**2 + kx**2)
+        return torch.exp(-20 * k) + torch.cos(2 * math.pi * 60 * k) ** 2
+
+    fine = estimate_background_2d(
+        ringed_spectrum(256, 3.0), 256, pixel_spacing_angstroms=3.0
+    )
+    coarse = estimate_background_2d(
+        ringed_spectrum(128, 6.0), 128, pixel_spacing_angstroms=6.0
+    )
+    # columns past 50 are within a kernel half-width of the coarse grid's edge
+    torch.testing.assert_close(coarse[0, :51], fine[0, :51], rtol=0, atol=1e-5)
 
 
 def test_compute_ctf2_t_amplitude_is_abs_ctf():
@@ -830,3 +861,18 @@ def test_removed_parameters_raise():
         default_optical_params(target_pixel_spacing_angstroms=3.0)
     with pytest.raises(ValueError, match="patch_sidelength"):
         default_fitting_params(patch_sidelength=256)
+    with pytest.raises(ValueError, match="laser_axis_mask_width"):
+        default_fitting_params(laser_axis_mask_width=0.1)
+
+
+@pytest.mark.parametrize(
+    ("model", "misspelt"),
+    [
+        (LaserParams, {"dual_lasers": False}),
+        (ThicknessParams, {"refine_dims": "none"}),
+    ],
+)
+def test_misspelt_laser_and_thickness_fields_raise(model, misspelt):
+    """A misspelt field raises instead of silently running the default."""
+    with pytest.raises(ValueError, match=next(iter(misspelt))):
+        model(**misspelt)
