@@ -199,16 +199,30 @@ def test_fourier_rescale_2d_target_shape(circle):
 )
 def test_upscaling_by_an_integer_keeps_the_samples(source_shape, factor):
     """Padding interpolates: the image's own samples, Nyquist frequency included,
-    are every factor-th one of the upscaled image."""
+    are every factor-th one of the upscaled image, and mirroring one axis about
+    its centre before upscaling mirrors the result. The image's samples hold
+    however the Nyquist frequency is shared out; the samples in between need it
+    split evenly between its positive and negative frequency."""
     torch.manual_seed(0)
     image = torch.randn(2, *source_shape, dtype=torch.float64)
     rescale = fourier_rescale_2d if len(source_shape) == 2 else fourier_rescale_3d
-    rescaled, _ = rescale(image, target_shape=tuple(factor * n for n in source_shape))
+    target_shape = tuple(factor * n for n in source_shape)
+    rescaled, _ = rescale(image, target_shape=target_shape)
     # the centre [n // 2] stays at the centre
     samples = [
         slice(factor * n // 2 - factor * (n // 2), None, factor) for n in source_shape
     ]
     torch.testing.assert_close(rescaled[(..., *samples)], image)
+
+    for dim in range(-len(source_shape), 0):
+        mirrored, _ = rescale(_mirror(image, dim), target_shape=target_shape)
+        torch.testing.assert_close(mirrored, _mirror(rescaled, dim))
+
+
+def _mirror(image: torch.Tensor, dim: int) -> torch.Tensor:
+    """Mirror ``image`` along ``dim`` about its centre, index ``n // 2``."""
+    shift = 1 - image.shape[dim] % 2
+    return torch.roll(torch.flip(image, (dim,)), shift, dim)
 
 
 def test_fourier_rescale_3d_target_shape(sphere):
@@ -441,8 +455,9 @@ def _integer_frequencies(n: int, size: int, is_rfft: bool, fftshifted: bool):
 def test_fourier_rescale_dimension_keeps_each_frequency(is_rfft, fftshifted):
     """Every output index holds the input's value at the same frequency, or zero
     where the input has no such frequency, for all lengths and parities, along a
-    middle dimension of a batch. Only the Nyquist value of a padded even rfft
-    dimension is halved, as it then has a negative frequency of its own."""
+    middle dimension of a batch. Padding an even length splits its Nyquist value,
+    which then becomes two frequencies: half at each in a full dimension, half at
+    the positive one in an rfft dimension."""
     for n in range(1, 10):
         for target in range(1, 10):
             size = n // 2 + 1 if is_rfft else n
@@ -461,9 +476,12 @@ def test_fourier_rescale_dimension_keeps_each_frequency(is_rfft, fftshifted):
             for j, f in enumerate(
                 _integer_frequencies(target, target_size, is_rfft, fftshifted).tolist()
             ):
-                if f in source:
-                    halved = is_rfft and target > n and 2 * f == n
-                    expected[:, j] = dft[:, source.index(f)] / (2 if halved else 1)
+                if target > n and n % 2 == 0 and abs(2 * f) == n:
+                    # an even length stores Nyquist once: at +n/2 in an rfft
+                    nyquist = n // 2 if is_rfft else -(n // 2)
+                    expected[:, j] = dft[:, source.index(nyquist)] / 2
+                elif f in source:
+                    expected[:, j] = dft[:, source.index(f)]
             torch.testing.assert_close(
                 rescaled, expected, msg=f"source {n}, target {target}"
             )

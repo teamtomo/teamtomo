@@ -43,6 +43,13 @@ def calculate_new_spacing(
     )
 
 
+def _zeros_along(dft: torch.Tensor, dim: int, length: int) -> torch.Tensor:
+    """Zeros shaped like ``dft`` except ``length`` long along ``dim``."""
+    shape = list(dft.shape)
+    shape[dim] = length
+    return dft.new_zeros(shape)
+
+
 def fourier_rescale_dimension(
     dft: torch.Tensor,
     dim: int,
@@ -53,9 +60,11 @@ def fourier_rescale_dimension(
 ) -> torch.Tensor:
     """Resize a single dimension of a DFT by padding or cropping.
 
-    Padding an rfft dimension of even real length halves its Nyquist values. Each
-    stands for both the positive and the negative frequency, which are one at the
-    source length but two at any longer one, where ``irfftn`` counts both.
+    Padding a dimension of even real length splits its Nyquist values. Each stands
+    for both the positive and the negative Nyquist frequency, which are one at the
+    source length but two at any longer one. A full dimension gets half the value
+    at each; an rfft dimension keeps half at the positive one, as ``irfftn`` counts
+    the negative one too.
 
     Parameters
     ----------
@@ -116,12 +125,17 @@ def fourier_rescale_dimension(
             positive = dft.narrow(dim, 0, (target + 1) // 2)
             negative = dft.narrow(dim, n - target // 2, target // 2)
             return torch.cat([positive, negative], dim=dim)
-        zeros_shape = list(dft.shape)
-        zeros_shape[dim] = target - n
-        zeros = dft.new_zeros(zeros_shape)
         positive = dft.narrow(dim, 0, (n + 1) // 2)
-        negative = dft.narrow(dim, (n + 1) // 2, n // 2)
-        return torch.cat([positive, zeros, negative], dim=dim)
+        if n % 2 == 1:
+            negative = dft.narrow(dim, (n + 1) // 2, n // 2)
+            zeros = _zeros_along(dft, dim, target - n)
+            return torch.cat([positive, zeros, negative], dim=dim)
+        half_nyquist = dft.narrow(dim, n // 2, 1) / 2
+        negative = dft.narrow(dim, n // 2 + 1, n // 2 - 1)
+        zeros = _zeros_along(dft, dim, target - n - 1)
+        return torch.cat(
+            [positive, half_nyquist, zeros, half_nyquist, negative], dim=dim
+        )
     else:
         # For regular FFT dimensions (full frequency spectrum)
         # NOTE: DC bin for fftshift'd array expected at index `N // 2`. Cropping and
@@ -142,13 +156,15 @@ def fourier_rescale_dimension(
         else:
             # Pad: zero-pad symmetrically so the original DC ends up at
             # target // 2 of the padded array.
-            pad_start = target_dim_length // 2 - current_dft_size // 2
-            pad_end = (target_dim_length - current_dft_size) - pad_start
-
-            # PyTorch F.pad expects [pad_left, pad_right] pairs from the
-            # last dim to the first, hence the leading zero pairs.
-            pad_spec = [0, 0] * (dft.ndim - dim - 1)
-            pad_spec.extend([pad_start, pad_end])
-            pad_spec.extend([0, 0] * dim)
-
-            return F.pad(dft, pad_spec, mode="constant", value=0)
+            n = current_dft_size
+            pad_start = target_dim_length // 2 - n // 2
+            pad_end = (target_dim_length - n) - pad_start
+            before = _zeros_along(dft, dim, pad_start)
+            if n % 2 == 1:
+                after = _zeros_along(dft, dim, pad_end)
+                return torch.cat([before, dft, after], dim=dim)
+            # index 0 holds -n/2; its +n/2 twin lands just past the source block
+            half_nyquist = dft.narrow(dim, 0, 1) / 2
+            rest = dft.narrow(dim, 1, n - 1)
+            after = _zeros_along(dft, dim, pad_end - 1)
+            return torch.cat([before, half_nyquist, rest, half_nyquist, after], dim=dim)
