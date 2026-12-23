@@ -2,8 +2,8 @@
 
 The padding, the FFTs and the gridding correction around the Fourier layer.
 The workhorse is an isotropic Gaussian blob: its projection is the same in every
-direction, so ``volume.sum(dim=0)`` is an exact ground truth at any pose. Also
-against the classic functions, and by round trips through a backprojection.
+direction, so ``volume.sum(dim=0)`` is an exact ground truth at any pose. The
+tests also check projection and backprojection round trips.
 """
 
 import numpy as np

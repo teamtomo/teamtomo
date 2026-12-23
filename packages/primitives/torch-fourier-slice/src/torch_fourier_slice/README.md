@@ -2,9 +2,8 @@
 
 Fourier-space **extraction** (3D→2D central-slice) and **insertion** (2D→3D
 adjoint) for cryo-EM/ET, with the compute kernels written in
-[Mojo](https://www.modular.com/mojo) and called from PyTorch. Until 0.7.0 they
-were `torch_fourier_slice.experimental`, beside a torch implementation that is now
-kept as a test oracle (`tests/_classic`, "the classic functions" below).
+[Mojo](https://www.modular.com/mojo) and called from PyTorch. In 0.7.0 the kernels
+moved from `torch_fourier_slice.experimental` to the public API.
 
 This README is written for a **PyTorch/Python programmer with some interest in
 HPC** who has not written GPU kernels before. It explains what the backend does,
@@ -47,9 +46,9 @@ kernel. Output is returned on the input's device.
 
 There are two layers. Reach for the **real-space** one unless you have a reason
 not to — it handles padding, the FFTs and the gridding correction (§7) for you.
-Like the classic `project_3d_to_2d`, it subtracts the volume's edge mean before
-padding and adds that constant's projection back afterwards, so a non-zero
-background doesn't ring against the padding:
+`project_3d_to_2d` subtracts the volume's edge mean before padding and adds
+that constant's projection back afterwards to avoid ringing where the
+background meets the padding.
 
 ```python
 import torch
@@ -91,9 +90,9 @@ slice sits at `k * n / m` in a side-`n` volume: a volume padded to twice the
 slices' side is sampled twofold oversampled. Extraction takes the size of what it
 cuts as `output_shape` (`output_length` for lines; the array's side by default).
 Insertion takes the real-space shape of what it builds as `volume_shape`
-(`image_shape` for 2D lines), as the classic `insert_central_slices_rfft_3d` did,
-and always returns `(data, weights)`. Without `weights` every input sample
-weighs one, so the weights are the sampling density:
+(`image_shape` for 2D lines) and always returns `(data, weights)`. If no weights
+are supplied, every input sample weighs one and the returned weights give the
+sampling density.
 
 ```python
 from torch_fourier_slice import insert_central_slices_rfft_3d
@@ -101,15 +100,14 @@ from torch_fourier_slice import insert_central_slices_rfft_3d
 volume_rfft, density = insert_central_slices_rfft_3d(slices, (d, d, d), rotations.mT)
 ```
 
-Sides can be even or odd, as in the classic functions; the real-space functions
-take arrays centred on index `n // 2` either way. A line of length `2m` and one of
+Sides can be even or odd. The real-space functions take arrays centred on
+index `n // 2` in either case. A line of length `2m` and one of
 `2m + 1` have the same rfft width, so a line insertion takes the lines' length as
 `line_length` (even by default, as `torch.fft.irfft` assumes).
 
 Every function's frequency cutoff `fftfreq_max` (cycles/pixel of the slice or
-line) defaults to `0.5`, the Nyquist circle. `None` keeps every frequency, a
-slice's corners included, as the classic functions did by default. A line has
-no corners, so `None` and `0.5` give the same lines.
+line) defaults to `0.5`, the Nyquist circle. `None` keeps every frequency,
+including a slice's corners. For lines, `None` and `0.5` give the same result.
 
 An anisotropic magnification `A` (real space, 2 x 2, yx), passed as
 `transform_matrix` to the slice functions and the real-space ones, is applied
@@ -421,9 +419,8 @@ It has two jobs:
   after they were loaded, or an input belongs to a `torch.func` transform or to
   forward-mode autodiff. `set_backend("reference")` selects it outright, and
   `torch_fourier_slice.reference` is every public function pinned to it.
-- **The tests' reference.** The tests against the classic functions, analytic ground
-  truths, finite differences, the Nyquist edge and the Hermitian bookkeeping
-  run on both backends, so the reference is checked without Mojo too.
+- **The tests' reference.** Tests of analytic ground truths, finite differences,
+  Nyquist-edge sampling and Hermitian bookkeeping run on both backends.
   `tests/test_reference_agreement.py` checks that the Mojo kernels on every
   device, and the reference on a GPU, give the reference's values and gradients
   on the CPU. CI runs all of these with the Mojo CPU kernels. It has no GPU: the
@@ -435,8 +432,8 @@ It has two jobs:
 ## Sampling rules
 
 The Fourier ops take and return the **rfft with DC at the origin**
-(`[..., 0, 0, 0]`, unshifted), and sample the DFT by these rules (the parity
-tests check them against the classic functions, to float precision):
+(`[..., 0, 0, 0]`, unshifted). Sampling uses periodic interpolation within the
+Nyquist box.
 
 - an interpolation stencil that reaches past the stored rfft reads it periodically
   (the DFT of a sampled volume repeats every `n` samples), and negative kx as the
