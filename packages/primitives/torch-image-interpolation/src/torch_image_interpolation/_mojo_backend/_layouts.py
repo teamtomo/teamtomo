@@ -14,16 +14,20 @@ are documented in ``_mojo/_common.mojo``.
 A few inputs are copied first:
 
 - An image whose voxels are all apart in memory (no axis steps one voxel:
-  ``x[..., ::2]``, one channel of a channels-last image): a gather fetches cache
-  lines it only partly uses. In place was up to 3.1x slower on CUDA than copying
-  first, and never clearly faster (:func:`image_for`).
-- On CUDA, a channels-last 2D image gathered bicubically at enough points
-  (:data:`PACK_BICUBIC_DEVICES`, :data:`PACK_BICUBIC_PIXELS_PER_POINT`). Not for
-  a launch that scatters an image gradient, which is faster in place.
+  ``x[..., ::2]``, one channel of a channels-last image), sampled at enough
+  points (:data:`SPARSE_PIXELS_PER_POINT`): a gather fetches cache lines it only
+  partly uses, which at many points costs more than the copy. At few points the
+  copy costs more: in place is faster, on CUDA, Metal and the CPU alike.
+- On CUDA, a channels-last 2D image gathered bicubically
+  (:data:`PACK_BICUBIC_DEVICES`): in a forward launch at enough points
+  (:data:`PACK_BICUBIC_PIXELS_PER_POINT`); in a backward launch whenever it
+  writes the image gradient but not the coordinates' (scattering the gradient
+  in the channels-last layout is slower than copying; with the coordinates'
+  gradient too, in place is faster).
 - An image whose gradient is scattered, if its gradient can't share its strides
-  (an expanded or cropped image): the gradient is written with the image's
-  stencil, so it must have the image's layout, which ``empty_like`` gives only
-  a dense one.
+  (an expanded, cropped or stepped image): the gradient is written with the
+  image's stencil, so it must have the image's layout, which ``empty_like``
+  gives only a dense one.
 - Samples whose ``(n, c)`` view needs a copy (:func:`samples_for`).
 - The image (and weights) gradient an insertion's backward reads
   (:func:`contiguous`): its stencil is built for a contiguous image.
@@ -72,12 +76,25 @@ class Strided(NamedTuple):
 CONTIGUOUS = Strided(None, None, None)
 
 #: Devices on which a channels-last 2D image is copied before a bicubic gather,
-#: and the most pixels per point at which it is. On CUDA (RTX 6000 Ada,
-#: 4 x 2048^2 channels-last, 1M points) gathering in place took 1.20 ms, copying
-#: first 0.74 ms, 0.28 ms of it the copy: the two break even at about 11 pixels
-#: per point. On Metal and the CPU in place was faster at every size.
+#: and the most pixels per point at which a forward launch copies it. On CUDA
+#: (RTX 6000 Ada, 4 x 2048^2 channels-last, `bench_layouts.py --backward`) in
+#: place and copying first break even at about 450k points, 9.3 pixels per
+#: point. On Metal and the CPU in place was faster at every size. A backward
+#: launch writing only the image gradient copies at any number of points: at
+#: 1M points fwd+bwd took 3.64 ms in place against 2.54 ms copied (7.44 against
+#: 5.35 ms the other way round with the coordinates' gradient too).
 PACK_BICUBIC_DEVICES = ("cuda",)
-PACK_BICUBIC_PIXELS_PER_POINT = 11
+PACK_BICUBIC_PIXELS_PER_POINT = 9.3
+
+#: The most pixels per point at which a sparse 2D image (see `copies`) is copied
+#: before a gather, by interpolation code (nearest, linear, cubic). On CUDA
+#: (RTX 6000 Ada, a 4 x 2048^2 `[:, 1::2, 1::2]` view) copying first wins below
+#: about 8-17 pixels per point for bilinear and 17-42 for bicubic, the middles
+#: of which these are; above them in place wins (bilinear at 100k points: 0.24
+#: against 0.40 ms). Metal and the CPU (M4 Pro) agree: at 42 pixels per point
+#: in place is 2-9x faster, at 4 copying is as fast or faster. Nearest takes
+#: linear's, unmeasured. A sparse 3D image is always copied (unmeasured).
+SPARSE_PIXELS_PER_POINT = (12.5, 12.5, 29.5)
 
 _BICUBIC = 2  # the interpolation code of a 2D bicubic sample
 
@@ -129,34 +146,58 @@ def _is_sparse(image: torch.Tensor) -> bool:
     return True
 
 
-def copies(
-    image: torch.Tensor, n: int, ndim: int, interp: int, *, scatters: bool
-) -> bool:
-    """Whether a sample launch at ``n`` points reads a contiguous copy of ``image``.
-
-    ``scatters``: the launch writes the image gradient, which has the layout of
-    the image it reads. ``interp`` is the launch's interpolation code.
-    """
-    if image.is_contiguous():
-        return False
-    if _is_sparse(image):
-        return True
-    if scatters:
-        return not is_dense(tuple(image.shape), image.stride())
+def _is_channels_last_bicubic(image: torch.Tensor, ndim: int, interp: int) -> bool:
+    """Whether a launch is a bicubic gather of a channels-last 2D image."""
     return (
         interp == _BICUBIC
         and ndim == 2
         and image.device.type in PACK_BICUBIC_DEVICES
         and 1 not in image.stride()[-2:]
-        and n * PACK_BICUBIC_PIXELS_PER_POINT >= image.shape[-2] * image.shape[-1]
+    )
+
+
+def copies(
+    image: torch.Tensor,
+    n: int,
+    ndim: int,
+    interp: int,
+    *,
+    grad_image: bool,
+    grad_coords: bool,
+) -> bool:
+    """Whether a sample launch at ``n`` points reads a contiguous copy of ``image``.
+
+    ``grad_image`` / ``grad_coords``: the launch writes the image gradient
+    (which has the layout of the image it reads) / the coordinates' gradient;
+    both False for a forward launch. ``interp`` is the launch's interpolation
+    code.
+    """
+    if image.is_contiguous():
+        return False
+    pixels = image.shape[-2] * image.shape[-1] if ndim == 2 else 0
+    if grad_image:
+        if not is_dense(tuple(image.shape), image.stride()):
+            return True
+        return not grad_coords and _is_channels_last_bicubic(image, ndim, interp)
+    if _is_sparse(image):
+        return ndim != 2 or n * SPARSE_PIXELS_PER_POINT[interp] >= pixels
+    return (
+        _is_channels_last_bicubic(image, ndim, interp)
+        and n * PACK_BICUBIC_PIXELS_PER_POINT >= pixels
     )
 
 
 def image_for(
-    image: torch.Tensor, n: int, ndim: int, interp: int, *, scatters: bool
+    image: torch.Tensor,
+    n: int,
+    ndim: int,
+    interp: int,
+    *,
+    grad_image: bool,
+    grad_coords: bool,
 ) -> torch.Tensor:
     """The image a sample launch reads: ``image``, or its copy (see :func:`copies`)."""
-    if copies(image, n, ndim, interp, scatters=scatters):
+    if copies(image, n, ndim, interp, grad_image=grad_image, grad_coords=grad_coords):
         return image.contiguous()
     return image
 
