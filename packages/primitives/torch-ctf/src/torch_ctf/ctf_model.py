@@ -81,7 +81,18 @@ class CTF:
             ) from error
 
     def to(self, device: torch.device | str) -> "CTF":
-        """A new CTF with every tensor on the device."""
+        """A new CTF with every tensor on the device.
+
+        Parameters
+        ----------
+        device : torch.device | str
+            Device to move the parameters to.
+
+        Returns
+        -------
+        CTF
+            A copy of this CTF with its tensors on `device`; this one is unchanged.
+        """
         return replace(
             self,
             **{
