@@ -79,12 +79,6 @@ the default, always falls back.
   place. Raw device addresses (CUDA, and Metal's `gpuAddress`), torch's current
   CUDA stream (the default stream as `CU_STREAM_LEGACY`), and keeping Metal heaps
   resident and torch's MPS queue flushed before a launch.
-- `teamtomo_mojo_utils.strided`: `strided_arg(t)` describes a tensor as it lies
-  in memory (address with the storage offset, shape, strides in scalars; complex
-  as interleaved pairs with doubled strides) so that a kernel reads a
-  transposed, sliced, stepped, expanded or channels-last input in place,
-  without the `contiguous()` copy. `resolved(t)` applies lazy conjugate /
-  negative bits, which a raw-memory reader can't see.
 - `teamtomo_mojo_utils.testing`: `MojoDevices`, pytest skip marks for the kernel
   tests on each device.
 - `mojo/teamtomo_device_session.mojo`: `DeviceSession`, the per-device
@@ -106,12 +100,6 @@ the default, always falls back.
   4 taps around a point as branch-free cubics (`keys_taps`,
   `keys_taps_derivative`). torch-fourier-slice uses `a = -0.5` (Catmull-Rom),
   torch-image-interpolation `a = -0.75` (torch's bicubic).
-- `mojo/teamtomo_strided.mojo`: `StridedTensor[dtype, rank]`, the Mojo side of
-  `strided_arg`: a pointer with runtime shape and strides, `DevicePassable` (a
-  kernel argument on CPU, CUDA and Metal), with `offset(i0, i1, ...)`, `load` and
-  `store`. Rebuilt in an entry point with `StridedTensor[...].from_python(arg)`, or
-  from the address alone with `.contiguous(ptr, *extents)`, which a small launch
-  should use for contiguous tensors: describing one costs host time.
 
 ## Development
 

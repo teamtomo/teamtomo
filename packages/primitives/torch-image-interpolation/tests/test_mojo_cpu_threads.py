@@ -26,7 +26,7 @@ from torch_image_interpolation import (
     sample_image_3d,
     use_backend,
 )
-from torch_image_interpolation._mojo_backend import _ops
+from torch_image_interpolation._mojo_backend import _layouts, _ops
 
 pytestmark = requires_mojo
 
@@ -247,7 +247,8 @@ def test_kernel_params_carry_torch_thread_count(num_threads):
     image, coords = torch.zeros(4, 4), torch.zeros(3, 2)
     for threads in (1, 2, 3):
         num_threads(threads)
-        assert _ops._params(image, coords, 2, 1).threads == threads
+        layout = _layouts.layout_of(2, coords, image)
+        assert _ops._params(image, coords, 2, 1, layout).threads == threads
 
 
 @pytest.mark.parametrize("ndim", [1, 2, 3])

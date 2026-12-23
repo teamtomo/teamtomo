@@ -24,28 +24,24 @@ multi-tap gather: ptxas schedules the tap loads differently for the smaller
 body. The uniform runtime
 branch on `p.inner` is free, so the cores take it.
 
-The kernels are also specialised on the layout of their inputs (`DENSE`,
-`UNIT_X`, `STRIDED`: see `_common.mojo`). A `DENSE` kernel must not read a
-stride from a descriptor: see the note there. An insertion's scatter is bound
-by its atomics and ran no slower with strides, but its `DENSE` launch passes
-bare pointers instead of three descriptors, which a small launch notices.
+The kernels are also specialised on the layout types of their input
+`TileTensor`s (a launch's `DENSE`, `UNIT_X` or `STRIDED` combination: see
+`_common.mojo`), which are kernel arguments like any other: a few words each.
 """
 
 from max.gpu import global_idx
 from std.math import ceildiv
 
+from layout.tile_layout import TensorLayout
 from max.gpu.host import DeviceContext, DeviceStream
 
 from _common import (
     BLOCK,
-    DENSE,
-    Coords,
+    DenseImage,
     DeviceParams,
     F32Ptr,
-    Image,
     InterpParams,
-    Samples,
-    _bare,
+    Tensor,
 )
 from _interp import (
     _insert_backward_impl,
@@ -69,35 +65,28 @@ def _fill_zero_kernel(dst: F32Ptr, dp: DeviceParams):
 
 
 def _sample_forward_kernel[
-    ndim: Int, interp: Int, layout: Int
-](img: Image, coords: Coords, dst: F32Ptr, dp: DeviceParams):
+    ndim: Int, interp: Int, IL: TensorLayout, CL: TensorLayout
+](img: Tensor[IL], coords: Tensor[CL], dst: F32Ptr, dp: DeviceParams):
     var s = global_idx.x
     if s >= Int(dp.total):
         return
     var p = dp.to_params(ndim, interp)
-    _sample_one[ndim, interp, layout=layout](img, coords, dst, s, p)
-
-
-def _sample_forward_dense_kernel[
-    ndim: Int, interp: Int
-](img: F32Ptr, coords: F32Ptr, dst: F32Ptr, dp: DeviceParams):
-    """`_sample_forward_kernel` for contiguous inputs, on bare pointers."""
-    var s = global_idx.x
-    if s >= Int(dp.total):
-        return
-    var p = dp.to_params(ndim, interp)
-    _sample_one[ndim, interp, layout=DENSE](
-        _bare[5](img), _bare[2](coords), dst, s, p
-    )
+    _sample_one[ndim, interp](img, coords, dst, s, p)
 
 
 def _sample_backward_kernel[
-    ndim: Int, interp: Int, grad_image: Bool, grad_coords: Bool, layout: Int
+    ndim: Int,
+    interp: Int,
+    grad_image: Bool,
+    grad_coords: Bool,
+    IL: TensorLayout,
+    CL: TensorLayout,
+    SL: TensorLayout,
 ](
-    img: Image,
-    coords: Coords,
-    gout: Samples,
-    gimg: Image,
+    img: Tensor[IL],
+    coords: Tensor[CL],
+    gout: Tensor[SL],
+    gimg: Tensor[IL],
     gcoords: F32Ptr,
     dp: DeviceParams,
 ):
@@ -105,44 +94,20 @@ def _sample_backward_kernel[
     if s >= Int(dp.total):
         return
     var p = dp.to_params(ndim, interp)
-    _sample_backward_impl[
-        ndim, interp, True, grad_image, grad_coords, layout=layout
-    ](
+    _sample_backward_impl[ndim, interp, True, grad_image, grad_coords](
         img, coords, gout, gimg, gcoords, s, p
     )
 
 
-def _sample_backward_dense_kernel[
-    ndim: Int, interp: Int, grad_image: Bool, grad_coords: Bool
+def _insert_forward_kernel[
+    ndim: Int, interp: Int, SL: TensorLayout, CL: TensorLayout
 ](
-    img: F32Ptr,
-    coords: F32Ptr,
-    gout: F32Ptr,
-    gimg: F32Ptr,
-    gcoords: F32Ptr,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    img: Tensor[DenseImage],
+    wimg: F32Ptr,
     dp: DeviceParams,
 ):
-    """`_sample_backward_kernel` for contiguous inputs, on bare pointers."""
-    var s = global_idx.x
-    if s >= Int(dp.total):
-        return
-    var p = dp.to_params(ndim, interp)
-    _sample_backward_impl[
-        ndim, interp, True, grad_image, grad_coords, layout=DENSE
-    ](
-        _bare[5](img),
-        _bare[2](coords),
-        _bare[3](gout),
-        _bare[5](gimg),
-        gcoords,
-        s,
-        p,
-    )
-
-
-def _insert_forward_kernel[
-    ndim: Int, interp: Int
-](values: Samples, coords: Coords, img: Image, wimg: F32Ptr, dp: DeviceParams):
     var s = global_idx.x
     if s >= Int(dp.total):
         return
@@ -150,25 +115,17 @@ def _insert_forward_kernel[
     _insert_one[ndim, interp](values, coords, img, wimg, s, p)
 
 
-def _insert_forward_dense_kernel[
-    ndim: Int, interp: Int
-](values: F32Ptr, coords: F32Ptr, img: F32Ptr, wimg: F32Ptr, dp: DeviceParams):
-    """`_insert_forward_kernel` for contiguous inputs, on bare pointers."""
-    var s = global_idx.x
-    if s >= Int(dp.total):
-        return
-    var p = dp.to_params(ndim, interp)
-    _insert_one[ndim, interp, layout=DENSE](
-        _bare[3](values), _bare[2](coords), _bare[5](img), wimg, s, p
-    )
-
-
 def _insert_backward_kernel[
-    ndim: Int, interp: Int, grad_values: Bool, grad_coords: Bool, layout: Int
+    ndim: Int,
+    interp: Int,
+    grad_values: Bool,
+    grad_coords: Bool,
+    SL: TensorLayout,
+    CL: TensorLayout,
 ](
-    values: Samples,
-    coords: Coords,
-    gimg: Image,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    gimg: Tensor[DenseImage],
     gwimg: F32Ptr,
     gvalues: F32Ptr,
     gcoords: F32Ptr,
@@ -178,36 +135,8 @@ def _insert_backward_kernel[
     if s >= Int(dp.total):
         return
     var p = dp.to_params(ndim, interp)
-    _insert_backward_impl[ndim, interp, grad_values, grad_coords, layout=layout](
+    _insert_backward_impl[ndim, interp, grad_values, grad_coords](
         values, coords, gimg, gwimg, gvalues, gcoords, s, p
-    )
-
-
-def _insert_backward_dense_kernel[
-    ndim: Int, interp: Int, grad_values: Bool, grad_coords: Bool
-](
-    values: F32Ptr,
-    coords: F32Ptr,
-    gimg: F32Ptr,
-    gwimg: F32Ptr,
-    gvalues: F32Ptr,
-    gcoords: F32Ptr,
-    dp: DeviceParams,
-):
-    """`_insert_backward_kernel` for contiguous inputs, on bare pointers."""
-    var s = global_idx.x
-    if s >= Int(dp.total):
-        return
-    var p = dp.to_params(ndim, interp)
-    _insert_backward_impl[ndim, interp, grad_values, grad_coords, layout=DENSE](
-        _bare[3](values),
-        _bare[2](coords),
-        _bare[5](gimg),
-        gwimg,
-        gvalues,
-        gcoords,
-        s,
-        p,
     )
 
 
@@ -240,314 +169,227 @@ def _launch_fill_zero(
 
 @always_inline
 def _launch_sample_forward[
-    ndim: Int, interp: Int, layout: Int
+    IL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    img: Image,
-    coords: Coords,
+    img: Tensor[IL],
+    coords: Tensor[CL],
     dst: F32Ptr,
     p: InterpParams,
 ) raises:
     var dp = p.to_device(p.n)
-    comptime if layout == DENSE:
-        var compiled = ctx.compile_function[
-            _sample_forward_dense_kernel[ndim, interp]
-        ]()
-        if stream:
-            stream.value().enqueue_function(
-                compiled,
-                img.ptr,
-                coords.ptr,
-                dst,
-                dp,
-                grid_dim=ceildiv(p.n, BLOCK),
-                block_dim=BLOCK,
-            )
-        else:  # Metal: the context's own queue
-            ctx.enqueue_function(
-                compiled,
-                img.ptr,
-                coords.ptr,
-                dst,
-                dp,
-                grid_dim=ceildiv(p.n, BLOCK),
-                block_dim=BLOCK,
-            )
-    else:
-        var compiled = ctx.compile_function[
-            _sample_forward_kernel[ndim, interp, layout]
-        ]()
-        if stream:
-            stream.value().enqueue_function(
-                compiled,
-                img,
-                coords,
-                dst,
-                dp,
-                grid_dim=ceildiv(p.n, BLOCK),
-                block_dim=BLOCK,
-            )
-        else:  # Metal: the context's own queue
-            ctx.enqueue_function(
-                compiled,
-                img,
-                coords,
-                dst,
-                dp,
-                grid_dim=ceildiv(p.n, BLOCK),
-                block_dim=BLOCK,
-            )
+    var compiled = ctx.compile_function[
+        _sample_forward_kernel[ndim, interp, IL, CL]
+    ]()
+    if stream:
+        stream.value().enqueue_function(
+            compiled,
+            img,
+            coords,
+            dst,
+            dp,
+            grid_dim=ceildiv(p.n, BLOCK),
+            block_dim=BLOCK,
+        )
+    else:  # Metal: the context's own queue
+        ctx.enqueue_function(
+            compiled,
+            img,
+            coords,
+            dst,
+            dp,
+            grid_dim=ceildiv(p.n, BLOCK),
+            block_dim=BLOCK,
+        )
 
 
 @always_inline
 def _enqueue_sample_backward[
-    ndim: Int, interp: Int, grad_image: Bool, grad_coords: Bool, layout: Int
+    IL: TensorLayout,
+    CL: TensorLayout,
+    SL: TensorLayout,
+    //,
+    ndim: Int,
+    interp: Int,
+    grad_image: Bool,
+    grad_coords: Bool,
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    img: Image,
-    coords: Coords,
-    gout: Samples,
-    gimg: Image,
+    img: Tensor[IL],
+    coords: Tensor[CL],
+    gout: Tensor[SL],
+    gimg: Tensor[IL],
     gcoords: F32Ptr,
     dp: DeviceParams,
 ) raises:
-    comptime if layout == DENSE:
-        var compiled = ctx.compile_function[
-            _sample_backward_dense_kernel[ndim, interp, grad_image, grad_coords]
-        ]()
-        if stream:
-            stream.value().enqueue_function(
-                compiled,
-                img.ptr,
-                coords.ptr,
-                gout.ptr,
-                gimg.ptr,
-                gcoords,
-                dp,
-                grid_dim=ceildiv(Int(dp.total), BLOCK),
-                block_dim=BLOCK,
-            )
-        else:  # Metal: the context's own queue
-            ctx.enqueue_function(
-                compiled,
-                img.ptr,
-                coords.ptr,
-                gout.ptr,
-                gimg.ptr,
-                gcoords,
-                dp,
-                grid_dim=ceildiv(Int(dp.total), BLOCK),
-                block_dim=BLOCK,
-            )
-    else:
-        var compiled = ctx.compile_function[
-            _sample_backward_kernel[ndim, interp, grad_image, grad_coords, layout]
-        ]()
-        if stream:
-            stream.value().enqueue_function(
-                compiled,
-                img,
-                coords,
-                gout,
-                gimg,
-                gcoords,
-                dp,
-                grid_dim=ceildiv(Int(dp.total), BLOCK),
-                block_dim=BLOCK,
-            )
-        else:  # Metal: the context's own queue
-            ctx.enqueue_function(
-                compiled,
-                img,
-                coords,
-                gout,
-                gimg,
-                gcoords,
-                dp,
-                grid_dim=ceildiv(Int(dp.total), BLOCK),
-                block_dim=BLOCK,
-            )
+    var compiled = ctx.compile_function[
+        _sample_backward_kernel[
+            ndim, interp, grad_image, grad_coords, IL, CL, SL
+        ]
+    ]()
+    if stream:
+        stream.value().enqueue_function(
+            compiled,
+            img,
+            coords,
+            gout,
+            gimg,
+            gcoords,
+            dp,
+            grid_dim=ceildiv(Int(dp.total), BLOCK),
+            block_dim=BLOCK,
+        )
+    else:  # Metal: the context's own queue
+        ctx.enqueue_function(
+            compiled,
+            img,
+            coords,
+            gout,
+            gimg,
+            gcoords,
+            dp,
+            grid_dim=ceildiv(Int(dp.total), BLOCK),
+            block_dim=BLOCK,
+        )
 
 
 @always_inline
 def _launch_sample_backward[
-    ndim: Int, interp: Int, layout: Int
+    IL: TensorLayout, CL: TensorLayout, SL: TensorLayout, //, ndim: Int, interp: Int
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    img: Image,
-    coords: Coords,
-    gout: Samples,
-    gimg: Image,
+    img: Tensor[IL],
+    coords: Tensor[CL],
+    gout: Tensor[SL],
+    gimg_p: F32Ptr,
     gcoords: F32Ptr,
     p: InterpParams,
 ) raises:
+    """`gimg_p` is the image gradient, laid out like `img`."""
+    if p.need_grad_image != 0 and p.zero_grad_image != 0:
+        _launch_fill_zero(
+            ctx, stream, gimg_p, p.c * p.spatial_size() * p.inner, p
+        )
+    var gimg = Tensor[IL](gimg_p, img.layout)
     var dp = p.to_device(p.n)
     if p.need_grad_coords != 0:
         if p.need_grad_image != 0:
-            _enqueue_sample_backward[ndim, interp, True, True, layout](
+            _enqueue_sample_backward[ndim, interp, True, True](
                 ctx, stream, img, coords, gout, gimg, gcoords, dp
             )
         else:
-            _enqueue_sample_backward[ndim, interp, False, True, layout](
+            _enqueue_sample_backward[ndim, interp, False, True](
                 ctx, stream, img, coords, gout, gimg, gcoords, dp
             )
     else:
-        _enqueue_sample_backward[ndim, interp, True, False, layout](
+        _enqueue_sample_backward[ndim, interp, True, False](
             ctx, stream, img, coords, gout, gimg, gcoords, dp
         )
 
 
 @always_inline
 def _launch_insert_forward[
-    ndim: Int, interp: Int, layout: Int
+    SL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    values: Samples,
-    coords: Coords,
-    img: Image,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    img: Tensor[DenseImage],
     wimg: F32Ptr,
     p: InterpParams,
 ) raises:
     var dp = p.to_device(p.n)
-    comptime if layout == DENSE:
-        var compiled = ctx.compile_function[_insert_forward_dense_kernel[ndim, interp]]()
-        if stream:
-            stream.value().enqueue_function(
-                compiled,
-                values.ptr,
-                coords.ptr,
-                img.ptr,
-                wimg,
-                dp,
-                grid_dim=ceildiv(p.n, BLOCK),
-                block_dim=BLOCK,
-            )
-        else:  # Metal: the context's own queue
-            ctx.enqueue_function(
-                compiled,
-                values.ptr,
-                coords.ptr,
-                img.ptr,
-                wimg,
-                dp,
-                grid_dim=ceildiv(p.n, BLOCK),
-                block_dim=BLOCK,
-            )
-    else:
-        var compiled = ctx.compile_function[_insert_forward_kernel[ndim, interp]]()
-        if stream:
-            stream.value().enqueue_function(
-                compiled,
-                values,
-                coords,
-                img,
-                wimg,
-                dp,
-                grid_dim=ceildiv(p.n, BLOCK),
-                block_dim=BLOCK,
-            )
-        else:  # Metal: the context's own queue
-            ctx.enqueue_function(
-                compiled,
-                values,
-                coords,
-                img,
-                wimg,
-                dp,
-                grid_dim=ceildiv(p.n, BLOCK),
-                block_dim=BLOCK,
-            )
+    var compiled = ctx.compile_function[
+        _insert_forward_kernel[ndim, interp, SL, CL]
+    ]()
+    if stream:
+        stream.value().enqueue_function(
+            compiled,
+            values,
+            coords,
+            img,
+            wimg,
+            dp,
+            grid_dim=ceildiv(p.n, BLOCK),
+            block_dim=BLOCK,
+        )
+    else:  # Metal: the context's own queue
+        ctx.enqueue_function(
+            compiled,
+            values,
+            coords,
+            img,
+            wimg,
+            dp,
+            grid_dim=ceildiv(p.n, BLOCK),
+            block_dim=BLOCK,
+        )
 
 
 @always_inline
 def _enqueue_insert_backward[
-    ndim: Int, interp: Int, grad_values: Bool, grad_coords: Bool, layout: Int
+    SL: TensorLayout,
+    CL: TensorLayout,
+    //,
+    ndim: Int,
+    interp: Int,
+    grad_values: Bool,
+    grad_coords: Bool,
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    values: Samples,
-    coords: Coords,
-    gimg: Image,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    gimg: Tensor[DenseImage],
     gwimg: F32Ptr,
     gvalues: F32Ptr,
     gcoords: F32Ptr,
     dp: DeviceParams,
 ) raises:
-    comptime if layout == DENSE:
-        var compiled = ctx.compile_function[
-            _insert_backward_dense_kernel[ndim, interp, grad_values, grad_coords]
-        ]()
-        if stream:
-            stream.value().enqueue_function(
-                compiled,
-                values.ptr,
-                coords.ptr,
-                gimg.ptr,
-                gwimg,
-                gvalues,
-                gcoords,
-                dp,
-                grid_dim=ceildiv(Int(dp.total), BLOCK),
-                block_dim=BLOCK,
-            )
-        else:  # Metal: the context's own queue
-            ctx.enqueue_function(
-                compiled,
-                values.ptr,
-                coords.ptr,
-                gimg.ptr,
-                gwimg,
-                gvalues,
-                gcoords,
-                dp,
-                grid_dim=ceildiv(Int(dp.total), BLOCK),
-                block_dim=BLOCK,
-            )
-    else:
-        var compiled = ctx.compile_function[
-            _insert_backward_kernel[ndim, interp, grad_values, grad_coords, layout]
-        ]()
-        if stream:
-            stream.value().enqueue_function(
-                compiled,
-                values,
-                coords,
-                gimg,
-                gwimg,
-                gvalues,
-                gcoords,
-                dp,
-                grid_dim=ceildiv(Int(dp.total), BLOCK),
-                block_dim=BLOCK,
-            )
-        else:  # Metal: the context's own queue
-            ctx.enqueue_function(
-                compiled,
-                values,
-                coords,
-                gimg,
-                gwimg,
-                gvalues,
-                gcoords,
-                dp,
-                grid_dim=ceildiv(Int(dp.total), BLOCK),
-                block_dim=BLOCK,
-            )
+    var compiled = ctx.compile_function[
+        _insert_backward_kernel[ndim, interp, grad_values, grad_coords, SL, CL]
+    ]()
+    if stream:
+        stream.value().enqueue_function(
+            compiled,
+            values,
+            coords,
+            gimg,
+            gwimg,
+            gvalues,
+            gcoords,
+            dp,
+            grid_dim=ceildiv(Int(dp.total), BLOCK),
+            block_dim=BLOCK,
+        )
+    else:  # Metal: the context's own queue
+        ctx.enqueue_function(
+            compiled,
+            values,
+            coords,
+            gimg,
+            gwimg,
+            gvalues,
+            gcoords,
+            dp,
+            grid_dim=ceildiv(Int(dp.total), BLOCK),
+            block_dim=BLOCK,
+        )
 
 
 @always_inline
 def _launch_insert_backward[
-    ndim: Int, interp: Int, layout: Int
+    SL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int
 ](
     ctx: DeviceContext,
     stream: Optional[DeviceStream],
-    values: Samples,
-    coords: Coords,
-    gimg: Image,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    gimg: Tensor[DenseImage],
     gwimg: F32Ptr,
     gvalues: F32Ptr,
     gcoords: F32Ptr,
@@ -556,14 +398,14 @@ def _launch_insert_backward[
     var dp = p.to_device(p.n)
     if p.need_grad_coords != 0:
         if p.need_grad_values != 0:
-            _enqueue_insert_backward[ndim, interp, True, True, layout](
+            _enqueue_insert_backward[ndim, interp, True, True](
                 ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, dp
             )
         else:
-            _enqueue_insert_backward[ndim, interp, False, True, layout](
+            _enqueue_insert_backward[ndim, interp, False, True](
                 ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, dp
             )
     else:
-        _enqueue_insert_backward[ndim, interp, True, False, layout](
+        _enqueue_insert_backward[ndim, interp, True, False](
             ctx, stream, values, coords, gimg, gwimg, gvalues, gcoords, dp
         )
