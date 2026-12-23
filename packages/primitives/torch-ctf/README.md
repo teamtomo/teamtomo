@@ -88,7 +88,7 @@ from torch_ctf import CTF, calculate_ctf_2d
 
 ctf = CTF(
     defocus_um=torch.tensor([2.0, 2.1, 2.2]),  # one value per tilt
-    voltage_kv=torch.tensor(300.0),
+    voltage_kev=torch.tensor(300.0),
     spherical_aberration_mm=torch.tensor(2.7),
     amplitude_contrast_fraction=torch.tensor(0.07),
     phase_shift_degrees=torch.tensor(0.0),
@@ -97,7 +97,7 @@ ctfs = calculate_ctf_2d(
     defocus=ctf.defocus_um,
     astigmatism=ctf.astigmatism_um,
     astigmatism_angle=ctf.astigmatism_angle_degrees,
-    voltage=ctf.voltage_kv,
+    voltage=ctf.voltage_kev,
     spherical_aberration=ctf.spherical_aberration_mm,
     amplitude_contrast=ctf.amplitude_contrast_fraction,
     phase_shift=ctf.phase_shift_degrees,
@@ -112,7 +112,7 @@ ctfs = calculate_ctf_2d(
 
 - `CTF`, a dataclass of CTF parameters with astigmatism, is new. It replaces the
   `CTF` model of `torch-ctf-estimation`, so that estimation results and the
-  packages that use them share one type. Its voltage is `voltage_kv`, in kV.
+  packages that use them share one type.
 
 ## Development
 

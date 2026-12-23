@@ -30,7 +30,7 @@ def refine_defocus_and_thickness_1d(
     frequency_fit_range_angstroms: tuple[float, float],
     initial_defocus_um: float,
     initial_thickness_angstroms: float,
-    voltage_kv: float,
+    voltage_kev: float,
     spherical_aberration_mm: float,
     amplitude_contrast: float,
     pixel_spacing_angstroms: float,
@@ -71,7 +71,7 @@ def refine_defocus_and_thickness_1d(
         Starting defocus in micrometers.
     initial_thickness_angstroms : float
         Starting thickness from the 1D grid search.
-    voltage_kv, spherical_aberration_mm, amplitude_contrast :
+    voltage_kev, spherical_aberration_mm, amplitude_contrast :
         Microscope parameters.
     pixel_spacing_angstroms : float
         Pixel size used for the spectrum (after any rescale).
@@ -131,7 +131,7 @@ def refine_defocus_and_thickness_1d(
         equiphase_astigmatism_um=equiphase_astigmatism_um,
         equiphase_astigmatism_angle_deg=equiphase_astigmatism_angle_deg,
         equiphase_phase_shift_deg=equiphase_phase_shift_deg,
-        voltage_kv=voltage_kv,
+        voltage_kev=voltage_kev,
         spherical_aberration_mm=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         laser_params=laser_params,
@@ -171,7 +171,7 @@ def refine_defocus_and_thickness_1d(
             return_power_spectrum=True,
             sample_thickness_angstrom=thickness_param,
             defocus=defocus_param,
-            voltage=voltage_kv,
+            voltage=voltage_kev,
             spherical_aberration=spherical_aberration_mm,
             amplitude_contrast=amplitude_contrast,
             phase_shift=phase_shift_deg,
@@ -211,7 +211,7 @@ def refine_defocus_and_thickness_1d(
             return_power_spectrum=True,
             sample_thickness_angstrom=final_thickness,
             defocus=final_defocus,
-            voltage=voltage_kv,
+            voltage=voltage_kev,
             spherical_aberration=spherical_aberration_mm,
             amplitude_contrast=amplitude_contrast,
             phase_shift=phase_shift_deg,
@@ -234,7 +234,7 @@ def refine_defocus_and_thickness_1d(
         background_model=bg_result.background_model,
         ctf_model=CTF(
             defocus_um=torch.as_tensor(final_defocus, dtype=torch.float32),
-            voltage_kv=torch.as_tensor(voltage_kv, dtype=torch.float32),
+            voltage_kev=torch.as_tensor(voltage_kev, dtype=torch.float32),
             spherical_aberration_mm=torch.as_tensor(
                 spherical_aberration_mm, dtype=torch.float32
             ),

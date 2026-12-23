@@ -21,7 +21,7 @@ def estimate_thickness_1d(
     image_sidelength: int | tuple[int, int],
     frequency_fit_range_angstroms: tuple[float, float],
     defocus_um: float,
-    voltage_kv: float,
+    voltage_kev: float,
     spherical_aberration_mm: float,
     amplitude_contrast: float,
     pixel_spacing_angstroms: float,
@@ -57,8 +57,8 @@ def estimate_thickness_1d(
         (low, high) spatial frequency cutoffs for fitting in Angstroms.
     defocus_um : float
         Fixed defocus in micrometers (positive = underfocused).
-    voltage_kv : float
-        Acceleration voltage in kV.
+    voltage_kev : float
+        Acceleration voltage in keV.
     spherical_aberration_mm : float
         Spherical aberration in mm.
     amplitude_contrast : float
@@ -108,7 +108,7 @@ def estimate_thickness_1d(
         equiphase_astigmatism_um=equiphase_astigmatism_um,
         equiphase_astigmatism_angle_deg=equiphase_astigmatism_angle_deg,
         equiphase_phase_shift_deg=equiphase_phase_shift_deg,
-        voltage_kv=voltage_kv,
+        voltage_kev=voltage_kev,
         spherical_aberration_mm=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         laser_params=laser_params,
@@ -133,7 +133,7 @@ def estimate_thickness_1d(
             return_power_spectrum=True,
             sample_thickness_angstrom=t_val,
             defocus=defocus_um,
-            voltage=voltage_kv,
+            voltage=voltage_kev,
             spherical_aberration=spherical_aberration_mm,
             amplitude_contrast=amplitude_contrast,
             phase_shift=phase_shift_deg,

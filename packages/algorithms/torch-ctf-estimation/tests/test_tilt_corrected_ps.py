@@ -33,7 +33,7 @@ def _dummy_result1d(*, defocus_um: float, device: torch.device) -> Defocus1DResu
         frequencies_1d=torch.zeros(1, device=device),
         ctf_model=CTF(
             defocus_um=torch.tensor(defocus_um, device=device),
-            voltage_kv=torch.tensor(300.0, device=device),
+            voltage_kev=torch.tensor(300.0, device=device),
             spherical_aberration_mm=torch.tensor(2.7, device=device),
             amplitude_contrast_fraction=torch.tensor(0.07, device=device),
             phase_shift_degrees=torch.tensor(0.0, device=device),

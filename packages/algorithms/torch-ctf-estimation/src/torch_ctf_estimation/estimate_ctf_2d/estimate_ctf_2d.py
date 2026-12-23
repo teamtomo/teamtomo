@@ -41,7 +41,7 @@ def estimate_ctf_2d(
     phase_shift_quadratic_perpendicular_axis: bool = False,
     initial_phase_shift: float = 0.0,
     phase_shift_lr: float = 5.0,
-    voltage_kv: float = 300.0,
+    voltage_kev: float = 300.0,
     spherical_aberration_mm: float = 2.7,
     amplitude_contrast_fraction: float = 0.07,
     laser_params: LaserParams | None = None,
@@ -120,8 +120,8 @@ def estimate_ctf_2d(
         Initial phase shift in degrees when optimizing. Default 0.0.
     phase_shift_lr : float, optional
         Learning rate for phase shift parameters. Default 5.0.
-    voltage_kv : float, optional
-        Acceleration voltage in kV for CTF simulation. Default 300.0.
+    voltage_kev : float, optional
+        Acceleration voltage in keV for CTF simulation. Default 300.0.
     spherical_aberration_mm : float, optional
         Spherical aberration in mm for CTF simulation. Default 2.7.
     amplitude_contrast_fraction : float, optional
@@ -183,7 +183,7 @@ def estimate_ctf_2d(
             phase_shift_quadratic_perpendicular_axis=phase_shift_quadratic_perpendicular_axis,
             initial_phase_shift=initial_phase_shift,
             phase_shift_lr=phase_shift_lr,
-            voltage_kv=voltage_kv,
+            voltage_kev=voltage_kev,
             spherical_aberration_mm=spherical_aberration_mm,
             amplitude_contrast_fraction=amplitude_contrast_fraction,
             laser_params=laser_params,
@@ -221,7 +221,7 @@ def estimate_ctf_2d(
         phase_shift_quadratic_perpendicular_axis=phase_shift_quadratic_perpendicular_axis,
         initial_phase_shift=initial_phase_shift,
         phase_shift_lr=phase_shift_lr,
-        voltage_kv=voltage_kv,
+        voltage_kev=voltage_kev,
         spherical_aberration_mm=spherical_aberration_mm,
         amplitude_contrast_fraction=amplitude_contrast_fraction,
         laser_params=laser_params,

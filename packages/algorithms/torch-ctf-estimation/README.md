@@ -39,7 +39,7 @@ from torch_ctf_estimation.models import CTFFittingParams, OpticalParams
 image = torch.randn(1024, 1024)
 optical = OpticalParams(
     pixel_spacing_angstroms=1.0,
-    voltage_kv=300.0,
+    voltage_kev=300.0,
     spherical_aberration_mm=2.7,
     amplitude_contrast_fraction=0.07,
 )
@@ -71,9 +71,6 @@ result.result2d, result.thickness1d, result.thickness_joint
   `torch_ctf_estimation.models`. It adds `astigmatism_um` and
   `astigmatism_angle_degrees`, both 0 in the 1D results, which serialize as two
   extra keys.
-- `voltage_kev` is renamed `voltage_kv` everywhere, as the voltage is in kV:
-  `OpticalParams`, the estimation functions and the serialized `ctf_model`.
-  `OpticalParams` still accepts `voltage_kev`.
 
 ## Changed in 0.7.0
 

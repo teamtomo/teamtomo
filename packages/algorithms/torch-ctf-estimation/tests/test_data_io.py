@@ -24,7 +24,7 @@ from torch_ctf_estimation.utils.data_io import (
 def _default_optical():
     return OpticalParams(
         pixel_spacing_angstroms=1.0,
-        voltage_kv=300.0,
+        voltage_kev=300.0,
         spherical_aberration_mm=2.7,
         amplitude_contrast_fraction=0.1,
     )
@@ -198,7 +198,7 @@ def test_defocus_1d_results_serialize_ctf_model():
         frequencies_1d=torch.zeros(2),
         ctf_model=CTF(
             defocus_um=torch.tensor(2.0),
-            voltage_kv=torch.tensor(300.0),
+            voltage_kev=torch.tensor(300.0),
             spherical_aberration_mm=torch.tensor(2.5),
             amplitude_contrast_fraction=torch.tensor(0.25),
             phase_shift_degrees=torch.tensor([0.0, 90.0]),
@@ -206,7 +206,7 @@ def test_defocus_1d_results_serialize_ctf_model():
     )
     expected = {
         "defocus_um": 2.0,
-        "voltage_kv": 300.0,
+        "voltage_kev": 300.0,
         "spherical_aberration_mm": 2.5,
         "amplitude_contrast_fraction": 0.25,
         "phase_shift_degrees": [0.0, 90.0],
@@ -216,12 +216,3 @@ def test_defocus_1d_results_serialize_ctf_model():
     }
     assert result1d.model_dump()["ctf_model"] == expected
     assert json.loads(result1d.model_dump_json())["ctf_model"] == expected
-
-
-def test_optical_params_accept_the_old_voltage_kev_key():
-    """Configs written before the rename to `voltage_kv` still load."""
-    old = OpticalParams.model_validate(
-        {"pixel_spacing_angstroms": 1.0, "voltage_kev": 200.0}
-    )
-    assert old.voltage_kv == 200.0
-    assert OpticalParams(pixel_spacing_angstroms=1.0, voltage_kv=200.0) == old

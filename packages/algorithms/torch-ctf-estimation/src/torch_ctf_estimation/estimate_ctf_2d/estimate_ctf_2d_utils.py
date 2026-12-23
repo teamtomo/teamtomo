@@ -245,7 +245,7 @@ def estimate_defocus_2d_at_1x1(
     phase_shift_model: Literal["grid", "quadratic"] = "grid",
     phase_shift_quadratic_perpendicular_axis: bool = False,
     initial_phase_shift: float = 0.0,
-    voltage_kv: float = 300.0,
+    voltage_kev: float = 300.0,
     spherical_aberration_mm: float = 2.7,
     amplitude_contrast_fraction: float = 0.07,
     laser_params: LaserParams | None = None,
@@ -292,8 +292,8 @@ def estimate_defocus_2d_at_1x1(
         If True and quadratic phase model, fit perpendicular-axis g2, k2. Default False.
     initial_phase_shift : float, optional
         Initial phase shift in degrees when optimizing. Default 0.0.
-    voltage_kv : float, optional
-        Acceleration voltage in kV for CTF simulation. Default 300.0.
+    voltage_kev : float, optional
+        Acceleration voltage in keV for CTF simulation. Default 300.0.
     spherical_aberration_mm : float, optional
         Spherical aberration in mm for CTF simulation. Default 2.7.
     amplitude_contrast_fraction : float, optional
@@ -377,7 +377,7 @@ def estimate_defocus_2d_at_1x1(
         phase_shift_model=phase_shift_model,
         phase_shift_quadratic_perpendicular_axis=phase_shift_quadratic_perpendicular_axis,
         initial_phase_shift=initial_phase_shift,
-        voltage_kv=voltage_kv,
+        voltage_kev=voltage_kev,
         spherical_aberration_mm=spherical_aberration_mm,
         amplitude_contrast_fraction=amplitude_contrast_fraction,
         laser_params=laser_params,

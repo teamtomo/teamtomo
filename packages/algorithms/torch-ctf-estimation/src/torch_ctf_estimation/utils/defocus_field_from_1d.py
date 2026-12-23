@@ -29,7 +29,7 @@ def defocus_field_from_1d_fits(
     initial_defocus: float,
     image_sidelength: int | tuple[int, int],
     frequency_fit_range_angstroms: tuple[float, float],
-    voltage_kv: float,
+    voltage_kev: float,
     spherical_aberration_mm: float,
     amplitude_contrast_fraction: float,
     pixel_spacing_angstroms: float,
@@ -84,8 +84,8 @@ def defocus_field_from_1d_fits(
         Real-space `(ph, pw)` of each patch, or `N` for square `(N, N)` patches.
     frequency_fit_range_angstroms : tuple[float, float]
         `(low, high)` fit band in Å for the per-patch 1D fits.
-    voltage_kv : float
-        Acceleration voltage in kV.
+    voltage_kev : float
+        Acceleration voltage in keV.
     spherical_aberration_mm : float
         Spherical aberration in mm.
     amplitude_contrast_fraction : float
@@ -174,7 +174,7 @@ def defocus_field_from_1d_fits(
                     image_sidelength=image_sidelength,
                     frequency_fit_range_angstroms=frequency_fit_range_angstroms,
                     defocus_range_microns=patch_defocus_range,
-                    voltage_kv=voltage_kv,
+                    voltage_kev=voltage_kev,
                     spherical_aberration_mm=spherical_aberration_mm,
                     amplitude_contrast=amplitude_contrast_fraction,
                     pixel_spacing_angstroms=pixel_spacing_angstroms,

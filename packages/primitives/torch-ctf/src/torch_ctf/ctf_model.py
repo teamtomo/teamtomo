@@ -19,7 +19,7 @@ class CTF:
     ----------
     defocus_um : torch.Tensor
         Defocus in micrometers, positive is underfocused.
-    voltage_kv : torch.Tensor
+    voltage_kev : torch.Tensor
         Acceleration voltage in kilovolts (kV).
     spherical_aberration_mm : torch.Tensor
         Spherical aberration in millimeters (mm).
@@ -47,7 +47,7 @@ class CTF:
     """
 
     defocus_um: torch.Tensor
-    voltage_kv: torch.Tensor
+    voltage_kev: torch.Tensor
     spherical_aberration_mm: torch.Tensor
     amplitude_contrast_fraction: torch.Tensor
     phase_shift_degrees: torch.Tensor

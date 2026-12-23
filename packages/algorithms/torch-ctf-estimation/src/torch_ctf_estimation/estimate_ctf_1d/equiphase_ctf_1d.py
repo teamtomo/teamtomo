@@ -51,7 +51,7 @@ def _chi_at_kxy_batch(
     defocus_um: float | torch.Tensor,
     astigmatism_um: float | torch.Tensor,
     astigmatism_angle_deg: float | torch.Tensor,
-    voltage_kv: float | torch.Tensor,
+    voltage_kev: float | torch.Tensor,
     spherical_aberration_mm: float | torch.Tensor,
     amplitude_contrast: float | torch.Tensor,
     phase_shift_deg: float | torch.Tensor,
@@ -81,7 +81,7 @@ def _chi_at_kxy_batch(
         defocus=defocus_um,
         astigmatism=astigmatism_um,
         astigmatism_angle=astigmatism_angle_deg,
-        voltage=voltage_kv,
+        voltage=voltage_kev,
         spherical_aberration=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         phase_shift=phase_shift_deg,
@@ -149,7 +149,7 @@ def _solve_s_equiphase(
     defocus_um: float | torch.Tensor,
     astigmatism_um: float | torch.Tensor,
     astigmatism_angle_deg: float | torch.Tensor,
-    voltage_kv: float | torch.Tensor,
+    voltage_kev: float | torch.Tensor,
     spherical_aberration_mm: float | torch.Tensor,
     amplitude_contrast: float | torch.Tensor,
     phase_shift_deg: float | torch.Tensor,
@@ -171,7 +171,7 @@ def _solve_s_equiphase(
             defocus_um=defocus_um,
             astigmatism_um=astigmatism_um,
             astigmatism_angle_deg=astigmatism_angle_deg,
-            voltage_kv=voltage_kv,
+            voltage_kev=voltage_kev,
             spherical_aberration_mm=spherical_aberration_mm,
             amplitude_contrast=amplitude_contrast,
             phase_shift_deg=phase_shift_deg,
@@ -217,7 +217,7 @@ def equiphase_average_power_to_1d_rfft(
     astigmatism_um: float | torch.Tensor,
     astigmatism_angle_deg: float | torch.Tensor,
     phase_shift_deg: float | torch.Tensor,
-    voltage_kv: float | torch.Tensor,
+    voltage_kev: float | torch.Tensor,
     spherical_aberration_mm: float | torch.Tensor,
     amplitude_contrast: float | torch.Tensor,
     laser_params: LaserParams | None = None,
@@ -245,7 +245,7 @@ def equiphase_average_power_to_1d_rfft(
         torch_ctf 2D conventions (mean defocus, half-difference astigmatism).
     phase_shift_deg : float | torch.Tensor
         Uniform phase plate shift; ignored for LPP when `model_laser` is True.
-    voltage_kv, spherical_aberration_mm, amplitude_contrast :
+    voltage_kev, spherical_aberration_mm, amplitude_contrast :
         Optics (same as estimate_ctf_1d).
     laser_params : LaserParams | None
         If set and `model_laser` is True, chi uses LPP phase provider like
@@ -296,7 +296,7 @@ def equiphase_average_power_to_1d_rfft(
     chi_kwargs = {
         "defocus_um": defocus_um,
         "astigmatism_angle_deg": astigmatism_angle_deg,
-        "voltage_kv": voltage_kv,
+        "voltage_kev": voltage_kev,
         "spherical_aberration_mm": spherical_aberration_mm,
         "amplitude_contrast": amplitude_contrast,
         "phase_shift_deg": phase_shift_deg,

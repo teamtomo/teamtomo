@@ -23,7 +23,7 @@ def estimate_ctf_1d(
     power_spectrum: torch.Tensor,
     image_sidelength: int | tuple[int, int],
     frequency_fit_range_angstroms: tuple[float, float],
-    voltage_kv: float,
+    voltage_kev: float,
     spherical_aberration_mm: float,
     amplitude_contrast: float,
     pixel_spacing_angstroms: float,
@@ -70,8 +70,8 @@ def estimate_ctf_1d(
     defocus_range_microns : tuple[float, float] or None
         (low, high) defoci in microns for grid search and refinement bounds.
         If None, grid search uses a wide internal range and refinement is unbounded.
-    voltage_kv : float
-        Acceleration voltage in kV.
+    voltage_kev : float
+        Acceleration voltage in keV.
     spherical_aberration_mm : float
         Spherical aberration in mm.
     amplitude_contrast : float
@@ -153,7 +153,7 @@ def estimate_ctf_1d(
         equiphase_astigmatism_um=equiphase_astigmatism_um,
         equiphase_astigmatism_angle_deg=equiphase_astigmatism_angle_deg,
         equiphase_phase_shift_deg=equiphase_phase_shift_deg,
-        voltage_kv=voltage_kv,
+        voltage_kev=voltage_kev,
         spherical_aberration_mm=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         laser_params=laser_params,
@@ -173,7 +173,7 @@ def estimate_ctf_1d(
                 spatial_freqs=bg_result.spatial_freqs,
                 fit_mask=bg_result.fit_mask,
                 image_sidelength=image_sidelength,
-                voltage_kv=voltage_kv,
+                voltage_kev=voltage_kev,
                 spherical_aberration_mm=spherical_aberration_mm,
                 amplitude_contrast=amplitude_contrast,
                 pixel_spacing_angstroms=pixel_spacing_angstroms,
@@ -204,7 +204,7 @@ def estimate_ctf_1d(
             float(refined_defocus.detach().cpu().item()),
             envelope_B=None,
             phase_shift_deg=phase_deg,
-            voltage_kv=voltage_kv,
+            voltage_kev=voltage_kev,
             spherical_aberration_mm=spherical_aberration_mm,
             amplitude_contrast=amplitude_contrast,
             pixel_spacing_angstroms=pixel_spacing_angstroms,
@@ -220,7 +220,7 @@ def estimate_ctf_1d(
             cross_correlations=None,
             ctf_model=CTF(
                 defocus_um=refined_defocus,
-                voltage_kv=torch.as_tensor(voltage_kv, dtype=torch.float32),
+                voltage_kev=torch.as_tensor(voltage_kev, dtype=torch.float32),
                 spherical_aberration_mm=torch.as_tensor(
                     spherical_aberration_mm, dtype=torch.float32
                 ),
@@ -246,7 +246,7 @@ def estimate_ctf_1d(
         fit_mask=bg_result.fit_mask,
         image_sidelength=image_sidelength,
         defocus_range_microns=defocus_range_microns,
-        voltage_kv=voltage_kv,
+        voltage_kev=voltage_kev,
         spherical_aberration_mm=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         pixel_spacing_angstroms=pixel_spacing_angstroms,
@@ -279,7 +279,7 @@ def estimate_ctf_1d(
                 spatial_freqs=bg_result.spatial_freqs,
                 fit_mask=bg_result.fit_mask,
                 image_sidelength=image_sidelength,
-                voltage_kv=voltage_kv,
+                voltage_kev=voltage_kev,
                 spherical_aberration_mm=spherical_aberration_mm,
                 amplitude_contrast=amplitude_contrast,
                 pixel_spacing_angstroms=pixel_spacing_angstroms,
@@ -322,7 +322,7 @@ def estimate_ctf_1d(
         float(refined_defocus.detach().cpu().item()),
         envelope_B=b_for_cc,
         phase_shift_deg=phase_deg,
-        voltage_kv=voltage_kv,
+        voltage_kev=voltage_kev,
         spherical_aberration_mm=spherical_aberration_mm,
         amplitude_contrast=amplitude_contrast,
         pixel_spacing_angstroms=pixel_spacing_angstroms,
@@ -338,7 +338,7 @@ def estimate_ctf_1d(
         cross_correlations=grid_result.cross_correlations_1d,
         ctf_model=CTF(
             defocus_um=refined_defocus,
-            voltage_kv=torch.as_tensor(voltage_kv, dtype=torch.float32),
+            voltage_kev=torch.as_tensor(voltage_kev, dtype=torch.float32),
             spherical_aberration_mm=torch.as_tensor(
                 spherical_aberration_mm, dtype=torch.float32
             ),
