@@ -364,7 +364,18 @@ class TiltSeries:
         """Map tomogram-space points to (deformed) sample space, in Angstroms.
 
         Applies `tomo2sample`, then `local_shifts` if set: the first step of
-        `project_points`. Returns `(n_points, 3)` zyx.
+        `project_points`.
+
+        Parameters
+        ----------
+        points_zyx : torch.Tensor
+            `(n_points, 3)` positions in tomogram space, in Angstroms relative to
+            the tomogram centre.
+
+        Returns
+        -------
+        torch.Tensor
+            `(n_points, 3)` zyx positions in sample space, in Angstroms.
         """
         points_zyx = torch.as_tensor(_writable(points_zyx), device=self.device).float()
 
@@ -380,11 +391,22 @@ class TiltSeries:
     def scope_z(self, points_zyx: torch.Tensor) -> torch.Tensor:
         """Height of tomogram-space points along the microscope z axis, per tilt.
 
-        The z coordinate of each point in microscope space (Angstroms), after
-        `tomo2sample`, `local_shifts` and `sample2scope`: `(n_points, n_tilts)`.
-        z = 0 is the plane through the tilt axis and the tomogram centre;
-        +z points towards the electron source, so the defocus of a point is
-        `defocus - 1e-4 * z` micrometres (see `torch_tilt_series.ctf`).
+        The z coordinate of each point in microscope space, after `tomo2sample`,
+        `local_shifts` and `sample2scope`. z = 0 is the plane through the tilt
+        axis and the tomogram centre; +z points towards the electron source, so
+        the defocus of a point is `defocus - 1e-4 * z` micrometres (see
+        `torch_tilt_series.ctf`).
+
+        Parameters
+        ----------
+        points_zyx : torch.Tensor
+            `(n_points, 3)` positions in tomogram space, in Angstroms relative to
+            the tomogram centre.
+
+        Returns
+        -------
+        torch.Tensor
+            `(n_points, n_tilts)` heights in Angstroms.
         """
         points_zyx = self.tomo2sample_points(points_zyx)
         rotation_z = self.sample2scope[:, 0, :3]  # (n_tilts, 3): z row of each tilt

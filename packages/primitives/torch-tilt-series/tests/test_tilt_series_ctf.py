@@ -64,12 +64,16 @@ def test_defocus_at_points_reference_plane_and_gradient_sign():
     assert not torch.isclose(d[0], defocus_um[0])
 
 
-def test_ctf_at_points_matches_torch_ctf():
+@pytest.mark.parametrize("image_shape", [(32, 40), (33, 31)])
+def test_ctf_at_points_matches_torch_ctf(image_shape):
     ts = _with_ctf()
     ctf = ts.ctf
     points = torch.tensor([[200.0, 100.0, -300.0], [-400.0, 50.0, 800.0]])
-    ctfs = calculate_ctf_at_points(ts, points, image_shape=(32, 40), pixel_spacing=4.0)
-    assert ctfs.shape == (2, 3, 32, 21)
+    ctfs = calculate_ctf_at_points(
+        ts, points, image_shape=image_shape, pixel_spacing=4.0
+    )
+    h, w = image_shape
+    assert ctfs.shape == (2, 3, h, w // 2 + 1)
     defocus = calculate_defocus_at_points(ts, points)
     for p in range(2):
         for t in range(3):
@@ -82,15 +86,15 @@ def test_ctf_at_points_matches_torch_ctf():
                 amplitude_contrast=0.07,
                 phase_shift=ctf.phase_shift_degrees[t],
                 pixel_size=4.0,
-                image_shape=(32, 40),
+                image_shape=image_shape,
                 rfft=True,
                 fftshift=False,
             )
             assert torch.allclose(ctfs[p, t], expected, atol=1e-5)
     # torch-ctf sign: -amplitude_contrast at zero frequency without phase shift
     assert torch.isclose(ctfs[0, 0, 0, 0], torch.tensor(-0.07), atol=1e-6)
-    full = calculate_ctf_at_points(ts, points, (32, 40), 4.0, rfft=False)
-    assert full.shape == (2, 3, 32, 40)
+    full = calculate_ctf_at_points(ts, points, image_shape, 4.0, rfft=False)
+    assert full.shape == (2, 3, h, w)
 
 
 def test_scalar_ctf_fields_are_shared_by_all_tilts():

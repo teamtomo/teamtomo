@@ -29,6 +29,20 @@ also available as class methods, `TiltSeries.from_aretomo_output(...)` and
       show_root_heading: true
       heading_level: 3
 
+## CTF
+
+The conventions are in [CTF conventions](ctf_conventions.md).
+
+::: torch_tilt_series.ctf.calculate_defocus_at_points
+    options:
+      show_root_heading: true
+      heading_level: 3
+
+::: torch_tilt_series.ctf.calculate_ctf_at_points
+    options:
+      show_root_heading: true
+      heading_level: 3
+
 ## Preprocessing
 
 ::: torch_tilt_series.preprocessing.preprocess_tilt_series_images
