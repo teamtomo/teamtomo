@@ -1,6 +1,5 @@
 """(sub-)tomogram reconstruction in pytorch."""
 
-import copy
 import functools
 from typing import Any
 
@@ -476,13 +475,6 @@ def reconstruct_tomogram(
         _summed_window_1d(window_1d, centers, half, n)
         for centers, n in ((z_centers, d), (y_centers, h), (x_centers, w))
     )
-
-    if ctf_weighting:
-        # a CTF built from the exposures is rebuilt on every read: build it once
-        # for all patches, on a shallow copy so the caller's series is untouched
-        ctf = tilt_series.ctf
-        tilt_series = copy.copy(tilt_series)
-        tilt_series.ctf = ctf
 
     chunk_size = batch_size or len(centers_flat)
 

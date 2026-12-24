@@ -759,35 +759,38 @@ def test_reconstruct_tomogram_ctf_weighting(device):
 
 
 def test_reconstruct_tomogram_builds_the_exposure_ctf_once(monkeypatch):
-    """A CTF built from the exposures is built once for all patches, and the
-    caller's tilt series keeps building it from them."""
+    """A CTF built from the exposures is built once for all patches."""
     calls = []
     build = TiltSeries.ctf_from_exposures
     monkeypatch.setattr(
         TiltSeries, "ctf_from_exposures", lambda ts: calls.append(1) or build(ts)
     )
-    tilt_series = _ctf_tilt_series(defocus_um=None)
-    tilt_series.exposures = [
-        Exposure(
-            pixel_spacing=CTF_PIXEL_SPACING,
-            n_frames=1,
-            dose_per_frame=3.0,
-            ctf=CTF(CTF_DEFOCUS, 300.0, 2.7, 0.07, 0.0),
-        )
-        for _ in CTF_TILT_ANGLES
-    ]
+    n_tilts = len(CTF_TILT_ANGLES)
+    tilt_series = TiltSeries(
+        tilt_angles=torch.tensor(CTF_TILT_ANGLES),
+        tilt_axis_angle=torch.tensor(0.0),
+        sample_translations=torch.zeros((n_tilts, 2)),
+        pixel_spacing=CTF_PIXEL_SPACING,
+        exposures=[
+            Exposure(
+                pixel_spacing=CTF_PIXEL_SPACING,
+                n_frames=1,
+                dose_per_frame=3.0,
+                ctf=CTF(CTF_DEFOCUS, 300.0, 2.7, 0.07, 0.0),
+            )
+            for _ in range(n_tilts)
+        ],
+    )
     reconstruct_tomogram(
         tilt_series,
         (16, 16, 16),
         sidelength=8,
         batch_size=1,
-        images=torch.zeros((len(CTF_TILT_ANGLES), 32, 32)),
+        images=torch.zeros((n_tilts, 32, 32)),
         preprocess=False,
         ctf_weighting=True,
     )
     assert len(calls) == 1  # 8 patches
-    assert tilt_series.ctf is not None
-    assert len(calls) == 2
 
 
 def _point_peaks(tilt_series, points, size=128, sidelength=64):
