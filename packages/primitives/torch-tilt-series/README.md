@@ -35,6 +35,8 @@ ctf = calculate_ctf_at_points(ts, points_zyx, image_shape=(64, 64), pixel_spacin
 
 Defocus and astigmatism are in micrometres (underfocus positive); astigmatism is `(defocus_u - defocus_v) / 2`, its angle in degrees from x towards +y (rows), phase shift in degrees. `ts.ctf.defocus_um[t]` is the defocus at microscope z = 0 (the plane through the tilt axis and the tomogram centre); a point at height z Angstroms, +z towards the electron source, has defocus `ts.ctf.defocus_um[t] - 1e-4 * z`. The CTF uses torch-ctf's sign: `-amplitude_contrast` at zero frequency, the negative of RELION's. Dose weighting and higher-order aberrations are not included. See [docs/ctf_conventions.md](docs/ctf_conventions.md).
 
+A tilt series can also be built from the CTFs fitted to its exposures, each at its image centre. Passing `exposures` (one `torch_cryo_image_models.Exposure` per tilt, usually without frames) and no `ctf` fills `ts.ctf` from them: an exposure's defocus becomes the defocus at microscope z = 0 by adding `1e-4 * z`, with z the height of the point of the tomogram's central plane at that tilt's image centre (`ts.image_centre_points()`). Those points then have exactly the fitted defocus in `calculate_defocus_at_points`.
+
 Subtilt/subvolume extraction and full volume reconstruction live in [`torch-reconstruct-tomogram`](../../algorithms/torch-reconstruct-tomogram/README.md).
 
 
@@ -67,6 +69,11 @@ See the [`examples/`](examples/) folder for scripts showing how to load a tilt s
   the tilt angles of such XMLs sees the opposite sign.
 - `from_warp_xml` reads the image size from the header of `image_path` when the
   XML has no `ImageDimensionsAngstrom`.
+- `TiltSeries` takes the `exposures` of its tilts
+  (`torch_cryo_image_models.Exposure`, usually without frames). Without a
+  `ctf`, the per-tilt CTF comes from the exposures' CTFs
+  (`ctf_from_exposures`): each is fitted at its image centre, so its defocus is
+  moved to microscope z = 0 using the height of `image_centre_points`.
 
 ## License
 

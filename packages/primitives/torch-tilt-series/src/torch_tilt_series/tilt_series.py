@@ -1,6 +1,6 @@
 """Tilt series geometry and point projection for cryo-ET."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import fields, replace
 from pathlib import Path
 
@@ -10,6 +10,7 @@ import torch
 import torch.nn.functional as F
 from torch_affine_utils import homogenise_coordinates
 from torch_affine_utils.transforms_3d import Rx, Ry, Rz, T
+from torch_cryo_image_models import Exposure
 from torch_ctf import CTF
 
 LocalShiftFn = Callable[[torch.Tensor], torch.Tensor]
@@ -143,7 +144,13 @@ class TiltSeries:
         None when unknown. `ctf.defocus_um` is the defocus of each tilt at
         microscope z = 0, the plane through the tilt axis and the tomogram
         centre. Moved to `device`. Used by `calculate_defocus_at_points` and
-        `calculate_ctf_at_points`; see docs/ctf_conventions.md.
+        `calculate_ctf_at_points`; see docs/ctf_conventions.md. If None and
+        every exposure in `exposures` has a CTF, derived from them with
+        `ctf_from_exposures`.
+    exposures : Sequence[torch_cryo_image_models.Exposure] | None
+        The exposure of each tilt, in the order of `tilt_angles`, usually
+        without frames. Shared, not copied, by `copy`, and left where they are
+        by `to`. Default None.
     device : torch.device | str
         Device on which the geometry tensors are stored. Default `"cpu"`.
     """
@@ -162,6 +169,7 @@ class TiltSeries:
         image_indices: torch.Tensor | np.ndarray | None = None,
         pixel_spacing: float | None = None,
         ctf: CTF | None = None,
+        exposures: Sequence[Exposure] | None = None,
         device: torch.device | str = "cpu",
     ):
         self.tilt_angles = _as_tensor(tilt_angles, device)
@@ -193,6 +201,17 @@ class TiltSeries:
         )
         self._pixel_spacing = pixel_spacing
         self.device = device
+        if exposures is not None and len(exposures) != len(self.tilt_angles):
+            raise ValueError(
+                f"{len(exposures)} exposures for {len(self.tilt_angles)} tilts"
+            )
+        self.exposures = list(exposures) if exposures is not None else None
+        if (
+            ctf is None
+            and self.exposures
+            and all(e.ctf is not None for e in self.exposures)
+        ):
+            ctf = self.ctf_from_exposures()
         self.ctf = ctf  # the setter checks the shapes and moves it to the device
 
     @property
@@ -243,6 +262,7 @@ class TiltSeries:
                 self.image_indices.clone() if self.image_indices is not None else None
             ),
             pixel_spacing=self._pixel_spacing,
+            exposures=self.exposures,
             device=self.device,
             ctf=(
                 replace(
@@ -342,8 +362,9 @@ class TiltSeries:
 
         Moves `tilt_angles`, `tilt_axis_angle`, `sample_translations`,
         `x_tilts`, `sample2levelled`, `levelled2tomo` and `ctf`, and updates
-        `self.device`. `image_indices` stays on the CPU and the
-        `local_shifts`/`local_shifts_2d` callables are left untouched.
+        `self.device`. `image_indices` stays on the CPU, and the
+        `local_shifts`/`local_shifts_2d` callables and the `exposures` are left
+        untouched.
 
         Parameters
         ----------
@@ -411,6 +432,58 @@ class TiltSeries:
         points_zyx = self.tomo2sample_points(points_zyx)
         rotation_z = self.sample2scope[:, 0, :3]  # (n_tilts, 3): z row of each tilt
         return points_zyx @ rotation_z.T  # (n_points, n_tilts)
+
+    def image_centre_points(self) -> torch.Tensor:
+        """The point of the tomogram's central plane at each tilt's image centre.
+
+        The point at tomogram z = 0 that projects to the centre of the detector
+        in each tilt, ignoring `local_shifts` and `local_shifts_2d`. Its height
+        relates the defocus fitted at an image centre to the defocus at
+        microscope z = 0.
+
+        Returns
+        -------
+        torch.Tensor
+            `(n_tilts, 3)` zyx positions in tomogram space, in Angstroms
+            relative to the tomogram centre.
+        """
+        tomo2detector = self.projection_matrices @ self.tomo2sample
+        # detector yx = A @ (y, x) + b for a point (0, y, x) of the plane z = 0
+        a = tomo2detector[:, 1:3, 1:3]
+        b = tomo2detector[:, 1:3, 3]
+        yx = torch.linalg.solve(a, -b)
+        return F.pad(yx, (1, 0), value=0.0)
+
+    def ctf_from_exposures(self) -> CTF:
+        """The per-tilt CTF built from the CTF of each exposure.
+
+        Each exposure's CTF is fitted at its image centre, at the height of
+        `image_centre_points` in that tilt, so its defocus is moved to
+        microscope z = 0: `defocus_um + 1e-4 * z`, the inverse of the defocus of
+        a point in `calculate_defocus_at_points`. The other fields are stacked
+        as they are.
+
+        Returns
+        -------
+        torch_ctf.CTF
+            Every field `(n_tilts,)` (or None where every exposure's is None),
+            on `self.device`.
+        """
+        if not self.exposures or any(e.ctf is None for e in self.exposures):
+            raise ValueError("every exposure needs a CTF")
+        ctfs = [e.ctf.to(self.device) for e in self.exposures if e.ctf is not None]
+        stacked: dict[str, torch.Tensor | None] = {}
+        for field in fields(CTF):
+            values = [getattr(ctf, field.name) for ctf in ctfs]
+            if all(value is None for value in values):
+                stacked[field.name] = None
+            elif any(value is None for value in values):
+                raise ValueError(f"ctf.{field.name} is set on only some exposures")
+            else:
+                stacked[field.name] = torch.stack(values)
+        heights = self.scope_z(self.image_centre_points()).diagonal()
+        stacked["defocus_um"] = stacked["defocus_um"] + 1e-4 * heights
+        return CTF(**stacked)
 
     def project_points(
         self,
