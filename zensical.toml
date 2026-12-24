@@ -101,6 +101,7 @@ nav = [
     ] },
     { "torch-tilt-series" = [
       { "Overview" = "primitives/torch-tilt-series/index.md" },
+      { "CTF conventions in torch-tilt-series" = "primitives/torch-tilt-series/ctf_conventions.md" },
       { "API reference" = "primitives/torch-tilt-series/api.md" },
       { "Examples" = [{ "Load a tilt series from AreTomo output" = "primitives/torch-tilt-series/examples/load_from_aretomo.md" }] },
     ] },
