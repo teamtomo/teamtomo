@@ -43,14 +43,12 @@ def _reconstruct_subvolume(
     points_zyx = torch.as_tensor(_writable(points_zyx), device=device).float()
     points_zyx, ps = einops.pack([points_zyx], "* zyx")
 
-    # tomogram -> detector rotation: projection_matrices is sample -> detector
-    # only, so compose tomo2sample's rotation in first. Every patch's
-    # Fourier-insertion rotation must be expressed relative to the
-    # tomogram frame.
-    rotation_matrices = (
+    # insert with the transpose of the tomogram -> detector projection (Fourier
+    # slice theorem); it includes the per-tilt scales
+    projection = (
         tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
     )
-    rotation_matrices = torch.linalg.inv(rotation_matrices)
+    rotation_matrices = projection.mT
 
     sidelength_padded_output = int(_PAD_FACTOR * sidelength)
     sidelength_padded_native = max(
