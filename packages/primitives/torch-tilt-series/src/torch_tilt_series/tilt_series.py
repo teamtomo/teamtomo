@@ -1,6 +1,7 @@
 """Tilt series geometry and point projection for cryo-ET."""
 
 from collections.abc import Callable
+from dataclasses import fields, replace
 from pathlib import Path
 
 import einops
@@ -9,6 +10,7 @@ import torch
 import torch.nn.functional as F
 from torch_affine_utils import homogenise_coordinates
 from torch_affine_utils.transforms_3d import Rx, Ry, Rz, T
+from torch_ctf import CTF
 
 LocalShiftFn = Callable[[torch.Tensor], torch.Tensor]
 
@@ -21,6 +23,17 @@ def _writable(data):
 
 def _as_tensor(data, device: torch.device | str) -> torch.Tensor:
     return torch.as_tensor(_writable(data), device=device).float()
+
+
+def _check_ctf(ctf: CTF, n_tilts: int) -> None:
+    """Every CTF field must be a scalar or have one value per tilt."""
+    for field in fields(ctf):
+        value = getattr(ctf, field.name)
+        if value is not None and value.shape not in ((), (n_tilts,)):
+            raise ValueError(
+                f"ctf.{field.name} has shape {tuple(value.shape)}: expected a "
+                f"scalar or one value per tilt, ({n_tilts},)"
+            )
 
 
 class TiltSeries:
@@ -125,6 +138,12 @@ class TiltSeries:
     pixel_spacing : float | None
         Pixel size of the raw images at `image_path`, in Angstroms. Accessing
         the `pixel_spacing` property raises `ValueError` while it is unset.
+    ctf : torch_ctf.CTF | None
+        CTF parameters, each a scalar or one value per tilt, `(n_tilts,)`, or
+        None when unknown. `ctf.defocus_um` is the defocus of each tilt at
+        microscope z = 0, the plane through the tilt axis and the tomogram
+        centre. Moved to `device`. Used by `calculate_defocus_at_points` and
+        `calculate_ctf_at_points`; see docs/ctf_conventions.md.
     device : torch.device | str
         Device on which the geometry tensors are stored. Default `"cpu"`.
     """
@@ -142,6 +161,7 @@ class TiltSeries:
         image_path: Path | str | None = None,
         image_indices: torch.Tensor | np.ndarray | None = None,
         pixel_spacing: float | None = None,
+        ctf: CTF | None = None,
         device: torch.device | str = "cpu",
     ):
         self.tilt_angles = _as_tensor(tilt_angles, device)
@@ -173,6 +193,19 @@ class TiltSeries:
         )
         self._pixel_spacing = pixel_spacing
         self.device = device
+        self.ctf = ctf  # the setter checks the shapes and moves it to the device
+
+    @property
+    def ctf(self) -> CTF | None:
+        """CTF parameters, each a scalar or one value per tilt, or None."""
+        return self._ctf
+
+    @ctf.setter
+    def ctf(self, value: CTF | None) -> None:
+        if value is not None:
+            _check_ctf(value, n_tilts=len(self.tilt_angles))
+            value = value.to(self.device)
+        self._ctf = value
 
     @property
     def pixel_spacing(self) -> float:
@@ -193,8 +226,8 @@ class TiltSeries:
         """A new TiltSeries with detached, cloned tensors.
 
         Geometry tensors and image_indices are cloned, so changing the copy in
-        place leaves this series untouched. The local_shifts and
-        local_shifts_2d models are shared, not copied.
+        place leaves this series untouched; the CTF's tensors are cloned too. The
+        local_shifts and local_shifts_2d models are shared, not copied.
         """
         return TiltSeries(
             tilt_angles=self.tilt_angles.detach().clone(),
@@ -211,6 +244,18 @@ class TiltSeries:
             ),
             pixel_spacing=self._pixel_spacing,
             device=self.device,
+            ctf=(
+                replace(
+                    self.ctf,
+                    **{
+                        field.name: value.detach().clone()
+                        for field in fields(self.ctf)
+                        if (value := getattr(self.ctf, field.name)) is not None
+                    },
+                )
+                if self.ctf is not None
+                else None
+            ),
         )
 
     @property
@@ -296,7 +341,7 @@ class TiltSeries:
         """Move the geometry tensors of the tilt series to `device`, in place.
 
         Moves `tilt_angles`, `tilt_axis_angle`, `sample_translations`,
-        `x_tilts`, `sample2levelled` and `levelled2tomo`, and updates
+        `x_tilts`, `sample2levelled`, `levelled2tomo` and `ctf`, and updates
         `self.device`. `image_indices` stays on the CPU and the
         `local_shifts`/`local_shifts_2d` callables are left untouched.
 
@@ -312,6 +357,60 @@ class TiltSeries:
         self.x_tilts = self.x_tilts.to(device)
         self.sample2levelled = self.sample2levelled.to(device)
         self.levelled2tomo = self.levelled2tomo.to(device)
+        if self.ctf is not None:
+            self.ctf = self.ctf.to(device)
+
+    def tomo2sample_points(self, points_zyx: torch.Tensor) -> torch.Tensor:
+        """Map tomogram-space points to (deformed) sample space, in Angstroms.
+
+        Applies `tomo2sample`, then `local_shifts` if set: the first step of
+        `project_points`.
+
+        Parameters
+        ----------
+        points_zyx : torch.Tensor
+            `(n_points, 3)` positions in tomogram space, in Angstroms relative to
+            the tomogram centre.
+
+        Returns
+        -------
+        torch.Tensor
+            `(n_points, 3)` zyx positions in sample space, in Angstroms.
+        """
+        points_zyx = torch.as_tensor(_writable(points_zyx), device=self.device).float()
+
+        # tomogram space -> sample space (identity by default: no-op)
+        points_zyxw = homogenise_coordinates(points_zyx)  # (n_points, 4)
+        points_zyxw = points_zyxw @ self.tomo2sample.T  # unbatched (4, 4), not per-tilt
+        points_zyx = points_zyxw[..., :3]
+
+        if self.local_shifts is not None:
+            points_zyx = points_zyx + self.local_shifts(points_zyx)
+        return points_zyx
+
+    def scope_z(self, points_zyx: torch.Tensor) -> torch.Tensor:
+        """Height of tomogram-space points along the microscope z axis, per tilt.
+
+        The z coordinate of each point in microscope space, after `tomo2sample`,
+        `local_shifts` and `sample2scope`. z = 0 is the plane through the tilt
+        axis and the tomogram centre; +z points towards the electron source, so
+        the defocus of a point is `defocus - 1e-4 * z` micrometres (see
+        `torch_tilt_series.ctf`).
+
+        Parameters
+        ----------
+        points_zyx : torch.Tensor
+            `(n_points, 3)` positions in tomogram space, in Angstroms relative to
+            the tomogram centre.
+
+        Returns
+        -------
+        torch.Tensor
+            `(n_points, n_tilts)` heights in Angstroms.
+        """
+        points_zyx = self.tomo2sample_points(points_zyx)
+        rotation_z = self.sample2scope[:, 0, :3]  # (n_tilts, 3): z row of each tilt
+        return points_zyx @ rotation_z.T  # (n_points, n_tilts)
 
     def project_points(
         self,
@@ -356,15 +455,7 @@ class TiltSeries:
             relative to the detector centre, or `(n_points, n_tilts, 4)` zyxw
             if `output_zyxw` is True.
         """
-        points_zyx = torch.as_tensor(_writable(points_zyx), device=self.device).float()
-
-        # tomogram space -> sample space (identity by default: no-op)
-        points_zyxw = homogenise_coordinates(points_zyx)  # (n_points, 4)
-        points_zyxw = points_zyxw @ self.tomo2sample.T  # unbatched (4, 4), not per-tilt
-        points_zyx = points_zyxw[..., :3]
-
-        if self.local_shifts is not None:
-            points_zyx = points_zyx + self.local_shifts(points_zyx)
+        points_zyx = self.tomo2sample_points(points_zyx)
 
         # Apply projection matrices
         M = self.projection_matrices

@@ -18,7 +18,22 @@ This package provides a `TiltSeries` class for working with cryo-ET tilt series 
 * `normalize_on_central_crop()` / `subtract_plane()`: normalization and linear background subtraction building blocks (`torch_tilt_series.utils`)
 * `preprocess_tilt_series_images()`: a full per-image preprocessing pipeline - background plane subtraction, a bandpass filter (mirror-padded and soft-masked to suppress edge artifacts), and central-crop normalization (`torch_tilt_series.preprocessing`)
 
+* per-tilt CTF parameters (`ts.ctf`, a [`torch_ctf.CTF`](../torch-ctf), loaded by `from_warp_xml`), the defocus of 3D points in every tilt (`calculate_defocus_at_points`) and 2D CTFs for the subtilts of 3D points (`calculate_ctf_at_points`, via [`torch-ctf`](../torch-ctf))
+
 All 3D/2D positions are in `zyx`/`yx` coordinates, in Angstroms, relative to the tomogram/detector center. Translations are stored in Angstroms as `(y, x)`.
+
+## CTF
+
+```python
+from torch_tilt_series import from_warp_xml, calculate_defocus_at_points, calculate_ctf_at_points
+
+ts = from_warp_xml("TS_01.xml")  # ts.ctf.defocus_um, ts.ctf.astigmatism_um, ... per tilt
+defocus = calculate_defocus_at_points(ts, points_zyx)  # (n_points, n_tilts), micrometres
+ctf = calculate_ctf_at_points(ts, points_zyx, image_shape=(64, 64), pixel_spacing=6.0)
+# (n_points, n_tilts, 64, 33): rfft layout, DC at [0, 0]
+```
+
+Defocus and astigmatism are in micrometres (underfocus positive); astigmatism is `(defocus_u - defocus_v) / 2`, its angle in degrees from x towards +y (rows), phase shift in degrees. `ts.ctf.defocus_um[t]` is the defocus at microscope z = 0 (the plane through the tilt axis and the tomogram centre); a point at height z Angstroms, +z towards the electron source, has defocus `ts.ctf.defocus_um[t] - 1e-4 * z`. The CTF uses torch-ctf's sign: `-amplitude_contrast` at zero frequency, the negative of RELION's. Dose weighting and higher-order aberrations are not included. See [docs/ctf_conventions.md](docs/ctf_conventions.md).
 
 Subtilt/subvolume extraction and full volume reconstruction live in [`torch-reconstruct-tomogram`](../../algorithms/torch-reconstruct-tomogram/README.md).
 
@@ -38,6 +53,20 @@ pip install torch-tilt-series[io]
 ## Examples
 
 See the [`examples/`](examples/) folder for scripts showing how to load a tilt series and use the API.
+
+## Unreleased
+
+- `TiltSeries.ctf` holds per-tilt CTF parameters as a `torch_ctf.CTF`, which
+  `from_warp_xml` loads, and `calculate_defocus_at_points` /
+  `calculate_ctf_at_points` give the defocus and 2D CTF of 3D points in every
+  tilt.
+- `from_warp_xml` absorbs `AreAnglesInverted="True"` into the geometry, with a
+  warning: `tilt_angles` and `x_tilts` are the negatives of Warp's `Angles` and
+  `LevelAngleX`, and `levelled2tomo` is the identity instead of a z flip.
+  Points project to the same image positions as before, but code that reads
+  the tilt angles of such XMLs sees the opposite sign.
+- `from_warp_xml` reads the image size from the header of `image_path` when the
+  XML has no `ImageDimensionsAngstrom`.
 
 ## License
 
