@@ -21,14 +21,14 @@ def make_geometry(shifts=None, axis=AXIS, tilt_angles=TILT_ANGLES, scales=1.0):
     )
 
 
-def make_problem(n_points=30, noise=2.0, seed=0, scales=1.0):
+def make_problem(n_points=30, noise=2.0, seed=0, scales=1.0, axis=AXIS):
     g = torch.Generator().manual_seed(seed)
     n = len(TILT_ANGLES)
     points = torch.empty(n_points, 3)
     points[:, 0] = (torch.rand(n_points, generator=g) - 0.5) * 1200  # z
     points[:, 1:] = (torch.rand(n_points, 2, generator=g) - 0.5) * 3000  # yx
     true_shifts = torch.randn(n, 2, generator=g) * 50
-    truth = make_geometry(true_shifts, scales=scales)
+    truth = make_geometry(true_shifts, axis=axis, scales=scales)
     clean = truth.project_points(points)
     tracks = clean + noise * torch.randn(clean.shape, generator=g)
     observed = torch.rand(n_points, n, generator=g) > 0.1
@@ -175,6 +175,23 @@ def test_refine_scale():
     assert fitted[torch.argmin(TILT_ANGLES.abs())] == 1.0
     assert result.rms_residual < 0.1
     assert without.rms_residual > 10 * result.rms_residual
+
+
+def test_refine_scale_and_tilt_axis_angle_separate():
+    # without refine_scale the axis absorbs part of the scale change
+    _, _, _, tracks, observed = make_problem(noise=0.0, scales=SCALES, axis=AXIS + 0.5)
+    kwargs = {"robust": False, "refine_tilt_axis_angle": True}
+    axis_only = fit_tilt_series(make_geometry(), tracks, observed, **kwargs)
+    result = fit_tilt_series(
+        make_geometry(), tracks, observed, refine_scale=True, **kwargs
+    )
+    axis = float(result.tilt_series.tilt_axis_angle)
+    assert axis == pytest.approx(AXIS + 0.5, abs=0.01)
+    assert torch.allclose(result.tilt_series.scales, SCALES, atol=1e-4)
+    assert result.rms_residual < 0.1
+    assert axis_only.rms_residual > 10 * result.rms_residual
+    axis_only_angle = float(axis_only.tilt_series.tilt_axis_angle)
+    assert abs(axis_only_angle - (AXIS + 0.5)) > 0.05
 
 
 def test_refine_scale_keeps_starting_tomogram_position():
