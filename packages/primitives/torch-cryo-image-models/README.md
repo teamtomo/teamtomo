@@ -6,8 +6,10 @@ dose-fractionated exposure, and the detector corrections applied to them before
 motion correction. Motion correction turns an exposure into a micrograph, as
 reconstruction turns a tilt series into a tomogram.
 
-- `Exposure`: `(t, h, w)` frames with their pixel spacing, dose per frame (one value
-  or one per frame), pre-exposure and voltage, and optionally their CTF (a
+- `Exposure`: the pixel spacing, dose per frame (one value or one per frame),
+  pre-exposure and voltage of one exposure, with its `(t, h, w)` frames or, when
+  they aren't loaded, just their number (`n_frames`) and the movie file
+  (`frames_path`, never read by this package), and optionally their CTF (a
   `torch_ctf.CTF` at the image centre) and motion (`frame_shifts` per frame and a
   `local_shifts_2d` model), the counterparts of a `TiltSeries`' CTF and alignment.
   `frame_positions` places points of the aligned exposure on every frame.

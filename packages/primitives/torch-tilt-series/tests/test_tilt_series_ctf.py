@@ -2,6 +2,7 @@ from dataclasses import fields, replace
 
 import pytest
 import torch
+from torch_cryo_image_models import Exposure
 from torch_ctf import CTF, calculate_ctf_2d
 
 from torch_tilt_series import (
@@ -184,3 +185,127 @@ def test_missing_ctf_raises():
         calculate_defocus_at_points(_tilt_series(), torch.zeros(1, 3))
     with pytest.raises(ValueError, match="ctf"):
         calculate_ctf_at_points(_tilt_series(), torch.zeros(1, 3), (8, 8), 1.0)
+
+
+def _exposures(defocus_um, **ctf_overrides):
+    """One frameless exposure per tilt, each with a scalar CTF."""
+    exposures = []
+    for t, defocus in enumerate(defocus_um):
+        ctf = _ctf(**ctf_overrides)
+        per_tilt = {
+            field.name: value if value.ndim == 0 else value[t]
+            for field in fields(ctf)
+            if (value := getattr(ctf, field.name)) is not None
+        }
+        per_tilt["defocus_um"] = torch.tensor(defocus)
+        exposures.append(
+            Exposure(
+                pixel_spacing=1.0,
+                n_frames=1,
+                dose_per_frame=3.0,
+                pre_exposure=3.0 * t,
+                ctf=CTF(**per_tilt),
+            )
+        )
+    return exposures
+
+
+def test_ctf_from_exposures_has_the_fitted_defocus_at_each_image_centre():
+    """Away from the tilt axis an image centre sits above or below microscope
+    z = 0, so the per-tilt defocus differs from the fitted one, but the
+    defocus of the point at each image centre is the fitted one."""
+    fitted = [3.0, 3.2, 3.4]
+    ts = TiltSeries(
+        tilt_angles=ANGLES,
+        tilt_axis_angle=torch.tensor([85.0, 85.0, 85.0]),
+        sample_translations=torch.tensor(
+            [[0.0, 0.0], [300.0, -500.0], [-800.0, 200.0]]
+        ),
+        x_tilts=5.0,
+        exposures=_exposures(fitted),
+    )
+    centres = ts.image_centre_points()
+    assert torch.allclose(centres[:, 0], torch.zeros(3))
+    projected = ts.project_points(centres)
+    assert torch.allclose(
+        projected.diagonal(dim1=0, dim2=1).T, torch.zeros(3, 2), atol=1e-2
+    )
+    defocus = calculate_defocus_at_points(ts, centres).diagonal()
+    assert torch.allclose(defocus, torch.tensor(fitted), atol=1e-5)
+    assert not torch.allclose(ts.ctf.defocus_um, torch.tensor(fitted), atol=1e-3)
+    torch.testing.assert_close(ts.ctf.phase_shift_degrees, _ctf().phase_shift_degrees)
+
+
+def test_ctf_from_exposures_is_the_fitted_ctf_for_centred_images():
+    ts = TiltSeries(
+        tilt_angles=ANGLES,
+        tilt_axis_angle=torch.tensor([85.0, 85.0, 85.0]),
+        sample_translations=torch.zeros(3, 2),
+        exposures=_exposures([3.0, 3.2, 3.4]),
+    )
+    torch.testing.assert_close(ts.ctf.defocus_um, torch.tensor([3.0, 3.2, 3.4]))
+    assert ts.ctf.voltage_kev.shape == (3,)
+
+
+def test_exposures_and_ctf():
+    exposures = _exposures([3.0, 3.2, 3.4])
+    ts = TiltSeries(
+        tilt_angles=ANGLES,
+        tilt_axis_angle=torch.tensor(85.0),
+        sample_translations=torch.zeros(3, 2),
+        ctf=_ctf(defocus_um=torch.tensor(1.0)),
+        exposures=exposures,
+    )
+    assert ts.ctf.defocus_um.shape == ()  # a given ctf is used as it is
+    assert ts.copy().exposures == exposures
+    # exposures without CTFs leave the ctf unset
+    for exposure in exposures:
+        exposure.ctf = None
+    ts = TiltSeries(ANGLES, torch.tensor(85.0), torch.zeros(3, 2), exposures=exposures)
+    assert ts.ctf is None
+    with pytest.raises(ValueError, match="every exposure needs a CTF"):
+        ts.ctf_from_exposures()
+    with pytest.raises(ValueError, match="2 exposures for 3 tilts"):
+        TiltSeries(
+            ANGLES, torch.tensor(85.0), torch.zeros(3, 2), exposures=exposures[:2]
+        )
+
+
+def test_ctf_from_exposures_follows_the_geometry():
+    """Built when read, the CTF follows refined alignments, also in a copy; a
+    CTF that is set wins until it is set back to None."""
+    ts = TiltSeries(
+        tilt_angles=ANGLES,
+        tilt_axis_angle=torch.tensor(85.0),
+        sample_translations=torch.zeros(3, 2),
+        exposures=_exposures([3.0, 3.2, 3.4]),
+    )
+    centred = ts.ctf.defocus_um
+    ts.sample_translations = torch.tensor([[0.0, 0.0], [300.0, -500.0], [-800.0, 0.0]])
+    torch.testing.assert_close(ts.ctf.defocus_um, ts.ctf_from_exposures().defocus_um)
+    assert not torch.allclose(ts.ctf.defocus_um, centred, atol=1e-3)
+    copy = ts.copy()
+    copy.sample_translations = torch.zeros(3, 2)
+    torch.testing.assert_close(copy.ctf.defocus_um, centred)
+    ts.ctf = _ctf()
+    torch.testing.assert_close(ts.ctf.defocus_um, _ctf().defocus_um)
+    ts.ctf = None
+    torch.testing.assert_close(ts.ctf.defocus_um, ts.ctf_from_exposures().defocus_um)
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"ctf": None}, "every exposure needs a CTF"),
+        ({"ctf.envelope_B": torch.tensor(50.0)}, "envelope_B is set on only some"),
+    ],
+)
+def test_exposure_ctfs_that_do_not_combine_raise(change, match):
+    exposures = _exposures([3.0, 3.2, 3.4])
+    [(key, value)] = change.items()
+    if key == "ctf":
+        exposures[1].ctf = value
+    else:
+        exposures[1].ctf = replace(exposures[1].ctf, envelope_B=value)
+    with pytest.raises(ValueError, match=match):
+        TiltSeries(ANGLES, torch.tensor(85.0), torch.zeros(3, 2), exposures=exposures)
