@@ -47,7 +47,10 @@ from torch_ctf_estimation.utils.patches import (
     extract_ctf_patches,
     normalised_patch_positions,
 )
-from torch_ctf_estimation.utils.prepare_image import prepare_image_for_ctf
+from torch_ctf_estimation.utils.prepare_image import (
+    fitting_pixel_spacing,
+    prepare_image_for_ctf,
+)
 
 __all__ = [
     "CTFEstimationResult",
@@ -72,6 +75,7 @@ __all__ = [
     "estimate_thickness_2d",
     "extract_ctf_patches",
     "fit_background_spline_1d",
+    "fitting_pixel_spacing",
     "normalised_patch_positions",
     "prepare_image_for_ctf",
     "refine_defocus_and_thickness_1d",

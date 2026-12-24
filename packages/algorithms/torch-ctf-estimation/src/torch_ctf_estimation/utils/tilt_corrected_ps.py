@@ -223,7 +223,22 @@ def _mean_tilt_corrected_ps_2d_rfft(
     scale = torch.sqrt(torch.abs(ratio_avg_over_local) + 1e-30).clamp(max=1.0e3)
     m = torch.sqrt(torch.abs(d_loc_den / d_avg_safe) + 1e-30).clamp(max=1.0e3)
 
+    # A patch with scale > 1 reads past Nyquist near the edge of the output, where
+    # the warp repeats the edge value; those reads are left out, and the mean
+    # divides by the number of patches that read inside Nyquist. Pixels that no
+    # patch reads inside Nyquist keep the plain mean.
+    real_h, real_w = image_shape_from_dft_shape(
+        (ph, pw_r), rfft=True, image_shape=image_shape, assume_square=True
+    )
+    max_frequency = (
+        fftfreq_grid((real_h, real_w), rfft=True, device=device)
+        .abs()
+        .amax(dim=-1)
+        .to(dtype)
+    )
     accum = torch.zeros((ph, pw_r), device=device, dtype=dtype)
+    accum_inside = torch.zeros_like(accum)
+    count_inside = torch.zeros_like(accum)
     n = 0
     for ti in range(t):
         for gi in range(gh):
@@ -237,9 +252,16 @@ def _mean_tilt_corrected_ps_2d_rfft(
                     scale_factor=sf,
                     image_shape=image_shape,
                 )
+                inside = (max_frequency * sf <= 0.5).to(dtype)
                 accum = accum + wps
+                accum_inside = accum_inside + inside * wps
+                count_inside = count_inside + inside
                 n += 1
-    mean_2d = accum / max(n, 1)
+    mean_2d = torch.where(
+        count_inside > 0,
+        accum_inside / count_inside.clamp(min=1.0),
+        accum / max(n, 1),
+    )
     aux: TiltCorrectedPsAux = {
         "defocus_local_um": d_local,
         "defocus_average_um": d_avg,

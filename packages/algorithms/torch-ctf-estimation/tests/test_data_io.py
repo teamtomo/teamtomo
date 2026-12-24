@@ -33,7 +33,7 @@ def _default_fitting(**kwargs):
         "defocus_grid_resolution": (1, 2, 2),
         "frequency_fit_range_angstroms": (30.0, 5.0),
         "defocus_range_microns": (0.5, 3.0),
-        "patch_sidelength": 128,
+        "patch_sidelength_angstroms": 384.0,
     }
     p.update(kwargs)
     return CTFFittingParams(**p)

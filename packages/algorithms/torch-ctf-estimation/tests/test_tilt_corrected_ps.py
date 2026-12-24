@@ -186,3 +186,49 @@ def test_warp_rfft_power_wraps_negative_ky(n):
     # interior: (0.95 k)^2 up to bilinear interpolation error
     # (bilinear error of a quadratic is at most 1/(4n^2) per axis)
     torch.testing.assert_close(out, 0.95**2 * power, rtol=0.0, atol=0.6 / n**2)
+
+
+def test_tilt_corrected_mean_leaves_out_reads_past_nyquist():
+    """Near Nyquist only the patch whose warp stays inside it is averaged.
+
+    Patch 0 (local defocus 1.5 µm, centre 2.0 µm) is read at 1.15x the output
+    frequency, so past about 0.43 cycles per pixel it would read the clamped edge.
+    """
+    from torch_ctf_estimation.utils.tilt_corrected_ps import (
+        warp_rfft_power_isotropic,
+    )
+
+    h = 32
+    ky = torch.fft.fftfreq(h).reshape(-1, 1)
+    kx = torch.fft.rfftfreq(h).reshape(1, -1)
+    smooth = ky**2 + kx**2 + 1.0
+    patches = torch.stack([torch.full_like(smooth, 100.0), smooth])
+    patches = patches.reshape(1, 2, 1, h, h // 2 + 1)
+    result2d = Defocus2DResults(
+        defocus_model_type="linear",
+        defocus_model=LinearDefocusModel(
+            defocus_0=2.0,
+            defocus_gradient_magnitude=1.0,
+            defocus_gradient_angle=0.0,
+        ),
+        patch_power_spectra=patches,
+        astigmatism=0.0,
+        astigmatism_angle=0.0,
+    )
+    pos = torch.zeros(1, 2, 1, 3)
+    pos[0, :, 0, 1] = torch.tensor([0.0, 1.0])
+    mean_tc, _ = tilt_corrected_mean_ps_2d(
+        _dummy_result1d(defocus_um=2.0, device=torch.device("cpu")),
+        result2d,
+        normalised_patch_positions=pos,
+        optical_params=OpticalParams(pixel_spacing_angstroms=1.0),
+    )
+    warped_inside = warp_rfft_power_isotropic(
+        smooth,
+        image_sidelength=h,
+        pixel_spacing_angstroms=1.0,
+        scale_factor=(2.0 / 2.5) ** 0.5,
+    )
+    nyquist_row = h // 2
+    torch.testing.assert_close(mean_tc[nyquist_row], warped_inside[nyquist_row])
+    torch.testing.assert_close(mean_tc[0, 0], (100.0 + warped_inside[0, 0]) / 2)

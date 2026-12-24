@@ -485,6 +485,10 @@ class Defocus1DResults(BaseModel):
     frequencies_1d : torch.Tensor
         Spatial frequency (1/Å) of each 1D sample, shape `(n // 2 + 1,)` for an
         `n`-pixel power spectrum.
+    pixel_spacing_angstroms : float or None
+        Pixel spacing in Å of the power spectrum that was fitted. In
+        `estimate_ctf` this is the spacing of the returned `mean_ps`, which
+        follows the fit range. None in results saved before it was recorded.
     powerspectrum_1d : torch.Tensor or None
         Rotationally (or equiphase) averaged power spectrum over the full
         frequency range, before background subtraction; same shape as
@@ -531,6 +535,7 @@ class Defocus1DResults(BaseModel):
     )
 
     frequencies_1d: torch.Tensor
+    pixel_spacing_angstroms: float | None = None
     powerspectrum_1d: torch.Tensor | None = None
     background_model: CubicBSplineGrid1d | None = None
     test_defoci: torch.Tensor | None = None

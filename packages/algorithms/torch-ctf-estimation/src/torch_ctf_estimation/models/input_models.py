@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -23,22 +23,19 @@ class OpticalParams(BaseModel):
         Spherical aberration (Cs) in mm. Default 2.7.
     amplitude_contrast_fraction : float
         Amplitude contrast as a fraction (0-1). Default 0.07.
-    target_pixel_spacing_angstroms : float
-        Internal fitting pixel spacing in Å. Images are Fourier-rescaled to
-        `max(target, source)` and are never upsampled. Default 3.0.
+
+    There is no fitting pixel size to set: images are downsampled so that Nyquist
+    sits at the high-resolution limit of the fit range, and never upsampled.
     """
+
+    # a misspelt or removed field (e.g. target_pixel_spacing_angstroms) must not be
+    # dropped silently
+    model_config = ConfigDict(extra="forbid")
 
     pixel_spacing_angstroms: float
     voltage_kev: float = 300.0
     spherical_aberration_mm: float = 2.7
     amplitude_contrast_fraction: float = 0.07
-    target_pixel_spacing_angstroms: float = Field(
-        default=3.0,
-        description=(
-            "Internal fitting pixel spacing in Å. Images are Fourier-rescaled "
-            "to max(target, source) and are never upsampled."
-        ),
-    )
 
 
 class _EarlyStoppingMixin(BaseModel):
@@ -79,10 +76,11 @@ class CTFFittingParams(_EarlyStoppingMixin):
         Phase shift bounds in degrees for 1D/2D fitting. Default (0, 180) when
         unset. Equal values, e.g. (45.0, 45.0), use a known fixed phase
         (overrides `optimize_phase_shift`).
-    patch_sidelength : int
-        Side length in pixels (after rescaling) of the square patches, which
-        are extracted with 50% overlap. Values < 0 select
-        whole-image mode (requires `nh == nw == 1`). Default 256.
+    patch_sidelength_angstroms : float
+        Side length in Å of the square patches, which are extracted with 50%
+        overlap. They cover this area whatever pixel size the fit range sets.
+        Values < 0 select whole-image mode (requires `nh == nw == 1`).
+        Default 768.0 (the old 256 px at 3 Å).
     debug : bool
         If True, 2D results include traces, simulated spectra and patch
         spectra. Default False.
@@ -130,8 +128,9 @@ class CTFFittingParams(_EarlyStoppingMixin):
     mask_laser_axis : bool
         Zero strips along the laser axis in the power spectra. Only applies when
         `LaserParams` are given. Default False.
-    laser_axis_mask_width : float
-        Width of each masked strip in fftfreq units. Default 0.1.
+    laser_axis_mask_width_inverse_angstroms : float
+        Width of each masked strip in 1/Å, so it covers the same strip at any
+        fitting pixel size. Default 1/30 (the old 0.1 cycles per pixel at 3 Å).
     use_amplitude_2d : bool
         If True, 2D defocus/astigmatism fits sqrt(patch power) against |CTF|
         instead of power against CTF². 1D defocus and thickness stay on power.
@@ -147,6 +146,10 @@ class CTFFittingParams(_EarlyStoppingMixin):
         Minimum absolute relative change of the smoothed loss that resets the
         patience counter. Default 1e-5.
     """
+
+    # e.g. the removed patch_sidelength and laser_axis_mask_width (both per pixel)
+    # must not be dropped silently
+    model_config = ConfigDict(extra="forbid")
 
     defocus_grid_resolution: tuple[int, int, int]
     frequency_fit_range_angstroms: tuple[float, float]
@@ -165,7 +168,15 @@ class CTFFittingParams(_EarlyStoppingMixin):
             "(overrides optimize_phase_shift)."
         ),
     )
-    patch_sidelength: int = 256
+    patch_sidelength_angstroms: float = Field(
+        default=768.0,
+        description=(
+            "Side length of the square patches in Å. Images are downsampled so that "
+            "Nyquist sits at the high-resolution limit of the fit range, and the "
+            "patches cover this area whatever that limit. Negative: fit the whole "
+            "image as one patch."
+        ),
+    )
     debug: bool = False
     optimize_astigmatism: bool = True
     astigmatism_search: bool = Field(
@@ -232,7 +243,14 @@ class CTFFittingParams(_EarlyStoppingMixin):
     phase_shift_quadratic_perpendicular_axis: bool = False
     initial_phase_shift: float = 0.0
     mask_laser_axis: bool = False
-    laser_axis_mask_width: float = 0.1
+    laser_axis_mask_width_inverse_angstroms: float = Field(
+        default=1 / 30,
+        ge=0.0,
+        description=(
+            "Width of each masked laser-axis strip in 1/Å (the old 0.1 cycles per "
+            "pixel at 3 Å)."
+        ),
+    )
     use_amplitude_2d: bool = Field(
         default=False,
         description=(
@@ -280,6 +298,9 @@ class LaserParams(BaseModel):
     dual_laser : bool
         Whether a dual-laser setup is used. Default is True.
     """
+
+    # a misspelt field must raise, not fall back to the default
+    model_config = ConfigDict(extra="forbid")
 
     model_laser: bool = False
     NA: float = 0.055
@@ -329,7 +350,11 @@ class ThicknessParams(_EarlyStoppingMixin):
         astigmatism does not smear Thon rings in the 1D profile. Default False.
     frequency_fit_range_angstroms : tuple[float, float] or None
         Fit band `(low, high)` in Å for thickness (1D grid, joint 1D, joint 2D).
-        If None, `CTFFittingParams.frequency_fit_range_angstroms` is used.
+        If None, `CTFFittingParams.frequency_fit_range_angstroms` is used. The
+        defocus and thickness fits share one fitting pixel size, so a finer
+        limit here than the defocus one also fits defocus at a finer pixel, and
+        `estimate_ctf_and_thickness` can then return a slightly different
+        defocus from `estimate_ctf`.
     defocus_range_microns : tuple[float, float] or None
         Defocus clamp (µm) for joint thickness refine. If None,
         `CTFFittingParams.defocus_range_microns` is used.
@@ -344,6 +369,9 @@ class ThicknessParams(_EarlyStoppingMixin):
         Minimum absolute relative change of the smoothed loss that resets the
         patience counter. Default 1e-5.
     """
+
+    # a misspelt field must raise, not fall back to the default
+    model_config = ConfigDict(extra="forbid")
 
     refine_dim: Literal["none", "thickness", "1d", "2d"] = "2d"
     thickness_range_angstroms: tuple[float, float] = (300.0, 4000.0)
@@ -376,7 +404,8 @@ class ThicknessParams(_EarlyStoppingMixin):
         default=None,
         description=(
             "Fit band (low, high) in Å for thickness (1D grid, joint 1D, joint 2D). "
-            "If None, fitting_config.frequency_fit_range_angstroms is used."
+            "If None, CTFFittingParams.frequency_fit_range_angstroms is used. A "
+            "finer limit than the defocus one also fits defocus at a finer pixel."
         ),
     )
     defocus_range_microns: tuple[float, float] | None = Field(
