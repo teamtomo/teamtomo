@@ -200,35 +200,36 @@ def test_reconstruct_tomogram_batch_size(device, tmp_path):
     assert diff <= 1e-6 * recon_no_batch.abs().max()
 
 
-def _scaled_sheared_rz(angle):
-    m = Rz(torch.tensor(angle), device="cpu")
-    shear_scale = torch.eye(4)
-    shear_scale[1, 2] = 0.2  # y += 0.2 x
-    shear_scale[0, 0] = 1.1  # z scaled
-    return shear_scale @ m
+GEOMETRIES = ["levelled2tomo_rotation", "scales", "levelled2tomo_scale_shear"]
 
 
-@pytest.mark.parametrize("levelled2tomo", ["rotation", "rotation_scale_shear"])
-def test_reconstruct_subvolume_rotation_includes_tomo2sample(
-    levelled2tomo, tmp_path, monkeypatch
+def _with_geometry(tilt_series, geometry):
+    """A copy of `tilt_series` whose projection is not just the tilt rotation."""
+    tilt_series = tilt_series.copy()
+    n_tilts = len(tilt_series.tilt_angles)
+    if geometry == "levelled2tomo_rotation":
+        tilt_series.levelled2tomo = Rz(torch.tensor(37.0))
+    elif geometry == "scales":
+        tilt_series.scales = 1 + 0.05 * torch.linspace(-1, 1, n_tilts) ** 2
+    else:  # levelled2tomo is an arbitrary transform, not only a rotation
+        shear_scale = torch.eye(4)
+        shear_scale[1, 2] = 0.1  # y += 0.1 x
+        shear_scale[0, 0] = 1.05  # z scaled
+        tilt_series.levelled2tomo = shear_scale @ Rz(torch.tensor(37.0))
+    return tilt_series
+
+
+@pytest.mark.parametrize("geometry", GEOMETRIES)
+def test_reconstruct_subvolume_inserts_with_projection_transpose(
+    geometry, tmp_path, monkeypatch
 ):
-    """The Fourier-insertion rotation must be the tomogram -> detector
-    rotation (projection_matrices' rotation composed with tomo2sample's),
-    not just projection_matrices' sample -> detector rotation alone.
-    Otherwise every patch is reconstructed oriented to sample space while
-    being tiled into an axis-aligned tomogram-space grid, tearing apart at
-    patch boundaries whenever sample2tomo carries a rotation. No-op when
-    sample2tomo is the default identity, which is why this needs its own
-    explicit test rather than relying on the (identity-only) tests above.
-    """
+    """Slices are inserted with the transpose of the tomogram -> detector
+    projection (Fourier slice theorem: for d = L p, detector frequency k lies at
+    volume frequency L^T k). That includes tomo2sample, which the default
+    identity would not exercise, and the per-tilt scales."""
     import torch_reconstruct_tomogram.reconstruct as reconstruct_module
 
-    tilt_series = make_tilt_series(tmp_path)
-    if levelled2tomo == "rotation":
-        tilt_series.levelled2tomo = Rz(torch.tensor(37.0), device="cpu")
-    else:  # levelled2tomo is an arbitrary transform, not only a rotation
-        tilt_series.levelled2tomo = _scaled_sheared_rz(37.0)
-
+    tilt_series = _with_geometry(make_tilt_series(tmp_path), geometry)
     captured = {}
     real_insert = reconstruct_module.insert_central_slices_rfft_3d_multichannel
 
@@ -239,19 +240,12 @@ def test_reconstruct_subvolume_rotation_includes_tomo2sample(
     monkeypatch.setattr(
         reconstruct_module, "insert_central_slices_rfft_3d_multichannel", spy
     )
+    reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8)
 
-    reconstruct_subvolume(tilt_series, torch.tensor([0.0, 0.0, 0.0]), sidelength=8)
-
-    expected_forward = (
+    projection = (
         tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
     )
-    expected = torch.linalg.pinv(expected_forward)
-    assert torch.allclose(captured["rotation_matrices"], expected, atol=1e-5)
-    # it is the exact inverse of the tomogram -> detector transform
-    identity = torch.eye(3).expand_as(expected_forward)
-    assert torch.allclose(
-        captured["rotation_matrices"] @ expected_forward, identity, atol=1e-5
-    )
+    assert torch.allclose(captured["rotation_matrices"], projection.mT, atol=1e-6)
 
 
 def test_reconstruct_subvolume_clamps_insertion_weights(tmp_path, monkeypatch):
@@ -761,3 +755,33 @@ def test_reconstruct_tomogram_ctf_weighting(device):
     assert _correlation(corrected, truth) > 0.9
     argmax = np.unravel_index(int(corrected.argmax()), corrected.shape)
     assert argmax == (16, 16, 16)
+
+
+def _point_peaks(tilt_series, points, size=128, sidelength=64):
+    """Reconstruct Gaussian blobs at the projections of `points`; their peaks."""
+    projected = tilt_series.project_points(points) + size // 2  # pixels
+    grid = torch.stack(
+        torch.meshgrid(torch.arange(size), torch.arange(size), indexing="ij"), dim=-1
+    ).float()  # (size, size, yx)
+    # (n_tilts, size, size): sum over points of exp(-|pixel - position|^2 / 2)
+    offsets = grid[None, None] - projected.transpose(0, 1)[:, :, None, None]
+    images = torch.exp(-0.5 * (offsets**2).sum(-1)).sum(dim=1)
+    volume = reconstruct_subvolume(
+        tilt_series, torch.zeros(3), sidelength, images=images, preprocess=False
+    )
+    index = torch.round(points).long() + sidelength // 2
+    return volume[index[:, 0], index[:, 1], index[:, 2]]
+
+
+@pytest.mark.parametrize("geometry", GEOMETRIES)
+def test_reconstruction_follows_non_rotation_geometry(geometry, tmp_path):
+    """Points away from the subvolume center come out as sharp as with only the
+    tilt rotation when the projection also rotates (levelled2tomo), scales
+    (per-tilt scales) or shears (levelled2tomo)."""
+    g = torch.Generator().manual_seed(0)
+    points = (torch.rand(30, 3, generator=g) - 0.5) * torch.tensor([16.0, 44.0, 44.0])
+    points = points[points[:, 1:].norm(dim=-1) > 12]  # away from the center
+    rotation_only = make_tilt_series(tmp_path)  # images are rendered in memory
+    other = _with_geometry(rotation_only, geometry)
+    baseline = _point_peaks(rotation_only, points).mean()
+    assert _point_peaks(other, points).mean() > 0.9 * baseline

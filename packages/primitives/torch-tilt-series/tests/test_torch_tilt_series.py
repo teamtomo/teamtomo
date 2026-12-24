@@ -413,6 +413,7 @@ def test_device_move():
     assert "cuda" in str(ts.tilt_axis_angle.device)
     assert "cuda" in str(ts.sample_translations.device)
     assert "cuda" in str(ts.x_tilts.device)
+    assert "cuda" in str(ts.scales.device)
     assert "cuda" in str(ts.sample2levelled.device)
     assert "cuda" in str(ts.levelled2tomo.device)
 
@@ -570,6 +571,7 @@ def test_copy(pixel_spacing):
         "tilt_axis_angle",
         "sample_translations",
         "x_tilts",
+        "scales",
         "sample2levelled",
         "levelled2tomo",
         "image_indices",
@@ -586,3 +588,30 @@ def test_copy(pixel_spacing):
 
 def test_copy_without_image_indices():
     assert make_tilt_series().copy().image_indices is None
+
+
+def test_scales_default_to_one():
+    ts = make_tilt_series()
+    assert torch.equal(ts.scales, torch.tensor(1.0))
+
+
+@pytest.mark.parametrize("scales", [1.03, [1.05, 1.0, 0.97]])
+def test_scales_scale_projections_about_the_shifted_detector_center(scales):
+    tilt_angles = torch.tensor([-30.0, 0.0, 30.0])
+    shifts = torch.tensor([[5.0, -3.0], [0.0, 0.0], [2.0, 1.0]])
+    unscaled = TiltSeries(tilt_angles, torch.tensor(85.0), shifts)
+    scaled = TiltSeries(tilt_angles, torch.tensor(85.0), shifts, scales=scales)
+    points = torch.tensor([[100.0, 300.0, -200.0], [-50.0, -400.0, 250.0]])
+    expected = (unscaled.project_points(points) - shifts) * torch.as_tensor(
+        scales
+    ).reshape(-1, 1) + shifts
+    assert torch.allclose(scaled.project_points(points), expected, atol=1e-3)
+
+
+def test_scales_round_trip_to_sample_space():
+    ts = make_tilt_series()
+    ts.scales = torch.tensor([1.05, 1.0, 0.97])
+    point_sample = torch.tensor([[2.0, 7.0, -4.0]])
+    zyxw = ts.project_points(point_sample, output_zyxw=True)
+    recovered = (ts.scope2sample @ ts.detector2scope @ zyxw[..., None])[..., :3, 0]
+    assert torch.allclose(recovered, point_sample[:, None].expand(-1, 3, -1), atol=1e-4)
