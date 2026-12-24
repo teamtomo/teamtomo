@@ -24,6 +24,7 @@ members = [
     "torch-2dtm",
     "torch-affine-utils",
     "torch-calculate-electrostatic-potential",
+    "torch-cryo-image-models",
     "torch-cryoeraser",
     "torch-ctf",
     "torch-ctf-estimation",
@@ -4117,6 +4118,7 @@ dependencies = [
     { name = "torch-2dtm" },
     { name = "torch-affine-utils" },
     { name = "torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models" },
     { name = "torch-cryoeraser" },
     { name = "torch-ctf" },
     { name = "torch-ctf-estimation" },
@@ -4201,6 +4203,7 @@ requires-dist = [
     { name = "torch-2dtm", editable = "packages/algorithms/torch-2dtm" },
     { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-cryoeraser", editable = "packages/algorithms/torch-cryoeraser" },
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
@@ -4737,6 +4740,52 @@ test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
+]
+
+[[package]]
+name = "torch-cryo-image-models"
+source = { editable = "packages/primitives/torch-cryo-image-models" }
+dependencies = [
+    { name = "torch" },
+    { name = "torch-ctf" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "torch" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
 ]
 
 [[package]]
