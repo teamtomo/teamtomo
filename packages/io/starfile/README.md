@@ -81,6 +81,25 @@ Save the (modified) data to file
 starfile.write(df, 'modified_particles.star')
 ```
 
+## Reading part of a large file
+
+`starfile.scan()` finds the data blocks in a file without parsing the rows of loop
+blocks, which you can then read in parts:
+
+```python
+star = starfile.scan('run_data.star')
+list(star)                     # names of the data blocks
+star['optics'].columns         # names of the columns
+len(star['particles'])         # number of rows
+
+page = star['particles'].read(offset=20_000, limit=100)  # rows 20000 to 20099
+
+for df in star['particles'].iter_chunks(10_000):  # the whole block, in parts
+    ...
+```
+
+Blocks that aren't loops are dictionaries, as from `starfile.read()`.
+
 For more advanced usage please check out the examples.
 
 ---
