@@ -519,8 +519,8 @@ def _point_images(tilt_series, point_zyx, image_shape, defocus=None):
 
     With `defocus`, one value per tilt in micrometers, the point is modulated by
     `torch_ctf.calculate_ctf_2d`, so a point of positive potential appears dark.
-    Without, the point is simply dark: the contrast a CTF-weighted
-    reconstruction keeps.
+    Without, the point is bright: the contrast a CTF-weighted reconstruction
+    gives, inverted relative to the CTF-modulated images.
     """
     yx = project_points(tilt_series, point_zyx[None])[0].cpu()  # (n_tilts, 2) pixels
     h, w = image_shape
@@ -528,9 +528,7 @@ def _point_images(tilt_series, point_zyx, image_shape, defocus=None):
     kx = torch.fft.rfftfreq(w)[None, :]
     phases = ky * yx[:, 0, None, None] + kx * yx[:, 1, None, None]
     dft = torch.exp(-2j * torch.pi * phases)
-    if defocus is None:
-        dft = -dft
-    else:
+    if defocus is not None:
         dft = dft * calculate_ctf_2d(
             defocus=defocus,
             astigmatism=0.0,
@@ -660,7 +658,7 @@ def test_constant_ctf_only_contributes_its_sign(device):
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_ctf_weighting_recovers_the_phases(device):
-    """CTF weighting turns a CTF-modulated point back into a (dark) point.
+    """CTF weighting turns a CTF-modulated point back into a (bright) point.
 
     Without it the CTF's sign changes cancel the point out; with it the
     reconstruction correlates with that of CTF-free images, short of 1 only
@@ -690,7 +688,7 @@ def test_ctf_weighting_recovers_the_phases(device):
     assert abs(_correlation(uncorrected, truth)) < 0.1
     assert _correlation(corrected, truth) > 0.9
     centre = CTF_SIDELENGTH // 2
-    assert corrected[centre, centre, centre] < 0  # dark, like the images
+    assert corrected[centre, centre, centre] > 0  # inverted from the dark images
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -730,7 +728,7 @@ def test_ctf_weighting_uses_the_defocus_at_the_subvolume(device):
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_reconstruct_tomogram_ctf_weighting(device):
-    """Every tiled patch is CTF-weighted: the point comes back dark, in place.
+    """Every tiled patch is CTF-weighted: the point comes back bright, in place.
 
     The point sits where 8 patches meet, so each patch holds it near its edge;
     the blend margin makes the patches large enough to hold its CTF spread.
@@ -761,5 +759,5 @@ def test_reconstruct_tomogram_ctf_weighting(device):
     assert torch.isfinite(corrected).all()
     assert abs(_correlation(uncorrected, truth)) < 0.1
     assert _correlation(corrected, truth) > 0.9
-    argmin = np.unravel_index(int(corrected.argmin()), corrected.shape)
-    assert argmin == (16, 16, 16)
+    argmax = np.unravel_index(int(corrected.argmax()), corrected.shape)
+    assert argmax == (16, 16, 16)

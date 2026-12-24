@@ -99,9 +99,10 @@ def _reconstruct_subvolume(
         # down
         patches_rfft /= weights.clamp_(min=1.0)
     else:
-        # CTF of each patch centre in each tilt, negated from torch-ctf's sign
-        # so that the reconstruction keeps the contrast of the images
-        ctfs = -calculate_ctf_at_points(
+        # CTF of each patch centre in each tilt, in torch-ctf's sign: multiplying
+        # by it inverts the contrast of the images, which marks a CTF-weighted
+        # reconstruction
+        ctfs = calculate_ctf_at_points(
             tilt_series,
             points_zyx,
             image_shape=(sidelength_padded_output, sidelength_padded_output),
@@ -270,8 +271,10 @@ def reconstruct_subvolume(
         multiplied by their CTF at the subvolume center
         (`torch_tilt_series.calculate_ctf_at_points`), inserted with `|CTF|`
         as weights and divided by the summed `|CTF|`: every frequency is the
-        `|CTF|`-weighted average of the phase-flipped tilts. The contrast of
-        the images is kept and the CTF amplitude is not deconvolved. The CTF
+        `|CTF|`-weighted average of the phase-flipped tilts. The contrast is
+        inverted relative to the images (dark particles come back bright), which
+        marks a CTF-weighted reconstruction, and the CTF amplitude is not
+        deconvolved. The CTF
         spreads a point over about `wavelength * defocus / resolution` (~100
         Angstroms at 2 um defocus and 4 Angstroms), and only what falls inside
         the crops (twice `sidelength`) is recovered, so `sidelength` times the
