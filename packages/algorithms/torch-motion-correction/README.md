@@ -20,6 +20,11 @@ Movie motion estimation and correction using PyTorch. Implements a spline-based 
   `estimate_motion_cross_correlation_patches`, also for shifts within a pixel
   of zero (which were not refined). `XCRefinementConfig.sub_pixel_refinement`
   is removed: passing it raises a `TypeError`.
+- `estimate_global_motion` refines the shifts measured against `reference_frame`
+  (by default the middle frame), which are noisy at low dose, by matching each
+  frame against the aligned sum of the other frames. It stops once the shifts
+  settle, or after `max_iterations=20`; `max_iterations=0` matches against
+  `reference_frame` alone, as before.
 - With `optimizer_type="lbfgs"`, `estimate_local_motion` runs L-BFGS as one
   optimizer call that stops on its own tolerances (it previously stalled with
   one loss evaluation per step):

@@ -212,6 +212,46 @@ class TestEstimateGlobalMotion:
         estimated = field.data[:, :, 0, 0].T  # (t, 2) yx, pixels at 1 A/px
         assert (estimated - expected).abs().max() < 0.1  # whole-pixel: > 0.3
 
+    # frames 80 px apart in total add up to a blur, unless they are aligned first
+    @pytest.mark.parametrize("total_drift", [2.0, 80.0])
+    @pytest.mark.parametrize("reference_frame", [None, 0])
+    def test_low_dose(self, total_drift, reference_frame):
+        """Frames are matched against the sum of the others, not a single noisy one."""
+        t = 12
+        drift = total_drift * torch.linspace(0, 1, t)[:, None]
+        drift = drift * torch.tensor([0.8, -0.6])
+        movie = _textured_movie(
+            DeformationField(data=drift.T[..., None, None]), (512,) * 2
+        )
+        noise = torch.randn(movie.shape, generator=torch.Generator().manual_seed(1))
+        movie = movie / movie.std() + 12 * noise
+
+        def rms_error(reference_frame: int | None, **kwargs) -> float:
+            field = estimate_global_motion(
+                movie,
+                pixel_spacing=1.0,
+                reference_frame=reference_frame,
+                fourier_filter=FourierFilterConfig(
+                    b_factor=0, frequency_range=(300, 6)
+                ),
+                **kwargs,
+            )
+            error = field.data[:, :, 0, 0].T + (drift - drift.mean(dim=0))
+            return error.square().sum(dim=1).mean().sqrt().item()
+
+        middle_frame_alone = rms_error(t // 2, max_iterations=0)
+        assert rms_error(reference_frame) < 0.6 * middle_frame_alone
+
+    def test_few_frames(self):
+        """Two frames move by half their relative shift each, and one does not move."""
+        movie, expected = _sub_pixel_movie()
+        fourier_filter = FourierFilterConfig(b_factor=0, frequency_range=(100, 2.5))
+        kwargs = {"pixel_spacing": 1.0, "fourier_filter": fourier_filter}
+        pair = estimate_global_motion(movie[2:], **kwargs).data[:, :, 0, 0].T
+        expected = expected[2:] - expected[2:].mean(dim=0)
+        torch.testing.assert_close(pair, expected, atol=0.1, rtol=0)
+        assert estimate_global_motion(movie[:1], **kwargs).data.abs().max() == 0
+
 
 class TestEstimateMotionCrossCorrelationPatches:
     """Tests for estimate_motion_cross_correlation_patches function."""
