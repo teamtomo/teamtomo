@@ -212,7 +212,8 @@ class TestEstimateGlobalMotion:
         estimated = field.data[:, :, 0, 0].T  # (t, 2) yx, pixels at 1 A/px
         assert (estimated - expected).abs().max() < 0.1  # whole-pixel: > 0.3
 
-    @pytest.mark.parametrize("total_drift", [2.0, 40.0])
+    # frames 80 px apart in total add up to a blur, unless they are aligned first
+    @pytest.mark.parametrize("total_drift", [2.0, 80.0])
     @pytest.mark.parametrize("reference_frame", [None, 0])
     def test_low_dose(self, total_drift, reference_frame):
         """Frames are matched against the sum of the others, not a single noisy one."""
@@ -223,9 +224,9 @@ class TestEstimateGlobalMotion:
             DeformationField(data=drift.T[..., None, None]), (512,) * 2
         )
         noise = torch.randn(movie.shape, generator=torch.Generator().manual_seed(1))
-        movie = movie / movie.std() + 8 * noise
+        movie = movie / movie.std() + 12 * noise
 
-        def rms_error(num_iterations: int, reference_frame: int | None) -> float:
+        def rms_error(reference_frame: int | None, **kwargs) -> float:
             field = estimate_global_motion(
                 movie,
                 pixel_spacing=1.0,
@@ -233,13 +234,13 @@ class TestEstimateGlobalMotion:
                 fourier_filter=FourierFilterConfig(
                     b_factor=0, frequency_range=(300, 6)
                 ),
-                num_iterations=num_iterations,
+                **kwargs,
             )
             error = field.data[:, :, 0, 0].T + (drift - drift.mean(dim=0))
             return error.square().sum(dim=1).mean().sqrt().item()
 
-        error = rms_error(3, reference_frame)
-        assert error < 0.6 * rms_error(1, t // 2)  # the middle frame alone
+        middle_frame_alone = rms_error(t // 2, max_iterations=0)
+        assert rms_error(reference_frame) < 0.6 * middle_frame_alone
 
     def test_few_frames(self):
         """Two frames move by half their relative shift each, and one does not move."""
