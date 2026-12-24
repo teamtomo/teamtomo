@@ -1,5 +1,6 @@
 import pytest
 import torch
+from torch_ctf import CTF
 
 from torch_cryo_image_models import Exposure
 
@@ -34,6 +35,8 @@ def test_exposure_holds_frames_and_metadata(dose_per_frame, total_dose):
         ({"dose_per_frame": -torch.ones(10)}, "dose_per_frame"),
         ({"pre_exposure": -1.0}, "pre_exposure"),
         ({"voltage": 0.0}, "voltage"),
+        ({"frame_shifts": torch.zeros(9, 2)}, "frame_shifts"),
+        ({"ctf": CTF(torch.ones(10), 300.0, 2.7, 0.07, 0.0)}, "one value per field"),
     ],
 )
 def test_exposure_rejects_invalid_metadata(kwargs, match):
@@ -41,3 +44,59 @@ def test_exposure_rejects_invalid_metadata(kwargs, match):
     arguments |= {"dose_per_frame": 1.0} | kwargs
     with pytest.raises(ValueError, match=match):
         Exposure(**arguments)
+
+
+def _ctf():
+    return CTF(
+        defocus_um=1.5,
+        voltage_kev=300.0,
+        spherical_aberration_mm=2.7,
+        amplitude_contrast_fraction=0.07,
+        phase_shift_degrees=0.0,
+    )
+
+
+def test_exposure_holds_ctf_and_motion():
+    shifts = [[0.5 * i, -0.25 * i] for i in range(10)]
+    exposure = Exposure(
+        frames=torch.zeros(10, 8, 6),
+        pixel_spacing=1.0,
+        dose_per_frame=1.0,
+        ctf=_ctf(),
+        frame_shifts=shifts,
+    )
+    assert exposure.ctf.defocus_um == pytest.approx(1.5)
+    assert isinstance(exposure.frame_shifts, torch.Tensor)
+    torch.testing.assert_close(exposure.frame_shifts, torch.tensor(shifts))
+
+
+def test_frame_positions_add_frame_shifts_then_local_shifts():
+    """As `TiltSeries.project_points`: the global shift first, then the local
+    model evaluated at the shifted position."""
+    frame_shifts = torch.stack([torch.arange(4.0), -torch.arange(4.0)], dim=-1)
+
+    def local_shifts_2d(positions):
+        return 0.1 * positions
+
+    exposure = Exposure(
+        frames=torch.zeros(4, 8, 6),
+        pixel_spacing=1.0,
+        dose_per_frame=1.0,
+        frame_shifts=frame_shifts,
+        local_shifts_2d=local_shifts_2d,
+    )
+    points = torch.tensor([[10.0, 20.0], [-5.0, 0.0]])
+    positions = exposure.frame_positions(points)
+    shifted = points[:, None, :] + frame_shifts
+    assert positions.shape == (2, 4, 2)
+    torch.testing.assert_close(positions, 1.1 * shifted)
+
+
+def test_frame_positions_without_motion_are_the_points():
+    exposure = Exposure(
+        frames=torch.zeros(3, 8, 6), pixel_spacing=1.0, dose_per_frame=1.0
+    )
+    points = torch.tensor([[1.0, 2.0]])
+    torch.testing.assert_close(
+        exposure.frame_positions(points), points.expand(3, -1)[None]
+    )

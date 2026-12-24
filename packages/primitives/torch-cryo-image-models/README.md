@@ -7,7 +7,10 @@ motion correction. Motion correction turns an exposure into a micrograph, as
 reconstruction turns a tilt series into a tomogram.
 
 - `Exposure`: `(t, h, w)` frames with their pixel spacing, dose per frame (one value
-  or one per frame), pre-exposure and voltage.
+  or one per frame), pre-exposure and voltage, and optionally their CTF (a
+  `torch_ctf.CTF` at the image centre) and motion (`frame_shifts` per frame and a
+  `local_shifts_2d` model), the counterparts of a `TiltSeries`' CTF and alignment.
+  `frame_positions` places points of the aligned exposure on every frame.
 - `orient_reference`: orient a gain or dark reference onto the frames.
 - `orientation_from_motioncor`: the orientation for MotionCor2's `-RotGain` /
   `-FlipGain` and RELION's `--gain_rot` / `--gain_flip`.

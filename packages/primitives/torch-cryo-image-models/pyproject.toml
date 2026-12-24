@@ -46,7 +46,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 # Add your package dependencies here
-dependencies = ["torch"]
+dependencies = ["torch", "torch-ctf>=0.8.0"]
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
@@ -70,6 +70,10 @@ dev = [
 # same as console_scripts entry point
 # [project.scripts]
 # torch-cryo-image-models-cli = "torch_cryo_image_models:main_cli"
+
+# https://docs.astral.sh/ruff
+[tool.uv.sources]
+torch-ctf = { workspace = true }
 
 # https://docs.astral.sh/ruff
 [tool.ruff]

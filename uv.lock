@@ -4747,6 +4747,7 @@ name = "torch-cryo-image-models"
 source = { editable = "packages/primitives/torch-cryo-image-models" }
 dependencies = [
     { name = "torch" },
+    { name = "torch-ctf" },
 ]
 
 [package.dev-dependencies]
@@ -4766,7 +4767,10 @@ test = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "torch" }]
+requires-dist = [
+    { name = "torch" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
+]
 
 [package.metadata.requires-dev]
 dev = [
