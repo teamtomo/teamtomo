@@ -269,3 +269,43 @@ def test_exposures_and_ctf():
         TiltSeries(
             ANGLES, torch.tensor(85.0), torch.zeros(3, 2), exposures=exposures[:2]
         )
+
+
+def test_ctf_from_exposures_follows_the_geometry():
+    """Built when read, the CTF follows refined alignments, also in a copy; a
+    CTF that is set wins until it is set back to None."""
+    ts = TiltSeries(
+        tilt_angles=ANGLES,
+        tilt_axis_angle=torch.tensor(85.0),
+        sample_translations=torch.zeros(3, 2),
+        exposures=_exposures([3.0, 3.2, 3.4]),
+    )
+    centred = ts.ctf.defocus_um
+    ts.sample_translations = torch.tensor([[0.0, 0.0], [300.0, -500.0], [-800.0, 0.0]])
+    torch.testing.assert_close(ts.ctf.defocus_um, ts.ctf_from_exposures().defocus_um)
+    assert not torch.allclose(ts.ctf.defocus_um, centred, atol=1e-3)
+    copy = ts.copy()
+    copy.sample_translations = torch.zeros(3, 2)
+    torch.testing.assert_close(copy.ctf.defocus_um, centred)
+    ts.ctf = _ctf()
+    torch.testing.assert_close(ts.ctf.defocus_um, _ctf().defocus_um)
+    ts.ctf = None
+    torch.testing.assert_close(ts.ctf.defocus_um, ts.ctf_from_exposures().defocus_um)
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"ctf": None}, "every exposure needs a CTF"),
+        ({"ctf.envelope_B": torch.tensor(50.0)}, "envelope_B is set on only some"),
+    ],
+)
+def test_exposure_ctfs_that_do_not_combine_raise(change, match):
+    exposures = _exposures([3.0, 3.2, 3.4])
+    [(key, value)] = change.items()
+    if key == "ctf":
+        exposures[1].ctf = value
+    else:
+        exposures[1].ctf = replace(exposures[1].ctf, envelope_B=value)
+    with pytest.raises(ValueError, match=match):
+        TiltSeries(ANGLES, torch.tensor(85.0), torch.zeros(3, 2), exposures=exposures)

@@ -122,3 +122,16 @@ def test_exposure_without_frames(kwargs, n_frames, total_dose):
 def test_exposure_without_frames_needs_their_number():
     with pytest.raises(ValueError, match="number of frames is unknown"):
         Exposure(pixel_spacing=1.0, dose_per_frame=1.0)
+
+
+def test_exposure_without_frames_holds_its_motion():
+    exposure = Exposure(
+        n_frames=3, pixel_spacing=1.0, dose_per_frame=1.0, frame_shifts=[[0, 0]] * 3
+    )
+    assert exposure.frame_shifts.shape == (3, 2)
+    assert exposure.frame_shifts.dtype == torch.get_default_dtype()
+    assert exposure.frame_positions(torch.zeros(1, 2)).shape == (1, 3, 2)
+    with pytest.raises(ValueError, match="frame_shifts must be"):
+        Exposure(
+            n_frames=3, pixel_spacing=1.0, dose_per_frame=1.0, frame_shifts=[[0, 0]]
+        )

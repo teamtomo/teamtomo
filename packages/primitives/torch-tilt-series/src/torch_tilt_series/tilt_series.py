@@ -145,8 +145,9 @@ class TiltSeries:
         microscope z = 0, the plane through the tilt axis and the tomogram
         centre. Moved to `device`. Used by `calculate_defocus_at_points` and
         `calculate_ctf_at_points`; see docs/ctf_conventions.md. If None and
-        every exposure in `exposures` has a CTF, derived from them with
-        `ctf_from_exposures`.
+        the `exposures` have CTFs, `ctf` is built from them by
+        `ctf_from_exposures` each time it is read, so it follows changes to
+        the geometry; setting `ctf` to None returns to that.
     exposures : Sequence[torch_cryo_image_models.Exposure] | None
         The exposure of each tilt, in the order of `tilt_angles`, usually
         without frames. Shared, not copied, by `copy`, and left where they are
@@ -206,18 +207,22 @@ class TiltSeries:
                 f"{len(exposures)} exposures for {len(self.tilt_angles)} tilts"
             )
         self.exposures = list(exposures) if exposures is not None else None
-        if (
-            ctf is None
-            and self.exposures
-            and all(e.ctf is not None for e in self.exposures)
-        ):
-            ctf = self.ctf_from_exposures()
         self.ctf = ctf  # the setter checks the shapes and moves it to the device
+        if ctf is None and self.exposures:
+            self._check_exposure_ctfs()
 
     @property
     def ctf(self) -> CTF | None:
-        """CTF parameters, each a scalar or one value per tilt, or None."""
-        return self._ctf
+        """CTF parameters, each a scalar or one value per tilt, or None.
+
+        The CTF that was set, or else the one built from the exposures' CTFs,
+        or None when neither exists.
+        """
+        if self._ctf is not None:
+            return self._ctf
+        if self.exposures and any(e.ctf is not None for e in self.exposures):
+            return self.ctf_from_exposures()
+        return None
 
     @ctf.setter
     def ctf(self, value: CTF | None) -> None:
@@ -266,14 +271,14 @@ class TiltSeries:
             device=self.device,
             ctf=(
                 replace(
-                    self.ctf,
+                    self._ctf,
                     **{
                         field.name: value.detach().clone()
-                        for field in fields(self.ctf)
-                        if (value := getattr(self.ctf, field.name)) is not None
+                        for field in fields(self._ctf)
+                        if (value := getattr(self._ctf, field.name)) is not None
                     },
                 )
-                if self.ctf is not None
+                if self._ctf is not None
                 else None
             ),
         )
@@ -378,8 +383,8 @@ class TiltSeries:
         self.x_tilts = self.x_tilts.to(device)
         self.sample2levelled = self.sample2levelled.to(device)
         self.levelled2tomo = self.levelled2tomo.to(device)
-        if self.ctf is not None:
-            self.ctf = self.ctf.to(device)
+        if self._ctf is not None:
+            self._ctf = self._ctf.to(device)
 
     def tomo2sample_points(self, points_zyx: torch.Tensor) -> torch.Tensor:
         """Map tomogram-space points to (deformed) sample space, in Angstroms.
@@ -454,6 +459,11 @@ class TiltSeries:
         yx = torch.linalg.solve(a, -b)
         return F.pad(yx, (1, 0), value=0.0)
 
+    def _check_exposure_ctfs(self) -> None:
+        """Raise unless no exposure or every exposure has a combinable CTF."""
+        if any(e.ctf is not None for e in self.exposures or []):
+            self.ctf_from_exposures()
+
     def ctf_from_exposures(self) -> CTF:
         """The per-tilt CTF built from the CTF of each exposure.
 
@@ -470,7 +480,10 @@ class TiltSeries:
             on `self.device`.
         """
         if not self.exposures or any(e.ctf is None for e in self.exposures):
-            raise ValueError("every exposure needs a CTF")
+            raise ValueError(
+                "every exposure needs a CTF to build the tilt series' CTF; some "
+                "or all of the exposures have none"
+            )
         ctfs = [e.ctf.to(self.device) for e in self.exposures if e.ctf is not None]
         stacked: dict[str, torch.Tensor | None] = {}
         for field in fields(CTF):
