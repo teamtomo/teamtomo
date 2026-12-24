@@ -1,11 +1,11 @@
 """Real-space backprojection: 2D images -> 3D volume.
 
-The real-space layer over :mod:`.insertion`, and the adjoint of
-:mod:`.project`: pad, ``rfftn`` over the spatial dims, insert central slices,
+The real-space layer over `insertion`, and the adjoint of
+`project`: pad, ``rfftn`` over the spatial dims, insert central slices,
 normalise by the accumulated density, ``irfftn`` back, correct
 for the interpolation kernel, unpad.
 
-The backend is chosen per call (see :mod:`.backend`). The Mojo kernels follow
+The backend is chosen per call (see `backend`). The Mojo kernels follow
 the input tensor's device: a CPU tensor runs the multithreaded CPU kernel, an
 ``mps`` / ``cuda`` tensor the GPU kernel on that device.
 """
@@ -90,7 +90,7 @@ def _backproject(
         dim=(-3, -2, -1),
     )
     # undo the apodization the interpolation kernel imposed during insertion
-    volume = volume / gridding_correction(box, interpolation, volume.device)
+    volume = volume / gridding_correction(box, interpolation, device=volume.device)
     if pad > 0:
         volume = F.pad(volume, pad=[-pad] * 6)
     return volume.to(dtype)
@@ -124,10 +124,10 @@ def backproject_2d_to_3d(
         ``d // 2``, of any side. Their device selects the CPU/GPU backend.
     rotation_matrices : torch.Tensor
         Real ``(3, 3)`` or ``(bp, 3, 3)`` zyx rotation matrices,
-        the same convention as :func:`.project_3d_to_2d`: each image is a
+        the same convention as `project_3d_to_2d`: each image is a
         projection along z of the volume rotated by its matrix (an active
         rotation). These are the transpose of the matrices
-        :func:`.insert_central_slices_rfft_3d` takes for the same image.
+        `insert_central_slices_rfft_3d` takes for the same image.
     shifts_3d : torch.Tensor | None
         Optional ``(bp, 3)`` zyx shifts in the volume frame; the conjugate
         phase ramp is applied (adjoint of the forward shift).
@@ -148,10 +148,10 @@ def backproject_2d_to_3d(
         The gridding correction follows this choice.
     transform_matrix : torch.Tensor | None
         Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx) of
-        the images, as :func:`.project_3d_to_2d` applies it: each pixel goes back
+        the images, as `project_3d_to_2d` applies it: each pixel goes back
         where the unmagnified projection has it, and the ``1 / |det A|`` the
         images' DFTs carry is undone. Not differentiable (unlike in
-        :func:`.project_3d_to_2d`): one that requires grad raises.
+        `project_3d_to_2d`): one that requires grad raises.
     apply_ewald_curvature : bool
         If True, bend the central slice onto an Ewald sphere. If False (default),
         use a flat central slice.
@@ -170,7 +170,7 @@ def backproject_2d_to_3d(
     Notes
     -----
     Implementation: ``backproject.py::_backproject``,
-    which calls :func:`.insert_central_slices_rfft_3d`.
+    which calls `insert_central_slices_rfft_3d`.
     """
     if images.dim() != 3:
         raise ValueError(
@@ -213,16 +213,59 @@ def backproject_2d_to_3d_multichannel(
 ) -> torch.Tensor:
     """Reconstruct a batch of real cubic volumes from real 2D images.
 
-    ``images`` is ``(bp, bv, d, d)`` (pose-major). Rotations are shared across
-    volumes (``(bp, 3, 3)``) or per-volume (``(bv, bp, 3, 3)``). See
-    :func:`backproject_2d_to_3d` for the shared parameters.
+    As `backproject_2d_to_3d`, for ``bv`` volumes at once, with rotations
+    shared across the volumes or given per volume.
 
-    Returns real ``(bv, d, d, d)`` reconstructions on the input device.
+    Parameters
+    ----------
+    images : torch.Tensor
+        Real ``(bp, bv, d, d)`` square projection images (pose-major), centred
+        on pixel ``d // 2``.
+    rotation_matrices : torch.Tensor
+        Real ``(bp, 3, 3)`` (shared) or ``(bv, bp, 3, 3)`` (per volume) zyx
+        rotation matrices, as for `project_3d_to_2d_multichannel` (active).
+    shifts_3d : torch.Tensor | None
+        Optional ``(bp, 3)`` or ``(bv, bp, 3)`` zyx shifts in the volume frame; the
+        conjugate phase ramp is applied (the adjoint of the forward shift).
+    shifts_2d : torch.Tensor | None
+        Optional ``(bp, 2)`` or ``(bv, bp, 2)`` yx shifts in the image plane; likewise
+        conjugated.
+    weights : torch.Tensor | None
+        Optional real per-pixel weights (e.g. CTF^2) on the *padded* rfft
+        slices, modulating each sample's contribution to the density.
+    pad_factor : float
+        Real-space padding applied before the transform; ``2.0`` (default)
+        doubles the box. Must be ``>= 1.0``.
+    fftfreq_max : float | None
+        Maximum frequency (cycles/pixel, Nyquist = 0.5) to include; input
+        pixels beyond it are ignored. Defaults to ``0.5``; ``None`` keeps every
+        frequency.
+    interpolation : str
+        ``"linear"`` (trilinear, default) or ``"cubic"`` (tricubic Catmull-Rom).
+        The gridding correction follows this choice.
+    transform_matrix : torch.Tensor | None
+        Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx)
+        of the images, undone as in `backproject_2d_to_3d`. Not
+        differentiable: one that requires grad raises.
+    apply_ewald_curvature : bool
+        If True, bend the central slice onto an Ewald sphere. If False (default),
+        use a flat central slice.
+    ewald_voltage_kv : float
+        Acceleration voltage in kV (default 300.0); sets the wavelength.
+    ewald_flip_sign : bool
+        If True, flip the sign of the Ewald curvature.
+    ewald_px_size : float
+        Pixel size in Angstroms / pixel.
+
+    Returns
+    -------
+    volumes : torch.Tensor
+        Real ``(bv, d, d, d)`` reconstructions, on the input device.
 
     Notes
     -----
     Implementation: ``backproject.py::_backproject``,
-    which calls :func:`.insert_central_slices_rfft_3d_multichannel`.
+    which calls `insert_central_slices_rfft_3d_multichannel`.
     """
     if images.dim() != 4:
         raise ValueError("images must be (bp, bv, d, d) for multi-channel")

@@ -12,7 +12,7 @@ A complex64 tensor is handed over as is: its memory is interleaved (re, im)
 float32 pairs, which is exactly the trailing ``inner = 2`` axis the kernels
 index -- no ``view_as_real`` views are materialised (each such view is a torch
 dispatcher call, and the host path of a small launch is dispatcher-bound).
-Scalars cross the boundary once, as a :class:`KernelParams` read by field name
+Scalars cross the boundary once, as a `KernelParams` read by field name
 on the Mojo side.
 """
 
@@ -107,7 +107,7 @@ def _launch(name: str, bufs: tuple[torch.Tensor, ...], params: KernelParams) -> 
     """Run kernel ``name`` on ``bufs``.
 
     The callers guarantee that every buffer is contiguous, float32 or
-    complex64, holds its actual values (see :func:`materialized`), has the
+    complex64, holds its actual values (see `materialized`), has the
     shape the ``params`` imply, and is on ``bufs[0]``'s device: the kernels
     only ever see raw addresses, so nothing is re-checked here.
     """
@@ -187,16 +187,21 @@ def sample_backward(
     need_grad_image: bool,
     need_grad_coords: bool,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Adjoint of :func:`sample_forward`; returns ``(grad_image, grad_coords)``."""
+    """Adjoint of `sample_forward`; returns ``(grad_image, grad_coords)``."""
     dev = image.device
     if need_grad_image and dev.type != "cpu":
         _check_deterministic("the image gradient of a sample")
-    # GPU: the kernel zeroes grad_image itself and every thread writes its own
+    # CUDA: the kernel zeroes grad_image itself and every thread writes its own
     # grad_coords slot, so both buffers can start uninitialised -- a torch fill
-    # would cost a queue round trip before the launch. CPU: the partitioned
-    # kernel never visits samples outside the image, so grad_coords must start
-    # at zero; a memset is cheap there.
+    # would cost a queue round trip before the launch. MPS: torch zeroes
+    # grad_image. Mojo can't declare torch's buffers to its Metal encoder, so
+    # Metal tracks no hazard between the zeroing kernel and the scatter kernel
+    # after it: they overlapped now and then, leaving stale memory in the
+    # gradient. The fill is flushed by the queue sync every launch does anyway.
+    # CPU: the partitioned kernel never visits samples outside the image, so
+    # grad_coords must start at zero; a memset is cheap there.
     on_gpu = dev.type != "cpu"
+    zero_in_kernel = dev.type == "cuda"
     params = _params(
         image,
         coords,
@@ -204,10 +209,11 @@ def sample_backward(
         interp,
         need_grad_image=need_grad_image,
         need_grad_coords=need_grad_coords,
-        zero_grad_image=on_gpu,
+        zero_grad_image=zero_in_kernel,
     )
     alloc = torch.empty_like if on_gpu else torch.zeros_like
-    grad_image = alloc(image) if need_grad_image else _dummy(dev)
+    grad_image_alloc = torch.empty_like if zero_in_kernel else torch.zeros_like
+    grad_image = grad_image_alloc(image) if need_grad_image else _dummy(dev)
     grad_coords = alloc(coords) if need_grad_coords else _dummy(dev)
     _launch(
         "sample_backward",
@@ -253,7 +259,7 @@ def insert_backward(
     need_grad_values: bool,
     need_grad_coords: bool,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Adjoint of :func:`insert_forward`; returns ``(grad_values, grad_coords)``."""
+    """Adjoint of `insert_forward`; returns ``(grad_values, grad_coords)``."""
     params = _params(
         grad_image,
         coords,
@@ -377,7 +383,7 @@ def apply_deformation_field_backward(
     need_grad_frames: bool,
     need_grad_shifts: bool,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Adjoint of :func:`apply_deformation_field`: ``(grad_frames, grad_shifts)``.
+    """Adjoint of `apply_deformation_field`: ``(grad_frames, grad_shifts)``.
 
     ``shape`` is the frames' ``(t, h, w)``. ``grad`` is the gradient of the
     output: of the frames, or of their sum with ``sum``.

@@ -13,6 +13,7 @@ from std.python import PythonObject
 from std.sys import is_amd_gpu, is_apple_gpu, is_nvidia_gpu
 
 from layout import Coord, TensorLayout, TileTensor
+from teamtomo_cubic import keys_weight, keys_weight_derivative
 
 comptime C2 = SIMD[DType.float32, 2]  # a complex value as (re, im)
 comptime C6 = SIMD[
@@ -1197,27 +1198,18 @@ def _rotated_coord(
     return SIMD[DType.float32, 4](kz, ky, kx, 0.0)
 
 
-@always_inline
-def _cubic_kernel(s_in: Float32) -> Float32:
-    """Catmull-Rom cubic convolution weight (a = -0.5), support |s| <= 2."""
-    var s = -s_in if s_in < 0 else s_in
-    var a: Float32 = -0.5
-    if s <= 1.0:
-        return (a + 2.0) * s * s * s - (a + 3.0) * s * s + 1.0
-    if s <= 2.0:
-        return a * s * s * s - 5.0 * a * s * s + 8.0 * a * s - 4.0 * a
-    return 0.0
+# Catmull-Rom: the gridding correction (`_gridding.py`) is derived for a = -0.5.
+comptime CUBIC_A: Float32 = -0.5
 
 
 @always_inline
-def _cubic_kernel_derivative(s_in: Float32) -> Float32:
+def _cubic_kernel(s: Float32) -> Float32:
+    """Catmull-Rom cubic convolution weight (Keys, a = -0.5), support |s| < 2."""
+    return keys_weight[CUBIC_A](s)
+
+
+@always_inline
+def _cubic_kernel_derivative(s: Float32) -> Float32:
     """d/ds of `_cubic_kernel` (needed for spatial gradients of tricubic interp).
     """
-    var sign: Float32 = -1.0 if s_in < 0 else 1.0
-    var s = -s_in if s_in < 0 else s_in
-    var a: Float32 = -0.5
-    if s <= 1.0:
-        return sign * (3.0 * (a + 2.0) * s * s - 2.0 * (a + 3.0) * s)
-    if s <= 2.0:
-        return sign * (3.0 * a * s * s - 10.0 * a * s + 8.0 * a)
-    return 0.0
+    return keys_weight_derivative[CUBIC_A](s)

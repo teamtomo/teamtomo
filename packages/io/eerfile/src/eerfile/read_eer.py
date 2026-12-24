@@ -26,7 +26,7 @@ def read(
         1 (default) renders each frame on the sensor pixels; 2 or 4 also use the
         sub-pixel position of each event (as ``tifffile``'s ``superres=1, 2``).
     backend: str
-        ``"auto"``, ``"mojo"`` or ``"reference"`` (see :mod:`eerfile.backend`).
+        ``"auto"``, ``"mojo"`` or ``"reference"`` (see `eerfile.backend`).
 
     Returns
     -------
@@ -36,9 +36,9 @@ def read(
     """
     if _backend.resolve(backend) == "reference":
         return _read_reference(filename, super_resolution)
-    from ._render import group_offsets, read_layout, render_groups_from_layout
+    from ._render import group_offsets, open_layout, render_groups_from_layout
 
-    layout = read_layout(filename)
+    layout = open_layout(filename, backend, whole=True)
     frames = render_groups_from_layout(
         layout,
         np.arange(layout.n_frames, dtype=np.int64),
@@ -82,9 +82,9 @@ def read_frames(
     end_frame: Optional[int]
         Ending frame index (exclusive, 0-based). If None, reads to the end.
     super_resolution: int
-        Super-resolution factor (1, 2 or 4), as for :func:`read`.
+        Super-resolution factor (1, 2 or 4), as for `read`.
     backend: str
-        ``"auto"``, ``"mojo"`` or ``"reference"`` (see :mod:`eerfile.backend`).
+        ``"auto"``, ``"mojo"`` or ``"reference"`` (see `eerfile.backend`).
 
     Returns
     -------

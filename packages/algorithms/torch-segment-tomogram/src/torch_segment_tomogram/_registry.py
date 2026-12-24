@@ -9,7 +9,7 @@ licence as GPL-3.0.
 
 The networks and their weights are the work of Mart G. F. So-Last and colleagues
 (easymode, https://github.com/mgflast/easymode); please cite them if you use
-these models (see :data:`EASYMODE_CITATION`).
+these models (see `EASYMODE_CITATION`).
 """
 
 from __future__ import annotations

@@ -9,10 +9,7 @@ copy to the GPU where there is one), all groups in one launch
 * ``tifffile``    -- tifffile + imagecodecs decoding frames (threaded), torch
                      summing them
                      (the ``reference`` backend of ``render_groups``);
-* ``mojo``        -- the Mojo decoder, on CPU, and to an Apple / CUDA GPU both
-                     ways: decoding on the CPU and copying the output
-                     (``decode_on="cpu"``), or uploading the compressed frames
-                     and rendering on the GPU (``decode_on="device"``).
+* ``mojo``        -- the Mojo decoder, on CPU and on an Apple / CUDA GPU.
 
 Warm: the file in the page cache, the best of ``--repeats`` runs after a
 warm-up. Cold: the first read of a fresh copy written with ``F_NOCACHE`` (macOS;
@@ -167,9 +164,18 @@ def main() -> None:
                 )
 
             run("mojo render (uint16)", "cpu", 1, k, new_render)
-        for io in ("mmap", "read", "pread"):
 
-            def mojo_cpu(p, k=k, factor=factor, io=io):
+        def mojo_cpu(p, k=k, factor=factor):
+            return list(
+                eerfile.render_groups(
+                    p, k, super_resolution=factor, batch_size=None, dtype=DTYPE
+                )
+            )
+
+        run("mojo cpu", "cpu", factor, k, mojo_cpu)
+        for device in devices[1:]:
+
+            def mojo_gpu(p, k=k, factor=factor, device=device):
                 return list(
                     eerfile.render_groups(
                         p,
@@ -177,34 +183,11 @@ def main() -> None:
                         super_resolution=factor,
                         batch_size=None,
                         dtype=DTYPE,
-                        io=io,
+                        device=device,
                     )
                 )
 
-            run(f"mojo cpu (io={io})", "cpu", factor, k, mojo_cpu)
-        for device in devices[1:]:
-            for decode_on in ("cpu", "device"):
-
-                def mojo_gpu(p, k=k, factor=factor, device=device, d=decode_on):
-                    return list(
-                        eerfile.render_groups(
-                            p,
-                            k,
-                            super_resolution=factor,
-                            batch_size=None,
-                            dtype=DTYPE,
-                            device=device,
-                            decode_on=d,
-                        )
-                    )
-
-                run(
-                    f"mojo -> {device} (decode_on={decode_on})",
-                    device,
-                    factor,
-                    k,
-                    mojo_gpu,
-                )
+            run(f"mojo -> {device}", device, factor, k, mojo_gpu)
     if cold.exists():
         cold.unlink()
 

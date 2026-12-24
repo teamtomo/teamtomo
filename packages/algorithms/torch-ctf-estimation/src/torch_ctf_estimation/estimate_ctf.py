@@ -9,19 +9,23 @@ Chaining choices:
 - ``astigmatism_search`` (default True): grid-search astigmatism and angle on the
   patch-mean spectrum at the 1D defocus and start every 2D fit there with small
   steps, instead of at 1,000 A with 1,000 A steps.
+  With the linear model the patch-mean spectrum is smeared by the defocus gradient,
+  so the gradient is searched first and the search runs on the tilt-corrected mean.
 - ``use_1d_defocus_for_spatial``: build the 2D field from per-patch 1D fits
   (useful for linear tilt or a spatial grid) instead of one 2D optimisation.
-- ``patch_sidelength < 0``: whole-image mode (requires ``nh=nw=1``).
-- ``mask_laser_axis`` + ``LaserParams``: zero FFT strips along the laser axis.
-- ``linear_fix_defocus_0_from_1x1``: seed linear ``defocus_0`` from a 1x1 2D fit.
-- ``estimate_ctf_and_thickness`` additionally runs: 1D thickness grid search,
+- `patch_sidelength < 0`: whole-image mode (requires `nh=nw=1`).
+- `mask_laser_axis` + `LaserParams`: zero FFT strips along the laser axis.
+- `linear_fix_defocus_0_from_1x1`: seed linear `defocus_0` from a 1x1 2D fit.
+- `estimate_ctf_and_thickness` additionally runs: 1D thickness grid search,
   then optional joint defocus+thickness refine (1D or 2D), controlled by
-  ``ThicknessParams.refine_dim``.
+  `ThicknessParams.refine_dim`.
 """
 
+import math
 from typing import Any, NamedTuple
 
 import torch
+from torch_grid_utils import fftfreq_grid
 
 from torch_ctf_estimation.estimate_ctf_1d import (
     estimate_ctf_1d,
@@ -44,11 +48,15 @@ from torch_ctf_estimation.estimate_ctf_2d.search_astigmatism_2d import (
     search_astigmatism_2d,
     start_astigmatism_um,
 )
+from torch_ctf_estimation.estimate_ctf_2d.search_linear_gradient_2d import (
+    search_linear_gradient_2d,
+)
 from torch_ctf_estimation.models import (
     CTFFittingParams,
     Defocus1DResults,
     Defocus2DResults,
     LaserParams,
+    LinearDefocusModel,
     OpticalParams,
     Thickness1DResults,
     Thickness2DResults,
@@ -67,11 +75,27 @@ from torch_ctf_estimation.utils.patches import (
     normalised_patch_positions,
 )
 from torch_ctf_estimation.utils.prepare_image import prepare_image_for_ctf
-from torch_ctf_estimation.utils.tilt_corrected_ps import tilt_corrected_mean_ps_2d
+from torch_ctf_estimation.utils.tilt_corrected_ps import (
+    tilt_corrected_mean_ps_2d,
+    warp_rfft_power_isotropic,
+)
 
 # torch-ctf's astigmatism (um) is half of defocus_u - defocus_v; the search settings
 # are in Angstroms of defocus_u - defocus_v.
 _ASTIG_UM_TO_UV_A = 2.0e4
+
+# Adam steps on the linear model's gradient (um per image length, and unit-vector
+# components) when the fit starts from a searched gradient. The default angle
+# step of 50 would throw that start away in the first iteration.
+_WARM_GRADIENT_MAGNITUDE_LR = 0.01
+_WARM_GRADIENT_ANGLE_LR = 0.01
+
+# Patches whose spectrum would be rescaled by more than this factor either way are
+# left out of the tilt-corrected mean: near focus the warp reads mostly the clamped
+# Nyquist edge. If fewer than this fraction of the patches remain, the raw mean is
+# used.
+_MAX_WARP_SCALE = 2.0
+_MIN_KEPT_PATCH_FRACTION = 0.5
 
 
 class _AstigmatismStart(NamedTuple):
@@ -81,6 +105,78 @@ class _AstigmatismStart(NamedTuple):
     angle_deg: float
     astigmatism_lr: float
     astigmatism_angle_lr: float
+
+
+class _TiltCorrectedMean(NamedTuple):
+    """Patch-mean spectrum rescaled to the centre defocus, and where it is valid."""
+
+    power_spectrum: torch.Tensor  # (ph, pw) rfft
+    mask: torch.Tensor  # (ph, pw), 1 where at least one patch read a valid pixel
+
+
+def _tilt_corrected_mean_ps(
+    *,
+    patch_ps: torch.Tensor,
+    positions: torch.Tensor,
+    gradient: LinearDefocusModel,
+    defocus_bounds: tuple[float, float],
+    axis_mask: torch.Tensor | None,
+    patch_shape: tuple[int, int],
+) -> _TiltCorrectedMean | None:
+    """Mean of the patch spectra, each rescaled to the centre defocus.
+
+    Local defoci are clamped to ``defocus_bounds``, and patches whose rescaling
+    factor is outside [1 / _MAX_WARP_SCALE, _MAX_WARP_SCALE] are left out. Each
+    rescaled patch only counts where it read inside Nyquist and outside the laser
+    axis mask, and the mean divides by that count per pixel. Returns None when
+    too few patches remain.
+    """
+    ph, pw = patch_ps.shape[-2:]
+    # the mean over frames: one specimen tilt, and far fewer spectra to resample
+    patches = patch_ps.mean(dim=0).reshape(-1, ph, pw)
+    offsets = positions[0].reshape(-1, 3)[:, 1:].to(patch_ps.dtype) - 0.5
+    angle = math.radians(gradient.defocus_gradient_angle)
+    projected = offsets[:, 0] * math.cos(angle) + offsets[:, 1] * math.sin(angle)
+    lower, upper = defocus_bounds
+    centre = min(max(gradient.defocus_0, lower), upper)
+    if centre <= 0.0:
+        return None
+    local = (centre + gradient.defocus_gradient_magnitude * projected).clamp(
+        min=max(lower, 1e-6), max=upper
+    )
+    scales = torch.sqrt(centre / local).tolist()
+    keep = [
+        i
+        for i, scale in enumerate(scales)
+        if 1.0 / _MAX_WARP_SCALE <= scale <= _MAX_WARP_SCALE
+    ]
+    if len(keep) < _MIN_KEPT_PATCH_FRACTION * len(scales):
+        return None
+
+    # input frequency of each output pixel, before the scale (cycles per pixel)
+    frequencies = fftfreq_grid(patch_shape, rfft=True, device=patch_ps.device)
+    max_frequency = frequencies.abs().amax(dim=-1).to(patch_ps.dtype)
+    valid_in = (
+        torch.ones_like(patches[0]) if axis_mask is None else axis_mask.to(patches)
+    )
+    total = torch.zeros_like(patches[0])
+    count = torch.zeros_like(patches[0])
+    for i in keep:
+        warp = {
+            "image_sidelength": ph,
+            "pixel_spacing_angstroms": 1.0,
+            "scale_factor": scales[i],
+            "image_shape": patch_shape,
+        }
+        weight = (max_frequency * scales[i] <= 0.5).to(patches)
+        # a bilinear read touching a masked pixel is left out
+        weight = weight * (warp_rfft_power_isotropic(valid_in, **warp) > 1.0 - 1e-4)
+        total = total + weight * warp_rfft_power_isotropic(patches[i], **warp)
+        count = count + weight
+    return _TiltCorrectedMean(
+        power_spectrum=total / count.clamp(min=1.0),
+        mask=(count > 0).to(patches),
+    )
 
 
 def _search_astigmatism_start(
@@ -148,7 +244,28 @@ def _scalar(value: Any) -> float:
 
 
 class CTFEstimationResult(NamedTuple):
-    """Outputs of :func:`estimate_ctf_and_thickness`."""
+    """Outputs of `estimate_ctf_and_thickness`.
+
+    Attributes
+    ----------
+    mean_ps : torch.Tensor
+        Mean rFFT power spectrum over all patches, shape `(ph, pw // 2 + 1)`
+        (laser-axis masked when masking is enabled).
+    result1d : Defocus1DResults
+        1D defocus fit on the mean power spectrum.
+    result2d : Defocus2DResults
+        2D defocus fit. When `refine_dim` is `"1d"` or `"2d"`, its defocus
+        fields are updated by the joint defocus/thickness refinement.
+    thickness1d : Thickness1DResults or None
+        Result of the 1D thickness grid search.
+    thickness_joint : Thickness1DResults or Thickness2DResults or None
+        Result of the joint thickness refinement: `Thickness1DResults` for
+        `refine_dim` `"thickness"` or `"1d"`, `Thickness2DResults` for `"2d"`,
+        and None for `"none"`.
+    pixel_spacing_angstroms : float
+        Pixel spacing in Å used for fitting, after Fourier rescaling to
+        `target_pixel_spacing_angstroms`.
+    """
 
     mean_ps: torch.Tensor
     result1d: Defocus1DResults
@@ -273,8 +390,56 @@ def _estimate_defocus(
     if optimize_phase_1d and result1d.ctf_model.phase_shift_degrees is not None:
         initial_phase_shift_2d = _scalar(result1d.ctf_model.phase_shift_degrees)
 
+    # The astigmatism search compares one CTF with the patch-mean spectrum. A defocus
+    # gradient smears that mean, and the search then returns a large false astigmatism
+    # that keeps the linear fit at zero gradient. Find the gradient first.
+    gradient_start: LinearDefocusModel | None = None
+    tilt_corrected: _TiltCorrectedMean | None = None
+    grid_h, grid_w = patch_ps_2d.shape[1:3]
+    if (
+        fitting_params.defocus_model == "linear"
+        and not use_1d_spatial
+        # a single row or column of patches cannot define a plane
+        and grid_h >= 2
+        and grid_w >= 2
+    ):
+        defocus_0, magnitude, angle_deg = search_linear_gradient_2d(
+            patch_power_spectra=patch_ps_2d,
+            normalised_patch_positions=positions,
+            defocus_um=initial_defocus_2d,
+            image_extent_angstroms=max(h, w) * new_spacing,
+            phase_shift_deg=initial_phase_shift_2d,
+            frequency_fit_range_angstroms=fitting_params.frequency_fit_range_angstroms,
+            pixel_spacing_angstroms=new_spacing,
+            voltage_kev=optical_params.voltage_kev,
+            spherical_aberration_mm=optical_params.spherical_aberration_mm,
+            amplitude_contrast_fraction=optical_params.amplitude_contrast_fraction,
+            image_shape=patch_shape,
+            envelope_B=initial_envelope_B_2d,
+            laser_params=laser_params,
+            axis_mask=axis_mask,
+            use_amplitude=fitting_params.use_amplitude_2d,
+            defocus_bounds_microns=defocus_bounds,
+        )
+        gradient_start = LinearDefocusModel(
+            defocus_0=defocus_0,
+            defocus_gradient_magnitude=magnitude,
+            defocus_gradient_angle=angle_deg,
+        )
+        initial_defocus_2d = defocus_0
+        tilt_corrected = _tilt_corrected_mean_ps(
+            patch_ps=patch_ps_2d,
+            positions=positions,
+            gradient=gradient_start,
+            defocus_bounds=defocus_bounds,
+            axis_mask=axis_mask,
+            patch_shape=patch_shape,
+        )
+
     astig_start = _search_astigmatism_start(
-        patch_ps=patch_ps_2d,
+        patch_ps=(
+            patch_ps_2d if tilt_corrected is None else tilt_corrected.power_spectrum
+        ),
         fitting_params=fitting_params,
         optical_params=optical_params,
         laser_params=laser_params,
@@ -282,7 +447,7 @@ def _estimate_defocus(
         initial_defocus_2d=initial_defocus_2d,
         initial_phase_shift_2d=initial_phase_shift_2d,
         initial_envelope_B_2d=initial_envelope_B_2d,
-        axis_mask=axis_mask,
+        axis_mask=axis_mask if tilt_corrected is None else tilt_corrected.mask,
         patch_shape=patch_shape,
     )
 
@@ -306,6 +471,8 @@ def _estimate_defocus(
         axis_mask=axis_mask,
         patch_shape=patch_shape,
         astig_start=astig_start,
+        gradient_start=gradient_start,
+        tilt_corrected=tilt_corrected,
     )
 
     return _DefocusPipeline(
@@ -343,11 +510,18 @@ def _run_defocus_2d(
     axis_mask: torch.Tensor | None,
     patch_shape: tuple[int, int],
     astig_start: _AstigmatismStart | None = None,
+    gradient_start: LinearDefocusModel | None = None,
+    tilt_corrected: _TiltCorrectedMean | None = None,
 ) -> Defocus2DResults:
     """2D defocus branch (1D-spatial or full 2D fit).
 
     ``astig_start`` (from the astigmatism search) sets the astigmatism start and
     Adam steps of every 2D fit here; None keeps the fits' own defaults.
+    ``gradient_start`` does the same for the gradient of the linear fit. With it,
+    ``linear_fix_defocus_0_from_1x1`` fits the 1x1 model on ``tilt_corrected``
+    (the patch mean rescaled to the searched centre defocus), or, if that is None,
+    keeps the searched centre defocus and the astigmatism start: the raw patch mean
+    is smeared by the gradient.
     """
     h, w = image_hw
     astig_kwargs = _astigmatism_kwargs(astig_start)
@@ -445,13 +619,27 @@ def _run_defocus_2d(
         if k in ("astigmatism_lr", "astigmatism_angle_lr")
     }
     initial_phase_shift_for_2d = initial_phase_shift_2d
-    if (
+    fit_1x1 = (
         fitting_params.defocus_model == "linear"
         and fitting_params.linear_fix_defocus_0_from_1x1
-    ):
+    )
+    patch_ps_1x1, grid_1x1, axis_mask_1x1 = (
+        patch_ps,
+        fitting_params.defocus_grid_resolution,
+        axis_mask,
+    )
+    if fit_1x1 and gradient_start is not None:
+        if tilt_corrected is None:
+            fit_1x1 = False
+            fix_defocus_0_val = gradient_start.defocus_0
+        else:
+            patch_ps_1x1 = tilt_corrected.power_spectrum[None, None, None]
+            grid_1x1 = (1, 1, 1)
+            axis_mask_1x1 = tilt_corrected.mask
+    if fit_1x1:
         result_1x1 = estimate_defocus_2d_at_1x1(
-            patch_power_spectra=patch_ps,
-            defocus_grid_resolution=fitting_params.defocus_grid_resolution,
+            patch_power_spectra=patch_ps_1x1,
+            defocus_grid_resolution=grid_1x1,
             frequency_fit_range_angstroms=fitting_params.frequency_fit_range_angstroms,
             initial_defocus=initial_defocus_2d,
             pixel_spacing_angstroms=new_spacing,
@@ -470,7 +658,7 @@ def _run_defocus_2d(
             spherical_aberration_mm=optical_params.spherical_aberration_mm,
             amplitude_contrast_fraction=optical_params.amplitude_contrast_fraction,
             laser_params=laser_params,
-            axis_mask=axis_mask,
+            axis_mask=axis_mask_1x1,
             defocus_bounds_microns=defocus_bounds,
             phase_shift_bounds_degrees=phase_bounds,
             early_stopper=fitting_params.build_early_stopper(),
@@ -490,6 +678,18 @@ def _run_defocus_2d(
         if optimize_phase_1d and result_1x1.phase_shift_degrees is not None:
             initial_phase_shift_for_2d = result_1x1.phase_shift_degrees
 
+    gradient_kwargs: dict[str, float] = {}
+    # with no gradient found every direction scores the same, so the fit's own
+    # start and steps are kept
+    if gradient_start is not None and gradient_start.defocus_gradient_magnitude != 0:
+        gradient_kwargs = {
+            "initial_defocus_gradient_magnitude": (
+                gradient_start.defocus_gradient_magnitude
+            ),
+            "initial_defocus_gradient_angle": gradient_start.defocus_gradient_angle,
+            "defocus_gradient_magnitude_lr": _WARM_GRADIENT_MAGNITUDE_LR,
+            "defocus_gradient_angle_lr": _WARM_GRADIENT_ANGLE_LR,
+        }
     result2d = estimate_ctf_2d(
         patch_power_spectra=patch_ps,
         normalised_patch_positions=positions,
@@ -504,6 +704,7 @@ def _run_defocus_2d(
         initial_astigmatism=initial_astigmatism_2d,
         initial_astigmatism_angle=initial_astigmatism_angle_2d,
         **astig_lr_kwargs,
+        **gradient_kwargs,
         fix_defocus_0=fix_defocus_0_val,
         n_iterations=fitting_params.n_iterations_2d,
         optimize_phase_shift=optimize_phase_1d,
@@ -558,8 +759,8 @@ def estimate_ctf(
     fitting_params : CTFFittingParams
         Defocus grid resolution, frequency range, patch size, and fitting options.
     laser_params : LaserParams | None, optional
-        If set, ``laser_xy_angle_deg`` and ``dual_laser`` can drive laser-axis
-        masking when ``mask_laser_axis`` is enabled. Use ``model_laser=True`` to
+        If set, `laser_xy_angle_deg` and `dual_laser` can drive laser-axis
+        masking when `mask_laser_axis` is enabled. Use `model_laser=True` to
         fit with the LPP CTF model; if None, use standard CTF with no masking.
     device : torch.device | None, optional
         Device for computation. If None, uses the device of ``image``.
@@ -592,14 +793,14 @@ def estimate_ctf_and_thickness(
     """
     Estimate CTF and sample thickness from a 2D or 3D image.
 
-    Runs the same 1D-then-2D defocus chain as :func:`estimate_ctf`, then adds a
+    Runs the same 1D-then-2D defocus chain as `estimate_ctf`, then adds a
     1D thickness grid search on the mean spectrum (using the 2D mean defocus).
-    Unless ``thickness_params.refine_dim == "none"``, a gradient-descent joint
+    Unless `thickness_params.refine_dim == "none"`, a gradient-descent joint
     refine of thickness and defocus follows:
 
-    - ``"thickness"``: refine thickness only, defocus held at the 2D mean.
-    - ``"1d"``: jointly refine (scalar) defocus and thickness.
-    - ``"2d"``: jointly refine the 2D defocus field and thickness.
+    - `"thickness"`: refine thickness only, defocus held at the 2D mean.
+    - `"1d"`: jointly refine (scalar) defocus and thickness.
+    - `"2d"`: jointly refine the 2D defocus field and thickness.
 
     Parameters
     ----------
@@ -613,16 +814,16 @@ def estimate_ctf_and_thickness(
         Thickness range/step, refine mode, and optional tilt-corrected/equiphase
         power spectrum options for the 1D thickness fit.
     laser_params : LaserParams | None, optional
-        See :func:`estimate_ctf`.
+        See `estimate_ctf`.
     device : torch.device | None, optional
         Device for computation. If None, uses the device of ``image``.
 
     Returns
     -------
     CTFEstimationResult
-        ``mean_ps``, ``result1d``, ``result2d`` (as in :func:`estimate_ctf`), plus
-        ``thickness1d`` (grid search result), ``thickness_joint`` (refine result,
-        or None if ``refine_dim == "none"``), and ``pixel_spacing_angstroms``
+        `mean_ps`, `result1d`, `result2d` (as in `estimate_ctf`), plus
+        `thickness1d` (grid search result), `thickness_joint` (refine result,
+        or None if `refine_dim == "none"`), and `pixel_spacing_angstroms`
         (post-rescale pixel spacing used for fitting).
     """
     if device is None:

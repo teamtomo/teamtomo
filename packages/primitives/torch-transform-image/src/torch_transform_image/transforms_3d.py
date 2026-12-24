@@ -67,8 +67,7 @@ def rotate_then_shift_image_3d(
     shift_zyx: list[float | int] | tuple[float | int, ...] = (0, 0, 0),
     interpolation: Literal["trilinear", "nearest"] = "trilinear",
 ) -> torch.Tensor:
-    """
-    This is a wrapper function to easily rotate and shift a 3D image.
+    """Wrapper function to easily rotate and shift a 3D image.
 
     Image is first rotated by the specified number of degrees, according
     to the right hand rule, around the center of the image. Then, image
@@ -134,8 +133,7 @@ def shift_then_rotate_image_3d(
     shift_zyx: list[float | int] | tuple[float | int, ...] = (0, 0, 0),
     interpolation: Literal["nearest", "trilinear"] = "trilinear",
 ) -> torch.Tensor:
-    """
-    This is a wrapper function to easily shift and rotate a 3D image.
+    """Wrapper function to easily shift and rotate a 3D image.
 
     Image is first shifted by the specified number of pixels (see note
     about shift conventions below). Then, image is rotated by the specified

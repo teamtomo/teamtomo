@@ -8,7 +8,40 @@ from pydantic import BaseModel
 
 
 class EERHeader(BaseModel):
-    """Data model for the EER header."""
+    """Data model for the EER header.
+
+    Values missing from the file's metadata are empty strings or None, except
+    the frame count, sizes and pixel spacings, which are 0.
+
+    Attributes
+    ----------
+    acquisition_id: str
+        Acquisition identifier.
+    camera_name: str
+        Camera name.
+    commercial_name: str
+        Commercial name of the camera, e.g. ``"Falcon 4i"``.
+    exposure_time_seconds: float or None
+        Exposure time in seconds.
+    dose_rate_electrons_per_pixel_per_second: float or None
+        Mean dose rate in electrons per pixel per second.
+    total_dose_electrons_per_pixel: float or None
+        Total dose in electrons per pixel.
+    n_frames: int
+        Number of EER frames.
+    image_height_pixels: int
+        Sensor image height in pixels.
+    image_width_pixels: int
+        Sensor image width in pixels.
+    pixel_spacing_height_meters: float
+        Sensor pixel size along the height, in meters.
+    pixel_spacing_width_meters: float
+        Sensor pixel size along the width, in meters.
+    serial_number: str
+        Camera serial number.
+    timestamp: datetime or None
+        Acquisition time; not read from the metadata, so None unless set.
+    """
 
     acquisition_id: str = ""
     camera_name: str = ""

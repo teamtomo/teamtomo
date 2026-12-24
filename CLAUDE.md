@@ -1,5 +1,8 @@
 # TeamTomo monorepo
 
+`AGENTS.md` is a symlink to this file, so every agent reads the same
+instructions.
+
 A uv workspace of PyTorch packages for cryo-EM/ET. Read [README.md](README.md)
 (setup) and [CONTRIBUTING.md](CONTRIBUTING.md) (scope, PRs, GPU testing) first;
 guides for adding or migrating a package are in [notes/](notes/).
@@ -37,6 +40,11 @@ Each package has its own `pyproject.toml`, `src/<name>/` and `tests/`.
   device themselves.
 - Follow the package's existing style: numpy-style docstrings, type hints,
   `__all__`.
+- Let names and small functions carry the meaning, so few inline comments are
+  needed. A comment states the why, an invariant, or the idea behind hard math
+  or indexing, and reads true to someone who never saw an earlier version of
+  the code; the story of how the code got there goes in the commit message.
+  Public functions keep full docstrings.
 - `torch-fourier-slice` and `torch-image-interpolation` have Mojo kernels with
   torch fallbacks. CI has no GPU; how to test a kernel change on CUDA or Metal
   is in CONTRIBUTING, "Testing the Mojo kernels on a GPU".
@@ -54,9 +62,20 @@ synthetic-data helpers. Add a new test, helper or class when nothing fits.
   dependencies).
 - Confirm each new test goes red without your change.
 
+## Issues
+
+Issues live on `teamtomo/teamtomo`. A clone usually has a fork as `origin`, so
+pass `--repo teamtomo/teamtomo` to `gh`. Reading is fine; never create,
+comment on, label, edit or close an issue without the user's consent.
+
 ## Pull requests
 
 Branch from `main` on a fork and open the PR against `teamtomo/teamtomo`.
 Run pre-commit and the affected packages' tests first. Keep the description
 short: what changed, why, and anything a reviewer must know (for a kernel
 change, which GPUs you tested on).
+
+Write the title and description as in
+[.claude/skills/pr-description/SKILL.md](.claude/skills/pr-description/SKILL.md),
+and review a change as in
+[.claude/skills/pr-review/SKILL.md](.claude/skills/pr-review/SKILL.md).

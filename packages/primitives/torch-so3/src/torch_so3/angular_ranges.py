@@ -6,7 +6,25 @@ from .point_groups import _parse_symmetry
 
 
 class SymmetryRanges(NamedTuple):
-    """NamedTuple child class for 'get_symmetry_ranges' return type."""
+    """NamedTuple child class for `get_symmetry_ranges` return type.
+
+    All angles are in degrees.
+
+    Attributes
+    ----------
+    phi_min : float
+        Minimum phi angle.
+    phi_max : float
+        Maximum phi angle.
+    theta_min : float
+        Minimum theta angle.
+    theta_max : float
+        Maximum theta angle.
+    psi_min : float
+        Minimum psi angle.
+    psi_max : float
+        Maximum psi angle.
+    """
 
     phi_min: float
     phi_max: float
@@ -24,7 +42,7 @@ def get_symmetry_ranges(
     Generate Euler angle ranges based on symmetry group.
 
     The (phi, theta) ranges contain at least one symmetry-equivalent copy of
-    every direction, for the frames of :func:`~torch_so3.point_group_operators`.
+    every direction, for the frames of `torch_so3.point_group_operators`.
 
     Parameters
     ----------

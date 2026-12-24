@@ -47,8 +47,8 @@ def fsc_sums(
 ) -> FSCSums:
     """Per-shell FRC/FSC sums of two (batches of) images, pooled over the batch.
 
-    Shell binning is identical to :func:`fourier_ring_correlation` and
-    :func:`fourier_shell_correlation`, so for a single pair of images
+    Shell binning is identical to `fourier_ring_correlation` and
+    `fourier_shell_correlation`, so for a single pair of images
     ``fsc_from_sums(fsc_sums(a, b))`` equals ``fourier_shell_correlation(a, b)``.
 
     Parameters
@@ -92,13 +92,13 @@ def fsc_from_sums(sums: FSCSums) -> torch.Tensor:
     Parameters
     ----------
     sums: FSCSums
-        Sums from :func:`fsc_sums`, possibly added over many batches.
+        Sums from `fsc_sums`, possibly added over many batches.
 
     Returns
     -------
     fsc: torch.Tensor
         ``(n_shells, )`` correlation per shell. The DC shell is 1 and shells with no
-        power in either input are 0, as in :func:`fourier_shell_correlation`.
+        power in either input are 0, as in `fourier_shell_correlation`.
     """
     return _correlation_from_shell_sums(sums.cross, sums.power_a, sums.power_b)
 
@@ -114,7 +114,7 @@ def directional_fsc(
     Equivalent to ``fsc_from_sums(fsc_sums(a, b, ndim=ndim, weight=weight))``: each
     shell only correlates the components with non-zero ``weight``, e.g. directions
     measured in a tilt series versus those in the missing wedge. Sums are pooled over
-    batch dimensions; use :func:`fsc_sums` to accumulate across batches.
+    batch dimensions; use `fsc_sums` to accumulate across batches.
 
     Parameters
     ----------

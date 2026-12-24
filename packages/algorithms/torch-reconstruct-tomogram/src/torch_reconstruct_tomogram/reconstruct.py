@@ -1,12 +1,12 @@
 """(sub-)tomogram reconstruction in pytorch."""
 
-import functools
 from typing import Any
 
 import einops
 import numpy as np
 import torch
 from torch_fourier_rescale import fourier_rescale_rfft_2d
+from torch_fourier_slice import gridding_correction as _gridding_correction
 from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
 from torch_tilt_series import (
     TiltSeries,
@@ -17,6 +17,7 @@ from torch_tilt_series import (
 from torch_reconstruct_tomogram.projection import _extract_particle_tilt_series
 
 _PAD_FACTOR = 2.0
+_INTERPOLATION = "linear"
 
 
 def _writable(data):
@@ -25,35 +26,13 @@ def _writable(data):
     return data
 
 
-@functools.lru_cache(maxsize=8)
-def _sinc2_crop(n: int, sidelength: int, device: torch.device) -> torch.Tensor:
-    """sinc(|k|)^2 gridding correction over the central sidelength^3 crop.
-
-    Equal to cropping `sinc(fftfreq_norm((n,) * 3, rfft=False, fftshift=True))**2`
-    to [lo:lo + sidelength] per axis, with lo = n // 2 - sidelength // 2, but
-    only evaluated at crop size. |k| is radial, so this is not separable.
-    """
-    lo = n // 2 - sidelength // 2
-    freq = torch.fft.fftshift(torch.fft.fftfreq(n, device=device))[lo : lo + sidelength]
-    s = sidelength
-    grid = torch.stack(
-        [
-            einops.repeat(freq, "d -> d h w", h=s, w=s),
-            einops.repeat(freq, "h -> d h w", d=s, w=s),
-            einops.repeat(freq, "w -> d h w", d=s, h=s),
-        ],
-        dim=-1,
-    )
-    grid = einops.reduce(grid**2, "... f -> ...", reduction="sum") ** 0.5
-    return torch.sinc(grid) ** 2
-
-
 def _reconstruct_subvolume(
     tilt_series: TiltSeries,
     images: torch.Tensor,
     points_zyx: torch.Tensor,
     sidelength: int,
     output_pixel_spacing: float | None = None,
+    gridding_correction: bool = True,
 ) -> torch.Tensor:
     """Reconstruct subvolume(s), given already-loaded images."""
     device = images.device
@@ -64,14 +43,12 @@ def _reconstruct_subvolume(
     points_zyx = torch.as_tensor(_writable(points_zyx), device=device).float()
     points_zyx, ps = einops.pack([points_zyx], "* zyx")
 
-    # tomogram -> detector rotation: projection_matrices is sample -> detector
-    # only, so compose tomo2sample's rotation in first. Every patch's
-    # Fourier-insertion rotation must be expressed relative to the
-    # tomogram frame.
-    rotation_matrices = (
+    # insert with the transpose of the tomogram -> detector projection (Fourier
+    # slice theorem); it includes the per-tilt scales
+    projection = (
         tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
     )
-    rotation_matrices = torch.linalg.inv(rotation_matrices)
+    rotation_matrices = projection.mT
 
     sidelength_padded_output = int(_PAD_FACTOR * sidelength)
     sidelength_padded_native = max(
@@ -105,6 +82,7 @@ def _reconstruct_subvolume(
         volume_shape=(sidelength_padded_output,) * 3,
         rotation_matrices=rotation_matrices,
         fftfreq_max=0.5,
+        interpolation=_INTERPOLATION,
     )
 
     # one weight volume per position, clamped (as torch-fourier-slice's
@@ -127,8 +105,10 @@ def _reconstruct_subvolume(
     idx = (torch.arange(sidelength, device=device) - sidelength // 2) % n
     patches = patches[..., idx[:, None, None], idx[None, :, None], idx[None, None, :]]
 
-    # gridding correction, evaluated only over the kept region
-    patches = patches / _sinc2_crop(n, sidelength, device)
+    if gridding_correction:
+        patches = patches / _gridding_correction(
+            n, _INTERPOLATION, device=device, crop=sidelength
+        )
     [patches] = einops.unpack(patches, ps, "* d h w")
 
     return patches
@@ -204,6 +184,8 @@ def reconstruct_subvolume(
     images: torch.Tensor | None = None,
     preprocess: bool = True,
     edge_taper: float = 16,
+    *,
+    gridding_correction: bool = True,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct 3D patch(es) at location(s) in the sample.
@@ -241,6 +223,10 @@ def reconstruct_subvolume(
         image mean (cosine), applied after preprocessing and also with
         `preprocess=False`. Without it each tilt's field-of-view edge is
         backprojected as a line through the tomogram. 0 turns it off.
+    gridding_correction : bool
+        Divide the real-space result by sinc^2, which undoes the attenuation
+        from linear interpolation in Fourier space. Turn it off for networks
+        trained on uncorrected subvolumes, such as MissAlignment's.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -265,6 +251,7 @@ def reconstruct_subvolume(
         points_zyx,
         sidelength,
         output_pixel_spacing=output_pixel_spacing,
+        gridding_correction=gridding_correction,
     )
 
 
@@ -319,6 +306,8 @@ def reconstruct_tomogram(
     images: torch.Tensor | None = None,
     preprocess: bool = True,
     edge_taper: float = 16,
+    *,
+    gridding_correction: bool = True,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct the full tomogram by tiling reconstructed patches in 3D.
@@ -362,6 +351,10 @@ def reconstruct_tomogram(
         image mean (cosine), applied after preprocessing and also with
         `preprocess=False`. Without it each tilt's field-of-view edge is
         backprojected as a line through the tomogram. 0 turns it off.
+    gridding_correction : bool
+        Divide the real-space result by sinc^2, which undoes the attenuation
+        from linear interpolation in Fourier space. Turn it off for networks
+        trained on uncorrected subvolumes, such as MissAlignment's.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -434,6 +427,7 @@ def reconstruct_tomogram(
             chunk_centers_ang,
             patch_sidelength,
             output_pixel_spacing=output_pixel_spacing,
+            gridding_correction=gridding_correction,
         )
         patches_batch = patches_batch * window_3d
 

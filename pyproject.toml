@@ -34,6 +34,7 @@ dependencies = [
     "torch-tiltxcorr",
     "torch-local-resolution",
     "torch-fit-in-map",
+    "torch-simulate-image",
     "torch-reconstruct-tomogram",
     "torch-ctf-estimation",
     "teamtomo-basemodel",
@@ -86,6 +87,7 @@ torch-segment-micrograph = { workspace = true }
 torch-tiltxcorr = { workspace = true }
 torch-local-resolution = { workspace = true }
 torch-fit-in-map = { workspace = true }
+torch-simulate-image = { workspace = true }
 torch-reconstruct-tomogram = { workspace = true }
 torch-ctf-estimation = { workspace = true }
 teamtomo-basemodel = { workspace = true }
@@ -140,6 +142,7 @@ git_describe_command = "git describe --dirty --tags --long --match 'teamtomo@v[0
 test = [
     "pytest",
     "pytest-cov",
+    "pytest-xdist",   # runs the tests on every CPU core
     "scipy",          # package 'torch-so3' testing dependency
     "urllib3",        # package 'torch-fourier-slice' testing dependency
     "ttsim3d>=0.4.2", # package 'torch-fourier-slice' testing dependency
@@ -159,11 +162,22 @@ examples = [
     "ipykernel",
     "matplotlib",
 ]
+docs = [
+    "zensical==0.1.4",
+    "mkdocstrings>=1.0.8",
+    "mkdocstrings-python>=2.0.10",
+    "nbconvert>=7.16",
+]
 
 # The one pytest configuration for every package: CI and the release workflow both
 # run with it (`-c pyproject.toml`), so packages must not add their own.
 [tool.pytest.ini_options]
 addopts = "-m 'not slow'"
+# pytest's defaults, plus the docs build output.
+norecursedirs = [
+    "*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}",
+    "site",
+]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "network: tests that require network access",

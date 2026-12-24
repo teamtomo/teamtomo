@@ -48,9 +48,9 @@ dependencies = [
     "numpy>=2.3",
     "scipy",
     "einops",
-    "torch-affine-utils",
+    "torch-affine-utils>=0.7.0",
     "torch-grid-utils",
-    "torch-transform-image",
+    "torch-transform-image>=0.7.0",
     "torch-fourier-rescale",
     "torch-tilt-series",
     "torch-subpixel-crop",
@@ -82,6 +82,28 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 # [project.entry-points."some.group"]
 # tomatoes = "torch_tiltxcorr:main_tomatoes"
+
+# https://docs.astral.sh/ruff/
+[tool.ruff]
+line-length = 88
+src = ["src"]
+
+[tool.ruff.lint]
+pydocstyle = { convention = "numpy" }
+select = [
+    "E4", # ruff default: import style errors
+    "E7", # ruff default: statement style errors
+    "E9", # ruff default: syntax/IO errors
+    "F",  # flakes
+    "D",  # pydocstyle
+]
+ignore = [
+    "D401", # First line should be in imperative mood (remove to opt in)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["D", "S"]
+"docs/**/*.py" = ["D", "A"]
 
 # https://coverage.readthedocs.io/
 [tool.coverage.report]

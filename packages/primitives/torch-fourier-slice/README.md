@@ -1,10 +1,9 @@
 # torch-fourier-slice
 
-[![License](https://img.shields.io/pypi/l/torch-fourier-slice.svg?color=green)](https://github.com/teamtomo/torch-fourier-slice/raw/main/LICENSE)
+[![License](https://img.shields.io/pypi/l/torch-fourier-slice.svg?color=green)](https://github.com/teamtomo/teamtomo/blob/main/packages/primitives/torch-fourier-slice/LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/torch-fourier-slice.svg?color=green)](https://pypi.org/project/torch-fourier-slice)
 [![Python Version](https://img.shields.io/pypi/pyversions/torch-fourier-slice.svg?color=green)](https://python.org)
-[![CI](https://github.com/teamtomo/torch-fourier-slice/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/torch-fourier-slice/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/teamtomo/torch-fourier-slice/branch/main/graph/badge.svg)](https://codecov.io/gh/teamtomo/torch-fourier-slice)
+[![CI](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml)
 
 Fourier slice extraction/insertion from 2D images and 3D volumes in PyTorch.
 
@@ -254,6 +253,13 @@ rotation_matrices = rotation_matrices.reshape(5, 10, 3, 3)
 projections = project_3d_to_2d_multichannel(volume, rotation_matrices)
 # shape is (10, 5, 30, 30)
 ```
+
+## Changed in 0.8.0
+
+- `gridding_correction()` is public: the correction the real-space functions
+  divide by, for code that calls the Fourier-space functions directly. Its
+  `crop` option returns only the central crop of a padded box, for a
+  reconstruction cropped after the inverse transform.
 
 ## Changed in 0.7.0
 

@@ -68,7 +68,8 @@ for image in eerfile.render_groups(
 
 # all groups as one (n, h, w) tensor, rendered in place (no copy)
 images = torch.empty(eerfile.render_groups("movie.eer", 20).shape)
-for _ in eerfile.render_groups("movie.eer", 20, out=images): pass
+for _ in eerfile.render_groups("movie.eer", 20, out=images):
+    pass
 
 # any groups of frames (e.g. grouped by dose, or skipping some frames)
 groups = eerfile.render_frame_groups("movie.eer", [[0, 1, 2], [3, 4], [7]])
@@ -98,8 +99,6 @@ twice the memory, and copies them.
 | `dtype` | `float32` | `float32`, `float16`, `int32`, `int16`, `uint16`, `uint8` or any other torch dtype; integer outputs wrap on overflow, as numpy does; `float16` rounds above 2048 counts |
 | `device` | `"cpu"` | output device; on a GPU the frames are decoded there |
 | `backend` | `None` | `"auto"`, `"mojo"` or `"reference"` (see below), fixed when you call `render_groups` |
-| `io` | `"auto"` | `"mmap"`, `"read"` or `"pread"` (see [Design](#design)) |
-| `decode_on` | `"auto"` | for a GPU `device`: `"device"` or `"cpu"` (decode on the CPU and copy) |
 | `threads` | torch's | most CPU threads |
 | `out` | | a tensor to render every group into (see above) |
 
@@ -149,21 +148,14 @@ for warm runs.
 | eerfile 0.0.4 `render` (uint16) | cpu | 1x | 37 | 503 | 736 | 0.29 | 554 |
 | tifffile + imagecodecs, torch sum | cpu | 1x | 37 | 1730 | 214 | 0.08 | 1771 |
 | **Mojo** `render` (uint16) | cpu | 1x | 37 | **45** | 8215 | 3.21 | 120 |
-| **Mojo** `render_groups` (mmap) | cpu | 1x | 37 | **50** | 7464 | 2.92 | 129 |
-| Mojo, io=read | cpu | 1x | 37 | 62 | 5954 | 2.33 | 112 |
-| Mojo, io=pread | cpu | 1x | 37 | 68 | 5452 | 2.13 | 100 |
-| Mojo, decode on CPU + copy | mps | 1x | 37 | 63 | 5887 | 2.30 | 143 |
-| **Mojo**, decode on GPU | mps | 1x | 37 | **49** | 7503 | 2.93 | 100 |
+| **Mojo** `render_groups` | cpu | 1x | 37 | **50** | 7464 | 2.92 | 129 |
+| **Mojo** | mps | 1x | 37 | **49** | 7503 | 2.93 | 100 |
 | tifffile + imagecodecs, torch sum | cpu | 2x | 37 | 7760 | 48 | 0.02 | 7825 |
-| **Mojo** (mmap) | cpu | 2x | 37 | **87** | 4244 | 1.66 | 162 |
-| Mojo, io=read | cpu | 2x | 37 | 101 | 3655 | 1.43 | 143 |
-| Mojo, decode on CPU + copy | mps | 2x | 37 | 144 | 2570 | 1.00 | 216 |
-| **Mojo**, decode on GPU | mps | 2x | 37 | **76** | 4884 | 1.91 | 120 |
+| **Mojo** | cpu | 2x | 37 | **87** | 4244 | 1.66 | 162 |
+| **Mojo** | mps | 2x | 37 | **76** | 4884 | 1.91 | 120 |
 | tifffile + imagecodecs, torch sum | cpu | 4x | 92 | 57369 | 6 | 0.00 | 56688 |
-| **Mojo** (mmap) | cpu | 4x | 92 | **127** | 2887 | 1.13 | 198 |
-| Mojo, io=read | cpu | 4x | 92 | 139 | 2649 | 1.04 | 189 |
-| Mojo, decode on CPU + copy | mps | 4x | 92 | 227 | 1618 | 0.63 | 290 |
-| **Mojo**, decode on GPU | mps | 4x | 92 | **94** | 3917 | 1.53 | 140 |
+| **Mojo** | cpu | 4x | 92 | **127** | 2887 | 1.13 | 198 |
+| **Mojo** | mps | 4x | 92 | **94** | 3917 | 1.53 | 140 |
 
 Summary:
 
@@ -172,9 +164,39 @@ Summary:
 - At 2x and 4x it is 90x and 450x faster than tifffile. Most of tifffile's
   time goes to materializing every frame at super-resolution (268 MB of bool
   per 4x frame) and summing it.
-- On the GPU, decoding there beats decoding on the CPU and copying at every
-  factor (1.3 to 2.4x), so it is the default.
-- Cold reads add 50 to 80 ms (an SSD at about 2 GB/s).
+- Frames are decoded on the device of the output. For a GPU output that beats
+  decoding on the CPU and copying at every factor; for a CPU output, decoding on
+  an Apple GPU and copying back is slower than decoding on the CPU.
+
+The CPU and GPU times above and below predate the decoding of several bitstreams
+at once (see [Design](#design)). Before and after it, warm, best of 9 runs, all
+groups in one launch into an existing tensor (`out=`), float32, 10 threads, M4
+Pro:
+
+| movie | factor | groups x frames | before ms | after ms |
+|---|---|---|---:|---:|
+| 603 frames, 286 MB | 1x | 10 x 60 | 86 | 36 |
+| 603 frames, 286 MB | 2x | 3 x 100 | 53 | 29 |
+| 603 frames, 286 MB | 4x | 1 x 150 | 33 | 21 |
+| EMPIAR-10973 | 1x | 10 x 37 | 47 | 22 |
+| EMPIAR-10973 | 2x | 3 x 61 | 29 | 16 |
+| EMPIAR-10973 | 4x | 1 x 92 | 19 | 13 |
+
+The CPU times above read through a memory map. Reading the whole file first
+(see [Design](#design)), against the memory map with the same decoder: whole
+movie, all groups in one launch, `out=`, float32, median of 8 runs each:
+
+| movie | factor | device | cold before ms | cold after ms | warm before ms | warm after ms |
+|---|---|---|---:|---:|---:|---:|
+| 603 frames, 286 MB | 1x | cpu | 209 | 85 | 34 | 44 |
+| 603 frames, 286 MB | 2x | cpu | 225 | 99 | 42 | 54 |
+| 603 frames, 286 MB | 1x | mps | 174 | 108 | 68 | 54 |
+| EMPIAR-10973 | 1x | cpu | 111 | 40 | 18 | 25 |
+| EMPIAR-10973 | 4x | cpu | 127 | 72 | 39 | 48 |
+| EMPIAR-10973 | 1x | mps | 88 | 64 | 37 | 35 |
+
+Before, the GPU path read the span of the frames into memory rather than
+mapping it, after walking the IFD chain on disk.
 
 ### Batch size
 
@@ -244,7 +266,7 @@ about 10% as noise.
 
 CUDA: the GPU kernel compiles for `sm_80` (`mojo build --target-accelerator
 nvidia:sm_80`; the PTX has the four kernel variants, with 32-bit atomics), but has not been run on an NVIDIA
-GPU here. On CUDA, `decode_on="auto"` decodes on the GPU. The compressed
+GPU here. On CUDA, frames are decoded on the GPU by default. The compressed
 frames are 10 to 200x smaller than the output, so they are what crosses PCIe.
 
 ## Design
@@ -254,29 +276,29 @@ and one strip per page. eerfile walks the IFD chain itself, with `struct` on a
 memory map, which takes about 1 ms for 371 frames. tifffile takes 10 to 15 ms.
 The metadata XML is parsed by tifffile's `eer_xml_metadata`.
 
-**I/O** (`io=`). Frames are stored back to back, so one span holds them all.
-
-- `"mmap"` (the default): hands the kernel the memory map itself, with no
-  copy. The decoding threads fault the pages in parallel.
-- `"read"`: a single `readinto` of the span.
-- `"pread"`: parallel `os.preadv` chunks of the span.
-
-`mmap` is fastest warm, by 10 to 20 ms. Cold, `pread` and `read` are
-fastest, by 10 to 30 ms. `mmap` is the default because a warm cache is the
-common case when a movie is processed more than once. The `madvise` hints
-`SEQUENTIAL` and `WILLNEED` made cold reads 10 to 60% slower, so none is given.
-The GPU path reads with `read`, because it copies the span once anyway (for
-the upload).
+**I/O.** There is one way to read, tuned for a movie that is read once. When a
+call uses every frame, the whole file is read into memory in parallel 8 MB
+chunks and its TIFF structure is parsed from there. Walking the IFD chain on
+disk instead takes one small read per frame, each waiting for the last: 16 to 46
+ms on a cold file, against about 1 ms in memory. For some of the frames
+(`start`, `stop`, `read_frames`, `render_frame_groups`), and for files over 1 GiB,
+the chain is walked on disk and each launch reads the span of its frames. The
+compressed bytes are held until the last launch. The file is read whole only
+if the Mojo CPU kernels load, and is dropped as soon as its frames turn out to
+need the reference decoder (several strips per frame), which reads the file
+itself. A memory map is 6 to 12 ms
+faster when the file is in the page cache, but about 2.5x slower when it is not.
 
 **CPU decode.** It runs in two passes, neither of which needs atomics.
 
 1. *Index*: parallel over frames. Each frame's bitstream is parsed once, and
    a checkpoint (bit position, pixel) is recorded wherever the pixel index
-   crosses a band boundary. A band is a block of whole rows, or of part of a
-   row, sized so that one output band of the chosen dtype fits in L2 (256 KiB).
-2. *Render*: parallel over (group, band) pairs. Each work item zeroes its
-   output band, then decodes that band of every frame in its group into it,
-   starting from the frame's checkpoint. Bands stay in cache, and no two
+   crosses a band boundary. A band is a block of whole rows (at least
+   one), sized so that one output band of 8-bit counts fits in L1 (64 KiB).
+2. *Render*: parallel over (group, band) pairs. Each work item decodes its
+   band of every frame in its group, starting from the frame's checkpoint, and
+   writes their sum to the output. Groups of few frames get several bands per
+   item. Bands stay in cache, and no two
    items write the same memory, so there are no atomics and no per-frame
    images. The index costs about one fast scan of the input.
 
@@ -285,10 +307,21 @@ The hot loop:
 - Reads one unaligned 64-bit word per several codes (8 codes of 7 bits from
   57 valid bits).
 - Handles continuation codes (`skip == 2^n - 1`) without branches.
-- Turns sub-pixel bits into output coordinates with shifts, and divides by
+- Turns sub-pixel bits into output offsets with a small table, and divides by
   the row width with a multiply-shift.
+- Decodes six bitstreams at once on each thread (`eer_lanes.mojo`). Where a
+  code starts depends on the value of the one before it, so one stream is a
+  serial chain that leaves most of a core idle. Six frames (or six bands of a
+  frame) advance in lockstep, one code of each in turn, and the core runs their
+  instructions in parallel. The lanes are scalar: keeping them in SIMD registers
+  was slower (Apple M4 Pro), as every lane has its own load and scattered add.
 
-Single-threaded speed is about 1.5 ns per code.
+The render pass counts events in an 8-bit buffer of one band, which fits in L1
+(a frame has at most one event per pixel, so up to 255 frames can't overflow
+it), then widens it into the output with SIMD.
+
+Single-threaded, both passes together take about 1.1 ns per event at 1x, 2.1 ns
+at 2x and 3.1 ns at 4x (48 frames of 326,000 events, float32).
 
 **GPU decode** (CUDA, Metal).
 

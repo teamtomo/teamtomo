@@ -6,17 +6,19 @@ against what a central slice is: the identity's slice is the kz = 0 plane, a
 shift is a phase ramp, slices of symmetry-related poses are conjugates.
 """
 
-import os
+from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
-import urllib3
 from _fourier_cases import rfft_layouts
 from _ops import BACKENDS, DEVICES
 from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
 from ttsim3d.models import Simulator, SimulatorConfig
+
+# PDB 7MYI as RCSB serves it, gzipped: in the repository (CC0), so no network
+PDB_7MYI = Path(__file__).parent / "data" / "pdb_00007myi.cif.gz"
 
 # NOTE: These are sets of ZYZ Euler angles, in degrees, which should produce mirrored
 # projections (i.e. are 180 degrees apart in orientation space) *and* have ambiguous
@@ -42,22 +44,7 @@ def _zyx(matrix: np.ndarray) -> np.ndarray:
 def setup_slice_volume(
     pixel_spacing: float = 1.0, volume_dim: int = 128
 ) -> torch.Tensor:
-    """Downloads and prepares a test volume from a set PDB file using ttsim3D."""
-    # downloaded once, to $TEAMTOMO_TEST_DATA (CI caches it) or tests/tmp
-    data_dir = os.environ.get("TEAMTOMO_TEST_DATA") or os.path.join(
-        os.path.dirname(__file__), "tmp"
-    )
-    os.makedirs(data_dir, exist_ok=True)
-    url = "https://files.rcsb.org/download/pdb_00007myi.cif"
-    pdb_path = os.path.join(data_dir, "pdb_00007myi.cif")
-    if not os.path.exists(pdb_path):
-        response = urllib3.PoolManager().request("GET", url, timeout=30)
-        if response.status != 200:
-            raise OSError(f"HTTP {response.status} downloading {url}")
-        # via a temporary name, so an interrupted download is never reused
-        with open(pdb_path + ".part", "wb") as f:
-            f.write(response.data)
-        os.replace(pdb_path + ".part", pdb_path)
+    """Simulates a test volume of PDB 7MYI using ttsim3D."""
 
     # Instantiate the configuration object
     sim_conf = SimulatorConfig(
@@ -70,7 +57,7 @@ def setup_slice_volume(
 
     # Instantiate the simulator
     sim = Simulator(
-        pdb_filepath=pdb_path,
+        pdb_filepath=PDB_7MYI,
         pixel_spacing=pixel_spacing,  # Angstroms
         volume_shape=(volume_dim, volume_dim, volume_dim),
         b_factor_scaling=1.0,

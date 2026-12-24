@@ -3,12 +3,12 @@
 The networks are sensitive to how the tomogram is resampled to their pixel
 spacing, so these reproduce, in torch, the two operations easymode and Ais use:
 
-- :func:`resize`: ``skimage.transform.resize`` with its defaults
+- `resize`: ``skimage.transform.resize`` with its defaults
   (``mode="reflect"``, ``clip=True``, optional Gaussian anti-aliasing with
   ``sigma = max(0, (factor - 1) / 2)``): a separable Gaussian then
   ``scipy.ndimage.zoom(grid_mode=True)`` with linear or cubic-B-spline
   interpolation in SciPy's ``"mirror"`` boundary mode.
-- :func:`zoom_aligned_linear`: ``scipy.ndimage.zoom(order=1, prefilter=False)``,
+- `zoom_aligned_linear`: ``scipy.ndimage.zoom(order=1, prefilter=False)``,
   i.e. linear interpolation with the corner samples aligned.
 
 All operations are separable and run axis by axis.

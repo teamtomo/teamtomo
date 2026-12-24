@@ -30,13 +30,13 @@ def read(
 
     Parameters
     ----------
-    filename: PathLike
+    filename : PathLike
         File from which to read data.
-    read_n_blocks: int | None
+    read_n_blocks : int | None
         Limit reading the file to the first n data blocks.
-    always_dict: bool
+    always_dict : bool
         Always return a dictionary, even when only a single data block is present.
-    parse_as_string: list[str]
+    parse_as_string : list[str]
         A list of keys or column names which will not be coerced to numeric values.
     """
     parser = StarParser(
@@ -62,17 +62,22 @@ def write(
 
     Parameters
     ----------
-    data: DataBlock | Dict[str, DataBlock] | List[DataBlock]
+    data : DataBlock | Dict[str, DataBlock] | List[DataBlock]
         Data to be saved to file. DataBlocks are dictionaries or dataframes.
         If a dictionary of datablocks are passed the keys will be the data block names.
-    filename: PathLike
+    filename : PathLike
         Path where the file will be saved.
-    float_format: str
+    float_format : str
         Float format string which will be passed to pandas.
-    sep: str
+    sep : str
         Separator between values, will be passed to pandas.
-    na_rep: str
+    na_rep : str
         Representation of null values, will be passed to pandas.
+    quote_character : str
+        Character to quote strings with. Strings that contain a space and
+        empty strings are always quoted.
+    quote_all_strings : bool
+        Quote every string, not only those that need it.
     """
     StarWriter(
         data,
@@ -98,15 +103,20 @@ def to_string(
 
     Parameters
     ----------
-    data: DataBlock | Dict[str, DataBlock] | List[DataBlock]
+    data : DataBlock | Dict[str, DataBlock] | List[DataBlock]
         Data to represent. DataBlocks are dictionaries or dataframes.
         If a dictionary of datablocks are passed the keys will be the data block names.
-    float_format: str
+    float_format : str
         Float format string which will be passed to pandas.
-    sep: str
+    sep : str
         Separator between values, will be passed to pandas.
-    na_rep: str
+    na_rep : str
         Representation of null values, will be passed to pandas.
+    quote_character : str
+        Character to quote strings with. Strings that contain a space and
+        empty strings are always quoted.
+    quote_all_strings : bool
+        Quote every string, not only those that need it.
     """
     writer = StarWriter(
         data,

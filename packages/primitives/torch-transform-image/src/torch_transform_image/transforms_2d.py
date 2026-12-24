@@ -67,7 +67,7 @@ def rotate_then_shift_image_2d(
     shift_yx: list[float | int] | tuple[float | int, float | int] = (0, 0),
     interpolation: Literal["nearest", "bilinear", "bicubic"] = "bicubic",
 ) -> torch.Tensor:
-    """This is a wrapper function to easily rotate and shift a 2D image.
+    """Wrapper function to easily rotate and shift a 2D image.
 
     The image is rotated CCW around its center by the specified number
     of degrees and then shifted up/left by the specified number of
@@ -124,7 +124,7 @@ def shift_then_rotate_image_2d(
     shift_yx: list[float | int] | tuple[float | int, float | int] = (0, 0),
     interpolation: Literal["nearest", "bilinear", "bicubic"] = "bicubic",
 ):
-    """This is a wrapper function to easily shift and rotate a 2D image.
+    """Wrapper function to easily shift and rotate a 2D image.
 
     The image is shifted up/left by the specified number of pixels and
     then rotated CCW around its center by the specified number of

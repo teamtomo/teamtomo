@@ -536,6 +536,21 @@ class ImodModel(BaseModel):
     """Contents of an IMOD model file.
 
     https://bio3d.colorado.edu/imod/doc/binspec.html
+
+    Attributes
+    ----------
+    id : ID
+        File identifier and version (``IMOD``, ``V1.2``).
+    header : ModelHeader
+        Model header.
+    objects : list[Object]
+        Objects of the model, each holding its contours and meshes.
+    slicer_angles : list[SLAN]
+        Slicer angles saved with the model (``SLAN`` chunks).
+    minx : MINX | None
+        Model-to-image transformation (``MINX`` chunk), if present.
+    extra : list[GeneralStorage]
+        General storage chunks of the model (``MOST``).
     """
 
     id: ID = ID(IMOD_file_id="IMOD", version_id="V1.2")
@@ -553,7 +568,17 @@ class ImodModel(BaseModel):
 
     @classmethod
     def from_file(cls, filename: os.PathLike) -> "ImodModel":
-        """Read an IMOD model from disk."""
+        """Read an IMOD model from disk.
+
+        Parameters
+        ----------
+        filename : os.PathLike
+            Path of the IMOD model file.
+
+        Returns
+        -------
+        ImodModel
+        """
         from .parsers import parse_model
 
         with open(filename, "rb") as file:
@@ -563,7 +588,22 @@ class ImodModel(BaseModel):
     def from_dataframe(
         cls, dataframe: pd.DataFrame, type: ContourType = ContourType.SCATTERED
     ) -> "ImodModel":
-        """Construct an ImodModel instance from a pandas DataFrame."""
+        """Construct an ImodModel instance from a pandas DataFrame.
+
+        Parameters
+        ----------
+        dataframe : pd.DataFrame
+            Points with columns ``x``, ``y`` and ``z``, and optionally
+            ``object_id`` and ``contour_id`` (both 0 when missing). Each object
+            and contour becomes one object and contour of the model.
+        type : ContourType
+            Type of the contours of every object: scattered points (default),
+            open or closed contours.
+
+        Returns
+        -------
+        ImodModel
+        """
         # Ensure the DataFrame has the required columns
         required_columns = ["x", "y", "z"]
         for col in required_columns:
@@ -597,7 +637,13 @@ class ImodModel(BaseModel):
         return model
 
     def to_file(self, filename: os.PathLike) -> None:
-        """Write an IMOD model to disk."""
+        """Write an IMOD model to disk.
+
+        Parameters
+        ----------
+        filename : os.PathLike
+            Path of the IMOD model file to write.
+        """
         from .writers import write_model
 
         with open(filename, "wb") as file:

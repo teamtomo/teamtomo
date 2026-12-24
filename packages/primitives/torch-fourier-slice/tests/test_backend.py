@@ -167,6 +167,10 @@ def test_reference_functions_keep_signature_and_docstring():
         assert pinned.__module__ == "torch_fourier_slice.reference"
 
 
+def test_reference_reexports_gridding_correction_unwrapped():
+    assert reference.gridding_correction is tfs.gridding_correction
+
+
 @requires_mojo
 def test_reference_module_and_backend_agree_and_differ_from_mojo():
     """The pinned functions really run torch, the default really runs Mojo."""

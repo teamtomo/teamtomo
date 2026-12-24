@@ -54,7 +54,7 @@ def apply_deformation_field(
     Pixel ``(y, x)`` of output frame ``i`` is ``image[i]`` sampled at
     ``(y + sy, x + sx)``, where ``(sy, sx)`` is the cubic spline of the shift
     control points ``shifts[i]`` evaluated exactly at that pixel. Sampling is
-    :func:`sample_image_2d`'s, zero outside the frame. The spline follows
+    `sample_image_2d`'s, zero outside the frame. The spline follows
     torch-cubic-spline-grids: the control points span the frame, ``(0, 0)`` on
     pixel ``(0, 0)`` and ``(nh - 1, nw - 1)`` on pixel ``(h - 1, w - 1)``, they
     are not prefiltered (a B-spline smooths them, a Catmull-Rom spline passes
@@ -84,7 +84,7 @@ def apply_deformation_field(
     -----
     Implementation:
 
-    - torch: ``_dense_shift_field`` per frame, then :func:`sample_image_2d`
+    - torch: ``_dense_shift_field`` per frame, then `sample_image_2d`
     - Mojo: ``_mojo/_deform.mojo``, one pass over the frames with the field
       evaluated in-kernel, and ``_mojo/_deform_grad.mojo`` for the gradients
 
@@ -161,7 +161,7 @@ def _dense_shift_field(
     -------
     torch.Tensor
         ``(..., c, h, w)`` values at the pixels, as
-        :func:`apply_deformation_field` evaluates them. Differentiable.
+        `apply_deformation_field` evaluates them. Differentiable.
     """
     h, w = image_shape
     nh, nw = shifts.shape[-2:]

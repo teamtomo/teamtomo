@@ -65,6 +65,8 @@ class EERLayout:
     frame_nbytes: np.ndarray  # int64 [n_frames]
     single_strip: bool
     metadata_xml: list[bytes] = field(default_factory=list)
+    # the file's bytes (and padding), if it was read whole (`_io.load_layout`)
+    data: np.ndarray | None = field(default=None, repr=False)
 
     @property
     def n_frames(self) -> int:
@@ -95,13 +97,13 @@ def code_bits(compression: int, tags: dict[int, int]) -> tuple[int, int, int]:
 
 
 class _Reader:
-    """Typed reads of TIFF structures from a memory map.
+    """Typed reads of TIFF structures from a memory map or bytes in memory.
 
     Plain ``struct``: the IFD walk is per frame, so it is kept to a few
     microseconds per IFD.
     """
 
-    def __init__(self, buf: mmap.mmap) -> None:
+    def __init__(self, buf: mmap.mmap | memoryview) -> None:
         self.buf = buf
         bo = bytes(buf[:2])
         if bo == b"II":
@@ -164,9 +166,22 @@ _STRUCT = {"u1": "B", "u2": "H", "u4": "I", "u8": "Q", "i1": "b", "i2": "h"}
 _STRUCT |= {"i4": "i", "i8": "q"}
 
 
-def read_layout(path: str | os.PathLike) -> EERLayout:
-    """Parse the IFD chain of an EER file into an :class:`EERLayout`."""
+def read_layout(path: str | os.PathLike, data: np.ndarray | None = None) -> EERLayout:
+    """Parse the IFD chain of an EER file into an `EERLayout`.
+
+    ``data`` is the whole file, if it is in memory already, followed by the
+    padding of ``_io``; it is kept in the layout.
+    """
     path = os.fspath(path)
+    if data is not None:
+        from ._io import PAD
+
+        size = len(data) - PAD
+        if size < 16:
+            raise EERFormatError(f"{path} is too small to be a TIFF file")
+        layout = _read_layout(path, size, _Reader(memoryview(data)[:size]))
+        layout.data = data
+        return layout
     with open(path, "rb") as fh:
         size = os.fstat(fh.fileno()).st_size
         if size < 16:

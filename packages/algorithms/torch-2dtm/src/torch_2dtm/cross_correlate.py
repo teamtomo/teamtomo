@@ -68,9 +68,9 @@ def match_template_dft_2d(
     Returns
     -------
     torch.Tensor
-        Cross-correlation of the image with the template volume for each
-        orientation and defocus value. Will have shape
-        (orientations, defocus_batch, H, W).
+        `(..., b, h_im, w_im)` cross-correlation of the image with the
+        template projection for each filter (leading dimensions of `filters`,
+        e.g. defocus values) and orientation `b`.
     """
     # Grab relevant dimensions. The template volume is cubic, so its real space
     # width equals its height (which can't be recovered from the rfft width alone).

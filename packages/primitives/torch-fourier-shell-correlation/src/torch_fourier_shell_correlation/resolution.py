@@ -12,7 +12,7 @@ def fsc_frequencies(
     """Spatial frequency of each shell of an FRC/FSC curve.
 
     Shell ``k`` is at ``k / (sidelength * pixel_spacing)``, matching the shells of
-    :func:`fourier_ring_correlation` and :func:`fourier_shell_correlation`.
+    `fourier_ring_correlation` and `fourier_shell_correlation`.
 
     Parameters
     ----------
@@ -52,7 +52,7 @@ def fsc_resolution(
     Parameters
     ----------
     fsc_curve: torch.Tensor
-        ``(n_shells, )`` FRC/FSC curve, e.g. from :func:`fourier_shell_correlation`.
+        ``(n_shells, )`` FRC/FSC curve, e.g. from `fourier_shell_correlation`.
     pixel_spacing: float
         Pixel spacing in Ångströms.
     threshold: float

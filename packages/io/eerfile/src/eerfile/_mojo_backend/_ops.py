@@ -16,7 +16,7 @@ import torch
 from ._kernels import cpu_kernels, device_session, gpu_kernels
 
 # output dtypes the CPU kernel writes directly -> kernel code (`OUT_*` in
-# _mojo/eer_decode.mojo). It adds each event into the output, so these are the
+# _mojo/eer_decode.mojo). It adds 8-bit counts into the output, so these are the
 # dtypes whose sums match the reference's (exact, or wrapping as its integer
 # conversion does); any other dtype (float16, which stops counting at 2048,
 # bool, float64, ...) is rendered as int32 counts and converted.
@@ -28,9 +28,10 @@ OUT_DTYPES: dict[torch.dtype, int] = {
     torch.float32: 4,
 }
 
-# bytes of output a CPU work item accumulates into (one band of one group):
-# small enough to stay in the core's cache while the group's frames are added
-_CPU_BAND_BYTES = 256 * 1024
+# output pixels a CPU work item accumulates into (one band of one group), in one
+# byte each: few enough to stay in the core's cache while the group's frames are
+# added
+_CPU_BAND_PIXELS = 64 * 1024
 # sensor pixels a GPU thread decodes (one band of one frame): ~60 events at
 # typical doses, and few enough checkpoints (8 bytes per band and frame)
 _GPU_BAND_SENSOR_PIXELS = 4096
@@ -127,7 +128,7 @@ def render_cpu(
 ) -> np.ndarray:
     """Decode on CPU into ``out`` (contiguous, CPU); returns per-frame event counts.
 
-    ``p.band`` is chosen by the caller (see :func:`params`).
+    ``p.band`` is chosen by the caller (see `params`).
     """
     table = np.ascontiguousarray(table, dtype=np.int64)
     group_offsets = np.ascontiguousarray(group_offsets, dtype=np.int64)
@@ -147,10 +148,9 @@ def render_cpu(
     return status
 
 
-def cpu_band_pixels(dtype: torch.dtype) -> int:
-    """Output pixels per CPU work item for ``dtype``."""
-    itemsize = torch.empty((), dtype=dtype).element_size()
-    return _CPU_BAND_BYTES // itemsize
+def cpu_band_pixels(width: int, factors: tuple[int, int]) -> int:
+    """Output pixels per CPU band: whole sensor rows, as the kernel requires."""
+    return max(_CPU_BAND_PIXELS, width * factors[0] * factors[1])
 
 
 def gpu_band_pixels(factors: tuple[int, int]) -> int:
@@ -191,7 +191,7 @@ def render_gpu(
 ) -> None:
     """The render pass on ``out.device`` (CUDA / MPS); all tensors there.
 
-    ``out`` (int32 or float32, see :data:`GPU_DTYPES`) must be zeroed.
+    ``out`` (int32 or float32, see `GPU_DTYPES`) must be zeroed.
     """
     from ._gpu import device_index, prepare_launch
 

@@ -366,6 +366,104 @@ class TestPackageImports:
             assert export in etomofiles.__all__
 
 
+TS_001 = Path(__file__).parent.parent / "test_data" / "TS_001"
+
+
+class TestWrite:
+    """Test writing files, and making the transforms to write."""
+
+    def test_same_bytes_as_imod(self, tmp_path):
+        """Files read and written again are the same as those IMOD wrote."""
+        out = tmp_path / "out"
+        for suffix in (".tlt", ".xtilt"):
+            etomofiles.write_tlt(out, read_tlt(TS_001 / f"TS_001{suffix}"))
+            assert out.read_bytes() == (TS_001 / f"TS_001{suffix}").read_bytes()
+
+        file = TS_001 / "TS_001.xf"
+        etomofiles.write_xf(out, read_xf(file))
+        assert out.read_bytes() == file.read_bytes()
+        for yx in (False, True):
+            etomofiles.write_xf(out, etomofiles.df_to_xf(file, yx=yx), yx=yx)
+            assert out.read_bytes() == file.read_bytes()
+
+    def test_images_without_transform_get_identity(self, tmp_path):
+        xf = np.array([[[0.0, 1.0, 5.0], [-1.0, 0.0, 6.0]], np.eye(2, 3) * 2])
+        etomofiles.write_xf(tmp_path / "a.xf", xf, idx_tilt=[3, 1], n_images=5)
+        expected = np.tile(np.eye(2, 3), (5, 1, 1))
+        expected[[3, 1]] = xf
+        np.testing.assert_array_equal(etomofiles.df_to_xf(tmp_path / "a.xf"), expected)
+
+    @pytest.mark.parametrize(
+        ("xf", "kwargs", "match"),
+        [
+            (np.zeros((2, 3)), {}, "shape"),
+            (np.zeros((4, 3, 2)), {}, "shape"),
+            (np.full((1, 6), np.nan), {}, "NaN"),
+            (np.zeros((2, 6)), {"idx_tilt": [0, 1]}, "together"),
+            (np.zeros((2, 6)), {"n_images": 2}, "together"),
+            (np.zeros((2, 6)), {"idx_tilt": [0], "n_images": 2}, "2 transforms"),
+            (np.zeros((2, 6)), {"idx_tilt": [1, 1], "n_images": 2}, "duplicates"),
+            (np.zeros((2, 6)), {"idx_tilt": [0, 2], "n_images": 2}, "between"),
+            (np.zeros((2, 6)), {"idx_tilt": [-1, 0], "n_images": 2}, "between"),
+        ],
+    )
+    def test_bad_xf_is_not_written(self, tmp_path, xf, kwargs, match):
+        with pytest.raises(ValueError, match=match):
+            etomofiles.write_xf(tmp_path / "a.xf", xf, **kwargs)
+        assert not (tmp_path / "a.xf").exists()
+
+    @pytest.mark.parametrize("angles", [[1.0, np.nan], [[1.0, 2.0]]])
+    def test_bad_tlt_is_not_written(self, tmp_path, angles):
+        with pytest.raises(ValueError, match="angles"):
+            etomofiles.write_tlt(tmp_path / "a.tlt", angles)
+        assert not (tmp_path / "a.tlt").exists()
+
+    def test_alignment_convention(self):
+        """The point at the shifts goes to the centre and the tilt axis to y."""
+        rotation, shift = 84.0, np.array([30.0, -12.0])
+        ((matrix, translation),) = [
+            (m[:, :2], m[:, 2]) for m in etomofiles.alignment_to_xf(rotation, [shift])
+        ]
+        # counterclockwise from y, with x to the right and y up
+        axis = np.array([-np.sin(np.deg2rad(84)), np.cos(np.deg2rad(84))])
+        np.testing.assert_allclose(matrix @ shift + translation, 0, atol=1e-12)
+        np.testing.assert_allclose(
+            matrix @ (shift + axis) + translation, [0, 1], atol=1e-12
+        )
+
+    @pytest.mark.parametrize("yx", [False, True])
+    def test_alignment_round_trip(self, yx):
+        rng = np.random.default_rng(0)
+        rotation, shifts = rng.uniform(-180, 180, 9), rng.normal(size=(9, 2)) * 100
+        xf = etomofiles.alignment_to_xf(rotation, shifts, yx=yx)
+        rotation_out, shifts_out = etomofiles.xf_to_alignment(xf, yx=yx)
+        np.testing.assert_allclose(rotation_out, rotation)
+        np.testing.assert_allclose(shifts_out, shifts)
+
+    def test_alignment_yx_is_the_same_transform(self):
+        shifts = np.array([[30.0, -12.0], [1.0, 2.0]])
+        xy = etomofiles.alignment_to_xf(84.0, shifts)
+        yx = etomofiles.alignment_to_xf(84.0, shifts[:, ::-1], yx=True)
+        np.testing.assert_allclose(yx, xy[:, ::-1, [1, 0, 2]])
+
+    def test_alignment_of_imod_file(self):
+        """IMOD's matrices are rotations close to the nominal tilt axis (83.9)."""
+        xf = etomofiles.df_to_xf(TS_001 / "TS_001.xf")
+        rotation, shifts = etomofiles.xf_to_alignment(xf)
+        np.testing.assert_allclose(rotation, 84.1, atol=0.2)
+        np.testing.assert_allclose(
+            etomofiles.alignment_to_xf(rotation, shifts), xf, atol=1e-5
+        )
+
+    def test_magnification_does_not_change_alignment(self):
+        """The rotation and shifts are those of the matrix without its scale."""
+        shifts = np.array([[30.0, -12.0]])
+        xf = etomofiles.alignment_to_xf(84.0, shifts) * 1.05
+        rotation_out, shifts_out = etomofiles.xf_to_alignment(xf)
+        np.testing.assert_allclose(rotation_out, 84.0)
+        np.testing.assert_allclose(shifts_out, shifts)
+
+
 class TestRealDataIntegration:
     """Integration tests using real etomo data files."""
 

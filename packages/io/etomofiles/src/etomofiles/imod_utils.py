@@ -209,3 +209,75 @@ def df_to_xf(
 
     # Reshape to (n, 2, 3)
     return reordered.reshape(n_tilts, 2, 3)
+
+
+def alignment_to_xf(
+    rotation: float | np.ndarray, shifts: np.ndarray, yx: bool = False
+) -> np.ndarray:
+    """Make xf matrices from in-plane rotations and shifts.
+
+    The matrices align the images: they move the point at `shifts` to the centre
+    of the image and rotate the tilt axis onto the y axis.
+
+    Parameters
+    ----------
+    rotation : float or np.ndarray
+        Angle of the tilt axis in degrees, counterclockwise from the y axis (x to
+        the right, y up) as in IMOD: one for all images or `(n, )`.
+    shifts : np.ndarray
+        `(n, 2)` position in each raw image of the point that is moved to the
+        centre, in pixels from the centre of the image. These are `TX` and `TY` in
+        AreTomo `.aln` files, and `TiltSeries.sample_translations` of
+        `torch-tilt-series` divided by the pixel spacing (with `yx=True`).
+    yx : bool, default False
+        Order of the coordinates of `shifts` and of the matrices:
+        - False: [[A11, A12, DX], [A21, A22, DY]] (xy convention)
+        - True:  [[A22, A21, DY], [A12, A11, DX]] (yx convention)
+
+    Returns
+    -------
+    np.ndarray
+        Transformation matrices with shape `(n, 2, 3)`, in the order set by `yx`.
+    """
+    shifts = np.asarray(shifts, dtype=float)
+    if shifts.ndim != 2 or shifts.shape[1] != 2:
+        raise ValueError(f"shifts must have shape (n, 2), got {shifts.shape}")
+    theta = np.deg2rad(np.broadcast_to(rotation, len(shifts)).astype(float))
+    cos, sin = np.cos(theta), np.sin(theta)
+    # A12 and A21 have opposite signs, so swapping x and y negates the sine
+    sin = -sin if yx else sin
+    matrices = np.stack([cos, sin, -sin, cos], axis=-1).reshape(-1, 2, 2)
+    translations = -np.einsum("nij,nj->ni", matrices, shifts)
+    return np.concatenate([matrices, translations[..., None]], axis=-1)
+
+
+def xf_to_alignment(xf: np.ndarray, yx: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """Get in-plane rotations and shifts from xf matrices.
+
+    This is the inverse of `alignment_to_xf`. An `.xf` file can also have a change
+    of magnification or a stretch. These are not returned: the rotation is then
+    the one closest to the matrix. The shifts are exact in all cases.
+
+    Parameters
+    ----------
+    xf : np.ndarray
+        Transformation matrices with shape `(n, 2, 3)`, as returned by `df_to_xf`.
+    yx : bool, default False
+        Whether the matrices, and so the returned shifts, are in yx order.
+
+    Returns
+    -------
+    rotation : np.ndarray
+        `(n, )` angles of the tilt axis in degrees, from -180 to 180.
+    shifts : np.ndarray
+        `(n, 2)` shifts in pixels. See `alignment_to_xf` for both conventions.
+    """
+    xf = np.asarray(xf, dtype=float)
+    if xf.ndim != 3 or xf.shape[1:] != (2, 3):
+        raise ValueError(f"xf must have shape (n, 2, 3), got {xf.shape}")
+    matrices, translations = xf[..., :2], xf[..., 2:]
+    sin = matrices[:, 0, 1] - matrices[:, 1, 0]
+    cos = matrices[:, 0, 0] + matrices[:, 1, 1]
+    rotation = np.rad2deg(np.arctan2(-sin if yx else sin, cos))
+    shifts = -np.linalg.solve(matrices, translations)[..., 0]
+    return rotation, shifts

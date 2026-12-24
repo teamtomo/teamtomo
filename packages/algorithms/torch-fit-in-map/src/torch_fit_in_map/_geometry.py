@@ -23,7 +23,7 @@ def simulation_box_center_zyx(
 
 
 def _crop_or_pad_start(current: int, target: int) -> int:
-    """Source index of output voxel 0 after :func:`crop_or_pad_to_shape`, per axis.
+    """Source index of output voxel 0 after `crop_or_pad_to_shape`, per axis.
 
     A crop keeps ``target`` voxels starting at ``(current - target) // 2``.  A pad
     puts ``(target - current) // 2`` zeros in front, so output voxel 0 lies that
@@ -38,7 +38,7 @@ def crop_start_zyx(sim_box_size: int, box_shape: tuple[int, int, int]) -> torch.
     """Offsets from a cubic simulation volume to it cropped or padded to ``box_shape``.
 
     A simulation voxel ``p`` lands at ``p - crop_start`` after
-    :func:`crop_or_pad_to_shape`.  The offset is negative along axes where the
+    `crop_or_pad_to_shape`.  The offset is negative along axes where the
     simulation box is smaller than ``box_shape`` and gets zero-padded.
     """
     return torch.tensor(
@@ -48,7 +48,7 @@ def crop_start_zyx(sim_box_size: int, box_shape: tuple[int, int, int]) -> torch.
 
 
 def crop_start_xyz(sim_box_size: int, box_shape: tuple[int, int, int]) -> torch.Tensor:
-    """:func:`crop_start_zyx` in XYZ order (for Cartesian coordinate columns)."""
+    """`crop_start_zyx` in XYZ order (for Cartesian coordinate columns)."""
     return crop_start_zyx(sim_box_size, box_shape).flip(0)
 
 
@@ -69,6 +69,6 @@ def coords_xyz_from_simulation_voxels(
     box_size: int,
     pixel_size: float,
 ) -> torch.Tensor:
-    """Invert :func:`coords_xyz_to_simulation_voxels`."""
+    """Invert `coords_xyz_to_simulation_voxels`."""
     box_centre = simulation_box_center_angstroms(box_size, pixel_size)
     return coords_vox_xyz * pixel_size + centroid_xyz - box_centre

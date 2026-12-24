@@ -3,18 +3,18 @@
 A TeamTomo package with Mojo kernels falls back to its pure-torch backend when
 the kernels can't be used: the default ``auto`` backend keeps every function
 working. That costs a lot of speed and memory, so it must never happen
-silently. :func:`report_fallback` (one per package, per kind of kernels and per
+silently. `report_fallback` (one per package, per kind of kernels and per
 process) classifies why the kernels are missing -- the platform, the
 installation, the compiler, the GPU, the process -- and warns with a
-:class:`MojoFallbackWarning` that says what happened, why, and a fix that works
-on this platform. :func:`report_slow_call` does the same, more briefly, for a
+`MojoFallbackWarning` that says what happened, why, and a fix that works
+on this platform. `report_slow_call` does the same, more briefly, for a
 single call the kernels can't serve (an unsupported dtype, a ``torch.func``
-transform, ...), once per reason, with a :class:`MojoSlowCallWarning`.
+transform, ...), once per reason, with a `MojoSlowCallWarning`.
 
 Two environment variables change what happens:
 
 * ``TEAMTOMO_MOJO_QUIET=1`` -- no warnings;
-* ``TEAMTOMO_MOJO_STRICT=1`` -- raise :class:`MojoFallbackError` instead of
+* ``TEAMTOMO_MOJO_STRICT=1`` -- raise `MojoFallbackError` instead of
   falling back.
 
 The platform facts quoted in the messages come from Modular's documentation
@@ -44,9 +44,9 @@ if TYPE_CHECKING:
 
 Kind = Literal["cpu", "gpu"]
 
-#: Set to 1 to silence every :class:`MojoFallbackWarning`.
+#: Set to 1 to silence every `MojoFallbackWarning`.
 QUIET_ENV = "TEAMTOMO_MOJO_QUIET"
-#: Set to 1 to raise :class:`MojoFallbackError` instead of falling back to torch.
+#: Set to 1 to raise `MojoFallbackError` instead of falling back to torch.
 STRICT_ENV = "TEAMTOMO_MOJO_STRICT"
 
 ISSUES_URL = "https://github.com/teamtomo/teamtomo/issues"
@@ -71,7 +71,7 @@ class MojoFallbackWarning(RuntimeWarning):
 class MojoSlowCallWarning(MojoFallbackWarning):
     """One kind of call runs on the pure-torch backend: the kernels can't serve it.
 
-    A :class:`MojoFallbackWarning`, so that filtering that filters this too.
+    A `MojoFallbackWarning`, so that filtering that filters this too.
     """
 
 
@@ -141,7 +141,7 @@ def _running_under_rosetta() -> bool:
 
 
 def detect_platform() -> Platform:
-    """The :class:`Platform` this process runs on."""
+    """The `Platform` this process runs on."""
     system = platform.system()
     machine = platform.machine().lower() or "unknown"
     if system == "Linux":
@@ -567,13 +567,35 @@ def report_fallback(
 ) -> None:
     """Report that ``package`` falls back to torch because of ``error``.
 
-    Warns a :class:`MojoFallbackWarning` (see :func:`fallback_message`) once
+    Warns a `MojoFallbackWarning` (see `fallback_message`) once
     per process, ``package`` and ``kind``; nothing with ``TEAMTOMO_MOJO_QUIET``
-    set. With ``TEAMTOMO_MOJO_STRICT`` set raises :class:`MojoFallbackError`
+    set. With ``TEAMTOMO_MOJO_STRICT`` set raises `MojoFallbackError`
     instead, every time. ``stacklevel`` counts from the caller, as for
-    :func:`warnings.warn`; by default the warning points at the first frame
+    `warnings.warn`; by default the warning points at the first frame
     outside teamtomo-mojo-utils and the calling package: the user's call.
     ``instead`` names what runs in place of the kernels.
+
+    Parameters
+    ----------
+    package : str
+        Distribution name of the package, e.g. ``"torch-fourier-slice"``.
+    kind : {"cpu", "gpu"}
+        Which kernels failed.
+    error : BaseException
+        Why they can't be used; the message names its cause and a fix.
+    cache_dirs : Iterable[pathlib.Path]
+        Build cache directories of the kernels, listed in the message so they
+        can be cleared.
+    stacklevel : int | None
+        Frame the warning points at, counted from the caller; by default the
+        user's call.
+    instead : str
+        What runs in place of the kernels.
+
+    Raises
+    ------
+    MojoFallbackError
+        With ``TEAMTOMO_MOJO_STRICT`` set.
     """
     if strict():
         raise MojoFallbackError(
@@ -608,9 +630,28 @@ def report_slow_call(
     For the real performance cliffs only: an input the kernels don't take but
     the caller could change (``fix`` says how), or a mode they don't support.
     Warns once per process, ``package`` and ``key`` (the kind of reason);
-    nothing with ``TEAMTOMO_MOJO_QUIET`` set; raises :class:`MojoFallbackError`
+    nothing with ``TEAMTOMO_MOJO_QUIET`` set; raises `MojoFallbackError`
     with ``TEAMTOMO_MOJO_STRICT`` set. ``stacklevel`` as for
-    :func:`report_fallback`.
+    `report_fallback`.
+
+    Parameters
+    ----------
+    package : str
+        Distribution name of the package, e.g. ``"torch-fourier-slice"``.
+    key : str
+        Kind of reason, so each is warned about once per process.
+    reason : str
+        Why the kernels can't serve the call, completing "because ...".
+    fix : str
+        How the caller can avoid the slow path.
+    stacklevel : int | None
+        Frame the warning points at, counted from the caller; by default the
+        user's call.
+
+    Raises
+    ------
+    MojoFallbackError
+        With ``TEAMTOMO_MOJO_STRICT`` set.
     """
     if strict():
         raise MojoFallbackError(slow_call_message(package, reason, fix))

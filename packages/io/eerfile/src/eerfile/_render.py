@@ -1,12 +1,12 @@
 """Decode, render and group-sum EER frames into a torch tensor.
 
-:class:`_Plan` is the engine behind every public reading function. It reads
+`_Plan` is the engine behind every public reading function. It reads
 the frame layout from the TIFF structure (``_tiff``), gets the compressed
 frames into memory (``_io``) and hands them to the Mojo decoder, or to the
 reference decoder (tifffile + imagecodecs) when that can't run.
-:func:`render_groups` streams its groups, ``batch_size`` per launch;
+`render_groups` streams its groups, ``batch_size`` per launch;
 ``read``, ``read_frames`` and ``render`` render all of theirs in one launch
-(:func:`render_groups_from_layout`).
+(`render_groups_from_layout`).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import numpy as np
 import torch
 
 from . import backend as _backend
-from ._io import PAD, FrameData, IOMode, load_frames
+from ._io import FrameData, load_frames, load_layout
 from ._tiff import EERLayout, read_layout
 
 if TYPE_CHECKING:
@@ -26,9 +26,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from ._mojo_backend import _ops
-
-# Where the decoding of an output on a GPU runs (see _decode_on_device).
-DecodeOn = str  # "auto" | "cpu" | "device"
 
 
 def superres_level(factor: int) -> int:
@@ -54,6 +51,21 @@ def group_offsets(n: int, frames_per_group: int, drop_incomplete: bool) -> np.nd
         raise ValueError(f"frames_per_group must be >= 1, got {frames_per_group}")
     n_groups = n // frames_per_group if drop_incomplete else -(-n // frames_per_group)
     return np.minimum(np.arange(n_groups + 1) * frames_per_group, n).astype(np.int64)
+
+
+def open_layout(file: str | os.PathLike, backend: str | None, whole: bool) -> EERLayout:
+    """The layout of ``file``, read whole (``whole``) if the Mojo decoder can run.
+
+    The reference reads the file itself, so a copy would only double the reads
+    and hold the memory; whether the frames suit the Mojo decoder is known only
+    once the TIFF is parsed (`_Plan` then drops the copy).
+    """
+    if whole and _backend.resolve(backend) != "reference":
+        from ._mojo_backend import kernels_available
+
+        if kernels_available("cpu"):
+            return load_layout(file)
+    return read_layout(file)
 
 
 def _use_mojo(name: str, layout: EERLayout, device: torch.device) -> bool:
@@ -83,7 +95,7 @@ def _use_mojo(name: str, layout: EERLayout, device: torch.device) -> bool:
 class _Plan:
     """A validated render of ``frames`` grouped by ``offsets``.
 
-    It settles which decoder runs, where, and into what shape; :meth:`render`
+    It settles which decoder runs, where, and into what shape; `render`
     runs it for some of the groups.
 
     Everything that can fail on the arguments, or warn about a fallback, does
@@ -101,8 +113,6 @@ class _Plan:
         dtype: torch.dtype = torch.float32,
         device: torch.device | str = "cpu",
         backend: str | None = None,
-        io: IOMode = "auto",
-        decode_on: DecodeOn = "auto",
         threads: int | None = None,
     ) -> None:
         self.layout = layout
@@ -116,17 +126,14 @@ class _Plan:
             raise IndexError(f"frame index out of range [0, {layout.n_frames})")
         self.dtype = dtype
         self.device = torch.device(device)
-        self.io = io
         self.threads = threads
         hs, vs = self.factors
         self.plane = (layout.height * vs, layout.width * hs)
         name = _backend.resolve(backend)
         self.mojo = _use_mojo(name, layout, self.device)
-        self.on_gpu = (
-            self.mojo
-            and self.device.type != "cpu"
-            and _decode_on_device(name, self.device, decode_on)
-        )
+        if not self.mojo:
+            layout.data = None  # the reference reads the file itself
+        self.on_gpu = self.mojo and self.device.type != "cpu" and _gpu_usable(name)
 
     @property
     def n_groups(self) -> int:
@@ -155,11 +162,7 @@ class _Plan:
 
         from ._mojo_backend import _ops
 
-        io = self.io
-        # the GPU path uploads one contiguous copy: read it so, not via a mmap
-        data = load_frames(
-            layout, frames, "read" if self.on_gpu and io == "auto" else io
-        )
+        data = load_frames(layout, frames)
         if self.on_gpu:
             p = _ops.params(
                 n_frames=len(frames),
@@ -203,7 +206,7 @@ def render_groups_from_layout(
     """All groups in one launch, into ``out`` or a new tensor.
 
     Group ``g`` = sum of ``frames[offsets[g]:offsets[g + 1]]`` (frame
-    indices); ``kwargs`` as :class:`_Plan`.
+    indices); ``kwargs`` as `_Plan`.
     """
     plan = _Plan(layout, frames, offsets, **kwargs)
     return plan.render(0, plan.n_groups, out)
@@ -244,7 +247,7 @@ def _render_on_cpu(
             bits=(layout.skipbits, layout.horzbits, layout.vertbits),
             factors=factors,
             dtype=dst.dtype,
-            band_pixels_out=_ops.cpu_band_pixels(dst.dtype),
+            band_pixels_out=_ops.cpu_band_pixels(layout.width, factors),
             zero_output=True,
             threads=threads,
         )
@@ -273,20 +276,11 @@ def _render_on_cpu(
         target[g0:g1].copy_(counts)
 
 
-def _decode_on_device(name: str, device: torch.device, decode_on: DecodeOn) -> bool:
-    """Whether to decode on ``device`` (a GPU) rather than on the CPU.
-
-    "auto" decodes on the GPU whenever its kernels load: measured on an Apple
-    M4 Pro it beats decoding on the CPU and copying at every super-resolution
-    (README); on CUDA it also avoids moving 10-200x more bytes over PCIe.
-    """
-    if decode_on not in ("auto", "cpu", "device"):
-        raise ValueError(f"decode_on must be 'auto', 'cpu' or 'device': {decode_on}")
-    if decode_on == "cpu":
-        return False
+def _gpu_usable(name: str) -> bool:
+    """Whether the GPU kernels load (raises if ``name`` requires them)."""
     from ._mojo_backend import kernels_available, load_error, report_fallback
 
-    if name == "mojo" or decode_on == "device":
+    if name == "mojo":
         error = load_error("gpu")
         if error is not None:
             raise error
@@ -317,8 +311,7 @@ def _render_on_device(
         acc = torch.zeros(shape, dtype=acc_dtype, device=device)
     if p.n_frames == 0:
         return acc if out is None else out.copy_(acc)
-    host_buffer = _compact(data)
-    checkpoints, _ = _ops.index_cpu(host_buffer, data.table(), frames, p)
+    checkpoints, _ = _ops.index_cpu(data.buffer, data.table(), frames, p)
     frame_group = np.repeat(
         np.arange(len(offsets) - 1, dtype=np.int64), np.diff(offsets)
     )
@@ -326,7 +319,7 @@ def _render_on_device(
     # source (a temporary here) is gone, on MPS. On CUDA the bulk of the bytes
     # go through pinned memory, copied on torch's stream (ordered with the
     # launch, which is enqueued on that stream too).
-    host = torch.from_numpy(host_buffer)
+    host = torch.from_numpy(data.buffer)
     pinned = device.type == "cuda"
     if pinned:
         host = host.pin_memory()
@@ -338,21 +331,6 @@ def _render_on_device(
     if out is not None:
         return out if acc is out else out.copy_(acc)
     return acc if acc.dtype == dtype else acc.to(dtype)
-
-
-def _compact(data: FrameData) -> np.ndarray:
-    """The bytes the frames span (plus padding), rebasing ``data`` onto them."""
-    lo = int(data.offsets.min())
-    hi = int((data.offsets + data.nbytes).max())
-    if lo == 0 and len(data.buffer) == hi + PAD:
-        return data.buffer
-    buf = np.empty(hi - lo + PAD, dtype=np.uint8)
-    buf[: hi - lo] = data.buffer[lo:hi]
-    buf[hi - lo :] = 0
-    data.buffer = buf
-    data.offsets = data.offsets - lo
-    data.keepalive = None
-    return buf
 
 
 # bytes of frames the reference decodes at once (bounds its memory)
@@ -439,6 +417,18 @@ class GroupIterator(Iterator[torch.Tensor]):
     ``out``, each launch renders straight into its slice of ``out`` and the
     iterator yields views of ``out``. ``len()`` is the number of groups,
     ``shape`` that of the whole stack.
+
+    Made by `render_groups` and `render_frame_groups`, not constructed
+    directly.
+
+    Parameters
+    ----------
+    plan: _Plan
+        The groups to render, and how.
+    batch_size: int or None
+        Groups each launch renders; ``None`` renders all at once.
+    out: torch.Tensor or None
+        Optional tensor of the iterator's ``shape`` to render every group into.
     """
 
     def __init__(
@@ -478,6 +468,8 @@ class GroupIterator(Iterator[torch.Tensor]):
             else:
                 self._batch = self._plan.render(g0, g1, self._out[g0:g1])
             self._next_group = g1
+            if g1 == self._plan.n_groups:
+                self._plan.layout.data = None  # the file's bytes: no more launches
             self._i = 0
         group = self._batch[self._i]
         self._i += 1
@@ -498,8 +490,6 @@ def render_groups(
     dtype: torch.dtype = torch.float32,
     device: torch.device | str = "cpu",
     backend: str | None = None,
-    io: IOMode = "auto",
-    decode_on: DecodeOn = "auto",
     threads: int | None = None,
     out: torch.Tensor | None = None,
 ) -> GroupIterator:
@@ -551,18 +541,12 @@ def render_groups(
         overflow, as the reference does; ``float16`` is exact up to 2048 counts
         per pixel and rounds above.
     device: torch.device or str
-        Device of the output. On a GPU the frames are decoded there by default.
+        Device of the output, where the frames are decoded too. (Without usable
+        GPU kernels, a GPU output is decoded on the CPU and copied.)
     backend: str
         ``"auto"``, ``"mojo"`` or ``"reference"``; overrides
-        :func:`eerfile.set_backend` for this call (it is resolved when you call
+        `eerfile.set_backend` for this call (it is resolved when you call
         this function, not as you iterate).
-    io: str
-        How the compressed frames are read: ``"auto"``, ``"mmap"``, ``"read"``
-        or ``"pread"`` (see ``eerfile._io``).
-    decode_on: str
-        For a GPU ``device``: ``"auto"`` / ``"device"`` decode on the GPU from
-        the uploaded compressed frames, ``"cpu"`` decodes on the CPU and copies
-        the output to the GPU.
     threads: int
         Most CPU threads to use (default: ``torch.get_num_threads()``).
     out: torch.Tensor
@@ -576,7 +560,8 @@ def render_groups(
         ``len(groups)`` tensors of shape ``(height * s, width * s)``, with
         ``s = super_resolution``; ``groups.shape`` is that of the whole stack.
     """
-    layout = read_layout(file)
+    # every frame is used: read the file at once
+    layout = open_layout(file, backend, whole=start <= 0 and stop is None)
     stop = layout.n_frames if stop is None else min(stop, layout.n_frames)
     start = max(0, start)
     frames = np.arange(start, max(start, stop), dtype=np.int64)
@@ -590,8 +575,6 @@ def render_groups(
         dtype=dtype,
         device=device,
         backend=backend,
-        io=io,
-        decode_on=decode_on,
         threads=threads,
     )
     return GroupIterator(plan, batch_size, out)
@@ -620,12 +603,52 @@ def render_frame_groups(
     dtype: torch.dtype = torch.float32,
     device: torch.device | str = "cpu",
     backend: str | None = None,
-    io: IOMode = "auto",
-    decode_on: DecodeOn = "auto",
     threads: int | None = None,
     out: torch.Tensor | None = None,
 ) -> GroupIterator:
-    """Like :func:`render_groups`, with explicit frame indices per group."""
+    """Like `render_groups`, with explicit frame indices per group.
+
+    Parameters
+    ----------
+    file: os.PathLike
+        The EER file.
+    groups: Sequence[Sequence[int]]
+        EER frame indices summed into each output image, one sequence per
+        group. Groups may differ in size.
+    super_resolution: int
+        1 renders on the sensor pixels; 2 or 4 also use the sub-pixel position
+        of each event (output 2x or 4x larger along each axis). Capped per axis
+        at the sub-pixel resolution of the file (4 for Falcon 4 / 4i).
+    batch_size: int or None
+        Groups each launch renders (default 8); ``None`` renders all at once.
+        Larger batches are faster on a GPU at 1x (up to 1.4x on an M4 Pro),
+        barely on the CPU, and hold ``batch_size`` groups (two launches' worth
+        while the next launch runs, if you keep the last group).
+    dtype: torch.dtype
+        Output dtype: ``torch.float32`` (default), ``float16``, ``int32``,
+        ``int16``, ``uint16``, ``uint8`` or any other torch dtype; the counts
+        are converted as torch converts integers. Integer outputs wrap on
+        overflow, as the reference does; ``float16`` is exact up to 2048 counts
+        per pixel and rounds above.
+    device: torch.device or str
+        Device of the output. On a GPU the frames are decoded there by default.
+    backend: str
+        ``"auto"``, ``"mojo"`` or ``"reference"``; overrides
+        `eerfile.set_backend` for this call (it is resolved when you call
+        this function, not as you iterate).
+    threads: int
+        Most CPU threads to use (default: ``torch.get_num_threads()``).
+    out: torch.Tensor
+        Optional tensor to render every group into: contiguous, of the
+        iterator's ``shape``, ``dtype`` and ``device``. The iterator then
+        yields views of it, each filled when it is yielded.
+
+    Returns
+    -------
+    groups: GroupIterator
+        ``len(groups)`` tensors of shape ``(height * s, width * s)``, with
+        ``s = super_resolution``; ``groups.shape`` is that of the whole stack.
+    """
     frames, offsets = frame_group_offsets(groups)
     plan = _Plan(
         read_layout(file),
@@ -635,8 +658,6 @@ def render_frame_groups(
         dtype=dtype,
         device=device,
         backend=backend,
-        io=io,
-        decode_on=decode_on,
         threads=threads,
     )
     return GroupIterator(plan, batch_size, out)

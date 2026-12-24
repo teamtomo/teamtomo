@@ -7,12 +7,16 @@ TiltSeries points to, via mrcfile.
 """
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
 from torch_cubic_spline_grids import CubicBSplineGrid2d
 
 from torch_tilt_series.tilt_series import LocalShiftFn, TiltSeries, _writable
+
+if TYPE_CHECKING:
+    from alnfile.data_model import AlnData
 
 
 def from_aretomo_output(
@@ -21,8 +25,37 @@ def from_aretomo_output(
     image_path: Path | str | None = None,
     device: torch.device | str = "cpu",
 ) -> TiltSeries:
-    """Initialize TiltSeries from an AreTomo .aln file."""
+    """Initialize TiltSeries from an AreTomo .aln file.
+
+    Tilt angles (`tilt` column) and per-tilt tilt axis angles (`rot` column)
+    are taken as-is, in degrees. The `tx`, `ty` shifts (pixels) are reordered
+    to yx and multiplied by `pixel_spacing` to give `sample_translations` in
+    Angstroms. Only the images listed in the .aln file are kept, not the ones
+    AreTomo rejected as dark. `image_indices` is their 0-based index in the raw
+    stack, whichever way the AreTomo version that wrote the file numbered them in
+    its `SEC` column.
+
+    Parameters
+    ----------
+    aln_path : Path | str
+        Path to the AreTomo `.aln` alignment file.
+    pixel_spacing : float
+        Pixel size of the raw tilt images, in Angstroms. Used to convert the
+        alignment shifts from pixels to Angstroms and stored on the result.
+    image_path : Path | str | None
+        Path to the raw tilt stack. Defaults to `aln_path` with its suffix
+        replaced by `.mrc`. The file is not opened here.
+    device : torch.device | str
+        Device on which the geometry tensors are stored. Default `"cpu"`.
+
+    Returns
+    -------
+    tilt_series : TiltSeries
+        Tilt series with identity `sample2levelled`/`levelled2tomo` and
+        `x_tilts` of 0.
+    """
     import alnfile
+    from alnfile.data_model import AlnData
 
     aln_path = Path(aln_path)
     df = alnfile.read(aln_path)
@@ -37,17 +70,37 @@ def from_aretomo_output(
     # Convert shifts from pixels to Angstroms
     corrected_shifts_yx_ang = corrected_shifts_yx * pixel_spacing
 
-    # Valid tilt indices into the raw (unfiltered) tilt stack, 0-indexed.
-    idx_valid = df["sec"].values - 1
     return TiltSeries(
         tilt_angles=df["tilt"].to_numpy(),
         tilt_axis_angle=df["rot"].to_numpy(),
         sample_translations=corrected_shifts_yx_ang,
         image_path=image_path,
-        image_indices=idx_valid,
+        image_indices=_raw_image_indices(AlnData.from_file(aln_path)),
         pixel_spacing=pixel_spacing,
         device=device,
     )
+
+
+def _raw_image_indices(aln: "AlnData") -> np.ndarray:
+    """0-based index in the raw tilt stack of each image kept in an .aln file.
+
+    What `SEC` counts depends on the AreTomo version: images of the raw stack, from
+    0 (AreTomo2) or from 1 (AreTomo3 2.0.7 and later), or only the kept images
+    (AreTomo3 1.0.10 to 2.0.6). The dark images are always listed by their number
+    in the raw stack, counted from the same number as `SEC`.
+    """
+    sec = np.array([tilt.sec for tilt in aln.GlobalAlignments])
+    dark_sec = np.array([dark.val2 for dark in aln.DarkFrames], dtype=int)
+    first = 0 if 0 in sec or 0 in dark_sec else 1
+
+    # A raw image is either kept or dark, so an overlap means SEC counts the kept
+    # images. The versions that do this write the raw stack in tilt order, which is
+    # the order of the dark images' `section_idx`.
+    if np.isin(sec, dark_sec).any():
+        dark_indices = [dark.section_idx for dark in aln.DarkFrames]
+        kept_indices = np.setdiff1d(np.arange(aln.RawSize[2]), dark_indices)
+        return kept_indices[sec - first]
+    return sec - first
 
 
 def from_etomo_directory(
@@ -55,7 +108,40 @@ def from_etomo_directory(
     pixel_spacing: float,
     device: torch.device | str = "cpu",
 ) -> TiltSeries:
-    """Initialize TiltSeries from an ETOMO directory."""
+    """Initialize TiltSeries from an ETOMO directory.
+
+    Reads the IMOD alignment files with `etomofiles` and drops excluded views.
+    The IMOD `.xf` transforms (which map images back to the aligned frame) are
+    inverted to this package's forward model. They give both the per-view
+    `tilt_axis_angle` and the shifts, which are converted from pixels to
+    Angstroms; the nominal tilt axis in the `.edf` is not used. The global
+    `XAXISTILT` (sign flipped to match this package's `Rx` convention) is added
+    to the per-view x-tilts; if all views then share one value it is stored as a
+    scalar. The raw stack path is resolved relative to `etomo_dir` unless
+    absolute.
+
+    Parameters
+    ----------
+    etomo_dir : Path | str
+        Path to the ETOMO project directory.
+    pixel_spacing : float
+        Pixel size of the raw tilt images, in Angstroms. Used to convert the
+        alignment shifts from pixels to Angstroms and stored on the result.
+    device : torch.device | str
+        Device on which the geometry tensors are stored. Default `"cpu"`.
+
+    Returns
+    -------
+    tilt_series : TiltSeries
+        Tilt series for the non-excluded views, with identity
+        `sample2levelled`/`levelled2tomo`.
+
+    Raises
+    ------
+    ValueError
+        If a non-excluded view has no `.xf` transform, because the file is missing
+        or has too few lines.
+    """
     import etomofiles
 
     etomo_dir = Path(etomo_dir)
@@ -65,6 +151,13 @@ def from_etomo_directory(
     # df_to_xf(df, yx=True) returns (n_tilts, 2, 3) array
     # Each matrix is [[A22, A21, DY], [A12, A11, DX]] (ready for torch-tomogram yz)
     xf = etomofiles.df_to_xf(df, yx=True)
+    views_without_xf = df["idx_tilt"][np.isnan(xf).any(axis=(1, 2))] + 1
+    if len(views_without_xf) > 0:
+        raise ValueError(
+            f"{etomo_dir} has no .xf transform for view(s) "
+            f"{', '.join(map(str, views_without_xf))} -> finish the alignment in "
+            "etomo, or exclude these views."
+        )
     m, shifts = xf[:, :, :2], xf[:, :, 2]
     # Convert IMOD's backward projection model to this package's forward model
     # (scope2detector, see TiltSeries docstring).
@@ -83,6 +176,9 @@ def from_etomo_directory(
     #  Negate shifts for forward projection model
     corrected_shifts = -np.einsum("nji,nj->ni", m, shifts)
     corrected_shifts = np.ascontiguousarray(corrected_shifts)
+
+    # The .xf rotation takes the tilt axis to y: A11 = cos(angle), A12 = sin(angle)
+    tilt_axis_angle = np.rad2deg(np.arctan2(m[:, 1, 0], m[:, 1, 1]))
 
     # Convert shifts from pixels to Angstroms
     corrected_shifts_ang = corrected_shifts * pixel_spacing
@@ -109,7 +205,7 @@ def from_etomo_directory(
     # reframing sets `ts.sample2levelled`/`ts.levelled2tomo` afterwards.
     return TiltSeries(
         tilt_angles=df["tlt"].to_numpy(),
-        tilt_axis_angle=df["tilt_axis_angle"].to_numpy(),
+        tilt_axis_angle=tilt_axis_angle,
         sample_translations=corrected_shifts_ang,
         x_tilts=x_tilts,
         image_path=tilt_stack_path,
@@ -267,6 +363,25 @@ def load_tilt_series_images(
     central-crop normalization and background subtraction used elsewhere in
     teamtomo, and `torch_tilt_series.preprocessing` for a full preprocessing
     pipeline built on top of those.
+
+    Parameters
+    ----------
+    tilt_series : TiltSeries
+        Tilt series whose `image_path` (and optionally `image_indices`)
+        locate the images.
+    device : torch.device | str | None
+        Device for the returned tensor. Defaults to `tilt_series.device`.
+
+    Returns
+    -------
+    images : torch.Tensor
+        `(n_tilts, h, w)` float32 tilt images, ordered to match the tilt
+        series (or the full stack if `image_indices` is None).
+
+    Raises
+    ------
+    ValueError
+        If `tilt_series.image_path` is not set.
     """
     import mrcfile
 

@@ -1,9 +1,12 @@
 # --- Testing workflow for all packages in workspace ---
 #
-# This CI workflow runs on pushes to the main branch, pull requests, and on a schedule (weekly).
-# It tests the entire package leveraging the uv workspace to recursively run tests across all
-# known packages and across multiple Python versions (3.12, 3.13, 3.14). Not 3.11: the
-# workspace lock starts at 3.12 (torch-local-resolution requires it), see #216.
+# This CI workflow runs on pushes to the main branch, pull requests, and nightly. The nightly
+# run (and a manual one) also runs the tests marked slow, which download models and data.
+# A pull request tests only the packages it changes, the packages that depend on them and
+# the root tests/ (.github/scripts/affected_packages.py), or nothing if it changes only docs
+# or other workflows; every other run tests every package. Each run tests the lowest and
+# highest supported Python, the versions between rarely breaking on their own. In the
+# matrix below scripts/nep29.py raises the lowest; a new Python is added by hand.
 # NOTE: Deployment is handled by the separate deploy.yaml workflow triggered on package
 # tags; this CI workflow only runs tests and does not publish packages.
 
@@ -15,10 +18,12 @@ on:
   pull_request:
   workflow_dispatch:
   schedule:
-    - cron: "0 0 * * 0"
+    - cron: "0 3 * * *"
 
+# Keyed on the event too, so the long nightly run and pushes to main never cancel
+# each other; a new push still cancels the older push run on the same ref.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,41 +33,64 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      # mypy targets the Python it runs on: use the lowest supported one.
       - uses: actions/setup-python@v7.1.0
+        id: python
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
       - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
-          cache-dependency-glob: |
-            **/pyproject.toml
-            uv.lock
+          enable-cache: false
 
-      - name: Install all workspace dependencies
-        run: uv sync --all-packages --group dev --locked
-
+      # Keyed on the exact Python: pre-commit rebuilds the hook environments when it
+      # changes, and a cache hit never saves the rebuilt ones.
       - name: Cache pre-commit environments
         uses: actions/cache@v6
         with:
           path: ~/.cache/pre-commit
-          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+          key: pre-commit-py${{ steps.python.outputs.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
 
       # Runs the same hooks as `pre-commit install` locally (ruff, ruff-format,
-      # mypy, validate-pyproject, typos), via the project's own uv environment
-      # so mypy can resolve cross-package imports.
+      # mypy, validate-pyproject, typos). Each hook runs in its own pre-commit
+      # environment and never sees the workspace, so it is not installed here.
+      # mypy therefore treats torch and the other packages as Any (#407).
       - name: Run pre-commit hooks
-        run: uv run --group dev pre-commit run --all-files
+        run: uvx --python ${{ steps.python.outputs.python-version }} pre-commit run --all-files
+
+  select:
+    name: Select packages
+    runs-on: ubuntu-latest
+    outputs:
+      paths: ${{ steps.select.outputs.paths }}
+    steps:
+      # A pull request is checked out as its merge commit: HEAD^1 is the base.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: select
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == "pull_request" ]]; then
+            paths=$(python3 .github/scripts/affected_packages.py --base HEAD^1)
+          else
+            paths=$(python3 .github/scripts/affected_packages.py --all)
+          fi
+          echo "paths=$paths" >> "$GITHUB_OUTPUT"
 
   test:
     name: Test All Packages | Python ${{ matrix.python-version }}
+    needs: select
+    if: needs.select.outputs.paths != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The nightly and manual runs add the slow tests: 48 of them took 40 min locally.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 120 || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13", "3.14"]
+        python-version: ["3.12", "3.14"]
     env:
-      # uv would otherwise use the repo's .python-version (3.12) in every job
+      # uv would otherwise use the repo's .python-version in every job
       UV_PYTHON: ${{ matrix.python-version }}
 
     steps:
@@ -70,12 +98,11 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
+      # No uv cache: it holds CUDA torch (4 GB), which restores no faster than uv
+      # downloads it, and would push the small caches below out of the 10 GB limit.
       - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
-          cache-dependency-glob: |
-            **/pyproject.toml
-            uv.lock
+          enable-cache: false
 
       - name: Install all workspace dependencies
         run: uv sync --all-packages --group test --locked
@@ -135,24 +162,57 @@ jobs:
           path: packages/**/_mojo/__mojocache__
           key: ${{ steps.mojo-cache.outputs.cache-primary-key }}
 
-      # Cache the data files that some tests download (e.g. an EMDB map for
-      # torch-fit-in-map), so an unreachable server doesn't fail CI. Tests
-      # download to $TEAMTOMO_TEST_DATA; mmdf's pdb: reader to its own cache.
-      # Saved only when the job passes, i.e. every download worked.
+      # Cache the PDB files that mmdf's network tests download (its pdb: reader
+      # keeps them in ~/.cache/mmdf), so an unreachable RCSB doesn't fail CI.
+      # Other test data is in the repository. Saved only when the job passes,
+      # i.e. every download worked.
       - name: Cache test downloads
         uses: actions/cache@v6
         with:
-          path: |
-            ${{ runner.temp }}/test-data
-            ~/.cache/mmdf
+          path: ~/.cache/mmdf
           key: test-data-${{ hashFiles('packages/**/tests/**/*.py') }}
           restore-keys: test-data-
 
-      # Automatically detects all packages in the workspace. -rs lists each skip
+      # Tests the selected package directories, or "." for all of them. -rs lists each skip
       # reason, so the log shows only the GPU tests skip (no GPU on CI). The root
       # pytest configuration, which deploy.yml uses too, makes every warning an
       # error: a silent fallback from the Mojo kernels to torch fails the run.
+      # -n auto runs one pytest-xdist worker per physical core (2 on the runners;
+      # one per logical CPU was slower). XDG_CONFIG_HOME is unset because the runner
+      # sets it while astropy's default config directory exists, and workers that
+      # create that directory at the same time make astropy warn about it. The root
+      # configuration deselects the slow tests; the nightly and manual runs select
+      # them too.
       - name: Run all tests
         env:
-          TEAMTOMO_TEST_DATA: ${{ runner.temp }}/test-data
-        run: uv run pytest -c pyproject.toml -rs --cov=packages/ --cov-report=xml
+          MARKERS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'slow or not slow' || 'not slow' }}
+          TEST_PATHS: ${{ needs.select.outputs.paths }}
+        # TEST_PATHS is unquoted on purpose: it is a space-separated list.
+        run: env -u XDG_CONFIG_HOME uv run pytest -c pyproject.toml -rs -n auto -m "$MARKERS" $TEST_PATHS
+
+  # GitHub emails a scheduled run's failure only to whoever last edited its cron
+  # line, so the team hears about it through one open issue instead.
+  report-nightly-failure:
+    name: Report nightly failure
+    needs: [lint, test]
+    if: failure() && github.event_name == 'schedule' && github.repository == 'teamtomo/teamtomo'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open the nightly-failure issue, or comment on the open one
+        run: |
+          gh label create nightly-failure --color B60205 \
+            --description "The nightly CI run failed" --force
+          issue=$(gh issue list --label nightly-failure --state open --limit 1 \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --label nightly-failure --title "Nightly CI run failed" \
+              --body "The nightly run, which includes the tests marked slow, failed: $RUN_URL. Later failures are added here as comments until this issue is closed."
+          fi

@@ -191,7 +191,7 @@ def load_ezm(scnm: ScnmModel, model: EzmUNet | None = None) -> EzmUNet:
     Parameters
     ----------
     scnm: ScnmModel
-        Contents of the ``.scnm`` file, from :func:`read_scnm`.
+        Contents of the ``.scnm`` file, from `read_scnm`.
     model: EzmUNet | None
         Network to load into; by default built from the ``arch`` metadata.
 
