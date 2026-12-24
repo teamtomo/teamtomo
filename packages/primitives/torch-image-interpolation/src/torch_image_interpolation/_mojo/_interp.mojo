@@ -26,6 +26,9 @@ product taps. Edge handling mirrors the torch path of this package:
 """
 
 from std.math import floor
+from std.sys.info import _is_sm_9x_or_newer
+
+from layout.tile_layout import TensorLayout
 
 from _common import (
     CUBIC,
@@ -33,9 +36,12 @@ from _common import (
     NEAREST,
     F32Ptr,
     InterpParams,
+    Tensor,
     _add,
     _cubic_kernel,
     _cubic_kernel_derivative,
+    _add_vector,
+    _stride,
 )
 
 
@@ -144,13 +150,18 @@ def _axis_weights[
 struct Stencil[ndim: Int, interp: Int]:
     """The separable stencil of one sample, held per axis.
 
-    For axis `a` and tap `k < T`: `off[a * 4 + k]` is the tap's stride-scaled
-    spatial offset (clamped into the image), `w[a * 4 + k]` its weight and
-    `dw[a * 4 + k]` the weight's derivative w.r.t. the coordinate. Callers
-    enumerate the `NT = T ** ndim` product taps with `comptime for i in
-    range(NT)` and combine the per-axis entries through `offset[i]()`,
-    `weight[i]()` and `dweight[i, axis]()`, whose indices are all compile-time
-    constants.
+    For axis `a` and tap `k < T`: `off[a * 4 + k]` is the tap's offset in
+    voxels in the image it was built for -- the index, clamped into the image,
+    times that image's stride along `a` (see `_common.mojo`) --, `w[a * 4 + k]`
+    its weight and `dw[a * 4 + k]` the weight's derivative w.r.t. the
+    coordinate. Callers enumerate the `NT = T ** ndim` product taps with
+    `comptime for i in range(NT)` and combine the per-axis entries through
+    `offset[i]()`, `weight[i]()` and `dweight[i, axis]()`, whose indices are
+    all compile-time constants.
+
+    A stride the image's layout fixes at compile time (the unit x stride of a
+    `DENSE` or `UNIT_X` launch) is a constant here, and the compiler sees that
+    the taps along that axis are adjacent.
     """
 
     comptime T = _taps[Self.interp]()
@@ -162,47 +173,44 @@ struct Stencil[ndim: Int, interp: Int]:
     var dw: Array[Float32, 12]
 
     @always_inline
-    def __init__(out self, coords: F32Ptr, s: Int, p: InterpParams):
+    def __init__[
+        CL: TensorLayout, IL: TensorLayout, //
+    ](out self, coords: Tensor[CL], s: Int, img: Tensor[IL], p: InterpParams):
+        """The stencil of sample `s` (`coords[s, :]`) in `img`."""
         self.inside = True
         self.off = Array[Int, 12](uninitialized=True)
         self.w = Array[Float32, 12](uninitialized=True)
         self.dw = Array[Float32, 12](uninitialized=True)
 
-        var dims = Array[Int, 3](uninitialized=True)
+        var at = s * _stride[0](coords)
+        var axis_step = _stride[1](coords)
         var base = Array[Int, 3](uninitialized=True)
         comptime for a in range(Self.ndim):
-            var d = p.dim(a)
-            dims[a] = d
-            var x = coords[unsafe_offset=s * Self.ndim + a]
-            if not _inside(x, d):
+            var x = coords.ptr[unsafe_offset=at + a * axis_step]
+            if not _inside(x, p.dim(a)):
                 self.inside = False
                 return
             base[a] = _base_index[Self.interp](x)
             _axis_weights[Self.interp, a](x, self.w, self.dw)
 
-        # row-major strides of the spatial axes (innermost axis has stride 1)
-        var stride = Array[Int, 3](uninitialized=True)
-        stride[Self.ndim - 1] = 1
-        comptime for j in range(1, Self.ndim):
-            comptime a = Self.ndim - 1 - j
-            stride[a] = stride[a + 1] * dims[a + 1]
-
         # per-axis tap offsets, clamped into the image (see the module
-        # docstring) and scaled by the stride, so a product tap's offset is a
-        # plain sum of `ndim` of these
+        # docstring), so a product tap's offset is a plain sum of `ndim` of
+        # these. The spatial axes of `img` are right-aligned: axis `a` is
+        # image axis `4 - ndim + a`.
         comptime for a in range(Self.ndim):
-            var d = dims[a]
+            var d = p.dim(a)
+            var stride = _stride[4 - Self.ndim + a](img)
             comptime for k in range(Self.T):
                 var idx = base[a] + k
                 if idx < 0:
                     idx = 0
                 elif idx >= d:
                     idx = d - 1
-                self.off[a * 4 + k] = idx * stride[a]
+                self.off[a * 4 + k] = idx * stride
 
     @always_inline
     def offset[i: Int](self) -> Int:
-        """Flat spatial offset of product tap `i`."""
+        """Voxel offset of product tap `i`."""
         var flat = 0
         comptime for j in range(Self.ndim):
             comptime a = Self.ndim - 1 - j
@@ -237,13 +245,17 @@ struct Stencil[ndim: Int, interp: Int]:
 # ---------------------------------------------------------------------------
 # Sampling (gather) and its backward
 #
-# `inner` (1 for a real image, 2 for complex) selects the vector width `W` of
-# the per-voxel loads and stores: a complex voxel is one 8-byte access rather
-# than two 4-byte ones -- half the memory instructions and L1 wavefronts of the
-# gathers, which are latency-bound. The CPU driver leaves `W = 0` and each
-# core branches once (uniformly) on the runtime `p.inner`; the GPU kernels are
-# specialised on `W`, so a kernel never carries the registers of the other
-# width's code path.
+# `inner` (1 for a real image, 2 for complex) is the vector width `W` of the
+# per-voxel loads and stores: a complex voxel is one 8-byte access rather than
+# two 4-byte ones -- half the memory instructions and L1 wavefronts of the
+# gathers, which are latency-bound. Offsets are counted in voxels and scaled by
+# `W` where they address memory. The entry points leave `W = 0` and each core
+# branches once (uniformly) on the runtime `p.inner` (see `_device.mojo` for why
+# the GPU kernels are not specialised on it).
+#
+# The input tensors are unpacked into locals once per sample (their pointer and
+# strides): the tap loops then work on plain pointers and integers, which no
+# store can alias.
 # ---------------------------------------------------------------------------
 
 
@@ -251,11 +263,11 @@ struct Stencil[ndim: Int, interp: Int]:
 def _gather[
     ndim: Int, interp: Int, W: Int
 ](img: F32Ptr, base: Int, st: Stencil[ndim, interp]) -> SIMD[DType.float32, W]:
-    """Sum over the stencil of `img[base + W * offset : + W] * weight`."""
+    """Sum over the stencil of the voxels at `img`'s `base + offset`, weighted."""
     var acc = SIMD[DType.float32, W](0)
     comptime for i in range(st.NT):
         acc += img.unsafe_load[width=W](
-            offset=base + st.offset[i]() * W
+            offset=(base + st.offset[i]()) * W
         ) * SIMD[DType.float32, W](st.weight[i]())
     return acc
 
@@ -265,58 +277,68 @@ def _gather_channels[
     ndim: Int, interp: Int, W: Int
 ](
     img: F32Ptr,
+    cstride: Int,
     dst: F32Ptr,
     o: Int,
-    spatial: Int,
     c: Int,
     st: Stencil[ndim, interp],
 ):
+    """`dst[o + ch]` (voxels) = channel `ch` of `img` gathered, for every `ch`."""
     for ch in range(c):
         dst.unsafe_store(
-            offset=o + ch * W,
-            val=_gather[ndim, interp, W](img, ch * spatial * W, st),
+            offset=(o + ch) * W,
+            val=_gather[ndim, interp, W](img, ch * cstride, st),
         )
 
 
 @always_inline
 def _sample_one[
-    ndim: Int, interp: Int, W: Int = 0
-](img: F32Ptr, coords: F32Ptr, dst: F32Ptr, s: Int, p: InterpParams):
-    """Write samples[s, :, :] = image interpolated at coordinates[s].
+    IL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int, W: Int = 0
+](img: Tensor[IL], coords: Tensor[CL], dst: F32Ptr, s: Int, p: InterpParams):
+    """Write samples[s, :] = image interpolated at coordinates[s].
 
-    `W` is the vector width of a voxel (`p.inner`), or 0 to branch on `p.inner`
-    at runtime.
+    `dst` is the contiguous `(n, c)` output. `W` is the vector width of a voxel
+    (`p.inner`), or 0 to branch on `p.inner` at runtime.
     """
-    var ci = p.c * p.inner
-    var o = s * ci
-    var st = Stencil[ndim, interp](coords, s, p)
+    var o = s * p.c
+    var st = Stencil[ndim, interp](coords, s, img, p)
     if not st.inside:
-        for j in range(ci):
-            dst[unsafe_offset=o + j] = 0.0
+        for j in range(p.c * p.inner):
+            dst[unsafe_offset=o * p.inner + j] = 0.0
         return
-    var spatial = p.spatial_size()
+    var img_p = img.ptr
+    var cs = _stride[0](img)
     comptime if W == 0:
         if p.inner == 2:
-            _gather_channels[ndim, interp, 2](img, dst, o, spatial, p.c, st)
+            _gather_channels[ndim, interp, 2](img_p, cs, dst, o, p.c, st)
         else:
-            _gather_channels[ndim, interp, 1](img, dst, o, spatial, p.c, st)
+            _gather_channels[ndim, interp, 1](img_p, cs, dst, o, p.c, st)
     else:
-        _gather_channels[ndim, interp, W](img, dst, o, spatial, p.c, st)
+        _gather_channels[ndim, interp, W](img_p, cs, dst, o, p.c, st)
 
 
 @always_inline
 def _sample_backward_one[
-    ndim: Int, interp: Int, atomic: Bool = True
+    IL: TensorLayout,
+    CL: TensorLayout,
+    SL: TensorLayout,
+    //,
+    ndim: Int,
+    interp: Int,
+    atomic: Bool = True,
 ](
-    img: F32Ptr,
-    coords: F32Ptr,
-    grad_out: F32Ptr,
-    grad_img: F32Ptr,
+    img: Tensor[IL],
+    coords: Tensor[CL],
+    grad_out: Tensor[SL],
+    grad_img: Tensor[IL],
     grad_coords: F32Ptr,
     s: Int,
     p: InterpParams,
 ):
     """Adjoint of `_sample_one` for sample `s`.
+
+    `grad_img` has `img`'s layout (the stencil is built for `img`);
+    `grad_coords` is the contiguous `(n, ndim)` output.
 
     Splats `grad_out[s]` into `grad_img` (if `need_grad_image`; atomically unless
     the caller guarantees disjoint writes, see `_add`) and writes
@@ -355,11 +377,11 @@ def _sample_backward_taps[
     st: Stencil[ndim, interp],
     mut gc: Array[Float32, 3],
 ):
-    """One channel of `_sample_backward_impl`: `grad_out[go : go + W]` against
-    the stencil at `img[base + W * offset]`."""
-    var g = grad_out.unsafe_load[width=W](offset=go)
+    """One channel of `_sample_backward_impl`: the voxel `grad_out[go]` against
+    the stencil at `img`'s `base + offset`."""
+    var g = grad_out.unsafe_load[width=W](offset=go * W)
     comptime for i in range(st.NT):
-        var idx = base + st.offset[i]() * W
+        var idx = (base + st.offset[i]()) * W
         comptime if grad_image_needed:
             var contrib = g * SIMD[DType.float32, W](st.weight[i]())
             comptime for k in range(W):
@@ -380,22 +402,121 @@ def _sample_backward_channels[
     W: Int,
 ](
     img: F32Ptr,
+    cstride: Int,
     grad_out: F32Ptr,
+    go: Int,
+    gstep: Int,
     grad_img: F32Ptr,
-    o: Int,
-    spatial: Int,
     c: Int,
     st: Stencil[ndim, interp],
     mut gc: Array[Float32, 3],
+    vector: Int,
 ):
+    """`vector`: see `_vector_width`; 0 for one atomic per float."""
+    comptime if grad_image_needed and _vectors_scatter[atomic]():
+        if vector != 0:
+            if vector == 4:
+                _scatter_pixels[ndim, interp, atomic, 4, W](
+                    grad_out, go, gstep, grad_img, c, st
+                )
+            else:
+                _scatter_pixels[ndim, interp, atomic, 2, W](
+                    grad_out, go, gstep, grad_img, c, st
+                )
+            comptime if grad_coords_needed:
+                for ch in range(c):
+                    _sample_backward_taps[ndim, interp, atomic, False, True, W](
+                        img, grad_out, grad_img, go + ch * gstep, ch * cstride, st, gc
+                    )
+            return
     for ch in range(c):
         _sample_backward_taps[
             ndim, interp, atomic, grad_image_needed, grad_coords_needed, W
-        ](img, grad_out, grad_img, o + ch * W, ch * spatial * W, st, gc)
+        ](img, grad_out, grad_img, go + ch * gstep, ch * cstride, st, gc)
+
+
+# ---------------------------------------------------------------------------
+# Vector reductions of a channels-last image gradient (NVIDIA sm_90+)
+#
+# A channels-last image keeps a pixel's channels in one run of `c * W` floats.
+# One float atomic per tap per channel packs a point's atomics onto few L2
+# sectors, where atomics to one sector serialise: that made scattering a
+# channels-last gradient ~1.5x slower than a planar one on an RTX 6000 Ada.
+# sm_90+ can add 2 or 4 floats in one reduction (`_red_add_vector`), so the run
+# is added `vector` floats at a time: a quarter (or half) the atomics. Ada and
+# older have no vector float atomics; there `_layouts.copies` copies the image
+# instead when only its gradient is needed. The CPU's partitioned scatter, which
+# adds without atomics, takes the same path with plain vector adds.
+# ---------------------------------------------------------------------------
+
+
+@always_inline
+def _vectors_scatter[atomic: Bool]() -> Bool:
+    """Whether a scatter adds a pixel's channels as vectors (see above)."""
+    return not atomic or _is_sm_9x_or_newer()
+
+
+@always_inline
+def _vector_width[
+    IL: TensorLayout, //, ndim: Int
+](grad_img: Tensor[IL], p: InterpParams) -> Int:
+    """4 or 2 if the image gradient's pixels can take vector reductions, else 0.
+
+    It can when it is channels-last with more than one channel (channel stride
+    one voxel), the run of `c * inner` floats is a multiple of the width, and
+    every tap's address is aligned to it: the base address and every spatial
+    stride (in floats) a multiple of the width.
+    """
+    if p.c < 2 or _stride[0](grad_img) != 1:
+        return 0
+    var run = p.c * p.inner
+    var address = Int(grad_img.ptr.unsafe_offset(0))
+    comptime for halvings in range(2):
+        comptime width = 4 >> halvings
+        if run % width == 0 and address % (4 * width) == 0:
+            var aligned = True
+            comptime for a in range(ndim):
+                if (_stride[4 - ndim + a](grad_img) * p.inner) % width != 0:
+                    aligned = False
+            if aligned:
+                return width
+    return 0
+
+
+@always_inline
+def _scatter_pixels[
+    ndim: Int, interp: Int, atomic: Bool, VEC: Int, W: Int
+](
+    grad_out: F32Ptr,
+    go: Int,
+    gstep: Int,
+    grad_img: F32Ptr,
+    c: Int,
+    st: Stencil[ndim, interp],
+):
+    """`grad_img[tap's pixel] += grad_out[go] * weight`, `VEC` floats at a time.
+
+    Float `j` of a pixel's run is part `j % W` of channel `j // W`.
+    """
+    for j0 in range(0, c * W, VEC):
+        var g = SIMD[DType.float32, VEC](0)
+        comptime for k in range(VEC):
+            var j = j0 + k
+            g[k] = grad_out[unsafe_offset=(go + (j // W) * gstep) * W + j % W]
+        comptime for i in range(st.NT):
+            _add_vector[atomic, VEC](
+                grad_img,
+                st.offset[i]() * W + j0,
+                g * SIMD[DType.float32, VEC](st.weight[i]()),
+            )
 
 
 @always_inline
 def _sample_backward_impl[
+    IL: TensorLayout,
+    CL: TensorLayout,
+    SL: TensorLayout,
+    //,
     ndim: Int,
     interp: Int,
     atomic: Bool,
@@ -403,10 +524,10 @@ def _sample_backward_impl[
     grad_coords_needed: Bool,
     W: Int = 0,
 ](
-    img: F32Ptr,
-    coords: F32Ptr,
-    grad_out: F32Ptr,
-    grad_img: F32Ptr,
+    img: Tensor[IL],
+    coords: Tensor[CL],
+    grad_out: Tensor[SL],
+    grad_img: Tensor[IL],
     grad_coords: F32Ptr,
     s: Int,
     p: InterpParams,
@@ -419,34 +540,31 @@ def _sample_backward_impl[
     than one holding both paths behind a runtime branch. `W` as in
     `_sample_one`.
     """
-    var o = s * p.c * p.inner
-    var st = Stencil[ndim, interp](coords, s, p)
+    var st = Stencil[ndim, interp](coords, s, img, p)
     var gc = Array[Float32, 3](fill=0.0)
     if st.inside:
-        var spatial = p.spatial_size()
+        var img_p = img.ptr
+        var cs = _stride[0](img)
+        var gout_p = grad_out.ptr
+        var go = s * _stride[0](grad_out)
+        var gstep = _stride[1](grad_out)
+        var gimg_p = grad_img.ptr
+        var vector = 0
+        comptime if grad_image_needed and _vectors_scatter[atomic]():
+            vector = _vector_width[ndim](grad_img, p)
         comptime if W == 0:
             if p.inner == 2:
                 _sample_backward_channels[
-                    ndim,
-                    interp,
-                    atomic,
-                    grad_image_needed,
-                    grad_coords_needed,
-                    2,
-                ](img, grad_out, grad_img, o, spatial, p.c, st, gc)
+                    ndim, interp, atomic, grad_image_needed, grad_coords_needed, 2
+                ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc, vector)
             else:
                 _sample_backward_channels[
-                    ndim,
-                    interp,
-                    atomic,
-                    grad_image_needed,
-                    grad_coords_needed,
-                    1,
-                ](img, grad_out, grad_img, o, spatial, p.c, st, gc)
+                    ndim, interp, atomic, grad_image_needed, grad_coords_needed, 1
+                ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc, vector)
         else:
             _sample_backward_channels[
                 ndim, interp, atomic, grad_image_needed, grad_coords_needed, W
-            ](img, grad_out, grad_img, o, spatial, p.c, st, gc)
+            ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc, vector)
     comptime if grad_coords_needed:
         comptime for a in range(ndim):
             grad_coords[unsafe_offset=s * ndim + a] = gc[a]
@@ -454,6 +572,10 @@ def _sample_backward_impl[
 
 # ---------------------------------------------------------------------------
 # Insertion (scatter) and its backward
+#
+# The image an insertion writes, and the image gradient its backward reads,
+# are contiguous (`DenseImage`); so are the weights, and a tap's voxel offset in
+# the image's spatial axes is its offset in the weights.
 # ---------------------------------------------------------------------------
 
 
@@ -461,9 +583,9 @@ def _sample_backward_impl[
 def _scatter[
     ndim: Int, interp: Int, atomic: Bool, W: Int
 ](img: F32Ptr, base: Int, v: SIMD[DType.float32, W], st: Stencil[ndim, interp]):
-    """`img[base + W * offset : + W] += v * weight` over the stencil."""
+    """`img[base + offset] += v * weight` over the stencil (voxel offsets)."""
     comptime for i in range(st.NT):
-        var idx = base + st.offset[i]() * W
+        var idx = (base + st.offset[i]()) * W
         var contrib = v * SIMD[DType.float32, W](st.weight[i]())
         comptime for k in range(W):
             _add[atomic](img, idx + k, contrib[k])
@@ -474,28 +596,36 @@ def _scatter_channels[
     ndim: Int, interp: Int, atomic: Bool, W: Int
 ](
     values: F32Ptr,
+    vo: Int,
+    vstep: Int,
     img: F32Ptr,
-    o: Int,
-    spatial: Int,
+    cstride: Int,
     c: Int,
     st: Stencil[ndim, interp],
 ):
     for ch in range(c):
         _scatter[ndim, interp, atomic, W](
             img,
-            ch * spatial * W,
-            values.unsafe_load[width=W](offset=o + ch * W),
+            ch * cstride,
+            values.unsafe_load[width=W](offset=(vo + ch * vstep) * W),
             st,
         )
 
 
 @always_inline
 def _insert_one[
-    ndim: Int, interp: Int, atomic: Bool = True, W: Int = 0
+    SL: TensorLayout,
+    CL: TensorLayout,
+    IL: TensorLayout,
+    //,
+    ndim: Int,
+    interp: Int,
+    atomic: Bool = True,
+    W: Int = 0,
 ](
-    values: F32Ptr,
-    coords: F32Ptr,
-    img: F32Ptr,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    img: Tensor[IL],
     wimg: F32Ptr,
     s: Int,
     p: InterpParams,
@@ -503,25 +633,29 @@ def _insert_one[
     """Accumulate image += splat(values[s]) at coordinates[s]; weights += splat(1).
 
     Adds atomically unless the caller guarantees disjoint writes (see `_add`).
-    `W` as in `_sample_one`.
+    `W` as in `_sample_one`. `img` is contiguous and `wimg` the contiguous
+    `(*spatial)` weights.
     """
-    var st = Stencil[ndim, interp](coords, s, p)
+    var st = Stencil[ndim, interp](coords, s, img, p)
     if not st.inside:
         return
-    var o = s * p.c * p.inner
-    var spatial = p.spatial_size()
+    var v_p = values.ptr
+    var vo = s * _stride[0](values)
+    var vstep = _stride[1](values)
+    var img_p = img.ptr
+    var cs = _stride[0](img)
     comptime if W == 0:
         if p.inner == 2:
             _scatter_channels[ndim, interp, atomic, 2](
-                values, img, o, spatial, p.c, st
+                v_p, vo, vstep, img_p, cs, p.c, st
             )
         else:
             _scatter_channels[ndim, interp, atomic, 1](
-                values, img, o, spatial, p.c, st
+                v_p, vo, vstep, img_p, cs, p.c, st
             )
     else:
         _scatter_channels[ndim, interp, atomic, W](
-            values, img, o, spatial, p.c, st
+            v_p, vo, vstep, img_p, cs, p.c, st
         )
     if p.has_weights != 0:
         comptime for i in range(st.NT):
@@ -530,11 +664,11 @@ def _insert_one[
 
 @always_inline
 def _insert_backward_one[
-    ndim: Int, interp: Int
+    SL: TensorLayout, CL: TensorLayout, IL: TensorLayout, //, ndim: Int, interp: Int
 ](
-    values: F32Ptr,
-    coords: F32Ptr,
-    grad_img: F32Ptr,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    grad_img: Tensor[IL],
     grad_wimg: F32Ptr,
     grad_values: F32Ptr,
     grad_coords: F32Ptr,
@@ -546,30 +680,16 @@ def _insert_backward_one[
     `grad_values[s]` gathers `grad_img` with the forward stencil (if
     `need_grad_values`); `grad_coords[s]` chains `grad_img` (and `grad_wimg`,
     if `has_grad_weights`) through the weights' coordinate derivatives (if
-    `need_grad_coords`).
+    `need_grad_coords`). `grad_img` is contiguous, like `_insert_one`'s `img`.
     """
     if p.need_grad_coords != 0:
         if p.need_grad_values != 0:
             _insert_backward_impl[ndim, interp, True, True](
-                values,
-                coords,
-                grad_img,
-                grad_wimg,
-                grad_values,
-                grad_coords,
-                s,
-                p,
+                values, coords, grad_img, grad_wimg, grad_values, grad_coords, s, p
             )
         else:
             _insert_backward_impl[ndim, interp, False, True](
-                values,
-                coords,
-                grad_img,
-                grad_wimg,
-                grad_values,
-                grad_coords,
-                s,
-                p,
+                values, coords, grad_img, grad_wimg, grad_values, grad_coords, s, p
             )
     else:
         _insert_backward_impl[ndim, interp, True, False](
@@ -589,23 +709,25 @@ def _insert_backward_taps[
     grad_img: F32Ptr,
     grad_values: F32Ptr,
     vo: Int,
+    go: Int,
     base: Int,
     st: Stencil[ndim, interp],
     mut gc: Array[Float32, 3],
 ):
-    """One channel of `_insert_backward_impl`: `values[vo : vo + W]` against the
-    stencil at `grad_img[base + W * offset]`."""
-    var v = values.unsafe_load[width=W](offset=vo)
+    """One channel of `_insert_backward_impl`: the voxel `values[vo]` against the
+    stencil at `grad_img`'s `base + offset`; the result goes to `grad_values[go]`.
+    """
+    var v = values.unsafe_load[width=W](offset=vo * W)
     var acc = SIMD[DType.float32, W](0)
     comptime for i in range(st.NT):
-        var gi = grad_img.unsafe_load[width=W](offset=base + st.offset[i]() * W)
+        var gi = grad_img.unsafe_load[width=W](offset=(base + st.offset[i]()) * W)
         acc += gi * SIMD[DType.float32, W](st.weight[i]())
         comptime if grad_coords_needed:
             var gi_dot_v = (gi * v).reduce_add()
             comptime for a in range(ndim):
                 gc[a] += gi_dot_v * st.dweight[i, a]()
     comptime if grad_values_needed:
-        grad_values.unsafe_store(offset=vo, val=acc)
+        grad_values.unsafe_store(offset=go * W, val=acc)
 
 
 @always_inline
@@ -617,10 +739,12 @@ def _insert_backward_channels[
     W: Int,
 ](
     values: F32Ptr,
+    vo: Int,
+    vstep: Int,
     grad_img: F32Ptr,
+    cstride: Int,
     grad_values: F32Ptr,
     o: Int,
-    spatial: Int,
     c: Int,
     st: Stencil[ndim, interp],
     mut gc: Array[Float32, 3],
@@ -628,20 +752,33 @@ def _insert_backward_channels[
     for ch in range(c):
         _insert_backward_taps[
             ndim, interp, grad_values_needed, grad_coords_needed, W
-        ](values, grad_img, grad_values, o + ch * W, ch * spatial * W, st, gc)
+        ](
+            values,
+            grad_img,
+            grad_values,
+            vo + ch * vstep,
+            o + ch,
+            ch * cstride,
+            st,
+            gc,
+        )
 
 
 @always_inline
 def _insert_backward_impl[
+    SL: TensorLayout,
+    CL: TensorLayout,
+    IL: TensorLayout,
+    //,
     ndim: Int,
     interp: Int,
     grad_values_needed: Bool,
     grad_coords_needed: Bool,
     W: Int = 0,
 ](
-    values: F32Ptr,
-    coords: F32Ptr,
-    grad_img: F32Ptr,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    grad_img: Tensor[IL],
     grad_wimg: F32Ptr,
     grad_values: F32Ptr,
     grad_coords: F32Ptr,
@@ -650,25 +787,28 @@ def _insert_backward_impl[
 ):
     """`_insert_backward_one` with the `need_grad_*` flags fixed at compile time
     (see `_sample_backward_impl`). `W` as in `_sample_one`."""
-    var ci = p.c * p.inner
-    var o = s * ci
-    var st = Stencil[ndim, interp](coords, s, p)
+    var o = s * p.c
+    var st = Stencil[ndim, interp](coords, s, grad_img, p)
     var gc = Array[Float32, 3](fill=0.0)
     if st.inside:
-        var spatial = p.spatial_size()
+        var v_p = values.ptr
+        var vo = s * _stride[0](values)
+        var vstep = _stride[1](values)
+        var gimg_p = grad_img.ptr
+        var cs = _stride[0](grad_img)
         comptime if W == 0:
             if p.inner == 2:
                 _insert_backward_channels[
                     ndim, interp, grad_values_needed, grad_coords_needed, 2
-                ](values, grad_img, grad_values, o, spatial, p.c, st, gc)
+                ](v_p, vo, vstep, gimg_p, cs, grad_values, o, p.c, st, gc)
             else:
                 _insert_backward_channels[
                     ndim, interp, grad_values_needed, grad_coords_needed, 1
-                ](values, grad_img, grad_values, o, spatial, p.c, st, gc)
+                ](v_p, vo, vstep, gimg_p, cs, grad_values, o, p.c, st, gc)
         else:
             _insert_backward_channels[
                 ndim, interp, grad_values_needed, grad_coords_needed, W
-            ](values, grad_img, grad_values, o, spatial, p.c, st, gc)
+            ](v_p, vo, vstep, gimg_p, cs, grad_values, o, p.c, st, gc)
         comptime if grad_coords_needed:
             if p.has_grad_weights != 0:
                 comptime for i in range(st.NT):
@@ -677,8 +817,8 @@ def _insert_backward_impl[
                         gc[a] += gw * st.dweight[i, a]()
     else:
         comptime if grad_values_needed:
-            for j in range(ci):
-                grad_values[unsafe_offset=o + j] = 0.0
+            for j in range(p.c * p.inner):
+                grad_values[unsafe_offset=o * p.inner + j] = 0.0
     comptime if grad_coords_needed:
         comptime for a in range(ndim):
             grad_coords[unsafe_offset=s * ndim + a] = gc[a]

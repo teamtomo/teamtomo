@@ -24,6 +24,24 @@ Two backends:
   writes. `revive_heaps` touches each tensor with a tiny torch op right
   before dispatch to force residency.
 
+Metal hazards between Mojo launches
+-----------------------------------
+
+Metal orders the work of one command queue by tracking hazards on the
+resources each encoder declares. Mojo declares only the buffers it allocated
+itself, never torch's, so between two Mojo kernels that touch the same torch
+buffer Metal tracks NO hazard: a kernel that depends on the one before it (it
+reads what that one wrote, or adds into a buffer that one zeroed) may start
+before its predecessor finishes, and now and then it does. In
+torch-image-interpolation a zero-fill kernel followed by a scatter into the
+zeroed image gradient left stale memory in the gradient about 1 run in 100
+(seen on an M4 Pro, on main as well as with strided inputs, more often under
+concurrent GPU load). On Metal, then, a Mojo entry point should launch at most
+one kernel per dependent chain: do the earlier step with a torch op before the
+launch (`pre_launch_sync` flushes torch's queue first), fuse the steps into one
+kernel, or synchronise the context between them. CUDA is not affected: launches
+on one stream run in order.
+
 Patterned on gabrieldemarmiesse/causal-conv1d-mojo's ``_mps.py``.
 """
 
@@ -201,6 +219,8 @@ def pre_launch_sync(device: torch.device, *tensors: torch.Tensor | None) -> None
 
     Metal: revive each tensor's heap (else Mojo may read an evicted heap as
     zeros) and flush torch's command queue so pending torch writes land first.
+    This orders torch's work before the Mojo launch, not one Mojo launch before
+    the next: see "Metal hazards between Mojo launches" above.
     CUDA: nothing to do -- the kernel is enqueued on torch's own stream (see
     ``stream_address``), so it is already ordered after prior torch ops and
     before later ones; no full device sync is needed.

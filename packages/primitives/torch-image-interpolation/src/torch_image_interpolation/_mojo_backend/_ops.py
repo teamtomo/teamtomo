@@ -1,19 +1,19 @@
-"""Non-differentiable kernel calls: prepare buffers, pick CPU/GPU, launch.
+"""Non-differentiable kernel calls: lay out the inputs, pick CPU/GPU, launch.
 
-Every function here takes contiguous tensors that the kernels read as flat
-float32 memory, in the layouts documented in ``_mojo/_common.mojo``::
+The kernels read float32 memory in the layouts documented in
+``_mojo/_common.mojo``::
 
     image   (c, *spatial) or (*spatial)   float32 or complex64
     coords  (n, ndim)                     float32
     samples n * c elements                image dtype (any shape)
     weights (*spatial,)                   float32
 
-A complex64 tensor is handed over as is: its memory is interleaved (re, im)
-float32 pairs, which is exactly the trailing ``inner = 2`` axis the kernels
-index -- no ``view_as_real`` views are materialised (each such view is a torch
-dispatcher call, and the host path of a small launch is dispatcher-bound).
-Scalars cross the boundary once, as a `KernelParams` read by field name
-on the Mojo side.
+Every launch hands over the addresses of its buffers, and how its inputs lie as
+:attr:`KernelParams.layout` and :attr:`KernelParams.strided`. Which inputs are
+copied first, and how the rest are described, is decided in ``_layouts.py``.
+Outputs are allocated here, contiguous; an image gradient has the layout of the
+image its stencil is built for. Scalars cross the boundary once, as a
+:class:`KernelParams` read by field name on the Mojo side.
 """
 
 from __future__ import annotations
@@ -26,6 +26,13 @@ import torch
 
 from ._gpu import device_index, prepare_launch
 from ._kernels import cpu_kernels, device_session, gpu_kernels
+from ._layouts import (
+    Strided,
+    contiguous,
+    image_for,
+    layout_of,
+    samples_for,
+)
 
 
 class KernelParams(NamedTuple):
@@ -46,6 +53,10 @@ class KernelParams(NamedTuple):
     has_grad_weights: int
     zero_grad_image: int
     threads: int
+    #: How the inputs lie: a layout code of ``_layouts`` (from ``layout_of``).
+    layout: int
+    #: The strides of the inputs that aren't contiguous (read unless ``DENSE``).
+    strided: Strided
 
 
 def _params(
@@ -53,6 +64,7 @@ def _params(
     coords: torch.Tensor,
     ndim: int,
     interp: int,
+    layout: tuple[int, Strided],
     *,
     has_weights: bool = False,
     need_grad_image: bool = False,
@@ -61,7 +73,10 @@ def _params(
     has_grad_weights: bool = False,
     zero_grad_image: bool = False,
 ) -> KernelParams:
-    """Launch parameters for an ``image`` shaped ``(c, *spatial)`` or ``(*spatial)``."""
+    """Launch parameters for an ``image`` shaped ``(c, *spatial)`` or ``(*spatial)``.
+
+    ``layout`` is the launch's layout code and strides (``_layouts.layout_of``).
+    """
     shape = image.shape
     c = shape[0] if len(shape) == ndim + 1 else 1
     d0, d1, d2 = (*shape[len(shape) - ndim :], 1, 1)[:3]
@@ -84,32 +99,18 @@ def _params(
         # torch.set_num_threads() governs them like any torch operator (the
         # GPU kernels ignore it)
         torch.get_num_threads(),
+        *layout,
     )
-
-
-def materialized(t: torch.Tensor) -> torch.Tensor:
-    """``t`` as contiguous memory holding its actual values (no copy if it does).
-
-    A lazy conjugate / negative view (``x.conj()``, ``torch.imag(x.conj())``,
-    the cotangent of a ``.conj()`` in a loss) shares its base's memory and
-    carries a flag that every torch operator honours -- but a kernel reading
-    the raw buffer sees the un-conjugated / un-negated base. ``contiguous()``
-    alone does not help: it returns a contiguous view as it is, flag included.
-    """
-    if t.is_conj():
-        t = t.resolve_conj()
-    if t.is_neg():
-        t = t.resolve_neg()
-    return t.contiguous()
 
 
 def _launch(name: str, bufs: tuple[torch.Tensor, ...], params: KernelParams) -> None:
     """Run kernel ``name`` on ``bufs``.
 
-    The callers guarantee that every buffer is contiguous, float32 or
-    complex64, holds its actual values (see `materialized`), has the
-    shape the ``params`` imply, and is on ``bufs[0]``'s device: the kernels
-    only ever see raw addresses, so nothing is re-checked here.
+    The callers guarantee that every buffer is contiguous or described in
+    ``params.strided``, float32 or complex64, holds its actual values (see
+    ``_layouts.resolved``), has the shape the ``params`` imply, and is on
+    ``bufs[0]``'s device: the kernels only ever see raw addresses, so nothing
+    is re-checked here.
     """
     device = bufs[0].device
     if device.type == "cpu":
@@ -164,17 +165,22 @@ def sample_forward(
     ndim: int,
     interp: int,
     out_shape: tuple[int, ...],
-) -> torch.Tensor:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Image interpolated at coords, as an ``out_shape`` tensor of the image dtype.
 
     ``out_shape`` must hold ``n * c`` elements; the kernel fills it as a
     contiguous ``(n, c)`` block, so pass the caller's final ``(..., c)`` /
-    ``(...)`` shape and no reshape is needed afterwards.
+    ``(...)`` shape and no reshape is needed afterwards. Also returns the image
+    the launch read: ``image`` or its copy (``_layouts.image_for``), which a
+    backward pass that only gathers can read again.
     """
-    params = _params(image, coords, ndim, interp)
+    image = image_for(
+        image, coords.shape[0], ndim, interp, grad_image=False, grad_coords=False
+    )
+    params = _params(image, coords, ndim, interp, layout_of(ndim, coords, image))
     out = torch.empty(out_shape, dtype=image.dtype, device=image.device)
     _launch("sample_forward", (image, coords, out), params)
-    return out
+    return out, image
 
 
 def sample_backward(
@@ -187,37 +193,54 @@ def sample_backward(
     need_grad_image: bool,
     need_grad_coords: bool,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Adjoint of `sample_forward`; returns ``(grad_image, grad_coords)``."""
+    """Adjoint of :func:`sample_forward`; returns ``(grad_image, grad_coords)``."""
     dev = image.device
     if need_grad_image and dev.type != "cpu":
         _check_deterministic("the image gradient of a sample")
     # CUDA: the kernel zeroes grad_image itself and every thread writes its own
     # grad_coords slot, so both buffers can start uninitialised -- a torch fill
     # would cost a queue round trip before the launch. MPS: torch zeroes
-    # grad_image. Mojo can't declare torch's buffers to its Metal encoder, so
-    # Metal tracks no hazard between the zeroing kernel and the scatter kernel
-    # after it: they overlapped now and then, leaving stale memory in the
-    # gradient. The fill is flushed by the queue sync every launch does anyway.
+    # grad_image, as a zeroing kernel would race the scatter after it (Metal
+    # tracks no hazards between Mojo launches: see "Metal hazards" in
+    # `teamtomo_mojo_utils.gpu`). The launch's queue sync flushes the fill.
     # CPU: the partitioned kernel never visits samples outside the image, so
     # grad_coords must start at zero; a memset is cheap there.
     on_gpu = dev.type != "cpu"
     zero_in_kernel = dev.type == "cuda"
+    image = image_for(
+        image,
+        coords.shape[0],
+        ndim,
+        interp,
+        grad_image=need_grad_image,
+        grad_coords=need_grad_coords,
+    )
+    c = image.shape[0] if image.dim() == ndim + 1 else 1
+    grad_samples = samples_for(grad_samples, c)
     params = _params(
         image,
         coords,
         ndim,
         interp,
+        layout_of(ndim, coords, image, grad_samples),
         need_grad_image=need_grad_image,
         need_grad_coords=need_grad_coords,
         zero_grad_image=zero_in_kernel,
     )
+    # the image gradient has the image's layout: `empty_like` keeps the strides
+    # of a dense one (any permutation, any storage offset), and `image_for` hands
+    # over no other
+    alloc_like = torch.empty_like if zero_in_kernel else torch.zeros_like
     alloc = torch.empty_like if on_gpu else torch.zeros_like
-    grad_image_alloc = torch.empty_like if zero_in_kernel else torch.zeros_like
-    grad_image = grad_image_alloc(image) if need_grad_image else _dummy(dev)
-    grad_coords = alloc(coords) if need_grad_coords else _dummy(dev)
+    grad_image = alloc_like(image) if need_grad_image else _dummy(dev)
+    grad_coords = (
+        alloc(coords, memory_format=torch.contiguous_format)
+        if need_grad_coords
+        else _dummy(dev)
+    )
     _launch(
         "sample_backward",
-        (image, coords, materialized(grad_samples), grad_image, grad_coords),
+        (image, coords, grad_samples, grad_image, grad_coords),
         params,
     )
     return (
@@ -243,7 +266,14 @@ def insert_forward(
 
     ``values`` is ``(n, c)`` in the image dtype.
     """
-    params = _params(image, coords, ndim, interp, has_weights=weights is not None)
+    params = _params(
+        image,
+        coords,
+        ndim,
+        interp,
+        layout_of(ndim, coords, samples=values),
+        has_weights=weights is not None,
+    )
     w = weights if weights is not None else _dummy(image.device)
     _launch("insert_forward", (values, coords, image, w), params)
 
@@ -259,23 +289,36 @@ def insert_backward(
     need_grad_values: bool,
     need_grad_coords: bool,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Adjoint of `insert_forward`; returns ``(grad_values, grad_coords)``."""
+    """Adjoint of :func:`insert_forward`; returns ``(grad_values, grad_coords)``."""
     params = _params(
         grad_image,
         coords,
         ndim,
         interp,
+        layout_of(ndim, coords, samples=values),
         need_grad_values=need_grad_values,
         need_grad_coords=need_grad_coords,
         has_grad_weights=grad_weights is not None,
     )
     dev = grad_image.device
-    grad_values = torch.empty_like(values) if need_grad_values else _dummy(dev)
-    grad_coords = torch.empty_like(coords) if need_grad_coords else _dummy(dev)
-    gw = materialized(grad_weights) if grad_weights is not None else _dummy(dev)
+    # contiguous outputs, whatever the layout of the values and coordinates
+    grad_values = (
+        torch.empty_like(values, memory_format=torch.contiguous_format)
+        if need_grad_values
+        else _dummy(dev)
+    )
+    grad_coords = (
+        torch.empty_like(coords, memory_format=torch.contiguous_format)
+        if need_grad_coords
+        else _dummy(dev)
+    )
+    # the weights gradient is indexed with the image gradient's stencil, which
+    # holds when both are contiguous (see `_insert_one` in `_interp.mojo`)
+    gw = contiguous(grad_weights) if grad_weights is not None else _dummy(dev)
+    gi = contiguous(grad_image)
     _launch(
         "insert_backward",
-        (values, coords, materialized(grad_image), gw, grad_values, grad_coords),
+        (values, coords, gi, gw, grad_values, grad_coords),
         params,
     )
     return (
@@ -383,7 +426,7 @@ def apply_deformation_field_backward(
     need_grad_frames: bool,
     need_grad_shifts: bool,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Adjoint of `apply_deformation_field`: ``(grad_frames, grad_shifts)``.
+    """Adjoint of :func:`apply_deformation_field`: ``(grad_frames, grad_shifts)``.
 
     ``shape`` is the frames' ``(t, h, w)``. ``grad`` is the gradient of the
     output: of the frames, or of their sum with ``sum``.
@@ -417,8 +460,8 @@ def apply_deformation_field_backward(
     bufs = (
         dummy if frames is None else frames,
         shifts,
-        dummy if sum else materialized(grad),
-        materialized(grad) if sum else dummy,
+        dummy if sum else contiguous(grad),
+        contiguous(grad) if sum else dummy,
         grad_frames,
         grad_rows,
     )

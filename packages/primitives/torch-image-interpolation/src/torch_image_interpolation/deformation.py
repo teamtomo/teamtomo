@@ -6,7 +6,7 @@ from typing import Literal
 
 import torch
 
-from torch_image_interpolation._mojo_backend import _api, _kernels, _ops
+from torch_image_interpolation._mojo_backend import _api, _kernels, _layouts, _ops
 from torch_image_interpolation._mojo_backend._api import _Unsupported
 from torch_image_interpolation._mojo_backend._autograd import DeformFunction
 from torch_image_interpolation.backend import get_backend
@@ -123,8 +123,8 @@ def apply_deformation_field(
     total = output == "sum"
 
     if _use_mojo(frames, field):
-        contiguous = _ops.materialized(frames)
-        control = _ops.materialized(field.to(torch.float32))
+        contiguous = _layouts.contiguous(frames)
+        control = _layouts.contiguous(field.to(torch.float32))
         codes = _SPLINE_CODES[spline], _INTERP_CODES[interpolation]
         if _needs_grad(frames, field):
             with torch.no_grad():

@@ -1,12 +1,29 @@
 """Shared types, constants and helpers for the image-interpolation kernels.
 
-Layouts (all C-contiguous float32; complex data is `torch.view_as_real`, so a
-complex image carries a trailing axis of length 2 and a real image of length 1):
+Every tensor is indexed in VOXELS: a voxel is one float32 of a real tensor and
+one interleaved (re, im) float32 pair of a complex one, `inner` (1 or 2)
+scalars wide. A torch tensor's own strides count its elements, so they are
+voxel strides as they are, for real and complex tensors alike. A kernel turns a
+voxel offset into a scalar one only where it loads or stores, as `offset * W`
+(`W` = `inner`, see `_interp.mojo`):
 
-    image        [c, D_0, ..., D_{ndim-1}, inner]
-    coordinates  [n, ndim]          (array coordinates, ordered like the axes)
-    samples      [n, c, inner]      (values read from / written to the image)
-    weights      [D_0, ..., D_{ndim-1}]   (real, insertion only)
+    image        [c, s0, s1, s2]     the spatial axes right-aligned, so that
+                                     x is axis 3 whatever `ndim` (the axes in
+                                     front have extent 1)
+    coordinates  [n, ndim]           float32, ordered like the axes
+    samples      [n, c]              read from the image / inserted
+    weights      [D_0, ..., D_{ndim-1}]   real, contiguous (insertion only)
+
+The inputs a kernel only reads -- the image it samples, the coordinates, the
+values it inserts, the gradient of the samples -- are MAX `TileTensor`s, so a
+transposed, sliced, expanded or channels-last input is read in place. What a
+kernel may assume of their strides is the TYPE of their layout, one of three
+per tensor, and each kernel is compiled for the combination of its launch
+(`DENSE`, `UNIT_X`, `STRIDED` below). Outputs the caller allocates -- the
+samples, the coordinate and value gradients, the weights -- are contiguous
+and arrive as plain pointers (`F32Ptr`). An image that is written (inserted
+into, or an image gradient) has the layout of the image its stencil was built
+for: see `_interp.mojo`.
 
 The spatial axes are ordered like the tensor: `(z, y, x)` in 3D, `(y, x)` in 2D
 and `(x,)` in 1D. `ndim` and the interpolation kind are compile-time parameters
@@ -17,7 +34,10 @@ specialised with no per-sample branching on either.
 from std.atomic import Atomic, Ordering
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.python import PythonObject
+from std.sys import inlined_assembly
 
+from layout import Coord, Idx, TileTensor
+from layout.tile_layout import Layout, TensorLayout, row_major
 from teamtomo_cubic import keys_weight, keys_weight_derivative
 
 # Raw pointer into a contiguous float32 buffer (a torch tensor, on CPU or GPU).
@@ -32,6 +52,65 @@ comptime BLOCK = 256
 comptime NEAREST = 0
 comptime LINEAR = 1
 comptime CUBIC = 2
+
+# ---------------------------------------------------------------------------
+# Input tensors and their layouts
+#
+# A launch's layout (`KernelParams.layout`, chosen on the Python side by
+# `_mojo_backend/_layouts.py`, the one place that decides how a launch's inputs
+# lie) picks the layout type of each input:
+#
+# DENSE:   every input is contiguous. Row-major layouts over the extents: the
+#          innermost stride of each is the compile-time 1 (of the coordinates,
+#          both strides are compile-time), the others products of the extents.
+#          On CUDA, gathers with runtime strides ran 8% (3D linear) and 13%
+#          (2D cubic) slower on contiguous inputs.
+# UNIT_X:  the image's x axis steps one voxel, a compile-time 1, so the
+#          compiler sees that an axis' taps are adjacent and merges their loads
+#          (~20% of a 3D CPU sample); every other stride is a runtime value.
+#          The image of an insertion (which it writes) is always DENSE.
+# STRIDED: runtime strides everywhere.
+#
+# Within a launch that is not DENSE, a contiguous input arrives without a
+# description, and its layout gets the row-major strides of its extents.
+# ---------------------------------------------------------------------------
+
+comptime STRIDED = 0
+comptime UNIT_X = 1
+comptime DENSE = 2
+
+# a runtime extent or stride (`Int` is not `DevicePassable`)
+comptime _I = Int64
+
+comptime DenseImage = type_of(row_major(Coord(_I(0), _I(0), _I(0), _I(0))))
+comptime UnitXImage = type_of(
+    Layout(
+        Coord(_I(0), _I(0), _I(0), _I(0)), Coord(_I(0), _I(0), _I(0), Idx[1])
+    )
+)
+comptime StridedImage = type_of(
+    Layout(
+        Coord(_I(0), _I(0), _I(0), _I(0)), Coord(_I(0), _I(0), _I(0), _I(0))
+    )
+)
+comptime DenseCoords[ndim: Int] = type_of(row_major(Coord(_I(0), Idx[ndim])))
+comptime StridedCoords = type_of(Layout(Coord(_I(0), _I(0)), Coord(_I(0), _I(0))))
+comptime DenseSamples = type_of(row_major(Coord(_I(0), _I(0))))
+comptime StridedSamples = type_of(
+    Layout(Coord(_I(0), _I(0)), Coord(_I(0), _I(0)))
+)
+
+# A float32 tensor in torch memory, laid out as `L`.
+comptime Tensor[L: TensorLayout] = TileTensor[
+    DType.float32, L, UntrackedOrigin[mut=True]
+]
+
+
+@always_inline
+def _stride[L: TensorLayout, //, i: Int](t: Tensor[L]) -> Int:
+    """Stride of axis `i` of `t`, in voxels: a constant if its layout fixes it."""
+    return Int(t.layout.stride[i]())
+
 
 # Cubic convolution coefficient. torch's `grid_sample(mode="bicubic")` and
 # `interpolate(mode="bicubic")` both use A = -0.75 (not Catmull-Rom's -0.5), and
@@ -66,6 +145,9 @@ struct InterpParams(Copyable, Movable):
     var zero_grad_image: Int
     # CPU only: the most threads the launch may use (`torch.get_num_threads()`)
     var threads: Int
+    # host only: how the inputs lie (`DENSE`, `UNIT_X`, `STRIDED`), which picks
+    # the kernel; a kernel's layout types carry it from there
+    var layout: Int
 
     @always_inline
     def dim(self, a: Int) -> Int:
@@ -151,6 +233,7 @@ struct DeviceParams(Copyable, DevicePassable, Movable):
             Int(self.has_grad_weights),
             Int(self.zero_grad_image),
             1,
+            DENSE,  # unused in a kernel
         )
 
 
@@ -173,6 +256,7 @@ def _read_params(params_obj: PythonObject) raises -> InterpParams:
         has_grad_weights=Int(py=params_obj.has_grad_weights),
         zero_grad_image=Int(py=params_obj.zero_grad_image),
         threads=Int(py=params_obj.threads),
+        layout=Int(py=params_obj.layout),
     )
 
 
@@ -188,10 +272,159 @@ def _dptr(addr: PythonObject) raises -> F32Ptr:
     return F32Ptr(unsafe_from_address=Int(py=addr))
 
 
+# ---------------------------------------------------------------------------
+# The input tensors of a launch, from their addresses and `params.strided`
+# (Python's `Strided`, read by field name: the voxel strides of each input that
+# is not contiguous, None for one that is). A DENSE launch reads no strides.
+# ---------------------------------------------------------------------------
+
+
+def _image_extents(p: InterpParams) -> Coord[_I, _I, _I, _I]:
+    """`(c, s0, s1, s2)`: the spatial extents right-aligned (see the docstring)."""
+    if p.ndim == 3:
+        return Coord(_I(p.c), _I(p.d0), _I(p.d1), _I(p.d2))
+    if p.ndim == 2:
+        return Coord(_I(p.c), _I(1), _I(p.d0), _I(p.d1))
+    return Coord(_I(p.c), _I(1), _I(1), _I(p.d0))
+
+
+def _strides[rank: Int](arg: PythonObject) raises -> Array[_I, rank]:
+    """The `rank` voxel strides `arg` lists."""
+    if len(arg) != rank:
+        raise Error(String("expected ", rank, " strides, got ", arg))
+    var strides = Array[_I, rank](uninitialized=True)
+    comptime for a in range(rank):
+        strides[a] = _I(Int(py=arg[a]))
+    return strides^
+
+
+def _image_strides(arg: PythonObject, p: InterpParams) raises -> Array[_I, 4]:
+    """The image's strides from `arg`, or if None the contiguous ones."""
+    if arg:
+        return _strides[4](arg)
+    var s = Array[_I, 4](uninitialized=True)
+    var spatial = p.spatial_size()
+    s[0] = _I(spatial)
+    s[3] = 1
+    if p.ndim == 3:
+        s[2] = _I(p.d2)
+        s[1] = _I(p.d1 * p.d2)
+    elif p.ndim == 2:
+        s[2] = _I(p.d1)
+        s[1] = _I(spatial)
+    else:
+        s[2] = _I(spatial)
+        s[1] = _I(spatial)
+    return s^
+
+
+def dense_image(ptr: F32Ptr, p: InterpParams) -> Tensor[DenseImage]:
+    """A contiguous image at `ptr`."""
+    return Tensor[DenseImage](ptr, row_major(_image_extents(p)))
+
+
+def strided_image(
+    ptr: F32Ptr, strided: PythonObject, p: InterpParams
+) raises -> Tensor[StridedImage]:
+    """The image at `ptr`, laid out as `strided.image` says."""
+    var s = _image_strides(strided.image, p)
+    return Tensor[StridedImage](
+        ptr, Layout(_image_extents(p), Coord(s[0], s[1], s[2], s[3]))
+    )
+
+
+def unit_x_image(
+    ptr: F32Ptr, strided: PythonObject, p: InterpParams
+) raises -> Tensor[UnitXImage]:
+    """`strided_image` for a launch whose image steps one voxel along x."""
+    var e = _image_extents(p)
+    var s = _image_strides(strided.image, p)
+    if s[3] != 1 and e[3].value() != 1:
+        raise Error("a UNIT_X launch was given an image whose x stride is not 1")
+    return Tensor[UnitXImage](ptr, Layout(e, Coord(s[0], s[1], s[2], Idx[1])))
+
+
+def dense_coords[
+    ndim: Int
+](ptr: F32Ptr, p: InterpParams) -> Tensor[DenseCoords[ndim]]:
+    """Contiguous `(n, ndim)` coordinates at `ptr`."""
+    return Tensor[DenseCoords[ndim]](ptr, row_major(Coord(_I(p.n), Idx[ndim])))
+
+
+def strided_coords(
+    ptr: F32Ptr, strided: PythonObject, p: InterpParams
+) raises -> Tensor[StridedCoords]:
+    """The `(n, ndim)` coordinates at `ptr`, laid out as `strided.coords` says."""
+    var arg = strided.coords
+    var s = Array[_I, 2](fill=_I(p.ndim))
+    s[1] = 1
+    if arg:
+        s = _strides[2](arg)
+    return Tensor[StridedCoords](
+        ptr, Layout(Coord(_I(p.n), _I(p.ndim)), Coord(s[0], s[1]))
+    )
+
+
+def dense_samples(ptr: F32Ptr, p: InterpParams) -> Tensor[DenseSamples]:
+    """Contiguous `(n, c)` samples at `ptr`."""
+    return Tensor[DenseSamples](ptr, row_major(Coord(_I(p.n), _I(p.c))))
+
+
+def strided_samples(
+    ptr: F32Ptr, strided: PythonObject, p: InterpParams
+) raises -> Tensor[StridedSamples]:
+    """The `(n, c)` samples at `ptr`, laid out as `strided.samples` says."""
+    var arg = strided.samples
+    var s = Array[_I, 2](fill=_I(p.c))
+    s[1] = 1
+    if arg:
+        s = _strides[2](arg)
+    return Tensor[StridedSamples](
+        ptr, Layout(Coord(_I(p.n), _I(p.c)), Coord(s[0], s[1]))
+    )
+
+
 @always_inline
 def _atomic_add(p: F32Ptr, offset: Int, v: Float32):
     """Relaxed atomic `p[offset] += v` (lowers to the right CPU / GPU atomic)."""
     _ = Atomic.fetch_add[ordering=Ordering.RELAXED](p.unsafe_offset(offset), v)
+
+
+@always_inline
+def _red_add_vector[n: Int](p: F32Ptr, offset: Int, v: SIMD[DType.float32, n]):
+    """`p[offset : offset + n] += v` as one relaxed vector reduction.
+
+    NVIDIA sm_90+ only (`red.global.add.v{2,4}.f32`, PTX 8.1), and the address
+    must be aligned to `4 * n` bytes. Ada and older have no vector float
+    atomics.
+    """
+    comptime assert n == 2 or n == 4, "red.global.add takes v2 or v4 f32"
+    var at = p.unsafe_offset(offset)
+    comptime if n == 4:
+        inlined_assembly[
+            "red.relaxed.gpu.global.add.v4.f32 [$0], {$1, $2, $3, $4};",
+            NoneType,
+            constraints="l,f,f,f,f,~{memory}",
+        ](at, v[0], v[1], v[2], v[3])
+    else:
+        inlined_assembly[
+            "red.relaxed.gpu.global.add.v2.f32 [$0], {$1, $2};",
+            NoneType,
+            constraints="l,f,f,~{memory}",
+        ](at, v[0], v[1])
+
+
+@always_inline
+def _add_vector[
+    atomic: Bool, n: Int
+](p: F32Ptr, offset: Int, v: SIMD[DType.float32, n]):
+    """`p[offset : offset + n] += v`: one vector reduction (sm_90+), or a plain
+    vector add where the caller guarantees disjoint writes (see `_add`)."""
+    comptime if atomic:
+        _red_add_vector[n](p, offset, v)
+    else:
+        var at = p.unsafe_offset(offset)
+        at.unsafe_store(val=at.unsafe_load[width=n]() + v)
 
 
 @always_inline
