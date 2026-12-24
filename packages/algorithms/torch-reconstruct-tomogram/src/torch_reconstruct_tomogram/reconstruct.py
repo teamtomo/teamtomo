@@ -15,7 +15,8 @@ same pipeline written plainly, one step per pass, is the spec
   treats the Nyquist frequency in a way that does not commute with the
   shift, so then the shift comes first, as in the spec.
 * one weight volume: every patch shares the tilt rotations, so every weight
-  volume is the same; it is clamped and inverted once.
+  volume is the same; it is clamped and inverted once. Only the ``|CTF|``
+  weights of ``ctf_weighting`` differ between patches.
 * a pruned inverse FFT: each 1D inverse transform is followed by the crop
   along its axis, so later axes transform fewer lines.
 * one real multiplier holds the gridding correction and, for a tomogram, the
@@ -39,6 +40,7 @@ from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
 from torch_grid_utils import dft_center, edge_taper_mask
 from torch_tilt_series import (
     TiltSeries,
+    calculate_ctf_at_points,
     load_tilt_series_images,
     preprocess_tilt_series_images,
 )
@@ -196,6 +198,8 @@ def _reconstruct_patches(
     multiplier: torch.Tensor | None,
     cos_tilt_weighting: bool,
     weight_floor: float,
+    output_pixel_spacing: float,
+    ctf_weighting: bool,
 ) -> torch.Tensor:
     """``(p, s, s, s)`` patches at ``points_zyx (p, 3)``, times ``multiplier``."""
     if weight_floor <= 0:
@@ -242,29 +246,65 @@ def _reconstruct_patches(
             fftshift=False,
         )
 
-    data, weights = insert_central_slices_rfft_3d_multichannel(
-        image_rfft=patches_rfft.transpose(0, 1),  # (t, p, h, w) view
+    ctf_magnitudes = None
+    if ctf_weighting:
+        # CTF of each patch centre in each tilt, in torch-ctf's sign: multiplying
+        # by it inverts the contrast of the images, which marks a CTF-weighted
+        # reconstruction. It is real, so it commutes with the insertion's shift
+        ctfs = calculate_ctf_at_points(
+            tilt_series,
+            points_zyx,
+            image_shape=(box_output, box_output),
+            pixel_spacing=output_pixel_spacing,
+        ).to(device)  # (p, t, h, w)
+        patches_rfft = patches_rfft * ctfs
+        ctf_magnitudes = ctfs.abs().transpose(0, 1)
+        del ctfs
+
+    insert = functools.partial(
+        insert_central_slices_rfft_3d_multichannel,
         volume_shape=(box_output,) * 3,
         rotation_matrices=rotation_matrices,
-        shifts_2d=None if shift is None else -shift,
         fftfreq_max=0.5,
         interpolation=_INTERPOLATION,
     )
-    del patches_rfft
+    data, weights = insert(
+        image_rfft=patches_rfft.transpose(0, 1),  # (t, p, h, w) view
+        shifts_2d=None if shift is None else -shift,
+        weights=ctf_magnitudes,
+    )
+    del ctf_magnitudes
 
-    # every patch shares the rotations, so every weight volume is the same. It
-    # is clamped so that frequencies sampled by fewer than `weight_floor` tilts
-    # are not amplified into noise.
-    # `clamp` makes a new tensor, so the (p, ...) weights are freed before the
-    # inverse FFT allocates (a view of weights[0] would keep them all alive)
-    inverse_weight = weights[0].clamp(min=weight_floor).reciprocal_()
-    del weights
-    if torch.is_grad_enabled() and data.requires_grad:
-        # the Mojo insertion's outputs are views of one autograd Function,
-        # which autograd won't let be modified in place
-        data = data * inverse_weight
+    # the Mojo insertion's outputs are views of one autograd Function, which
+    # autograd won't let be modified in place
+    in_place = not (torch.is_grad_enabled() and data.requires_grad)
+    if ctf_weighting:
+        # interpolation weights alone, shared by all patches
+        no_data = torch.zeros_like(patches_rfft[:1]).transpose(0, 1)
+        _, sampling = insert(image_rfft=no_data)
+        # every voxel becomes the |CTF|-weighted average of the phase-flipped
+        # tilts, scaled down as below where fewer than `weight_floor` tilts
+        # sample it: a constant CTF gives the result without CTF weighting, up
+        # to its sign
+        sampled = sampling[0].clamp(max=weight_floor) / weight_floor
+        del sampling
+        if in_place:
+            inverse_weight = weights.clamp_(min=1e-6).reciprocal_().mul_(sampled)
+        else:
+            inverse_weight = sampled / weights.clamp(min=1e-6)
+        del sampled
     else:
+        # every patch shares the rotations, so every weight volume is the same.
+        # It is clamped so that frequencies sampled by fewer than `weight_floor`
+        # tilts are not amplified into noise.
+        # `clamp` makes a new tensor, so the (p, ...) weights are freed before the
+        # inverse FFT allocates (a view of weights[0] would keep them all alive)
+        inverse_weight = weights[0].clamp(min=weight_floor).reciprocal_()
+    del weights, patches_rfft
+    if in_place:
         data *= inverse_weight
+    else:
+        data = data * inverse_weight
     del inverse_weight
 
     patches = _pruned_irfftn_crop(data, box_output, sidelength)
@@ -341,6 +381,7 @@ def reconstruct_subvolume(
     gridding_correction: bool = True,
     cos_tilt_weighting: bool = True,
     weight_floor: float = 2.0,
+    ctf_weighting: bool = False,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct 3D patch(es) at location(s) in the sample.
@@ -396,6 +437,21 @@ def reconstruct_subvolume(
         floor damps the sparsely sampled high frequencies more. Use
         `cos_tilt_weighting=False, weight_floor=1.0` for networks trained on
         reconstructions without these weights, such as MissAlignment's.
+    ctf_weighting : bool
+        Weight the reconstruction by the CTF of the tilts, as Warp does, using
+        the CTF parameters in `tilt_series.ctf`. Each subvolume's crops are
+        multiplied by their CTF at the subvolume center
+        (`torch_tilt_series.calculate_ctf_at_points`), inserted with `|CTF|`
+        as weights and divided by the summed `|CTF|`: every frequency is the
+        `|CTF|`-weighted average of the phase-flipped tilts. The contrast is
+        inverted relative to the images (dark particles come back bright), which
+        marks a CTF-weighted reconstruction, and the CTF amplitude is not
+        deconvolved. `cos_tilt_weighting` and `weight_floor` apply as they do
+        without CTF weighting. The CTF spreads a point over about
+        `wavelength * defocus / resolution` (~100 Angstroms at 2 um defocus and
+        4 Angstroms), and only what falls inside the crops (twice `sidelength`)
+        is recovered, so `sidelength` times the output pixel spacing should be
+        at least that spread.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -443,6 +499,8 @@ def reconstruct_subvolume(
             multiplier,
             cos_tilt_weighting,
             weight_floor,
+            output_pixel_spacing,
+            ctf_weighting,
         )
         for i in range(0, len(points_zyx), chunk)
     ]
@@ -508,6 +566,7 @@ def reconstruct_tomogram(
     gridding_correction: bool = True,
     cos_tilt_weighting: bool = True,
     weight_floor: float = 2.0,
+    ctf_weighting: bool = False,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct the full tomogram by tiling reconstructed patches in 3D.
@@ -566,6 +625,14 @@ def reconstruct_tomogram(
         floor damps the sparsely sampled high frequencies more. Use
         `cos_tilt_weighting=False, weight_floor=1.0` for networks trained on
         reconstructions without these weights, such as MissAlignment's.
+    ctf_weighting : bool
+        Weight every patch by the CTF of the tilts, as Warp does; see
+        `reconstruct_subvolume`. Each patch is corrected with the defocus at
+        its center, so smaller patches follow the defocus gradient across the
+        tilted sample more closely, but each patch
+        (`sidelength + 2 * blend_margin` voxels) should be at least as large
+        as the CTF's spread of a point; a larger `blend_margin` grows the
+        patches without changing their spacing.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -650,6 +717,8 @@ def reconstruct_tomogram(
             multiplier,
             cos_tilt_weighting,
             weight_floor,
+            output_pixel_spacing,
+            ctf_weighting,
         )
         for patch, (cz, cy, cx) in zip(patches, chunk_centers, strict=True):
             (src_z, dst_z), (src_y, dst_y), (src_x, dst_x) = (

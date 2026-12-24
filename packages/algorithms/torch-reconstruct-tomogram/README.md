@@ -35,6 +35,22 @@ on it; the images and the output come on top. `benchmarks/bench.py` times both
 functions, and their peak memory, against the same pipeline written plainly
 (`tests/_spec.py`), which the tests also check them against.
 
+## CTF weighting
+
+Pass `ctf_weighting=True` to `reconstruct_subvolume()` or `reconstruct_tomogram()` to weight the reconstruction by the CTF of the tilts, as Warp does. The CTF parameters come from `tilt_series.ctf`, a `torch_ctf.CTF` with a scalar or one value per tilt for each field (`from_warp_xml` loads it). Each patch is reconstructed from its crops multiplied by their CTF at the patch center (`torch_tilt_series.calculate_ctf_at_points`, so at the defocus of the patch's height in each tilt), inserted with `|CTF|` as weights and divided by the summed `|CTF|`. Every frequency is then the `|CTF|`-weighted average of the phase-flipped tilts. The contrast is inverted relative to the images (dark particles come back bright), which marks a CTF-weighted reconstruction, and the CTF amplitude is not deconvolved (see `torch_fourier_filter.wiener.ctf_deconvolve()` for that). `cos_tilt_weighting` and `weight_floor` apply as they do without CTF weighting.
+
+```python
+from torch_tilt_series import from_warp_xml
+from torch_reconstruct_tomogram import reconstruct_tomogram
+
+tilt_series = from_warp_xml("TS_01.xml")
+tomogram = reconstruct_tomogram(
+    tilt_series, (300, 1000, 1000), sidelength=64, ctf_weighting=True
+)
+```
+
+The CTF spreads the signal of a point over about `wavelength * defocus / resolution` (~100 Angstroms at 2 um defocus and 4 Angstroms), and only what falls inside a patch's crops is recovered: patches (`sidelength + 2 * blend_margin` voxels) should be at least that large. A larger `blend_margin` grows the patches without changing their spacing.
+
 ## Installation
 
 ```bash
@@ -64,6 +80,10 @@ See the [`examples/`](examples/) folder for scripts showing how to load a tilt s
 - Faster (about 1.5x on the CPU and 1.8x on Apple GPUs) with the
   same results to float32 rounding, and differentiable with respect to `images`
   with torch-fourier-slice's Mojo backend.
+- `reconstruct_subvolume` and `reconstruct_tomogram` take a keyword-only
+  `ctf_weighting` option (default `False`) for Warp-style CTF weighting with
+  the CTF parameters in `tilt_series.ctf`, see [CTF weighting](#ctf-weighting).
+- Requires `torch-ctf>=0.8.0`.
 
 ## Changed in 0.8.0
 
