@@ -64,6 +64,37 @@ def calculate_defocus_at_points(
     return ctf.defocus_um - ANGSTROM_TO_MICROMETRE * z
 
 
+def calculate_defocus_gradient(tilt_series: "TiltSeries") -> torch.Tensor:
+    """Change of defocus across each tilt image, as the geometry predicts it.
+
+    The gradient of the defocus over the tomogram's central plane (z = 0), with
+    respect to the detector position the plane projects to: what a linear
+    defocus model fitted to each tilt image measures. It depends on the
+    geometry only, not on `tilt_series.ctf`, and ignores `local_shifts` and
+    `local_shifts_2d`. Turning the tilt axis by 180 degrees negates it, so
+    comparing it with measured gradients tells `a` from `a - 180`, which common
+    lines and tracking cannot.
+
+    Parameters
+    ----------
+    tilt_series : TiltSeries
+        The tilt-series geometry.
+
+    Returns
+    -------
+    torch.Tensor
+        `(n_tilts, 2)` gradient along detector `(y, x)` (rows, columns),
+        dimensionless: micrometres of defocus per micrometre across the
+        detector, underfocus positive. Its length is about `tan(tilt)`.
+    """
+    tomo2scope = tilt_series.sample2scope @ tilt_series.tomo2sample
+    # on the plane z = 0, a step (dy, dx) changes the height by c . (dy, dx) and
+    # the detector position by a @ (dy, dx); defocus falls by the height
+    c = tomo2scope[:, 0, 1:3]
+    a = (tilt_series.projection_matrices @ tilt_series.tomo2sample)[:, 1:3, 1:3]
+    return -torch.linalg.solve(a.mT, c[..., None])[..., 0]
+
+
 def calculate_ctf_at_points(
     tilt_series: "TiltSeries",
     points_zyx: torch.Tensor,

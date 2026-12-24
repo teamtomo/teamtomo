@@ -40,6 +40,8 @@ need the optional IO dependencies:
 The conventions are in [CTF conventions](ctf_conventions.md).
 
 ::: torch_tilt_series.ctf.calculate_defocus_at_points
+
+::: torch_tilt_series.ctf.calculate_defocus_gradient
     options:
       show_root_heading: true
       heading_level: 3
