@@ -273,6 +273,77 @@ class Defocus2DResults(BaseModel):
             self, pixel_spacing_angstroms, image_size_pixels
         )
 
+    def linear_defocus_gradient_yx(
+        self,
+        pixel_spacing_angstroms: float,
+        image_size_pixels: int | tuple[int, int],
+    ) -> tuple[float, float]:
+        """For a linear defocus model: the gradient ``(grad_y, grad_x)``.
+
+        See `linear_defocus_gradient_yx` for the conventions.
+
+        Parameters
+        ----------
+        pixel_spacing_angstroms : float
+            Pixel spacing in Å of the image the defocus model was fitted on.
+        image_size_pixels : int or tuple[int, int]
+            `(h, w)` of that image; an int means a square image.
+
+        Returns
+        -------
+        tuple[float, float]
+            µm of defocus per µm along rows and columns.
+        """
+        return linear_defocus_gradient_yx(
+            self, pixel_spacing_angstroms, image_size_pixels
+        )
+
+
+def linear_defocus_gradient_yx(
+    result2d: Defocus2DResults,
+    pixel_spacing_angstroms: float,
+    image_size_pixels: int | tuple[int, int],
+) -> tuple[float, float]:
+    """Defocus gradient of a linear defocus result along the image's rows and columns.
+
+    Normalised positions span ``h - 1`` rows and ``w - 1`` columns of the image
+    at ``pixel_spacing_angstroms``. The result compares directly with
+    `torch_tilt_series.calculate_defocus_gradient` when the image is in the
+    tilt series' orientation, and with `resolve_tilt_axis_direction` in
+    torch-refine-tilt-axis-angle tells the tilt axis from its opposite.
+
+    Parameters
+    ----------
+    result2d : Defocus2DResults
+        2D result with a linear defocus model.
+    pixel_spacing_angstroms : float
+        Pixel spacing of the image the model was fitted on.
+    image_size_pixels : int or tuple[int, int]
+        ``(h, w)`` of that image; an int means a square image.
+
+    Returns
+    -------
+    tuple[float, float]
+        ``(grad_y, grad_x)``, dimensionless: µm of defocus per µm along
+        increasing row and column index, underfocus positive.
+    """
+    if result2d.defocus_model_type != "linear":
+        raise ValueError(
+            "a defocus gradient needs a linear defocus model, got "
+            f"{result2d.defocus_model_type!r}"
+        )
+    if isinstance(image_size_pixels, int):
+        image_size_pixels = (image_size_pixels, image_size_pixels)
+    h, w = image_size_pixels
+    lm = result2d.defocus_model
+    angle = math.radians(lm.defocus_gradient_angle)  # from the row axis
+    row_unit_um = max(h - 1, 1) * pixel_spacing_angstroms * 1e-4
+    col_unit_um = max(w - 1, 1) * pixel_spacing_angstroms * 1e-4
+    return (
+        lm.defocus_gradient_magnitude * math.cos(angle) / row_unit_um,
+        lm.defocus_gradient_magnitude * math.sin(angle) / col_unit_um,
+    )
+
 
 def linear_tilt_axis_and_magnitude_deg(
     result2d: Defocus2DResults,
@@ -315,16 +386,9 @@ def linear_tilt_axis_and_magnitude_deg(
     """
     if result2d.defocus_model_type != "linear":
         return (0.0, 0.0)
-    if isinstance(image_size_pixels, int):
-        image_size_pixels = (image_size_pixels, image_size_pixels)
-    h, w = image_size_pixels
-    lm = result2d.defocus_model
-    angle = math.radians(lm.defocus_gradient_angle)  # from the row axis
-    # gradient in µm of defocus per µm laterally, along y (rows) and x (columns)
-    row_unit_um = max(h - 1, 1) * pixel_spacing_angstroms * 1e-4
-    col_unit_um = max(w - 1, 1) * pixel_spacing_angstroms * 1e-4
-    grad_y = lm.defocus_gradient_magnitude * math.cos(angle) / row_unit_um
-    grad_x = lm.defocus_gradient_magnitude * math.sin(angle) / col_unit_um
+    grad_y, grad_x = linear_defocus_gradient_yx(
+        result2d, pixel_spacing_angstroms, image_size_pixels
+    )
     tilt_deg = math.degrees(math.atan(math.hypot(grad_x, grad_y)))
     gradient_direction_deg = math.degrees(math.atan2(grad_y, grad_x))
     axis_deg = gradient_direction_deg % 180.0
