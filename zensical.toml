@@ -39,6 +39,10 @@ nav = [
       { "Overview" = "primitives/torch-calculate-electrostatic-potential/index.md" },
       { "API reference" = "primitives/torch-calculate-electrostatic-potential/api.md" },
     ] },
+    { "torch-cryo-image-models" = [
+      { "Overview" = "primitives/torch-cryo-image-models/index.md" },
+      { "API reference" = "primitives/torch-cryo-image-models/api.md" },
+    ] },
     { "torch-ctf" = [
       { "Overview" = "primitives/torch-ctf/index.md" },
       { "API reference" = "primitives/torch-ctf/api.md" },
