@@ -15,7 +15,7 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as F
 
-from ._backend._common import Magnification
+from ._backend._common import magnification_params
 from ._gridding import gridding_correction
 from .insertion import (
     insert_central_slices_rfft_3d,
@@ -58,11 +58,12 @@ def _backproject(
         image_rfft = torch.fft.rfftn(
             torch.fft.ifftshift(images, dim=(-2, -1)), dim=(-2, -1)
         ).contiguous()
-    magnification = Magnification.from_matrix(transform_matrix)
-    if not magnification.is_identity:
+    mag_params = magnification_params(transform_matrix)
+    if mag_params is not None:
         # the insertion scales each sample by 1 / |det A| (the adjoint of the
-        # projection's), and the images' DFTs carry that scale already: undo it
-        image_rfft = image_rfft / magnification.mag_scale
+        # projection's), and the images' DFTs carry that scale already: undo it.
+        # Also for an identity matrix, whose gradient has this scale's part too
+        image_rfft = image_rfft / mag_params[4].to(torch.float32).to(images.device)
 
     # the rfft layer takes the inverse (image -> volume) rotation of the active
     # rotation the real-space layer accepts; the weight volume is the sampling
@@ -150,8 +151,8 @@ def backproject_2d_to_3d(
         Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx) of
         the images, as `project_3d_to_2d` applies it: each pixel goes back
         where the unmagnified projection has it, and the ``1 / |det A|`` the
-        images' DFTs carry is undone. Not differentiable (unlike in
-        `project_3d_to_2d`): one that requires grad raises.
+        images' DFTs carry is undone. Differentiable, the density weights'
+        dependence on it included.
     apply_ewald_curvature : bool
         If True, bend the central slice onto an Ewald sphere. If False (default),
         use a flat central slice.
@@ -245,8 +246,7 @@ def backproject_2d_to_3d_multichannel(
         The gridding correction follows this choice.
     transform_matrix : torch.Tensor | None
         Optional ``(2, 2)`` anisotropic magnification ``A`` in real space (yx)
-        of the images, undone as in `backproject_2d_to_3d`. Not
-        differentiable: one that requires grad raises.
+        of the images, undone as in `backproject_2d_to_3d`. Differentiable.
     apply_ewald_curvature : bool
         If True, bend the central slice onto an Ewald sphere. If False (default),
         use a flat central slice.

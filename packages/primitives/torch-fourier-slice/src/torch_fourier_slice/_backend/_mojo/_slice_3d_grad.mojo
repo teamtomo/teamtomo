@@ -9,7 +9,7 @@ insertion / extraction adjoints). For one output pixel they compute:
 - a 2-vector gradient of the image-plane shift and a 3-vector one of the
   volume-frame shift, via the derivative of each phase ramp (the 3D shift's
   ramp follows the rotated coordinate, so it also enters the rotation gradient);
-- (extraction only) the gradient of the anisotropic magnification, see below;
+- the gradient of the anisotropic magnification, see below;
 - (insertion only) a real weight gradient, the adjoint of the weight splat.
 
 Accumulators are per pose. `_slice_3d_pose_grad_terms` is the pure (no side effects) core:
@@ -23,15 +23,17 @@ far more contended and is why the GPU kernel reduces across a warp before a sing
 atomic add per warp; see `_device.mojo`. `Re[a conj(b)]` for complex `(re, im)`
 pairs is the lane dot product `a[0]b[0] + a[1]b[1]`.
 
-The magnification lanes (only with `p.compute_mag_grad`, slice extraction) are a pose's
+The magnification lanes (only with `p.compute_mag_grad`) are a pose's
 part of the gradient w.r.t. the one shared magnification: the pixel at frequency
 `c` (yx) samples `k = R s`, `s = (sz, o M c)` with `o` the oversampling and
 `sz` the Ewald offset of `(sy, sx)`, and its value carries `1 / |det A|`. So
 `dL/dM_ab = o (e_a + 2 * ewald * s_a * e_z) c_b`, where `e = R^T dL/dk` is the
 spatial gradient taken back through the rotation into the slice frame, and the
 `mag_scale` lane is `Re[cotangent conj(value)]`, which is `1 / |det A|` times the
-gradient w.r.t. that scale. The Python caller sums the poses and chains `M` and
-the scale to `A`.
+gradient w.r.t. that scale. The insertion splats at the same `k` with the same
+scale, so its lanes are the same with the data-volume gradient as the field: the
+scale lane is then `Re[splatted value conj(field)]`. The Python caller sums the
+poses and chains `M` and the scale to `A`.
 """
 
 from std.math import cos, floor, sin
@@ -45,6 +47,7 @@ from _common import (
     SliceParams,
     _cmul,
     _cubic_kernel,
+    _grad_add,
     _ewald_sz,
     _fourier_coord,
     _rfft_half,
@@ -203,6 +206,26 @@ def _slice_3d_pose_grad_terms(
 
 
 @always_inline
+def _add_mag_grad(
+    grad_mag: Float32Ptr,
+    vp: Int,
+    terms: SIMD[DType.float32, POSE_GRAD_LANES],
+    warp_uniform: Bool,
+):
+    """Add the magnification lanes of `terms` into volume-pose `vp`'s cells.
+
+    `grad_mag` is `(bv, bp, 5)`, per pose like the rotation gradient: the caller
+    sums the poses. `warp_uniform` is as for `_grad_add`.
+    """
+    var base = vp * MAG_GRAD_WIDTH
+    _grad_add(grad_mag, base + 0, terms[14], warp_uniform)
+    _grad_add(grad_mag, base + 1, terms[15], warp_uniform)
+    _grad_add(grad_mag, base + 2, terms[16], warp_uniform)
+    _grad_add(grad_mag, base + 3, terms[17], warp_uniform)
+    _grad_add(grad_mag, base + 4, terms[18], warp_uniform)
+
+
+@always_inline
 def _couple_shift_3d(
     shifts_3d: Float32Ptr,
     s3: Int,
@@ -323,7 +346,7 @@ def _insert_slice_3d_pose_grad_pixel[
     x: Int,
     p: SliceParams,
 ) -> SIMD[DType.float32, POSE_GRAD_LANES]:
-    """Rotation/shift grad contribution for the insertion (volume = grad_data_rec).
+    """Pose and magnification grad contribution for the insertion (volume = grad_data_rec).
 
     Pure -- see `_slice_3d_pose_grad_terms`. Zero outside the radius cutoff; each
     pixel's term carries the scale the scatter gave it (`_input_pixel_scale`).

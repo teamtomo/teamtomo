@@ -50,7 +50,7 @@ def _slice_3d_grad_params(
     """Params for the slice pose/weight gradient kernels.
 
     Pose grad (weight_grad=0): bufs = (vol, rot, shifts_2d, shifts_3d, pixels,
-    grad_rot, grad_shift, grad_shift_3d[, grad_mag]), `vol` the rec / grad_rec
+    grad_rot, grad_shift, grad_shift_3d, grad_mag), `vol` the rec / grad_rec
     and `pixels` the projection-shaped cotangent; friedel_double=0 (the Python
     layer symmetrises the Hermitian planes). Weight grad (weight_grad=1): bufs =
     (gwvol, rot, grad_weight); friedel_double=1 (adjoint of the reconstruction

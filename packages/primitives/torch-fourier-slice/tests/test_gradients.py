@@ -9,7 +9,7 @@ import pytest
 import torch
 from _fourier_cases import (
     MATRIX_GRADIENT_CASES,
-    extraction_inputs,
+    MATRIX_TARGETS,
     gaussian_blob,
     gradients_of,
     linear_loss,
@@ -204,9 +204,7 @@ def test_shifts_3d_gradients(backend, interp):
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("matrix", MATRIX_GRADIENT_CASES)
 @pytest.mark.parametrize("sidelength", [16, 15])
-@pytest.mark.parametrize(
-    "target", ["extract_central_slices_rfft_3d", "project_3d_to_2d"]
-)
+@pytest.mark.parametrize("target", MATRIX_TARGETS)
 def test_transform_matrix_gradient_matches_finite_differences(
     target, sidelength, matrix, backend
 ):
@@ -216,11 +214,15 @@ def test_transform_matrix_gradient_matches_finite_differences(
     identity, every sample stays inside the Nyquist box: a sample crossing its
     edge reads 0 on the other side, a jump that differences see and the
     gradient (rightly) doesn't. With the Ewald curvature on, whose offset moves
-    with the magnified coordinate.
+    with the magnified coordinate. An insertion's loss takes both the data and
+    the weight volume. The backprojection's clamp of the weights at 1 is a kink,
+    which some voxels cross within a step: its step is smaller, its tolerance
+    looser.
     """
     function = getattr(backend, target)
-    inputs = matrix_gradient_inputs(target, sidelength)
+    inputs, kwargs = matrix_gradient_inputs(target, sidelength)
     kwargs = {
+        **kwargs,
         "interpolation": "cubic",
         "fftfreq_max": 0.4,
         "apply_ewald_curvature": True,
@@ -234,7 +236,9 @@ def test_transform_matrix_gradient_matches_finite_differences(
     matrix = MATRIX_GRADIENT_CASES[matrix]
     leaf = matrix.clone().requires_grad_(True)
     loss(leaf).backward()
-    eps = 1e-3
+    eps, tolerance = 1e-3, 2e-3
+    if target == "backproject_2d_to_3d":
+        eps, tolerance = 3e-4, 2e-2
     finite_differences = torch.zeros(2, 2)
     with torch.no_grad():
         for i in range(2):
@@ -244,24 +248,18 @@ def test_transform_matrix_gradient_matches_finite_differences(
                 difference = loss(matrix + step).double() - loss(matrix - step).double()
                 finite_differences[i, j] = difference / (2 * eps)
     error = (leaf.grad - finite_differences).norm() / finite_differences.norm()
-    assert error < 2e-3
+    assert error < tolerance
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_transform_matrix_gradient_only_when_asked(
-    backend,
-):
-    """A matrix that requires no grad gives the same slices and other gradients."""
-    inputs = extraction_inputs()
+@pytest.mark.parametrize("target", MATRIX_TARGETS)
+def test_transform_matrix_gradient_only_when_asked(target, backend):
+    """A matrix that requires no grad gives the same other gradients."""
+    function = getattr(backend, target)
+    inputs, kwargs = matrix_gradient_inputs(target, 16)
     matrix = MATRIX_GRADIENT_CASES["shear"]
-    plain = gradients_of(
-        backend.extract_central_slices_rfft_3d, inputs, {"transform_matrix": matrix}
-    )
-    with_matrix = gradients_of(
-        backend.extract_central_slices_rfft_3d,
-        {**inputs, "transform_matrix": matrix},
-        {},
-    )
+    plain = gradients_of(function, inputs, {**kwargs, "transform_matrix": matrix})
+    with_matrix = gradients_of(function, {**inputs, "transform_matrix": matrix}, kwargs)
     for name in inputs:
         assert_close(with_matrix[name], plain[name], rtol=1e-6)
 
