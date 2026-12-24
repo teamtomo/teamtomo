@@ -324,10 +324,11 @@ def from_warp_xml(
     if str(xml.attributes.get("AreAnglesInverted", "False")) == "True":
         # Warp keeps the projection of R(tilt, level_x) and takes the height
         # from R(-tilt, -level_x) on a z-flipped point, which is minus the
-        # height. R(-tilt, -level_x) = F R(tilt, level_x) F (F: z flip, about
-        # which the in-plane rotation is symmetric), so negating the angles
-        # and dropping the tomogram z flip gives the same image positions and
-        # the negated height: a geometry of the right hand, no flag needed.
+        # height. A z flip F commutes with the in-plane Rz(axis) and negates
+        # rotations about x and y, so R(-tilt, -level_x) = F R(tilt, level_x) F:
+        # negating the angles and dropping the tomogram z flip gives the same
+        # image positions and the negated height, a geometry of the right
+        # hand with no flag needed.
         warnings.warn(
             f'{xml_path} has AreAnglesInverted="True": absorbing it into the '
             "geometry. tilt_angles and x_tilts are negated relative to Warp's "

@@ -1,27 +1,16 @@
 """Defocus and CTFs at 3D positions in a tilt series.
 
 The CTF parameters are `TiltSeries.ctf`, a `torch_ctf.CTF` whose fields are
-scalars or one value per tilt (see docs/ctf_conventions.md in this package):
+scalars or one value per tilt; its docstring gives the units and the
+astigmatism convention, and docs/ctf_conventions.md in this package the full
+conventions.
 
-- `defocus_um` and `astigmatism_um` in micrometres (as torch-ctf); geometry
-  stays in Angstroms
-- defocus > 0 is underfocus
-- `astigmatism_um` is `(defocus_u - defocus_v) / 2` and may be negative,
-  which is the same as the positive value at angle + 90 degrees
-- `astigmatism_angle_degrees` is the direction of `defocus_u` in the detector
-  frame: 0 along x (the last image axis, columns), positive angles towards +y
-  (the row axis, increasing row index)
-- `phase_shift_degrees` in degrees, `voltage_kev` in kV,
-  `spherical_aberration_mm` in mm, `amplitude_contrast_fraction` a fraction
-- `defocus_um[t]` is the defocus of tilt `t` at microscope z = 0, the plane
-  through the tilt axis and the tomogram centre. A point at height `z`
-  (Angstroms, `TiltSeries.scope_z`, +z towards the electron source) has
-  defocus `defocus_um[t] - 1e-4 * z`: points further down the column are
-  further underfocus. The hand of the geometry decides the sign of the
-  gradient; there is no separate handedness flag.
-- the rendered CTF follows torch-ctf: `sin(chi)`, `-amplitude_contrast` at
-  zero frequency, dark particles at underfocus (the negative of RELION's
-  CTF)
+`defocus_um[t]` is the defocus of tilt `t` at microscope z = 0, the plane
+through the tilt axis and the tomogram centre. A point at height `z`
+(Angstroms, `TiltSeries.scope_z`, +z towards the electron source) has defocus
+`defocus_um[t] - 1e-4 * z`: points further down the column are further
+underfocus. The hand of the geometry decides the sign of this gradient, so
+there is no separate handedness flag.
 
 Dose weighting, B-factors (including `envelope_B`), odd aberrations (beam
 tilt, odd Zernikes), anisotropic magnification and sample thickness are not

@@ -193,7 +193,7 @@ class TiltSeries:
         )
         self._pixel_spacing = pixel_spacing
         self.device = device
-        self.ctf = ctf  # checked and moved to the device; see class docstring
+        self.ctf = ctf  # the setter checks the shapes and moves it to the device
 
     @property
     def ctf(self) -> CTF | None:
@@ -226,7 +226,7 @@ class TiltSeries:
         """A new TiltSeries with detached, cloned tensors.
 
         Geometry tensors and image_indices are cloned, so changing the copy in
-        place leaves this series untouched (the CTF's included). The
+        place leaves this series untouched; the CTF's tensors are cloned too. The
         local_shifts and local_shifts_2d models are shared, not copied.
         """
         return TiltSeries(
@@ -341,7 +341,7 @@ class TiltSeries:
         """Move the geometry tensors of the tilt series to `device`, in place.
 
         Moves `tilt_angles`, `tilt_axis_angle`, `sample_translations`,
-        `x_tilts`, `sample2levelled` and `levelled2tomo`, and updates
+        `x_tilts`, `sample2levelled`, `levelled2tomo` and `ctf`, and updates
         `self.device`. `image_indices` stays on the CPU and the
         `local_shifts`/`local_shifts_2d` callables are left untouched.
 
