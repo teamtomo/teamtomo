@@ -293,6 +293,23 @@ def test_ctf_from_exposures_follows_the_geometry():
     torch.testing.assert_close(ts.ctf.defocus_um, ts.ctf_from_exposures().defocus_um)
 
 
+def test_ctf_at_points_builds_the_exposure_ctf_once(monkeypatch):
+    """Building the CTF from the exposures is not free (one per tilt, moved to
+    the device), so each call builds it once."""
+    calls = []
+    build = TiltSeries.ctf_from_exposures
+    monkeypatch.setattr(
+        TiltSeries, "ctf_from_exposures", lambda ts: calls.append(1) or build(ts)
+    )
+    ts = TiltSeries(ANGLES, torch.tensor(85.0), torch.zeros(3, 2))
+    ts.exposures = _exposures([3.0, 3.2, 3.4])
+    points = torch.zeros(2, 3)
+    calculate_defocus_at_points(ts, points)
+    assert len(calls) == 1
+    calculate_ctf_at_points(ts, points, (8, 8), 1.0)
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize(
     ("change", "match"),
     [

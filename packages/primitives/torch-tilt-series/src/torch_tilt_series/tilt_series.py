@@ -153,7 +153,8 @@ class TiltSeries:
         `calculate_ctf_at_points`; see docs/ctf_conventions.md. If None and
         the `exposures` have CTFs, `ctf` is built from them by
         `ctf_from_exposures` each time it is read, so it follows changes to
-        the geometry; setting `ctf` to None returns to that.
+        the geometry; setting `ctf` to None returns to that. Read it once into
+        a variable where it is used repeatedly.
     exposures : Sequence[torch_cryo_image_models.Exposure] | None
         The exposure of each tilt, in the order of `tilt_angles`, usually
         without frames. Shared, not copied, by `copy`, and left where they are
@@ -501,7 +502,7 @@ class TiltSeries:
                 "every exposure needs a CTF to build the tilt series' CTF; some "
                 "or all of the exposures have none"
             )
-        ctfs = [e.ctf.to(self.device) for e in self.exposures if e.ctf is not None]
+        ctfs = [e.ctf for e in self.exposures if e.ctf is not None]
         stacked: dict[str, torch.Tensor | None] = {}
         for field in fields(CTF):
             values = [getattr(ctf, field.name) for ctf in ctfs]
@@ -510,7 +511,12 @@ class TiltSeries:
             elif any(value is None for value in values):
                 raise ValueError(f"ctf.{field.name} is set on only some exposures")
             else:
-                stacked[field.name] = torch.stack(values)
+                # stack where the exposures keep their CTFs, then move once: one
+                # copy per field rather than one per exposure and field
+                first = values[0].device
+                stacked[field.name] = torch.stack(
+                    [value.to(first) for value in values]
+                ).to(self.device)
         heights = self.scope_z(self.image_centre_points()).diagonal()
         stacked["defocus_um"] = stacked["defocus_um"] + 1e-4 * heights
         return CTF(**stacked)

@@ -31,12 +31,21 @@ ANGSTROM_TO_MICROMETRE = 1e-4
 
 
 def _require_ctf(tilt_series: "TiltSeries") -> "CTF":
-    if tilt_series.ctf is None:
+    # read once: a CTF built from the exposures is rebuilt on every read
+    ctf = tilt_series.ctf
+    if ctf is None:
         raise ValueError(
             "TiltSeries.ctf is not set -> load the TiltSeries with "
             "from_warp_xml, or set tilt_series.ctf to a torch_ctf.CTF"
         )
-    return tilt_series.ctf
+    return ctf
+
+
+def _defocus_at_points(
+    tilt_series: "TiltSeries", ctf: "CTF", points_zyx: torch.Tensor
+) -> torch.Tensor:
+    z = tilt_series.scope_z(points_zyx)  # (n_points, n_tilts), Angstroms
+    return ctf.defocus_um - ANGSTROM_TO_MICROMETRE * z
 
 
 def calculate_defocus_at_points(
@@ -59,9 +68,7 @@ def calculate_defocus_at_points(
         `(n_points, n_tilts)` defocus in micrometres, underfocus positive:
         `tilt_series.ctf.defocus_um - 1e-4 * tilt_series.scope_z(points)`.
     """
-    ctf = _require_ctf(tilt_series)
-    z = tilt_series.scope_z(points_zyx)  # (n_points, n_tilts), Angstroms
-    return ctf.defocus_um - ANGSTROM_TO_MICROMETRE * z
+    return _defocus_at_points(tilt_series, _require_ctf(tilt_series), points_zyx)
 
 
 def calculate_ctf_at_points(
@@ -104,7 +111,7 @@ def calculate_ctf_at_points(
         at zero frequency).
     """
     ctf = _require_ctf(tilt_series)
-    defocus = calculate_defocus_at_points(tilt_series, points_zyx)
+    defocus = _defocus_at_points(tilt_series, ctf, points_zyx)
     shape = defocus.shape  # (n_points, n_tilts)
 
     def per_point_tilt(value: torch.Tensor) -> torch.Tensor:
