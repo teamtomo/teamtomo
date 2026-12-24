@@ -9,7 +9,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from torch_affine_utils import homogenise_coordinates
-from torch_affine_utils.transforms_3d import Rx, Ry, Rz, T
+from torch_affine_utils.transforms_3d import Rx, Ry, Rz, S, T
 from torch_cryo_image_models import Exposure
 from torch_ctf import CTF
 
@@ -59,7 +59,9 @@ class TiltSeries:
       Points passed to `project_points` are given in this space.
     - microscope space: fixed 3D system, tilt axis pinned along y.
     - detector space: 2D, rotated xy plane aligned to the detector's
-      row/col pixel axes.
+      row/col pixel axes. Positions are scaled per tilt by `scales` about
+      the projection of the stage origin, i.e. the shifted detector center
+      (default 1).
 
     named transforms
         sample2levelled : sample -> levelled sample   (`self.sample2levelled`,
@@ -113,6 +115,10 @@ class TiltSeries:
         sign flipped by the etomo loader), in degrees. A scalar or
         `(n_tilts,)`. Applied to sample points before the stage tilt.
         Default 0.0.
+    scales : torch.Tensor | float
+        Scale of the projected y/x about the projection of the stage origin,
+        e.g. dose-dependent specimen expansion. A scalar or `(n_tilts,)`.
+        Default 1.0.
     sample2levelled : torch.Tensor | None
         `(4, 4)` homogeneous zyxw transform from sample space to levelled
         sample space. Defaults to identity.
@@ -162,6 +168,7 @@ class TiltSeries:
         tilt_axis_angle: torch.Tensor,
         sample_translations: torch.Tensor,
         x_tilts: torch.Tensor | float = 0.0,
+        scales: torch.Tensor | float = 1.0,
         sample2levelled: torch.Tensor | None = None,
         levelled2tomo: torch.Tensor | None = None,
         local_shifts: LocalShiftFn | None = None,
@@ -179,6 +186,9 @@ class TiltSeries:
         self.sample_translations = _as_tensor(sample_translations, device)
         # X-axis tilt (IMOD XAXISTILT / XTILTFILE), scalar or per-tilt, in degrees.
         self.x_tilts = _as_tensor(x_tilts, device)
+        # Per-tilt scale of the specimen's projection about the stage origin
+        # (e.g. specimen expansion); z is not scaled. Defaults to 1.
+        self.scales = _as_tensor(scales, device)
         # sample -> levelled-sample correction. Defaults
         # to identity.
         self.sample2levelled = _as_tensor(
@@ -258,6 +268,7 @@ class TiltSeries:
             tilt_axis_angle=self.tilt_axis_angle.detach().clone(),
             sample_translations=self.sample_translations.detach().clone(),
             x_tilts=self.x_tilts.detach().clone(),
+            scales=self.scales.detach().clone(),
             sample2levelled=self.sample2levelled.detach().clone(),
             levelled2tomo=self.levelled2tomo.detach().clone(),
             local_shifts=self.local_shifts,
@@ -323,7 +334,9 @@ class TiltSeries:
 
         Aligns the microscope's fixed y/x axes to the detector's row/col
         pixel axes (in-plane rotation by tilt_axis_angle about the
-        optical/Z axis), then adds the per-view 2D shift, in Angstroms.
+        optical/Z axis), scales y/x by the per-view `scales` (about the
+        projection of the stage origin, z untouched), then adds the per-view
+        2D shift, in Angstroms.
 
         Kept as a (n_tilts, 4, 4) matrix, matching `sample2scope`, even
         though only the y/x output rows are physically meaningful once
@@ -333,8 +346,11 @@ class TiltSeries:
         """
         shifts_3d = F.pad(self.sample_translations, (1, 0), value=0)
         r1 = Rz(self.tilt_axis_angle, device=self.device)
+        scales = torch.broadcast_to(self.scales, self.tilt_angles.shape)
+        ones = torch.ones_like(scales)
+        s1 = S(torch.stack([ones, scales, scales], dim=-1), device=self.device)
         t2 = T(shifts_3d, device=self.device)
-        return t2 @ r1
+        return t2 @ s1 @ r1
 
     @property
     def detector2scope(self) -> torch.Tensor:
@@ -355,7 +371,7 @@ class TiltSeries:
         """Matrices that project points from sample space to detector space.
 
         projection_matrices = scope2detector @ sample2scope
-        (T(shift) @ Rz(tilt_axis_angle) @ Ry(tilt_angle) @ Rx(x_tilt))
+        (T(shift) @ S(scale) @ Rz(tilt_axis_angle) @ Ry(tilt_angle) @ Rx(x_tilt))
 
         Does not include the sample2tomo/tomo2sample step:project_points
         applies that separately, first.
@@ -381,6 +397,7 @@ class TiltSeries:
         self.tilt_axis_angle = self.tilt_axis_angle.to(device)
         self.sample_translations = self.sample_translations.to(device)
         self.x_tilts = self.x_tilts.to(device)
+        self.scales = self.scales.to(device)
         self.sample2levelled = self.sample2levelled.to(device)
         self.levelled2tomo = self.levelled2tomo.to(device)
         if self._ctf is not None:
