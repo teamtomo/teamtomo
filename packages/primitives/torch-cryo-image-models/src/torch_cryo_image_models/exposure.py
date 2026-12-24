@@ -1,0 +1,138 @@
+"""An exposure: the dose-fractionated frames of one exposure and their metadata."""
+
+from collections.abc import Callable
+from dataclasses import dataclass, fields
+
+import torch
+from torch_ctf import CTF
+
+LocalShiftFn = Callable[[torch.Tensor], torch.Tensor]
+
+
+@dataclass
+class Exposure:
+    """The frames of one dose-fractionated exposure and their metadata.
+
+    Motion correction turns an exposure into a micrograph, as reconstruction turns
+    a tilt series into a tomogram.
+
+    Attributes
+    ----------
+    frames : torch.Tensor
+        ``(t, h, w)`` frames, row 0 at the bottom (as IMOD displays them).
+    pixel_spacing : float
+        Pixel spacing in Angstroms.
+    dose_per_frame : float or torch.Tensor
+        Electron dose per frame in electrons per square Angstrom: one value for
+        every frame, or a ``(t,)`` tensor for frames of different dose (e.g. an
+        EER exposure whose last group holds fewer EER frames).
+    pre_exposure : float
+        Dose the specimen received before this exposure, in electrons per square
+        Angstrom (e.g. from earlier images of a tilt series). Default 0.
+    voltage : float
+        Acceleration voltage in kV. Default 300.
+    ctf : torch_ctf.CTF | None
+        The CTF fitted for this exposure, at the image centre: every field a
+        scalar. Moved to the device of `frames`. Default None (not fitted).
+    frame_shifts : torch.Tensor | None
+        ``(t, 2)`` global motion, ``(y, x)`` in Angstroms: a point at position
+        ``p`` in the aligned exposure is at ``p + frame_shifts[i]`` in frame
+        ``i``, as `TiltSeries.sample_translations` place a projected point on
+        its tilt image. Moved to the device of `frames`. Default None (not
+        aligned, the same as all zeros).
+    local_shifts_2d : Callable[[torch.Tensor], torch.Tensor] | None
+        Optional local motion on top of `frame_shifts`, as
+        `TiltSeries.local_shifts_2d`: called in `frame_positions` with the
+        aligned positions ``(n_points, t, 2)`` (``(y, x)``, Angstroms) and
+        returns an additive correction of the same shape. Default None.
+    """
+
+    frames: torch.Tensor
+    pixel_spacing: float
+    dose_per_frame: float | torch.Tensor
+    pre_exposure: float = 0.0
+    voltage: float = 300.0
+    ctf: CTF | None = None
+    frame_shifts: torch.Tensor | None = None
+    local_shifts_2d: LocalShiftFn | None = None
+
+    def __post_init__(self) -> None:
+        """Check the frames' shape and the metadata's ranges."""
+        if self.frames.ndim != 3:
+            raise ValueError(
+                f"frames must be (t, h, w), got shape {tuple(self.frames.shape)}"
+            )
+        if self.pixel_spacing <= 0:
+            raise ValueError(f"pixel_spacing must be > 0, got {self.pixel_spacing}")
+        if isinstance(self.dose_per_frame, torch.Tensor):
+            if self.dose_per_frame.shape != (self.n_frames,):
+                raise ValueError(
+                    f"dose_per_frame must be a float or a ({self.n_frames},) "
+                    f"tensor, got shape {tuple(self.dose_per_frame.shape)}"
+                )
+            if (self.dose_per_frame < 0).any():
+                raise ValueError("dose_per_frame must be >= 0")
+        elif self.dose_per_frame < 0:
+            raise ValueError("dose_per_frame must be >= 0")
+        if self.pre_exposure < 0:
+            raise ValueError("pre_exposure must be >= 0")
+        if self.voltage <= 0:
+            raise ValueError(f"voltage must be > 0, got {self.voltage}")
+        if self.ctf is not None:
+            for field in fields(self.ctf):
+                value = getattr(self.ctf, field.name)
+                if value is not None and value.ndim != 0:
+                    raise ValueError(
+                        f"ctf.{field.name} has shape {tuple(value.shape)}: an "
+                        "exposure's CTF holds one value per field"
+                    )
+            self.ctf = self.ctf.to(self.frames.device)
+        if self.frame_shifts is not None:
+            self.frame_shifts = torch.as_tensor(
+                self.frame_shifts,
+                dtype=torch.get_default_dtype(),
+                device=self.frames.device,
+            )
+            if self.frame_shifts.shape != (self.n_frames, 2):
+                raise ValueError(
+                    f"frame_shifts must be ({self.n_frames}, 2), got shape "
+                    f"{tuple(self.frame_shifts.shape)}"
+                )
+
+    @property
+    def n_frames(self) -> int:
+        """Number of frames."""
+        return self.frames.shape[0]
+
+    @property
+    def total_dose(self) -> float:
+        """Dose at the end of the exposure, pre-exposure included."""
+        if isinstance(self.dose_per_frame, torch.Tensor):
+            return self.pre_exposure + float(self.dose_per_frame.sum())
+        return self.pre_exposure + self.n_frames * self.dose_per_frame
+
+    def frame_positions(self, points_yx: torch.Tensor) -> torch.Tensor:
+        """Positions of points of the aligned exposure in every frame.
+
+        Adds `frame_shifts`, then `local_shifts_2d` evaluated at the shifted
+        positions, as `TiltSeries.project_points` adds `sample_translations`
+        and then `local_shifts_2d`.
+
+        Parameters
+        ----------
+        points_yx : torch.Tensor
+            ``(n_points, 2)`` positions in the aligned exposure, ``(y, x)`` in
+            Angstroms.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(n_points, t, 2)`` positions in each frame, ``(y, x)`` in
+            Angstroms.
+        """
+        positions = points_yx[:, None, :].expand(-1, self.n_frames, -1)
+        if self.frame_shifts is not None:
+            positions = positions + self.frame_shifts.to(positions.device)
+        if self.local_shifts_2d is not None:
+            positions = positions + self.local_shifts_2d(positions)
+        return positions
