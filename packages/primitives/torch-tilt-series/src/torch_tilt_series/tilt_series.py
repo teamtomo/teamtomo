@@ -101,6 +101,10 @@ class TiltSeries:
         sign flipped by the etomo loader), in degrees. A scalar or
         `(n_tilts,)`. Applied to sample points before the stage tilt.
         Default 0.0.
+    scales : torch.Tensor | float
+        Scale of the projected y/x about the projection of the stage origin,
+        e.g. dose-dependent specimen expansion. A scalar or `(n_tilts,)`.
+        Default 1.0.
     sample2levelled : torch.Tensor | None
         `(4, 4)` homogeneous zyxw transform from sample space to levelled
         sample space. Defaults to identity.
