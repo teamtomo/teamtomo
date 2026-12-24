@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import torch
 from torch_ctf import CTF
@@ -29,6 +31,7 @@ def test_exposure_holds_frames_and_metadata(dose_per_frame, total_dose):
     ("kwargs", "match"),
     [
         ({"frames": torch.zeros(8, 6)}, "frames must be"),
+        ({"n_frames": 9}, "numbers of frames disagree"),
         ({"pixel_spacing": 0.0}, "pixel_spacing"),
         ({"dose_per_frame": -1.0}, "dose_per_frame"),
         ({"dose_per_frame": torch.ones(9)}, "dose_per_frame"),
@@ -100,3 +103,48 @@ def test_frame_positions_without_motion_are_the_points():
     torch.testing.assert_close(
         exposure.frame_positions(points), points.expand(3, -1)[None]
     )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "n_frames", "total_dose"),
+    [
+        ({"n_frames": 10, "dose_per_frame": 0.4}, 10, 2.0 + 4.0),
+        ({"dose_per_frame": torch.tensor([0.5, 0.5, 0.2])}, 3, 2.0 + 1.2),
+        # a tilt of a tilt series, known only by its total dose: one frame
+        ({"n_frames": 1, "dose_per_frame": 3.0}, 1, 2.0 + 3.0),
+    ],
+)
+def test_exposure_without_frames(kwargs, n_frames, total_dose):
+    exposure = Exposure(pixel_spacing=1.0, pre_exposure=2.0, ctf=_ctf(), **kwargs)
+    assert exposure.frames is None
+    assert exposure.n_frames == n_frames
+    assert exposure.total_dose == pytest.approx(total_dose)
+
+
+def test_exposure_keeps_the_path_of_its_movie():
+    exposure = Exposure(
+        frames_path="movies/TS_01_001.eer",
+        n_frames=40,
+        pixel_spacing=1.0,
+        dose_per_frame=0.1,
+    )
+    assert exposure.frames_path == Path("movies/TS_01_001.eer")
+    assert exposure.frames is None
+
+
+def test_exposure_without_frames_needs_their_number():
+    with pytest.raises(ValueError, match="number of frames is unknown"):
+        Exposure(pixel_spacing=1.0, dose_per_frame=1.0)
+
+
+def test_exposure_without_frames_holds_its_motion():
+    exposure = Exposure(
+        n_frames=3, pixel_spacing=1.0, dose_per_frame=1.0, frame_shifts=[[0, 0]] * 3
+    )
+    assert exposure.frame_shifts.shape == (3, 2)
+    assert exposure.frame_shifts.dtype == torch.get_default_dtype()
+    assert exposure.frame_positions(torch.zeros(1, 2)).shape == (1, 3, 2)
+    with pytest.raises(ValueError, match="frame_shifts must be"):
+        Exposure(
+            n_frames=3, pixel_spacing=1.0, dose_per_frame=1.0, frame_shifts=[[0, 0]]
+        )
