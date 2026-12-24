@@ -335,6 +335,41 @@ def test_extract_central_slices_rfft_3d_symmetry_random_angles(backend, device: 
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+def test_opposite_curvature_gives_the_missing_half_of_a_curved_slice(backend):
+    """The full slice of an Ewald sphere is two rfft slices, of opposite curvature.
+
+    A curved slice isn't Hermitian, so its kx < 0 half isn't the conjugate of its
+    kx > 0 half. It is the conjugate of the slice bent the other way, as the mirror
+    of a sphere is the opposite sphere: ``F+(-k) = conj F-(k)``. Here ``F+(-k)`` is
+    read directly, by turning the slice 180 degrees in its own plane.
+    """
+    n = 20
+    volume = torch.randn((n, n, n), generator=torch.Generator().manual_seed(0))
+    volume_rfft = torch.fft.rfftn(volume)
+    rotations = torch.tensor(
+        Rotation.random(4, random_state=0).as_matrix(), dtype=torch.float32
+    )
+    half_turn = torch.diag(torch.tensor([1.0, -1.0, -1.0]))
+
+    def curved_slices(matrices, flip_sign):
+        return backend.extract_central_slices_rfft_3d(
+            volume_rfft,
+            matrices,
+            apply_ewald_curvature=True,
+            ewald_px_size=0.03,
+            ewald_flip_sign=flip_sign,
+        )
+
+    other_half = curved_slices(rotations @ half_turn, flip_sign=False)
+    opposite = curved_slices(rotations, flip_sign=True)
+    atol = 1e-5 * opposite.abs().max().item()
+    torch.testing.assert_close(other_half, opposite.conj(), rtol=0, atol=atol)
+    # the curvature matters here: the slice is not its own other half
+    same = curved_slices(rotations, flip_sign=False)
+    assert not torch.allclose(other_half, same.conj(), atol=1e3 * atol)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("multichannel", [False, True])
 @pytest.mark.parametrize("sidelength", [7, 20, 21, 51, 96, 97, 105, 112])
 def test_insert_central_slices_rfft_3d_identity_fills_central_plane(

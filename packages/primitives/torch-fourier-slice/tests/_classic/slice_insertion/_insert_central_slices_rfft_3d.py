@@ -100,10 +100,9 @@ def insert_central_slices_rfft_3d(
             size=image_rfft.shape[-2:], dtype=torch.bool, device=device
         )
 
-    # count each conjugate pair of the input once: skip the redundant half of the
-    # x = 0 column and halve both copies on the Nyquist column
+    # count each conjugate pair of the input once: halve both copies on the x = 0
+    # and Nyquist columns
     pixel_scale = _input_pixel_scale(freq_grid, volume_shape[-2:])  # (h, w)
-    freq_grid_mask = freq_grid_mask & (pixel_scale > 0)
 
     valid_coords = freq_grid[freq_grid_mask, ...]  # (b, zyx)
     valid_coords = einops.rearrange(valid_coords, "b zyx -> b zyx 1")
@@ -261,10 +260,9 @@ def insert_central_slices_rfft_3d_multichannel(
             size=image_rfft.shape[-2:], dtype=torch.bool, device=device
         )
 
-    # count each conjugate pair of the input once: skip the redundant half of the
-    # x = 0 column and halve both copies on the Nyquist column
+    # count each conjugate pair of the input once: halve both copies on the x = 0
+    # and Nyquist columns
     pixel_scale = _input_pixel_scale(freq_grid, volume_shape[-2:])  # (h, w)
-    freq_grid_mask = freq_grid_mask & (pixel_scale > 0)
 
     valid_coords = freq_grid[freq_grid_mask, ...]  # (b, zyx)
 

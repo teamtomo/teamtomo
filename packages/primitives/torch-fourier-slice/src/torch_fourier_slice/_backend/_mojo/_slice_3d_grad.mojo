@@ -54,7 +54,7 @@ from _common import (
     _slice_3d_shift_phase,
     _load_c2,
     _in_nyquist_cube,
-    _input_pixel_scale,
+    _input_scale,
     _is_hermitian_plane,
     _rfft_voxel,
 )
@@ -326,16 +326,14 @@ def _insert_slice_3d_pose_grad_pixel[
     """Rotation/shift grad contribution for the insertion (volume = grad_data_rec).
 
     Pure -- see `_slice_3d_pose_grad_terms`. Zero outside the radius cutoff; each
-    pixel's term carries the scale the scatter gave it (`_input_pixel_scale`).
+    pixel's term carries the scale the scatter gave it (`_input_scale`).
     """
     var coord_y = _fourier_coord(y, p.proj_sidelength)
     var coord_x = Float32(x)
     if coord_y * coord_y + coord_x * coord_x > p.radius_cutoff_sq:
         return SIMD[DType.float32, POSE_GRAD_LANES](0)
-    # the scatter scaled each input pixel (`_input_pixel_scale`), and so does its grad
-    var scale = _input_pixel_scale(y, x, p.proj_sidelength)
-    if scale == 0.0:
-        return SIMD[DType.float32, POSE_GRAD_LANES](0)
+    # the scatter scaled each input pixel (`_input_scale`), and so does its grad
+    var scale = _input_scale(x, p.proj_sidelength)
     var sy, sx = _magnified_coord(p, coord_y, coord_x)
     var sz = _ewald_sz(p, sx, sy)
     var rb = 0 if p.bv_rot == 1 else i_bv
@@ -456,9 +454,7 @@ def _insert_slice_3d_weight_grad_pixel[
     var coord_x = Float32(x)
     if coord_y * coord_y + coord_x * coord_x > p.radius_cutoff_sq:
         return
-    var scale = _input_pixel_scale(y, x, p.proj_sidelength)
-    if scale == 0.0:
-        return
+    var scale = _input_scale(x, p.proj_sidelength)
     var sy, sx = _magnified_coord(p, coord_y, coord_x)
     var rb = 0 if p.bv_rot == 1 else i_bv
     var k = _rotated_coord(

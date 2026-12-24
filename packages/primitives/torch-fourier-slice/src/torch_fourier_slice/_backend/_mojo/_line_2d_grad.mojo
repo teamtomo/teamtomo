@@ -33,7 +33,7 @@ from _common import (
     _in_nyquist_square,
     _is_hermitian_plane,
     _rfft_pixel,
-    _input_line_scale,
+    _input_scale,
 )
 from _gather_grad import _interp_2d_with_grad
 from _slice_3d_grad import _redot
@@ -200,8 +200,8 @@ def _insert_line_2d_pose_grad_pixel[
     )
     var pv = _load_c2_line(lines_b, i_bp, x)
     var pf = _line_2d_phase_factor(shifts_2d, i_bv, i_bp, k[0], k[1], p)
-    # the insertion scaled each input sample (`_input_line_scale`)
-    var pvc = _cmul(pv, C2(pf[0], -pf[1])) * _input_line_scale(
+    # the insertion scaled each input sample (`_input_scale`)
+    var pvc = _cmul(pv, C2(pf[0], -pf[1])) * _input_scale(
         x, p.proj_sidelength
     )
     return _line_2d_pose_grad_terms(sx, k[0], k[1], pvc, gy, gx, pvc, val, p)
@@ -288,5 +288,5 @@ def _insert_line_2d_weight_grad_pixel[
         )
     var line_half = p.proj_sidelength_half()
     grad_weight[unsafe_offset=(i_bv * p.bp + i_bp) * line_half + x] = (
-        _input_line_scale(x, p.proj_sidelength) * acc
+        _input_scale(x, p.proj_sidelength) * acc
     )

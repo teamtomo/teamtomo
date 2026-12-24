@@ -34,10 +34,9 @@ def _input_pixel_scale(
 ) -> torch.Tensor:
     """How much each rfft pixel of a Hermitian image counts when backprojected.
 
-    0 for the redundant half (ky < 0) of the kx = 0 column, 0.5 on the kx = 1/2
-    column (even `w`) and for self-mirror pixels (ky = 0, or ky = -1/2 for even `h`)
-    on both columns, 1 otherwise. See "Hermitian bookkeeping" in
-    `src/torch_fourier_slice/README.md`, which covers both backends.
+    0.5 on the kx = 0 and (even `w`) kx = 1/2 columns, which store both members of
+    each conjugate pair, 1 otherwise. See "Hermitian bookkeeping" in
+    `src/torch_fourier_slice/README.md`.
 
     Parameters
     ----------
@@ -50,20 +49,14 @@ def _input_pixel_scale(
     Returns
     -------
     scale: torch.Tensor
-        `(h, w_rfft)` weights in {0, 0.5, 1}.
+        `(h, w_rfft)` weights in {0.5, 1}.
     """
-    h, w = image_shape
-    y, x = freq_grid[..., -2], freq_grid[..., -1]
-    self_mirror = y == 0
-    if h % 2 == 0:
-        self_mirror |= y == -0.5
+    x = freq_grid[..., -1]
     hermitian_column = x == 0
-    if w % 2 == 0:
+    if image_shape[-1] % 2 == 0:
         hermitian_column |= x == 0.5
     scale = torch.ones_like(x)
     scale[hermitian_column] = 0.5
-    scale[(x == 0) & (y < 0) & ~self_mirror] = 0
-    scale[(x == 0) & (y > 0)] = 1
     return scale
 
 

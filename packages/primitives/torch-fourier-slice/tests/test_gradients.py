@@ -45,10 +45,7 @@ def _fd_ratio(loss_fn, param, eps, seed=0):
 
 def _herm_projection(n, box, seed):
     """A physically valid (Hermitian) rfft projection stack: the rfft of a real
-    image. Backprojection assumes Hermitian input (it skips the redundant rfft
-    half), so shift gradients are only exact for such projections -- an arbitrary
-    complex ``randn`` stack is not a valid projection and breaks that assumption.
-    """
+    image."""
     g = torch.Generator().manual_seed(seed)
     img = torch.randn(n, box, box, generator=g)
     return torch.fft.rfftn(img, dim=(-2, -1)).contiguous()
@@ -336,7 +333,7 @@ def test_gradients_match_finite_differences(backend, name, weighted, interpolati
         # linear interpolation has kinks at the integers, which a small step
         # crosses less often; its pose gradients get the tolerance they leave
         linear, kinks = key in LINEAR_INPUTS, interpolation == "linear"
-        eps = 1.0 if linear else 3e-4 if kinks else 1e-3
+        eps = 1.0 if linear else 1e-4 if kinks else 1e-3
         tolerance = 1e-4 if linear else 5e-2 if kinks else 1e-2
         pairs = []
         for _ in range(3):
