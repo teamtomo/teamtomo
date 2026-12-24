@@ -6,6 +6,9 @@ import pytest
 import torch
 
 from torch_ctf_estimation.estimate_ctf import estimate_ctf
+from torch_ctf_estimation.estimate_ctf_2d.estimate_defocus_2d_linear import (
+    _linear_defocus_at_positions,
+)
 from torch_ctf_estimation.models import (
     CTFFittingParams,
     Defocus2DResults,
@@ -14,6 +17,7 @@ from torch_ctf_estimation.models import (
     linear_defocus_gradient_yx,
     linear_tilt_axis_and_magnitude_deg,
 )
+from torch_ctf_estimation.utils.patches import normalised_patch_positions
 
 
 def _linear_result(angle_deg: float, magnitude: float) -> Defocus2DResults:
@@ -74,19 +78,33 @@ def test_tilt_magnitude_uses_the_image_length_along_the_gradient(
 @pytest.mark.parametrize(
     ("gradient_angle", "magnitude"), [(0.0, 0.1), (90.0, 0.1), (30.0, -0.07)]
 )
-def test_defocus_gradient_is_the_slope_along_rows_and_columns(
-    gradient_angle, magnitude
+@pytest.mark.parametrize("step_yx", [(40.0, 0.0), (0.0, 40.0), (-25.0, 60.0)])
+def test_defocus_gradient_is_the_fitted_model_change_per_step(
+    gradient_angle, magnitude, step_yx
 ):
-    """One normalised unit is 500 A (0.05 um) of rows and 1000 A of columns."""
+    """The gradient times a step in rows and columns is the change of defocus
+    the fit's own model gives between those patch positions."""
+    h, w, pixel_spacing = 501, 1001, 1.5
     result = _linear_result(gradient_angle, magnitude)
-    angle = math.radians(gradient_angle)
-    expected = (magnitude * math.cos(angle) / 0.05, magnitude * math.sin(angle) / 0.1)
-    assert linear_defocus_gradient_yx(result, 1.0, (501, 1001)) == pytest.approx(
-        expected
+    grad_y, grad_x = linear_defocus_gradient_yx(result, pixel_spacing, (h, w))
+    f64 = {"dtype": torch.float64}  # the change is ~1e-3 on a defocus of 2 um
+    start = torch.tensor([0.0, 200.0, 300.0], **f64)
+    step = torch.tensor([0.0, *step_yx], **f64)
+    positions = normalised_patch_positions(
+        torch.stack([start, start + step]), (1, h, w)
     )
-    assert result.linear_defocus_gradient_yx(1.0, (501, 1001)) == pytest.approx(
-        expected
+    angle = torch.deg2rad(torch.tensor(gradient_angle, **f64))
+    defocus = _linear_defocus_at_positions(
+        positions,
+        torch.tensor(2.0, **f64),
+        torch.tensor(magnitude, **f64),
+        torch.cos(angle),
+        torch.sin(angle),
     )
+    step_um = step[1:] * pixel_spacing * 1e-4
+    expected = grad_y * step_um[0] + grad_x * step_um[1]
+    assert float(defocus[1] - defocus[0]) == pytest.approx(float(expected), abs=1e-12)
+    assert result.linear_defocus_gradient_yx(pixel_spacing, (h, w)) == (grad_y, grad_x)
 
 
 def test_defocus_gradient_needs_a_linear_model():
