@@ -1,8 +1,9 @@
 # API reference
 
 Everything below is importable from `torch_tilt_series` directly. The loaders are
-also available as class methods, `TiltSeries.from_aretomo_output(...)` and
-`TiltSeries.from_etomo_directory(...)`. They need the optional IO dependencies:
+also available as class methods, `TiltSeries.from_aretomo_output(...)`,
+`TiltSeries.from_etomo_directory(...)` and `TiltSeries.from_warp_xml(...)`. They
+need the optional IO dependencies:
 `pip install torch-tilt-series[io]`.
 
 ## Loading
@@ -13,6 +14,11 @@ also available as class methods, `TiltSeries.from_aretomo_output(...)` and
       heading_level: 3
 
 ::: torch_tilt_series.io.from_etomo_directory
+    options:
+      show_root_heading: true
+      heading_level: 3
+
+::: torch_tilt_series.io.from_warp_xml
     options:
       show_root_heading: true
       heading_level: 3
