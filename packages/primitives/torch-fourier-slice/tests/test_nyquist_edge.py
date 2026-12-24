@@ -7,11 +7,9 @@ Nyquist plane, which an fftshifted rfft only stores at ``-n/2`` and a DC-at-orig
 rfft only at ``+n/2``. Sample points outside the Nyquist box ``|k_i| <= n/2`` read
 as 0.
 
-These compare the backends (the classic torch implementation, the Mojo kernels and
-their torch reference) against ``_reference_sample``, a direct implementation of that
-rule, with random rotations and no radius cutoff so that many samples sit next to the
-edge, and check the Mojo kernels and the reference agree with the classic one
-everywhere, edge included.
+The tests check both backends against ``_reference_sample``, which implements
+these sampling rules directly. Random rotations with the radius cutoff disabled
+place many samples near the Nyquist edge.
 """
 
 import itertools

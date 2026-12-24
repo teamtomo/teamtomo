@@ -69,8 +69,6 @@ test = [
     "pytest-cov",
     "teamtomo-mojo-utils",             # For its test helpers (teamtomo_mojo_utils.testing)
     "numpy>=2.3",
-    "einops",
-    "torch_image_interpolation",       # For the classic implementation in tests/_classic
     "torch-fourier-shell-correlation",
     "matplotlib",
     "scipy",
