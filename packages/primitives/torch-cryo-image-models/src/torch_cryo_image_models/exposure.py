@@ -2,6 +2,8 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import cast
 
 import torch
 from torch_ctf import CTF
@@ -9,17 +11,26 @@ from torch_ctf import CTF
 LocalShiftFn = Callable[[torch.Tensor], torch.Tensor]
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Exposure:
-    """The frames of one dose-fractionated exposure and their metadata.
+    """One dose-fractionated exposure: its metadata and, optionally, its frames.
 
     Motion correction turns an exposure into a micrograph, as reconstruction turns
-    a tilt series into a tomogram.
+    a tilt series into a tomogram. An exposure without frames describes one whose
+    frames are not loaded, such as each image of a `TiltSeries`.
 
     Attributes
     ----------
-    frames : torch.Tensor
-        ``(t, h, w)`` frames, row 0 at the bottom (as IMOD displays them).
+    frames : torch.Tensor | None
+        ``(t, h, w)`` frames, row 0 at the bottom (as IMOD displays them), or None
+        when they are not loaded. Default None.
+    frames_path : Path | str | None
+        The movie file holding the frames (TIFF, EER, MRC, ...). Stored as a
+        `Path` and never read here. Default None.
+    n_frames : int
+        Number of frames ``t``. Taken from `frames` or from a ``(t,)``
+        `dose_per_frame` when either is given; otherwise required. An exposure
+        known only by its total dose is one frame holding all of it.
     pixel_spacing : float
         Pixel spacing in Angstroms.
     dose_per_frame : float or torch.Tensor
@@ -47,7 +58,9 @@ class Exposure:
         returns an additive correction of the same shape. Default None.
     """
 
-    frames: torch.Tensor
+    frames: torch.Tensor | None = None
+    frames_path: Path | str | None = None
+    n_frames: int | None = None
     pixel_spacing: float
     dose_per_frame: float | torch.Tensor
     pre_exposure: float = 0.0
@@ -58,18 +71,12 @@ class Exposure:
 
     def __post_init__(self) -> None:
         """Check the frames' shape and the metadata's ranges."""
-        if self.frames.ndim != 3:
-            raise ValueError(
-                f"frames must be (t, h, w), got shape {tuple(self.frames.shape)}"
-            )
+        if self.frames_path is not None:
+            self.frames_path = Path(self.frames_path)
+        self.n_frames = self._resolve_n_frames()
         if self.pixel_spacing <= 0:
             raise ValueError(f"pixel_spacing must be > 0, got {self.pixel_spacing}")
         if isinstance(self.dose_per_frame, torch.Tensor):
-            if self.dose_per_frame.shape != (self.n_frames,):
-                raise ValueError(
-                    f"dose_per_frame must be a float or a ({self.n_frames},) "
-                    f"tensor, got shape {tuple(self.dose_per_frame.shape)}"
-                )
             if (self.dose_per_frame < 0).any():
                 raise ValueError("dose_per_frame must be >= 0")
         elif self.dose_per_frame < 0:
@@ -86,12 +93,13 @@ class Exposure:
                         f"ctf.{field.name} has shape {tuple(value.shape)}: an "
                         "exposure's CTF holds one value per field"
                     )
-            self.ctf = self.ctf.to(self.frames.device)
+            if self.frames is not None:
+                self.ctf = self.ctf.to(self.frames.device)
         if self.frame_shifts is not None:
             self.frame_shifts = torch.as_tensor(
                 self.frame_shifts,
                 dtype=torch.get_default_dtype(),
-                device=self.frames.device,
+                device=None if self.frames is None else self.frames.device,
             )
             if self.frame_shifts.shape != (self.n_frames, 2):
                 raise ValueError(
@@ -99,17 +107,42 @@ class Exposure:
                     f"{tuple(self.frame_shifts.shape)}"
                 )
 
-    @property
-    def n_frames(self) -> int:
-        """Number of frames."""
-        return self.frames.shape[0]
+    def _resolve_n_frames(self) -> int:
+        counts = {}
+        if self.frames is not None:
+            if self.frames.ndim != 3:
+                raise ValueError(
+                    f"frames must be (t, h, w), got shape {tuple(self.frames.shape)}"
+                )
+            counts["frames"] = self.frames.shape[0]
+        if isinstance(self.dose_per_frame, torch.Tensor):
+            if self.dose_per_frame.ndim != 1:
+                raise ValueError(
+                    "dose_per_frame must be a float or a (t,) tensor, got shape "
+                    f"{tuple(self.dose_per_frame.shape)}"
+                )
+            counts["dose_per_frame"] = self.dose_per_frame.shape[0]
+        if self.n_frames is not None:
+            counts["n_frames"] = self.n_frames
+        if not counts:
+            raise ValueError(
+                "the number of frames is unknown: pass frames, a (t,) "
+                "dose_per_frame or n_frames"
+            )
+        if len(set(counts.values())) > 1:
+            raise ValueError(f"the numbers of frames disagree: {counts}")
+        n_frames = next(iter(counts.values()))
+        if n_frames < 1:
+            raise ValueError(f"n_frames must be >= 1, got {n_frames}")
+        return n_frames
 
     @property
     def total_dose(self) -> float:
         """Dose at the end of the exposure, pre-exposure included."""
         if isinstance(self.dose_per_frame, torch.Tensor):
             return self.pre_exposure + float(self.dose_per_frame.sum())
-        return self.pre_exposure + self.n_frames * self.dose_per_frame
+        n_frames = cast("int", self.n_frames)  # resolved in __post_init__
+        return self.pre_exposure + n_frames * self.dose_per_frame
 
     def frame_positions(self, points_yx: torch.Tensor) -> torch.Tensor:
         """Positions of points of the aligned exposure in every frame.
