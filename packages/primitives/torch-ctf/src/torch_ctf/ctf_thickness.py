@@ -17,7 +17,7 @@ from torch_ctf._ctf_core import (
 )
 from torch_ctf.ctf_1d import _setup_ctf_1d
 from torch_ctf.ctf_aberrations import calculate_relativistic_electron_wavelength
-from torch_ctf.ctf_lpp import _lpp_phase_shift_degrees_from_grid
+from torch_ctf.ctf_lpp import _lpp_plate_phase_shift_degrees_from_grid
 from torch_ctf.ctf_utils import calculate_total_phase_shift
 
 ThicknessModulator = Callable[
@@ -60,13 +60,17 @@ def _make_lpp_phase_shift_provider(
     peak_phase_deg: float,
     dual_laser: bool,
 ) -> PhaseShiftProvider:
-    """Create a named LPP phase provider for thickness + LPP orchestration."""
+    """Create a named LPP phase provider for thickness + LPP orchestration.
+
+    The provider returns the plate phase η(0) - η(k) in degrees (see
+    `torch_ctf.ctf_lpp._lpp_plate_phase_shift_degrees_from_grid`).
+    """
 
     def phase_shift_provider(
         fft_freq_grid_local: torch.Tensor,
         voltage_local: torch.Tensor,
     ) -> torch.Tensor:
-        return _lpp_phase_shift_degrees_from_grid(
+        return _lpp_plate_phase_shift_degrees_from_grid(
             fft_freq_grid=fft_freq_grid_local,
             voltage=voltage_local,
             NA=NA,

@@ -2,6 +2,7 @@
 
 import pytest
 import torch
+from torch_grid_utils.fftfreq_grid import fftfreq_grid
 
 from torch_ctf import (
     calc_LPP_ctf_2D,
@@ -13,6 +14,32 @@ from torch_ctf import (
     initialize_laser_params,
     make_laser_coords,
 )
+from torch_ctf.ctf_lpp import (
+    _lpp_phase_shift_degrees_from_grid,
+    _lpp_plate_phase_shift_degrees_from_grid,
+)
+
+# In focus, no Cs, no amplitude contrast, crossed cavities of 45 deg each: the
+# plate phase is the whole CTF phase.
+IN_FOCUS_DUAL_LPP = {
+    "defocus": 0.0,
+    "astigmatism": 0.0,
+    "astigmatism_angle": 0.0,
+    "voltage": 300.0,
+    "spherical_aberration": 0.0,
+    "amplitude_contrast": 0.0,
+    "pixel_size": 2.0,
+    "NA": 0.055,
+    "laser_wavelength_angstrom": 10640.0,
+    "focal_length_angstrom": 7e7,
+    "laser_xy_angle_deg": 0.0,
+    "laser_xz_angle_deg": 0.0,
+    "laser_long_offset_angstrom": 0.0,
+    "laser_trans_offset_angstrom": 0.0,
+    "laser_polarization_angle_deg": 90.0,
+    "peak_phase_deg": 45.0,
+    "dual_laser": True,
+}
 
 
 def test_calculate_relativistic_gamma():
@@ -539,3 +566,70 @@ def test_make_laser_coords_axis_convention(angle_deg):
     expected_lx = ky * torch.cos(theta) + kx * torch.sin(theta)
     torch.testing.assert_close(laser_coords[..., 1], expected_ly)
     torch.testing.assert_close(laser_coords[..., 0], expected_lx)
+
+
+@pytest.mark.parametrize(
+    ("image_shape", "rfft", "fftshift"),
+    [
+        ((512, 512), False, False),
+        ((512, 512), True, False),
+        ((512, 512), False, True),
+        ((511, 511), True, True),
+    ],
+)
+def test_calc_LPP_ctf_2D_in_focus_limits(image_shape, rfft, fftshift):
+    """In focus the LPP CTF is 0 at k = 0 and -1 (dark) off the laser lines.
+
+    The plate phase is eta(0) - eta(k): the unscattered beam and the electrons
+    scattered onto the laser lines pick up the laser phase, the rest do not.
+    """
+    ctf = calc_LPP_ctf_2D(
+        image_shape=image_shape, rfft=rfft, fftshift=fftshift, **IN_FOCUS_DUAL_LPP
+    )
+    freqs = (
+        fftfreq_grid(image_shape=image_shape, rfft=rfft, fftshift=fftshift)
+        / IN_FOCUS_DUAL_LPP["pixel_size"]
+    )
+    k = torch.linalg.norm(freqs, dim=-1)
+    # the diagonal at 0.1-0.2 1/A is off both laser lines
+    on_diagonal = (freqs[..., 0].abs() - freqs[..., 1].abs()).abs() < 0.01
+    off_lines = on_diagonal & (k >= 0.1) & (k <= 0.2)
+
+    assert ctf.shape == k.shape
+    assert (k == 0).sum() == 1
+    assert off_lines.sum() > 100
+    assert ctf[k == 0].abs().max() < 1e-6
+    assert ctf[off_lines].max() < -0.999
+
+
+def test_lpp_plate_phase_is_eta_origin_minus_eta_on_any_grid():
+    """Plate phase is eta(0) - eta(k), with eta(0) at k = 0 even if the grid lacks it.
+
+    Dual cavities on an odd, non-square, fftshifted grid, and the same frequencies
+    passed as a flat list of query points without k = 0.
+    """
+    laser = {
+        "voltage": 300.0,
+        "NA": 0.055,
+        "laser_wavelength_angstrom": 10640.0,
+        "focal_length_angstrom": 7e7,
+        "laser_xy_angle_deg": 10.0,
+        "laser_xz_angle_deg": 0.0,
+        "laser_long_offset_angstrom": 0.0,
+        "laser_trans_offset_angstrom": 0.0,
+        "laser_polarization_angle_deg": 90.0,
+        "peak_phase_deg": 45.0,
+        "dual_laser": True,
+    }
+    grid = fftfreq_grid(image_shape=(64, 63), rfft=False, fftshift=True) / 2.0
+    origin = torch.linalg.norm(grid, dim=-1) == 0
+
+    plate = _lpp_plate_phase_shift_degrees_from_grid(grid, **laser)
+    eta = _lpp_phase_shift_degrees_from_grid(grid, **laser)
+    assert plate.shape == (64, 63)
+    assert plate[origin].abs().max() < 1e-4
+    torch.testing.assert_close(plate, eta[origin] - eta)
+
+    query = grid[~origin]  # (n, 2), no k = 0
+    plate_query = _lpp_plate_phase_shift_degrees_from_grid(query, **laser)
+    torch.testing.assert_close(plate_query, plate[~origin])

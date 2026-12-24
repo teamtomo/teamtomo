@@ -82,3 +82,6 @@ result.result2d, result.thickness1d, result.thickness_joint
   default) are unchanged.
 - The equiphase 1D profile is referenced to the mean defocus, so astigmatism no
   longer shifts the fitted 1D defocus.
+- With `LaserParams(model_laser=True)` the LPP CTF uses torch-ctf's corrected
+  plate phase, `eta(0) - eta(k)` instead of `eta(k)`, in the 2D, thickness and
+  equiphase 1D fits, so laser-modelled results change.
