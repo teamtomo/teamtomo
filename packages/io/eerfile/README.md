@@ -106,6 +106,25 @@ twice the memory, and copies them.
 `backend=` as keyword arguments. Their defaults give the outputs of eerfile
 0.0.4.
 
+### Orientation
+
+Frames are returned as they are stored, like RELION and tifffile do. That is also
+how the `.gain` reference of the camera is stored, so the two match without a flip
+if you read the `.gain` file as stored too (e.g. with tifffile). Some programs,
+RELION included, flip other TIFF files upside down when they read them.
+
+The orientation tag of the file is in `eerfile.read_header("movie.eer").orientation`.
+Falcon 4 and 4i movies have 2: the first row is the top of the image and the first
+column its *right* side. In an MRC file, the first row is the *bottom* of the image,
+so for orientation 2:
+
+- As an MRC image, a frame has the correct handedness as it is stored, but is rotated
+  by 180° from the image SerialEM saves. `np.rot90(image, 2, axes=(-2, -1))` gives
+  SerialEM's orientation, which the tilt axis angle and image shifts in its mdoc files
+  refer to. Rotate the gain reference as well if you apply it after this.
+- Don't mirror a frame left to right to apply the tag, unless you only display it with
+  the first row at the top: in an MRC file that inverts the handedness.
+
 ### Backends
 
 - `"mojo"`: the native decoder. It raises an error if the Mojo kernels cannot
@@ -373,7 +392,7 @@ consulted for the code.
   so does eerfile (`DecodeError`). Bytes after the last code are read as codes
   if a whole one fits, as imagecodecs does.
 - **Pages.** A first page with compression 1 (an integrated image) is
-  skipped. The orientation tag is ignored, as in tifffile.
+  skipped. The orientation tag is not applied (see [Orientation](#orientation)).
 - **Gain references.** No gain reference is applied. EER gain references come
   as separate files and must be applied to the rendered output.
 

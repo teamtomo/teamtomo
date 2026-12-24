@@ -177,6 +177,7 @@ def write_eer(
     byteorder: str = "<",
     rows_per_strip: int | None = None,
     integrated_image: np.ndarray | None = None,
+    orientation: int | None = None,
     terminate: bool = True,
     tail: bytes = b"",
 ) -> None:
@@ -188,7 +189,8 @@ def write_eer(
     65001 (``numberOfFrames`` and the sensor size are filled in when missing).
     ``rows_per_strip`` splits each frame into strips of that many rows, each an
     independent bitstream. ``integrated_image`` (uint16 ``(height, width)``) is
-    written as an uncompressed first page, as some EPU versions do.
+    written as an uncompressed first page, as some EPU versions do, with
+    orientation 1. ``orientation`` is the orientation tag of the frames.
     """
     if compression in FIXED_BITS:
         skipbits, horzbits, vertbits = FIXED_BITS[compression]
@@ -228,6 +230,7 @@ def write_eer(
         bigtiff,
         byteorder,
         integrated_image,
+        orientation,
     )
 
 
@@ -243,6 +246,7 @@ def _write_tiff(
     bigtiff: bool,
     bo: str,
     integrated: np.ndarray | None,
+    orientation: int | None,
 ) -> None:
     """A minimal (Big)TIFF writer: data first, then the IFD chain."""
     off_t, off_size, entry_size = ("Q", 8, 20) if bigtiff else ("I", 4, 12)
@@ -284,6 +288,9 @@ def _write_tiff(
         ]
         if comp == 1:
             entries.append((258, 3, 1, struct.pack(bo + "H", 16)))
+        page_orientation = 1 if comp == 1 else orientation
+        if page_orientation is not None:
+            entries.append((274, 3, 1, struct.pack(bo + "H", page_orientation)))
         if i == 0:
             entries.append((65001, 7, len(xml), xml))
         if comp == 65002:

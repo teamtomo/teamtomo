@@ -46,6 +46,7 @@ def test_header(real_movie):
     header = eerfile.read_header(real_movie)
     assert header.n_frames == 371
     assert (header.image_height_pixels, header.image_width_pixels) == (4096, 4096)
+    assert header.orientation == 2
     assert header == eerfile.EERHeader.from_file(real_movie)
 
 
