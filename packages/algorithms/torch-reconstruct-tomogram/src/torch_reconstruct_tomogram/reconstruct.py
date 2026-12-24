@@ -409,12 +409,13 @@ def reconstruct_tomogram(
         trained on uncorrected subvolumes, such as MissAlignment's.
     ctf_weighting : bool
         Weight every patch by the CTF of the tilts, as Warp does; see
-        `reconstruct_subvolume`. Each patch is corrected with the defocus at
-        its center, so smaller patches follow the defocus gradient across the
-        tilted sample more closely, but each patch
-        (`sidelength + 2 * blend_margin` voxels) should be at least as large
-        as the CTF's spread of a point; a larger `blend_margin` grows the
-        patches without changing their spacing.
+        `reconstruct_subvolume`. The contrast is inverted relative to a
+        reconstruction without it (dark particles come back bright). Each
+        patch is corrected with the defocus at its center, so smaller patches
+        follow the defocus gradient across the tilted sample more closely, but
+        each patch (`sidelength + 2 * blend_margin` voxels) should be at least
+        as large as the CTF's spread of a point; a larger `blend_margin` grows
+        the patches without changing their spacing.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,

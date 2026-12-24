@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rz
+from torch_cryo_image_models import Exposure
 from torch_ctf import CTF, calculate_ctf_2d
 from torch_fourier_slice import gridding_correction
 from torch_tilt_series import TiltSeries, load_tilt_series_images
@@ -755,6 +756,41 @@ def test_reconstruct_tomogram_ctf_weighting(device):
     assert _correlation(corrected, truth) > 0.9
     argmax = np.unravel_index(int(corrected.argmax()), corrected.shape)
     assert argmax == (16, 16, 16)
+
+
+def test_reconstruct_tomogram_builds_the_exposure_ctf_once(monkeypatch):
+    """A CTF built from the exposures is built once for all patches."""
+    calls = []
+    build = TiltSeries.ctf_from_exposures
+    monkeypatch.setattr(
+        TiltSeries, "ctf_from_exposures", lambda ts: calls.append(1) or build(ts)
+    )
+    n_tilts = len(CTF_TILT_ANGLES)
+    tilt_series = TiltSeries(
+        tilt_angles=torch.tensor(CTF_TILT_ANGLES),
+        tilt_axis_angle=torch.tensor(0.0),
+        sample_translations=torch.zeros((n_tilts, 2)),
+        pixel_spacing=CTF_PIXEL_SPACING,
+        exposures=[
+            Exposure(
+                pixel_spacing=CTF_PIXEL_SPACING,
+                n_frames=1,
+                dose_per_frame=3.0,
+                ctf=CTF(CTF_DEFOCUS, 300.0, 2.7, 0.07, 0.0),
+            )
+            for _ in range(n_tilts)
+        ],
+    )
+    reconstruct_tomogram(
+        tilt_series,
+        (16, 16, 16),
+        sidelength=8,
+        batch_size=1,
+        images=torch.zeros((n_tilts, 32, 32)),
+        preprocess=False,
+        ctf_weighting=True,
+    )
+    assert len(calls) == 1  # 8 patches
 
 
 def _point_peaks(tilt_series, points, size=128, sidelength=64):

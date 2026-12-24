@@ -37,6 +37,14 @@ def _check_ctf(ctf: CTF, n_tilts: int) -> None:
             )
 
 
+def _ctf_tensors(ctf: CTF) -> list[torch.Tensor]:
+    return [
+        value
+        for field in fields(ctf)
+        if (value := getattr(ctf, field.name)) is not None
+    ]
+
+
 class TiltSeries:
     """Tilt series alignment geometry and 3D -> 2D point projection.
 
@@ -152,8 +160,11 @@ class TiltSeries:
         centre. Moved to `device`. Used by `calculate_defocus_at_points` and
         `calculate_ctf_at_points`; see docs/ctf_conventions.md. If None and
         the `exposures` have CTFs, `ctf` is built from them by
-        `ctf_from_exposures` each time it is read, so it follows changes to
-        the geometry; setting `ctf` to None returns to that.
+        `ctf_from_exposures` when it is read, so it follows changes to the
+        geometry; setting `ctf` to None returns to that. The result is reused
+        until a geometry tensor, the device or an exposure's CTF changes
+        (in place or replaced); it is rebuilt on every read while
+        `local_shifts` is set or gradients flow through it.
     exposures : Sequence[torch_cryo_image_models.Exposure] | None
         The exposure of each tilt, in the order of `tilt_angles`, usually
         without frames. Shared, not copied, by `copy`, and left where they are
@@ -212,6 +223,9 @@ class TiltSeries:
         )
         self._pixel_spacing = pixel_spacing
         self.device = device
+        self._exposure_ctf_cache: (
+            tuple[list[torch.Tensor], list[int], torch.device | str, CTF] | None
+        ) = None
         if exposures is not None and len(exposures) != len(self.tilt_angles):
             raise ValueError(
                 f"{len(exposures)} exposures for {len(self.tilt_angles)} tilts"
@@ -231,7 +245,7 @@ class TiltSeries:
         if self._ctf is not None:
             return self._ctf
         if self.exposures and any(e.ctf is not None for e in self.exposures):
-            return self.ctf_from_exposures()
+            return self._cached_ctf_from_exposures()
         return None
 
     @ctf.setter
@@ -240,6 +254,48 @@ class TiltSeries:
             _check_ctf(value, n_tilts=len(self.tilt_angles))
             value = value.to(self.device)
         self._ctf = value
+
+    def _cached_ctf_from_exposures(self) -> CTF:
+        """`ctf_from_exposures`, reused while none of its inputs has changed."""
+        exposure_ctfs = [e.ctf for e in self.exposures or [] if e.ctf is not None]
+        inputs = [
+            self.tilt_angles,
+            self.tilt_axis_angle,
+            self.sample_translations,
+            self.x_tilts,
+            self.scales,
+            self.sample2levelled,
+            self.levelled2tomo,
+        ] + [t for ctf in exposure_ctfs for t in _ctf_tensors(ctf)]
+        # a local_shifts model can change without any tensor here changing, and
+        # a cached graph could not be backpropagated twice
+        tracks_gradients = torch.is_grad_enabled() and any(
+            t.requires_grad for t in inputs
+        )
+        if self.local_shifts is not None or tracks_gradients:
+            return self.ctf_from_exposures()
+        # the cache holds the tensors themselves, so `is` cannot match a new
+        # tensor that reuses a freed one's id; the returned CTF's own tensors
+        # are watched too, since a caller may change them in place
+        cache = self._exposure_ctf_cache
+        if cache is not None and cache[2] == self.device:
+            watched, versions, _, ctf = cache
+            current = inputs + _ctf_tensors(ctf)
+            if (
+                len(watched) == len(current)
+                and all(a is b for a, b in zip(watched, current, strict=True))
+                and versions == [t._version for t in current]
+            ):
+                return ctf
+        ctf = self.ctf_from_exposures()
+        watched = inputs + _ctf_tensors(ctf)
+        self._exposure_ctf_cache = (
+            watched,
+            [t._version for t in watched],
+            self.device,
+            ctf,
+        )
+        return ctf
 
     @property
     def pixel_spacing(self) -> float:
@@ -479,7 +535,7 @@ class TiltSeries:
     def _check_exposure_ctfs(self) -> None:
         """Raise unless no exposure or every exposure has a combinable CTF."""
         if any(e.ctf is not None for e in self.exposures or []):
-            self.ctf_from_exposures()
+            self._cached_ctf_from_exposures()
 
     def ctf_from_exposures(self) -> CTF:
         """The per-tilt CTF built from the CTF of each exposure.
@@ -501,7 +557,7 @@ class TiltSeries:
                 "every exposure needs a CTF to build the tilt series' CTF; some "
                 "or all of the exposures have none"
             )
-        ctfs = [e.ctf.to(self.device) for e in self.exposures if e.ctf is not None]
+        ctfs = [e.ctf for e in self.exposures if e.ctf is not None]
         stacked: dict[str, torch.Tensor | None] = {}
         for field in fields(CTF):
             values = [getattr(ctf, field.name) for ctf in ctfs]
@@ -510,7 +566,12 @@ class TiltSeries:
             elif any(value is None for value in values):
                 raise ValueError(f"ctf.{field.name} is set on only some exposures")
             else:
-                stacked[field.name] = torch.stack(values)
+                # stack where the exposures keep their CTFs, then move once: one
+                # copy per field rather than one per exposure and field
+                first = values[0].device
+                stacked[field.name] = torch.stack(
+                    [value.to(first) for value in values]
+                ).to(self.device)
         heights = self.scope_z(self.image_centre_points()).diagonal()
         stacked["defocus_um"] = stacked["defocus_um"] + 1e-4 * heights
         return CTF(**stacked)

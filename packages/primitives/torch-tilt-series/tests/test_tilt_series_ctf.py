@@ -293,6 +293,73 @@ def test_ctf_from_exposures_follows_the_geometry():
     torch.testing.assert_close(ts.ctf.defocus_um, ts.ctf_from_exposures().defocus_um)
 
 
+def _count_builds(monkeypatch):
+    calls = []
+    build = TiltSeries.ctf_from_exposures
+    monkeypatch.setattr(
+        TiltSeries, "ctf_from_exposures", lambda ts: calls.append(1) or build(ts)
+    )
+    return calls
+
+
+def test_ctf_from_exposures_is_reused_until_an_input_changes(monkeypatch):
+    """Building the CTF from the exposures costs a copy per field to the device,
+    so it is reused, but any change of the geometry, of an exposure's CTF or of
+    the returned CTF, in place or by replacement, builds it again."""
+    build = TiltSeries.ctf_from_exposures
+    calls = _count_builds(monkeypatch)
+    exposures = _exposures([3.0, 3.2, 3.4])
+    ts = TiltSeries(
+        ANGLES, torch.tensor(85.0), torch.zeros(3, 2), exposures=exposures
+    )  # builds it once to check that the exposures' CTFs combine
+    first = ts.ctf
+    assert ts.ctf is first
+    calculate_ctf_at_points(ts, torch.zeros(2, 3), (8, 8), 1.0)
+    assert len(calls) == 1
+
+    changes = [
+        lambda: ts.sample_translations.add_(torch.tensor([0.0, 100.0])),
+        lambda: setattr(ts, "tilt_axis_angle", torch.tensor(80.0)),
+        lambda: exposures[1].ctf.defocus_um.add_(0.1),
+        lambda: setattr(
+            exposures[2],
+            "ctf",
+            replace(exposures[2].ctf, defocus_um=torch.tensor(3.6)),
+        ),
+        lambda: ts.ctf.defocus_um.add_(0.1),
+    ]
+    for n_builds, change in enumerate(changes, start=2):
+        change()
+        ctf = ts.ctf
+        assert len(calls) == n_builds
+        torch.testing.assert_close(ctf.defocus_um, build(ts).defocus_um)
+
+
+@pytest.mark.parametrize("reason", ["gradients", "local_shifts"])
+def test_ctf_from_exposures_is_built_on_every_read_when_it_cannot_be_reused(
+    reason, monkeypatch
+):
+    """A local_shifts model can change unseen, and a graph cannot be
+    backpropagated twice: then every read builds it."""
+    ts = TiltSeries(
+        ANGLES,
+        torch.tensor(85.0),
+        torch.tensor([[0.0, 0.0], [300.0, -500.0], [-800.0, 0.0]]),
+        exposures=_exposures([3.0, 3.2, 3.4]),
+    )
+    if reason == "gradients":
+        ts.sample_translations.requires_grad_(True)
+    else:
+        ts.local_shifts = lambda points: torch.zeros_like(points)
+    calls = _count_builds(monkeypatch)
+    for _ in range(2):
+        defocus = ts.ctf.defocus_um
+        if reason == "gradients":
+            defocus.sum().backward()
+            assert ts.sample_translations.grad.abs().sum() > 0
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize(
     ("change", "match"),
     [
