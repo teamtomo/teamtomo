@@ -85,8 +85,8 @@ def fit_tilt_series(
     it. When tilt angles are refined, the angle of the tilt closest to 0 is
     held fixed, since a common offset of all tilt angles is equivalent to
     rotating the points. Likewise the scale of the tilt closest to 0 is held
-    fixed, since a common scale of all tilts is equivalent to scaling the
-    points.
+    at its starting value, since a common scale of all tilts is equivalent to
+    scaling the points.
 
     Parameters
     ----------
@@ -113,8 +113,8 @@ def fit_tilt_series(
         Refine each tilt angle, except the one closest to 0.
     refine_scale : bool
         Refine the per-tilt scale of the projected positions about the
-        detector center (`TiltSeries.scales`), except for the tilt closest
-        to 0. Absorbs a change in the size of the specimen's projection
+        projection of the stage origin (`TiltSeries.scales`), except for the
+        tilt closest to 0, which keeps its starting value. Absorbs a change in the size of the specimen's projection
         between tilts, e.g. dose-dependent specimen expansion.
     robust : bool
         Down-weight outlying observations with a Tukey biweight on the
