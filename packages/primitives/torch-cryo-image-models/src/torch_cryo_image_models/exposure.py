@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, fields
+from pathlib import Path
 from typing import cast
 
 import torch
@@ -23,6 +24,9 @@ class Exposure:
     frames : torch.Tensor | None
         ``(t, h, w)`` frames, row 0 at the bottom (as IMOD displays them), or None
         when they are not loaded. Default None.
+    frames_path : Path | str | None
+        The movie file holding the frames (TIFF, EER, MRC, ...). Stored as a
+        `Path` and never read here. Default None.
     n_frames : int
         Number of frames ``t``. Taken from `frames` or from a ``(t,)``
         `dose_per_frame` when either is given; otherwise required. An exposure
@@ -55,6 +59,7 @@ class Exposure:
     """
 
     frames: torch.Tensor | None = None
+    frames_path: Path | str | None = None
     n_frames: int | None = None
     pixel_spacing: float
     dose_per_frame: float | torch.Tensor
@@ -66,6 +71,8 @@ class Exposure:
 
     def __post_init__(self) -> None:
         """Check the frames' shape and the metadata's ranges."""
+        if self.frames_path is not None:
+            self.frames_path = Path(self.frames_path)
         self.n_frames = self._resolve_n_frames()
         if self.pixel_spacing <= 0:
             raise ValueError(f"pixel_spacing must be > 0, got {self.pixel_spacing}")

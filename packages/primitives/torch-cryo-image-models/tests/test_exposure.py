@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import torch
 from torch_ctf import CTF
@@ -117,6 +119,17 @@ def test_exposure_without_frames(kwargs, n_frames, total_dose):
     assert exposure.frames is None
     assert exposure.n_frames == n_frames
     assert exposure.total_dose == pytest.approx(total_dose)
+
+
+def test_exposure_keeps_the_path_of_its_movie():
+    exposure = Exposure(
+        frames_path="movies/TS_01_001.eer",
+        n_frames=40,
+        pixel_spacing=1.0,
+        dose_per_frame=0.1,
+    )
+    assert exposure.frames_path == Path("movies/TS_01_001.eer")
+    assert exposure.frames is None
 
 
 def test_exposure_without_frames_needs_their_number():
