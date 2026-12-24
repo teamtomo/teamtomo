@@ -12,6 +12,7 @@ __email__ = "martenchaillet@gmail.com, davidetorre99@gmail.com"
 from torch_tilt_series.ctf import (
     calculate_ctf_at_points,
     calculate_defocus_at_points,
+    calculate_defocus_gradient,
 )
 from torch_tilt_series.io import (
     from_aretomo_output,
@@ -37,6 +38,7 @@ __all__ = [
     "TiltSeries",
     "calculate_ctf_at_points",
     "calculate_defocus_at_points",
+    "calculate_defocus_gradient",
     "load_tilt_series_images",
     "normalize_on_central_crop",
     "preprocess_tilt_series_images",

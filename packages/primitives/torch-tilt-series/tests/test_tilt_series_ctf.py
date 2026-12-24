@@ -9,6 +9,7 @@ from torch_tilt_series import (
     TiltSeries,
     calculate_ctf_at_points,
     calculate_defocus_at_points,
+    calculate_defocus_gradient,
 )
 
 ANGLES = torch.tensor([-30.0, 0.0, 30.0])
@@ -63,6 +64,42 @@ def test_defocus_at_points_reference_plane_and_gradient_sign():
     d = calculate_defocus_at_points(ts, off_axis)[0]
     assert torch.isclose(d[1], defocus_um[1])
     assert not torch.isclose(d[0], defocus_um[0])
+
+
+def test_defocus_gradient_is_the_change_of_defocus_across_the_detector():
+    """A step over the central plane changes the defocus by the gradient times
+    the step's displacement on the detector, whatever the geometry."""
+    ts = TiltSeries(
+        tilt_angles=ANGLES,
+        tilt_axis_angle=torch.tensor([85.0, 86.0, 84.0]),
+        sample_translations=torch.tensor([[10.0, -20.0], [0.0, 0.0], [30.0, 5.0]]),
+        x_tilts=5.0,
+        scales=torch.tensor([1.01, 1.0, 0.99]),
+        ctf=_ctf(),
+    )
+    gradient = calculate_defocus_gradient(ts)
+    start = torch.tensor([[0.0, 300.0, -200.0]])
+    points = torch.cat(
+        [start, start + torch.tensor([[0.0, 50.0, 0.0], [0.0, 0.0, 50.0]])]
+    )
+    detector = ts.project_points(points)  # (3, n_tilts, 2), Angstroms
+    defocus = calculate_defocus_at_points(ts, points)  # micrometres
+    for step in (1, 2):
+        expected = 1e-4 * (gradient * (detector[step] - detector[0])).sum(-1)
+        torch.testing.assert_close(defocus[step] - defocus[0], expected)
+
+
+def test_defocus_gradient_is_tan_tilt_across_the_axis_and_flips_with_it():
+    ts = TiltSeries(ANGLES, torch.tensor(0.0), torch.zeros(3, 2))
+    gradient = calculate_defocus_gradient(ts)
+    tan = torch.tan(torch.deg2rad(ANGLES))
+    torch.testing.assert_close(gradient[:, 0], torch.zeros(3), atol=1e-6, rtol=0)
+    torch.testing.assert_close(gradient[:, 1].abs(), tan.abs())
+    assert gradient[0, 1] * gradient[2, 1] < 0
+    flipped = TiltSeries(ANGLES, torch.tensor(-180.0), torch.zeros(3, 2))
+    torch.testing.assert_close(
+        calculate_defocus_gradient(flipped), -gradient, atol=1e-6, rtol=0
+    )
 
 
 @pytest.mark.parametrize("image_shape", [(32, 40), (33, 31)])

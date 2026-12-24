@@ -23,6 +23,7 @@ from torch_ctf_estimation.models.results_models import (
     QuadraticPhaseShiftModel,
     Thickness1DResults,
     Thickness2DResults,
+    linear_defocus_gradient_yx,
     linear_tilt_axis_and_magnitude_deg,
 )
 
@@ -45,5 +46,6 @@ __all__ = [
     "Thickness1DResults",
     "Thickness2DResults",
     "ThicknessParams",
+    "linear_defocus_gradient_yx",
     "linear_tilt_axis_and_magnitude_deg",
 ]

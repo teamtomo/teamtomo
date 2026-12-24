@@ -2,8 +2,12 @@ import math
 
 import pytest
 import torch
+from torch_tilt_series import TiltSeries, calculate_defocus_gradient
 
-from torch_refine_tilt_axis_angle import refine_tilt_axis_angle
+from torch_refine_tilt_axis_angle import (
+    refine_tilt_axis_angle,
+    resolve_tilt_axis_direction,
+)
 from torch_refine_tilt_axis_angle.refine_tilt_axis_angle import _common_line_score
 
 
@@ -272,3 +276,40 @@ def test_common_line_score_masks_out_of_range_frequencies():
     # rho=0.4 -> col 3.2: both neighbours are in range.
     expected = 0.8 * spectrum[0, 3].item() + 0.2 * spectrum[0, 4].item()
     assert lookup(0.4) == pytest.approx(expected, abs=1e-3)
+
+
+def _tilt_series(tilt_axis_angle: float) -> TiltSeries:
+    tilt_angles = torch.arange(-60.0, 61.0, 3.0)
+    return TiltSeries(
+        tilt_angles, torch.tensor(tilt_axis_angle), torch.zeros(len(tilt_angles), 2)
+    )
+
+
+@pytest.mark.parametrize("candidate", [176.1, -3.9])
+def test_resolve_tilt_axis_direction_from_noisy_high_tilts(candidate):
+    """Gradients measured on the high tilts only, with noise of 30% of the
+    largest, pick the true direction from either candidate."""
+    truth = _tilt_series(176.1)
+    measured = calculate_defocus_gradient(truth)
+    generator = torch.Generator().manual_seed(0)
+    noise = torch.randn(measured.shape, generator=generator)
+    measured = measured + 0.3 * measured.norm(dim=-1).max() * noise
+    measured[truth.tilt_angles.abs() < 50] = torch.nan
+
+    angle, agreement = resolve_tilt_axis_direction(_tilt_series(candidate), measured)
+
+    assert float(angle) == pytest.approx(176.1, abs=1e-4)
+    assert agreement > 0.8
+
+
+@pytest.mark.parametrize(
+    ("measured", "match"),
+    [
+        (torch.zeros(41, 3), "must be"),
+        (torch.full((41, 2), torch.nan), "no finite row"),
+        (torch.zeros(41, 2), "no defocus gradient"),
+    ],
+)
+def test_resolve_tilt_axis_direction_rejects_unusable_gradients(measured, match):
+    with pytest.raises(ValueError, match=match):
+        resolve_tilt_axis_direction(_tilt_series(0.0), measured)

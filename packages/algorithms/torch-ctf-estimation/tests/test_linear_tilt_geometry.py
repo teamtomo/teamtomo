@@ -11,6 +11,7 @@ from torch_ctf_estimation.models import (
     Defocus2DResults,
     LinearDefocusModel,
     OpticalParams,
+    linear_defocus_gradient_yx,
     linear_tilt_axis_and_magnitude_deg,
 )
 
@@ -68,6 +69,30 @@ def test_tilt_magnitude_uses_the_image_length_along_the_gradient(
         _linear_result(gradient_angle, 0.1), 1.0, (501, 1001)
     )
     assert tilt == pytest.approx(expected_tilt, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("gradient_angle", "magnitude"), [(0.0, 0.1), (90.0, 0.1), (30.0, -0.07)]
+)
+def test_defocus_gradient_is_the_slope_along_rows_and_columns(
+    gradient_angle, magnitude
+):
+    """One normalised unit is 500 A (0.05 um) of rows and 1000 A of columns."""
+    result = _linear_result(gradient_angle, magnitude)
+    angle = math.radians(gradient_angle)
+    expected = (magnitude * math.cos(angle) / 0.05, magnitude * math.sin(angle) / 0.1)
+    assert linear_defocus_gradient_yx(result, 1.0, (501, 1001)) == pytest.approx(
+        expected
+    )
+    assert result.linear_defocus_gradient_yx(1.0, (501, 1001)) == pytest.approx(
+        expected
+    )
+
+
+def test_defocus_gradient_needs_a_linear_model():
+    result = _linear_result(0.0, 0.1).model_copy(update={"defocus_model_type": "grid"})
+    with pytest.raises(ValueError, match="linear defocus model"):
+        linear_defocus_gradient_yx(result, 1.0, 101)
 
 
 def test_integer_image_size_means_a_square_image():
