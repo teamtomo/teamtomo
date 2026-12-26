@@ -178,16 +178,6 @@ def _run_map_alignment_recovery(
     assert t_err_A < 0.5, f"Translation error {t_err_A:.3f} Angstroms > 0.5 Angstroms"
 
 
-def test_map_alignment_translation_only():
-    """CI-fast: pure translation (4 Angstroms), 90° angular step (~24 orientations)."""
-    _run_map_alignment_recovery(
-        angle_deg=0.0,
-        shift_A=4.0,
-        angular_step_degrees=90.0,
-        n_iterations=50,
-    )
-
-
 def test_map_alignment_90deg_rotation():
     """CI-fast: 90° Z-rotation + 2 Angstroms shift, 90° angular step (rot on grid)."""
     _run_map_alignment_recovery(

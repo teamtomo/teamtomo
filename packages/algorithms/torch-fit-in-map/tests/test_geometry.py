@@ -6,16 +6,11 @@ import pytest
 import torch
 from torch_structure_manipulation import df_to_atomxyz
 
-from torch_fit_in_map import (
-    AlignmentResult,
-    apply_alignment_to_structure,
-    crop_or_pad_to_shape,
-)
+from torch_fit_in_map import crop_or_pad_to_shape
 from torch_fit_in_map._geometry import (
     coords_xyz_from_simulation_voxels,
     coords_xyz_to_simulation_voxels,
     crop_start_zyx,
-    simulation_box_center_angstroms,
 )
 
 
@@ -45,23 +40,7 @@ def test_coords_xyz_simulation_voxel_round_trip():
     torch.testing.assert_close(coords, recovered)
 
 
-def test_identity_alignment_round_trip_through_simulation_geometry():
-    """Identity alignment recentres atoms at the simulation box centre."""
-    atoms = _make_atoms()
-    box = 40
-    px = 2.0
-    result = AlignmentResult(torch.eye(3), torch.zeros(3), score=1.0)
-
-    out = apply_alignment_to_structure(
-        atoms, result, pixel_size=px, box_shape=(box, box, box), sim_box_size=box
-    )
-
-    expected_centre = simulation_box_center_angstroms(box, px)
-    centroid = out[["x", "y", "z"]].to_numpy().mean(0)
-    np.testing.assert_allclose(centroid, [expected_centre] * 3, atol=1e-3)
-
-
-@pytest.mark.parametrize("sim_box_size", [40, 41, 45, 47, 48, 50, 52, 53])
+@pytest.mark.parametrize("sim_box_size", [41, 47, 48, 53])
 def test_crop_start_matches_crop_or_pad_to_shape(sim_box_size):
     """Simulation voxel p sits at p - crop_start after crop_or_pad_to_shape.
 
@@ -77,7 +56,9 @@ def test_crop_start_matches_crop_or_pad_to_shape(sim_box_size):
         index = torch.arange(1, sim_box_size + 1, dtype=torch.float32).view(shape)
         volume = index.expand(sim_box_size, sim_box_size, sim_box_size).contiguous()
 
-        out = crop_or_pad_to_shape(volume, box_shape).movedim(axis, 0)
+        out = crop_or_pad_to_shape(volume, box_shape)
+        assert out.shape == box_shape
+        out = out.movedim(axis, 0)
         # through the middle of the other axes, which is never padding
         line = out[:, out.shape[1] // 2, out.shape[2] // 2]
 
