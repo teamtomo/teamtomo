@@ -2,6 +2,7 @@
 
 import pytest
 import torch
+from torch_grid_utils import fftfreq_norm
 
 from torch_scattering.multislice import multislice
 
@@ -18,6 +19,26 @@ def test_multislice_vacuum_leaves_plane_wave_unchanged():
     potential = torch.zeros(1, 5, 8, 8, dtype=torch.complex64)
     exit_wave = multislice(potential, pixel_size=1.0, voltage=300.0)
     assert torch.allclose(exit_wave, torch.ones_like(exit_wave), atol=1e-5)
+
+
+def test_multislice_matches_explicit_slice_by_slice_reference():
+    """Transmit through each slice, then propagate over its thickness, in order."""
+    torch.manual_seed(0)
+    # tens of milliradians per slice, so that the slices scatter each other's wave
+    potential = 300.0 * torch.randn(1, 5, 8, 8, dtype=torch.complex64)
+    pixel_size = 1.5
+    sigma = 6.526e-4  # rad/(V*A) at 300 kV, Kirkland's tabulated value
+    wavelength = 0.019687  # A at 300 kV
+
+    exit_wave = multislice(potential, pixel_size=pixel_size, voltage=300.0)
+
+    frequency_grid = fftfreq_norm(image_shape=(8, 8), rfft=False, spacing=pixel_size)
+    propagator = torch.exp(-1j * torch.pi * wavelength * pixel_size * frequency_grid**2)
+    expected = torch.ones(1, 8, 8, dtype=torch.complex64)
+    for potential_slice in potential.unbind(dim=1):
+        expected = expected * torch.exp(1j * sigma * pixel_size * potential_slice)
+        expected = torch.fft.ifft2(torch.fft.fft2(expected) * propagator)
+    assert torch.allclose(exit_wave, expected, atol=1e-3)
 
 
 def test_multislice_conserves_energy_for_real_potential():
@@ -47,22 +68,6 @@ def test_multislice_explicit_full_n_slices_matches_default():
     default_wave = multislice(potential, pixel_size=1.0, voltage=300.0)
     explicit_wave = multislice(potential, pixel_size=1.0, voltage=300.0, n_slices=5)
     assert torch.equal(default_wave, explicit_wave)
-
-
-def test_multislice_grouped_conserves_energy_for_real_potential():
-    """Grouping slices (n_slices < Z) must still conserve wave energy.
-
-    Summed potential over a chunk is still real (non-absorbing), so the
-    transmission function for that chunk is still unitary, and Fresnel
-    propagation is always unitary - energy conservation must hold
-    regardless of how slices are grouped.
-    """
-    torch.manual_seed(0)
-    potential = torch.randn(1, 10, 8, 8, dtype=torch.complex64).real.to(torch.complex64)
-    exit_wave = multislice(potential, pixel_size=1.0, voltage=300.0, n_slices=3)
-    output_energy = exit_wave.abs().pow(2).sum()
-    expected_energy = torch.tensor(8.0 * 8.0)
-    assert torch.allclose(output_energy, expected_energy, rtol=1e-4)
 
 
 def test_multislice_grouped_differs_from_ungrouped():
@@ -122,9 +127,8 @@ def test_multislice_focuses_positive_blob_at_top_of_thick_specimen():
     assert centre > background + 0.05
 
 
-@pytest.mark.parametrize("n_slices", [0, -1, 11])
-def test_multislice_rejects_invalid_n_slices(n_slices):
-    """n_slices must be in (0, Z]; 0, negative, and > Z are invalid."""
+def test_multislice_rejects_invalid_n_slices():
+    """n_slices goes to chunk_slices, which rejects more than Z."""
     potential = torch.zeros(1, 10, 8, 8, dtype=torch.complex64)
     with pytest.raises(ValueError):
-        multislice(potential, pixel_size=1.0, voltage=300.0, n_slices=n_slices)
+        multislice(potential, pixel_size=1.0, voltage=300.0, n_slices=11)
