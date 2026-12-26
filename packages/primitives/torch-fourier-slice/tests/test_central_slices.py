@@ -1,9 +1,7 @@
 """Extraction and insertion of central slices, on both backends.
 
-Against the classic functions (the package's own before 0.7.0, which take the
-rfft fftshifted along its non-redundant axes) inside the Nyquist circle, and
-against what a central slice is: the identity's slice is the kz = 0 plane, a
-shift is a phase ramp, slices of symmetry-related poses are conjugates.
+The identity rotation extracts the kz = 0 plane. A shift adds a phase ramp,
+and slices of symmetry-related poses are conjugates.
 """
 
 from pathlib import Path

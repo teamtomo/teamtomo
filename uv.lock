@@ -5372,7 +5372,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "einops" },
     { name = "ipython" },
     { name = "matplotlib" },
     { name = "mypy" },
@@ -5386,11 +5385,9 @@ dev = [
     { name = "scipy" },
     { name = "teamtomo-mojo-utils" },
     { name = "torch-fourier-shell-correlation" },
-    { name = "torch-image-interpolation" },
     { name = "ttsim3d" },
 ]
 test = [
-    { name = "einops" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "pytest" },
@@ -5398,7 +5395,6 @@ test = [
     { name = "scipy" },
     { name = "teamtomo-mojo-utils" },
     { name = "torch-fourier-shell-correlation" },
-    { name = "torch-image-interpolation" },
     { name = "ttsim3d" },
 ]
 
@@ -5414,7 +5410,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "einops" },
     { name = "ipython" },
     { name = "matplotlib" },
     { name = "mypy" },
@@ -5428,11 +5423,9 @@ dev = [
     { name = "scipy" },
     { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
-    { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
     { name = "ttsim3d" },
 ]
 test = [
-    { name = "einops" },
     { name = "matplotlib" },
     { name = "numpy", specifier = ">=2.3" },
     { name = "pytest" },
@@ -5440,7 +5433,6 @@ test = [
     { name = "scipy" },
     { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
-    { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
     { name = "ttsim3d" },
 ]
 
