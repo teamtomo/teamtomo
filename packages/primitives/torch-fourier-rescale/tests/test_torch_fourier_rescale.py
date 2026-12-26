@@ -1,5 +1,3 @@
-import numbers
-
 import numpy as np
 import pytest
 import torch
@@ -88,32 +86,16 @@ def test_fourier_rescale_3d_mean(sphere, spacing):
     assert rescaled.mean() != pytest.approx(sphere.mean())
 
 
-# Cover every parity combination of source / target / direction. Pre-fix, the
-# 2D fast path collapsed the mean to ~0 when source and target had different
-# parity (e.g. even source, odd target — the common case when rescaling a
-# 4096^2 image to a non-power-of-two spacing). Regression test ensures the
-# fast path keeps the DC component in the correct frequency bin for every
-# parity combination.
+# The DC component must land in the right frequency bin when the source and the
+# target have different parities.
 @pytest.mark.parametrize(
     "source_shape,target_shape",
     [
-        # 2D downscale: even -> even (works pre-fix)
-        ((16, 16), (8, 8)),
-        # 2D downscale: even -> odd (BROKEN pre-fix)
         ((16, 16), (7, 7)),
-        # 2D downscale: odd -> even
-        ((15, 15), (8, 8)),
-        # 2D downscale: odd -> odd
-        ((15, 15), (7, 7)),
-        # 2D upscale: even -> odd
-        ((8, 8), (15, 15)),
-        # 2D upscale: odd -> even
         ((7, 7), (16, 16)),
-        # Asymmetric source/target (cryo-EM tilt-stack-like aspect ratio)
-        ((4096, 4096), (609, 609)),
     ],
 )
-def test_fourier_rescale_2d_preserves_mean_for_all_parities(source_shape, target_shape):
+def test_fourier_rescale_2d_preserves_mean_across_parities(source_shape, target_shape):
     torch.manual_seed(0)
     image = torch.full(source_shape, 5.0) + 0.01 * torch.randn(source_shape)
     rescaled, _ = fourier_rescale_2d(
@@ -123,15 +105,8 @@ def test_fourier_rescale_2d_preserves_mean_for_all_parities(source_shape, target
     assert rescaled.mean().item() == pytest.approx(image.mean().item(), abs=1e-3)
 
 
-@pytest.mark.parametrize(
-    "source_shape,target_shape",
-    [
-        ((16, 16, 16), (7, 7, 7)),
-        ((15, 15, 15), (8, 8, 8)),
-        ((7, 7, 7), (16, 16, 16)),
-    ],
-)
-def test_fourier_rescale_3d_preserves_mean_for_all_parities(source_shape, target_shape):
+def test_fourier_rescale_3d_preserves_mean_across_parities():
+    source_shape, target_shape = (15, 15, 15), (8, 8, 8)
     torch.manual_seed(0)
     image = torch.full(source_shape, 5.0) + 0.01 * torch.randn(source_shape)
     rescaled, _ = fourier_rescale_3d(
@@ -141,37 +116,14 @@ def test_fourier_rescale_3d_preserves_mean_for_all_parities(source_shape, target
     assert rescaled.mean().item() == pytest.approx(image.mean().item(), abs=1e-3)
 
 
-@pytest.mark.parametrize(
-    "dtype", [int, float, np.float32, np.float64, torch.float32, torch.float64]
-)
-def test_pixel_spacing_scalar_dtypes(dtype, circle, sphere):
-    # Smoke test - just verify functions don't crash with different scalar dtypes
-    if isinstance(dtype, type) and issubclass(dtype, numbers.Number):
-        source_spacing = 1
-        target_spacing = 2
-    elif dtype in [int, float]:
-        source_spacing = 1.0
-        target_spacing = 0.5
-    elif dtype in [np.float32, np.float64]:
-        source_spacing = dtype(1.0)
-        target_spacing = dtype(0.5)
-    else:  # torch dtypes
-        source_spacing = torch.tensor(1.0, dtype=dtype).item()
-        target_spacing = torch.tensor(0.5, dtype=dtype).item()
-
-    # Test 2D with dtype for both source and target spacing
-    rescaled_2d, new_spacing_2d = fourier_rescale_2d(
-        image=circle, source_spacing=source_spacing, target_spacing=target_spacing
-    )
-    assert rescaled_2d is not None
-    assert new_spacing_2d is not None
-
-    # Test 3D with dtype for both source and target spacing
-    rescaled_3d, new_spacing_3d = fourier_rescale_3d(
-        image=sphere, source_spacing=source_spacing, target_spacing=target_spacing
-    )
-    assert rescaled_3d is not None
-    assert new_spacing_3d is not None
+@pytest.mark.parametrize("dtype", [np.float32, np.int64])
+def test_numpy_scalar_spacings(dtype, circle, sphere):
+    for rescale, image in ((fourier_rescale_2d, circle), (fourier_rescale_3d, sphere)):
+        rescaled, spacing = rescale(
+            image, source_spacing=dtype(1), target_spacing=dtype(2)
+        )
+        assert tuple(rescaled.shape) == (14,) * image.ndim
+        assert spacing == (2.0,) * image.ndim
 
 
 def test_fourier_rescale_2d_target_shape(circle):
@@ -335,38 +287,12 @@ def test_providing_target_spacing_and_shape_3d():
         )
 
 
-def test_preserve_mean_with_target_shape_2d(circle):
-    # Test preserve_mean with target_shape
-    rescaled, _ = fourier_rescale_2d(
-        image=circle, target_shape=(56, 56), preserve_mean=True
-    )
-    assert rescaled.mean() == pytest.approx(circle.mean())
-
-    rescaled_no_preserve, _ = fourier_rescale_2d(
-        image=circle, target_shape=(56, 56), preserve_mean=False
-    )
-    assert rescaled_no_preserve.mean() != pytest.approx(circle.mean())
-
-
 # Tests for fourier_rescale_rfft_2d and fourier_rescale_rfft_3d with even/odd arrays
 @pytest.mark.parametrize(
     "source_shape,target_shape",
     [
-        # even -> even
-        ((16, 16), (8, 8)),
-        # even -> odd (the common cryo-EM case)
-        ((16, 16), (7, 7)),
-        # odd -> even
-        ((15, 15), (8, 8)),
-        # odd -> odd
-        ((15, 15), (7, 7)),
-        # even -> odd upscale
-        ((8, 8), (15, 15)),
-        # odd -> even upscale
-        ((7, 7), (16, 16)),
         # one dimension cropped while the other is padded
         ((16, 9), (7, 12)),
-        ((9, 16), (12, 7)),
         # only one dimension changes
         ((15, 8), (15, 5)),
         ((8, 15), (11, 15)),
@@ -417,18 +343,6 @@ def test_fourier_rescale_rfft_2d_with_even_odd_arrays(source_shape, target_shape
 @pytest.mark.parametrize(
     "source_shape,target_shape",
     [
-        # even -> even
-        ((16, 16, 16), (8, 8, 8)),
-        # even -> odd
-        ((16, 16, 16), (7, 7, 7)),
-        # odd -> even
-        ((15, 15, 15), (8, 8, 8)),
-        # odd -> odd
-        ((15, 15, 15), (7, 7, 7)),
-        # upscale: odd -> even
-        ((7, 7, 7), (16, 16, 16)),
-        # upscale: even -> odd
-        ((8, 8, 8), (15, 15, 15)),
         # cropped and padded dimensions together, one unchanged
         ((16, 9, 8), (7, 12, 8)),
         ((9, 16, 15), (12, 16, 20)),

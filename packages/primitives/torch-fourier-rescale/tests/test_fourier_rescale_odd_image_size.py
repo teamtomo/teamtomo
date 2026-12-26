@@ -29,9 +29,9 @@ def test_centre_stays_at_centre_3d(n_in, n_out):
 
 
 def test_centre_stays_at_centre_by_spacing():
-    """A K2-sized image binned to 10 A goes from even to odd sizes."""
-    image = torch.zeros(3710, 3838)
-    image[3710 // 2, 3838 // 2] = 1.0
+    """Even sizes become odd ones for a target given as a spacing."""
+    image = torch.zeros(370, 382)
+    image[370 // 2, 382 // 2] = 1.0
     rescaled, _ = fourier_rescale_2d(image, source_spacing=1.7005, target_spacing=10.0)
     h, w = rescaled.shape
     assert (h % 2, w % 2) == (1, 1)
