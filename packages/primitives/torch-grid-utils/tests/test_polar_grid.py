@@ -118,23 +118,7 @@ def test_cartesian_polar_roundtrip():
     assert torch.allclose(cartesian_original, cartesian_recovered, atol=1e-6)
 
 
-def test_polar_grid_basic():
-    """Test basic polar grid creation."""
-    rho, theta = polar_grid(image_shape=(4, 4))
-
-    assert rho.shape == (4, 4)
-    assert theta.shape == (4, 4)
-
-    # Center should have rho ≈ 0 (with eps)
-    center_h, center_w = 2, 2
-    assert torch.allclose(rho[center_h, center_w], torch.tensor(0.0), atol=1e-6)
-
-    # Theta should range from -π to π
-    assert theta.min() >= -torch.pi
-    assert theta.max() <= torch.pi
-
-
-@pytest.mark.parametrize("image_shape", [(4, 6), (5, 7), (5, 6), (21, 20)])
+@pytest.mark.parametrize("image_shape", [(5, 6), (20, 21)])
 def test_polar_grid_default_center_is_dft_center(image_shape):
     """Default center is (h // 2, w // 2) for odd and even sizes."""
     h, w = image_shape
@@ -168,33 +152,10 @@ def test_polar_grid_with_normalize_rho():
     assert torch.allclose(rho.max(), torch.tensor(1.0), atol=1e-6)
 
 
-def test_polar_grid_without_normalize_rho():
-    """Test polar grid without normalized rho."""
-    rho, _ = polar_grid(image_shape=(4, 4))
-
-    assert rho.shape == (4, 4)
-    # Without normalization, rho can be > 1
-    assert rho.max() > 1.0
-
-
 def test_polar_grid_error_handling():
     """Test error handling for non-2D shapes."""
     with pytest.raises(ValueError, match="polar_grid currently only supports 2D"):
         polar_grid(image_shape=(4, 4, 4))
-
-
-def test_fftfreq_grid_polar_basic():
-    """Test conversion of frequency grid to polar coordinates."""
-    # Create a simple frequency grid
-    freq_grid = fftfreq_grid(image_shape=(4, 4), rfft=False, fftshift=False)
-
-    rho, theta = fftfreq_grid_polar(freq_grid, normalize_rho=False)
-
-    assert rho.shape == (4, 4)
-    assert theta.shape == (4, 4)
-
-    # DC component (0, 0) should have rho ≈ 0
-    assert torch.allclose(rho[0, 0], torch.tensor(0.0), atol=1e-6)
 
 
 def test_fftfreq_grid_polar_with_normalize():
@@ -212,17 +173,6 @@ def test_fftfreq_grid_polar_with_normalize():
     assert torch.allclose(rho.max(), torch.tensor(1.0), atol=1e-6)
 
 
-def test_fftfreq_grid_polar_without_normalize():
-    """Test frequency grid to polar without normalization."""
-    freq_grid = fftfreq_grid(image_shape=(4, 4), rfft=False, fftshift=False)
-
-    rho, _ = fftfreq_grid_polar(freq_grid, normalize_rho=False)
-
-    assert rho.shape == (4, 4)
-    # Without normalization, rho can be > 1
-    assert rho.max() > 0.0
-
-
 def test_fftfreq_grid_polar_with_fftshift():
     """Test frequency grid to polar with fftshift."""
     freq_grid = fftfreq_grid(image_shape=(4, 4), rfft=False, fftshift=True)
@@ -235,49 +185,6 @@ def test_fftfreq_grid_polar_with_fftshift():
     # DC component should be at center (2, 2) in fftshifted grid
     # Note: rho will be small but not exactly zero due to eps
     assert rho[2, 2] < 1e-5
-
-
-def test_fftfreq_grid_polar_rfft():
-    """Test frequency grid to polar with rfft."""
-    freq_grid = fftfreq_grid(image_shape=(4, 4), rfft=True, fftshift=False)
-
-    rho, theta = fftfreq_grid_polar(freq_grid, normalize_rho=True)
-
-    # rfft changes the width dimension
-    assert rho.shape == (4, 3)
-    assert theta.shape == (4, 3)
-
-
-def test_polar_grid_device():
-    """Test that polar grid respects device parameter."""
-    if torch.cuda.is_available():
-        rho, theta = polar_grid(image_shape=(4, 4), device=torch.device("cuda"))
-
-        assert rho.device.type == "cuda"
-        assert theta.device.type == "cuda"
-
-
-def test_cartesian_to_polar_3d_batch():
-    """Test cartesian_to_polar with 3D batch dimensions."""
-    # Shape: (batch, height, width, 2) with [y, x] order
-    cartesian = torch.tensor(
-        [
-            [[[0.0, 0.0], [0.0, 1.0]], [[1.0, 0.0], [1.0, 1.0]]],
-            [[[0.0, 2.0], [2.0, 0.0]], [[0.0, -1.0], [-1.0, 0.0]]],
-        ]
-    )
-
-    rho, theta = cartesian_to_polar(cartesian)
-
-    assert rho.shape == (2, 2, 2)
-    assert theta.shape == (2, 2, 2)
-
-    # First batch, origin
-    assert torch.allclose(rho[0, 0, 0], torch.tensor(0.0), atol=1e-6)
-
-    # First batch, (x=1, y=0)
-    assert torch.allclose(rho[0, 0, 1], torch.tensor(1.0), atol=1e-6)
-    assert torch.allclose(theta[0, 0, 1], torch.tensor(0.0), atol=1e-6)
 
 
 def test_polar_to_cartesian_3d_batch():

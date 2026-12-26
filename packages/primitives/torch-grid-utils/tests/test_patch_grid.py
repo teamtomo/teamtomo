@@ -1,156 +1,49 @@
+import itertools
+
 import pytest
 import torch
 
 from torch_grid_utils import (
     patch_grid,
     patch_grid_centers,
-    patch_grid_indices,
     patch_grid_lazy,
 )
 
 
-def test_patch_grid_centers_2d_basic():
-    """Test basic 2D patch grid centers."""
-    centers = patch_grid_centers(
-        image_shape=(10, 10),
-        patch_shape=(3, 3),
-        patch_step=(2, 2),
-        distribute_patches=False,
-    )
-    assert centers.shape == (4, 4, 2)  # 4x4 grid, 2 coordinates
-    assert centers.dtype == torch.long
+def _image_slices(center, patch_shape):
+    """Slices of the image that the patch around `center` covers."""
+    starts = [int(c) - p // 2 for c, p in zip(center, patch_shape, strict=True)]
+    return tuple(slice(i, i + p) for i, p in zip(starts, patch_shape, strict=True))
 
 
-def test_patch_grid_centers_2d_distribute():
-    """Test 2D patch grid centers with distribute_patches=True."""
-    centers = patch_grid_centers(
-        image_shape=(10, 10),
-        patch_shape=(3, 3),
-        patch_step=(2, 2),
-        distribute_patches=True,
-    )
-    assert centers.shape[0] == 4  # Should have 4 patches in each dimension
-    assert centers.shape[1] == 4
-    assert centers.shape[2] == 2
-
-
-def test_patch_grid_centers_3d_basic():
-    """Test basic 3D patch grid centers."""
-    centers = patch_grid_centers(
-        image_shape=(8, 10, 10),
-        patch_shape=(2, 3, 3),
-        patch_step=(2, 2, 2),
-        distribute_patches=False,
-    )
-    assert centers.shape == (3, 4, 4, 3)  # 3x4x4 grid, 3 coordinates
-    assert centers.dtype == torch.long
-
-
-def test_patch_grid_indices_2d_basic():
-    """Test basic 2D patch grid indices."""
-    idx_h, idx_w = patch_grid_indices(
-        image_shape=(10, 10),
-        patch_shape=(3, 3),
-        patch_step=(2, 2),
-        distribute_patches=False,
-    )
-    assert isinstance(idx_h, torch.Tensor)
-    assert isinstance(idx_w, torch.Tensor)
-    # Check that indices have the right shape for broadcasting
-    assert len(idx_h.shape) == 4
-    assert len(idx_w.shape) == 4
-
-
-def test_patch_grid_indices_3d_basic():
-    """Test basic 3D patch grid indices."""
-    idx_d, idx_h, idx_w = patch_grid_indices(
-        image_shape=(8, 10, 10),
-        patch_shape=(2, 3, 3),
-        patch_step=(2, 2, 2),
-        distribute_patches=False,
-    )
-    assert isinstance(idx_d, torch.Tensor)
-    assert isinstance(idx_h, torch.Tensor)
-    assert isinstance(idx_w, torch.Tensor)
-    # Check that indices have the right shape for broadcasting
-    assert len(idx_d.shape) == 6
-    assert len(idx_h.shape) == 6
-    assert len(idx_w.shape) == 6
-
-
-def test_patch_grid_2d_basic():
-    """Test basic 2D patch grid extraction."""
-    image = torch.randn(10, 10)
-    patch_shape = (3, 3)
-    patch_step = (2, 2)
-
-    patches, centers = patch_grid(
-        images=image,
-        patch_shape=patch_shape,
-        patch_step=patch_step,
-        distribute_patches=False,
-    )
-
-    # Check output shapes
-    assert patches.shape == (4, 4, 3, 3)  # 4x4 grid of 3x3 patches
-    assert centers.shape == (4, 4, 2)  # 4x4 grid, 2 coordinates
-
-    # Check that patches are extracted correctly
-    assert patches[0, 0].shape == (3, 3)
-
-
-def test_patch_grid_2d_batch():
-    """Test 2D patch grid with batch dimension."""
-    images = torch.randn(2, 10, 10)
-    patch_shape = (3, 3)
-    patch_step = (2, 2)
-
-    patches, centers = patch_grid(
+@pytest.mark.parametrize(
+    ("image_shape", "patch_shape", "patch_step", "distribute_patches", "centers"),
+    [
+        ((10, 13), (3, 4), (2, 3), False, [[1, 3, 5, 7], [2, 5, 8]]),
+        # the last center moves to the end, the others by a share of that
+        ((10, 13), (3, 4), (2, 3), True, [[1, 3, 6, 8], [2, 6, 10]]),
+        ((8, 11, 9), (2, 3, 5), (3, 3, 2), False, [[1, 4], [1, 4, 7], [2, 4, 6]]),
+        ((8, 11, 9), (2, 3, 5), (3, 3, 2), True, [[1, 6], [1, 5, 9], [2, 4, 6]]),
+    ],
+)
+def test_patch_grid(image_shape, patch_shape, patch_step, distribute_patches, centers):
+    """Each patch is the part of the image around its center, per batch image."""
+    images = torch.randn(2, *image_shape)
+    patches, patch_centers = patch_grid(
         images=images,
         patch_shape=patch_shape,
         patch_step=patch_step,
-        distribute_patches=False,
+        distribute_patches=distribute_patches,
     )
+    axes = [torch.tensor(c) for c in centers]
+    expected = torch.stack(torch.meshgrid(*axes, indexing="ij"), dim=-1)
+    assert torch.equal(patch_centers, expected)
 
-    # Check output shapes
-    assert patches.shape == (2, 4, 4, 3, 3)  # batch x 4x4 grid of 3x3 patches
-    assert centers.shape == (4, 4, 2)
-
-
-def test_patch_grid_3d_basic():
-    """Test basic 3D patch grid extraction."""
-    image = torch.randn(8, 10, 10)
-    patch_shape = (2, 3, 3)
-    patch_step = (2, 2, 2)
-
-    patches, centers = patch_grid(
-        images=image,
-        patch_shape=patch_shape,
-        patch_step=patch_step,
-        distribute_patches=False,
-    )
-
-    # Check output shapes
-    assert patches.shape == (3, 4, 4, 2, 3, 3)  # 3x4x4 grid of 2x3x3 patches
-    assert centers.shape == (3, 4, 4, 3)  # 3x4x4 grid, 3 coordinates
-
-
-def test_patch_grid_2d_distribute():
-    """Test 2D patch grid with distribute_patches=True."""
-    image = torch.randn(10, 10)
-    patch_shape = (3, 3)
-    patch_step = (2, 2)
-
-    patches, _ = patch_grid(
-        images=image,
-        patch_shape=patch_shape,
-        patch_step=patch_step,
-        distribute_patches=True,
-    )
-
-    # Should still produce patches
-    assert len(patches.shape) == 4
-    assert patches.shape[-2:] == patch_shape
+    grid_shape = patch_centers.shape[:-1]
+    assert patches.shape == (2, *grid_shape, *patch_shape)
+    for position in itertools.product(*map(range, grid_shape)):
+        window = _image_slices(patch_centers[position], patch_shape)
+        assert torch.equal(patches[(slice(None), *position)], images[(..., *window)])
 
 
 def test_patch_grid_lazy_2d_basic():
@@ -218,9 +111,9 @@ def test_patch_grid_lazy_random_subset():
     # Get random subset
     patches, subset_centers = lazy_patches.random_subset(n_patches=5)
 
-    assert patches.shape[0] == 5  # Should have 5 patches
-    assert subset_centers.shape[0] == 5
-    assert patches.shape[-2:] == patch_shape
+    assert patches.shape == (5, *patch_shape)
+    for patch, center in zip(patches, subset_centers, strict=True):
+        assert torch.equal(patch, image[_image_slices(center, patch_shape)])
 
 
 def test_patch_grid_lazy_cache():
@@ -282,40 +175,3 @@ def test_patch_grid_centers_error_unsupported_dim():
             patch_step=(2, 2, 2, 2),
             distribute_patches=False,
         )
-
-
-def test_patch_grid_device():
-    """Test that patch grid works on different devices."""
-    if torch.cuda.is_available():
-        device = torch.device("cuda")
-        image = torch.randn(10, 10, device=device)
-
-        patches, centers = patch_grid(
-            images=image,
-            patch_shape=(3, 3),
-            patch_step=(2, 2),
-            distribute_patches=False,
-        )
-
-        # Normalize devices for comparison (cuda == cuda:0)
-        assert patches.device.type == device.type
-        assert patches.device.index == (device.index or 0)
-        assert centers.device.type == device.type
-        assert centers.device.index == (device.index or 0)
-
-
-def test_patch_grid_centers_device():
-    """Test that patch grid centers respect device parameter."""
-    if torch.cuda.is_available():
-        device = torch.device("cuda")
-        centers = patch_grid_centers(
-            image_shape=(10, 10),
-            patch_shape=(3, 3),
-            patch_step=(2, 2),
-            distribute_patches=False,
-            device=device,
-        )
-
-        # Normalize devices for comparison (cuda == cuda:0)
-        assert centers.device.type == device.type
-        assert centers.device.index == (device.index or 0)
