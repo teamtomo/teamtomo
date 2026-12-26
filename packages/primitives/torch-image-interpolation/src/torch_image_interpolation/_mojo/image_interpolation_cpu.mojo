@@ -275,11 +275,13 @@ def _run_partitioned[
 
 
 def _sample_forward_cpu[
-    IL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int
+    IL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int, runs: Bool
 ](img: Tensor[IL], coords: Tensor[CL], dst: F32Ptr, p: InterpParams):
+    """`runs`: whether `img` may be channels-last (see `_interp.mojo`)."""
+
     @always_inline
     def body(s: Int) {imm}:
-        _sample_one[ndim, interp](img, coords, dst, s, p)
+        _sample_one[ndim, interp, runs=runs](img, coords, dst, s, p)
 
     _run_chunked(body, p.n, _n_workers(p))
 
@@ -289,17 +291,22 @@ def _sample_forward_as[
 ](
     img: F32Ptr, coords: F32Ptr, dst: F32Ptr, strided: PythonObject, p: InterpParams
 ) raises:
-    """The launch, with its inputs laid out as `p.layout` says."""
+    """The launch, with its inputs laid out as `p.layout` says.
+
+    Only a STRIDED image can be channels-last (DENSE and UNIT_X fix the x stride
+    at one voxel): the others are built without that path, which slowed the
+    contiguous 3D backward by ~30% just by being there.
+    """
     if p.layout == DENSE:
-        _sample_forward_cpu[ndim, interp](
+        _sample_forward_cpu[ndim, interp, False](
             dense_image(img, p), dense_coords[ndim](coords, p), dst, p
         )
     elif p.layout == UNIT_X:
-        _sample_forward_cpu[ndim, interp](
+        _sample_forward_cpu[ndim, interp, False](
             unit_x_image(img, strided, p), strided_coords(coords, strided, p), dst, p
         )
     else:
-        _sample_forward_cpu[ndim, interp](
+        _sample_forward_cpu[ndim, interp, True](
             strided_image(img, strided, p), strided_coords(coords, strided, p), dst, p
         )
 
@@ -341,7 +348,13 @@ def sample_forward(bufs: PythonObject, params_obj: PythonObject) raises -> Pytho
 
 
 def _sample_backward_cpu[
-    IL: TensorLayout, CL: TensorLayout, SL: TensorLayout, //, ndim: Int, interp: Int
+    IL: TensorLayout,
+    CL: TensorLayout,
+    SL: TensorLayout,
+    //,
+    ndim: Int,
+    interp: Int,
+    runs: Bool,
 ](
     img: Tensor[IL],
     coords: Tensor[CL],
@@ -351,6 +364,7 @@ def _sample_backward_cpu[
     p: InterpParams,
 ):
     """`gimg` is the image gradient, laid out like `img` (its stencil's image).
+    `runs` as in `_sample_forward_cpu`.
 
     The tensors are arguments, not locals: a local that only a closure uses is
     not kept alive for it.
@@ -358,7 +372,7 @@ def _sample_backward_cpu[
 
     @always_inline
     def body(s: Int) {imm}:
-        _sample_backward_one[ndim, interp, atomic=False](
+        _sample_backward_one[ndim, interp, atomic=False, runs=runs](
             img, coords, gout, gimg, gcoords, s, p
         )
 
@@ -391,17 +405,17 @@ def _sample_backward_as[
     """The launch, with its inputs laid out as `p.layout` says."""
     if p.layout == DENSE:
         var t = dense_image(img, p)
-        _sample_backward_cpu[ndim, interp](
+        _sample_backward_cpu[ndim, interp, False](
             t, dense_coords[ndim](coords, p), dense_samples(gout, p), Tensor[DenseImage](gimg, t.layout), gcoords, p
         )
     elif p.layout == UNIT_X:
         var t = unit_x_image(img, strided, p)
-        _sample_backward_cpu[ndim, interp](
+        _sample_backward_cpu[ndim, interp, False](
             t, strided_coords(coords, strided, p), strided_samples(gout, strided, p), Tensor[UnitXImage](gimg, t.layout), gcoords, p
         )
     else:
         var t = strided_image(img, strided, p)
-        _sample_backward_cpu[ndim, interp](
+        _sample_backward_cpu[ndim, interp, True](
             t, strided_coords(coords, strided, p), strided_samples(gout, strided, p), Tensor[StridedImage](gimg, t.layout), gcoords, p
         )
 

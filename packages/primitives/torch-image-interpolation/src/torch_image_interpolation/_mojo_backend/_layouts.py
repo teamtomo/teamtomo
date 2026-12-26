@@ -11,19 +11,18 @@ that is not contiguous, its strides (:class:`Strided`). torch's
 re-derive it. The layout codes, and the layout types of each input they select,
 are documented in ``_mojo/_common.mojo``.
 
-A few inputs are copied first:
+A dense image -- a permutation of a contiguous layout, such as channels-last
+-- is never copied: the kernels read a channels-last pixel's channels as one
+run of floats, taps in the inner loop (see "Channels-last pixels" in
+``_mojo/_interp.mojo``), so in place moves no more memory than a planar copy
+would, and no copy is paid for. A few inputs are copied first:
 
 - An image whose voxels are all apart in memory (no axis steps one voxel:
   ``x[..., ::2]``, one channel of a channels-last image), sampled at enough
-  points (:data:`SPARSE_PIXELS_PER_POINT`): a gather fetches cache lines it only
-  partly uses, which at many points costs more than the copy. At few points the
-  copy costs more: in place is faster, on CUDA, Metal and the CPU alike.
-- On CUDA, a channels-last 2D image gathered bicubically
-  (:data:`PACK_BICUBIC_DEVICES`): in a forward launch at enough points
-  (:data:`PACK_BICUBIC_PIXELS_PER_POINT`); in a backward launch whenever it
-  writes the image gradient but not the coordinates' (scattering the gradient
-  in the channels-last layout is slower than copying; with the coordinates'
-  gradient too, in place is faster).
+  points (:func:`copies`). In place, every tap of a stencil row fetches its own
+  sector, against one or two in a contiguous image, and a copy costs a pass
+  over the voxels: a point costs about as much as copying
+  :data:`SPARSE_VOXELS_PER_STENCIL_ROW` voxels per row of its stencil.
 - An image whose gradient is scattered, if its gradient can't share its strides
   (an expanded, cropped or stepped image): the gradient is written with the
   image's stencil, so it must have the image's layout, which ``empty_like``
@@ -32,8 +31,8 @@ A few inputs are copied first:
 - The image (and weights) gradient an insertion's backward reads
   (:func:`contiguous`): its stencil is built for a contiguous image.
 
-``benchmarks/bench_layouts.py`` times in place against copying first for the
-copied layouts, on the device at hand; the thresholds come from its numbers.
+``benchmarks/bench_layouts.py`` times in place against copying first, on the
+device at hand, for a stepped and a channels-last image.
 
 A complex64 tensor is read as interleaved (re, im) float32 pairs, one voxel per
 element: torch's strides count elements, so they are the kernels' voxel strides
@@ -44,6 +43,7 @@ dispatcher-bound).
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
@@ -75,30 +75,17 @@ class Strided(NamedTuple):
 #: The `Strided` of a launch whose inputs are all contiguous.
 CONTIGUOUS = Strided(None, None, None)
 
-#: Devices on which a channels-last 2D image is copied before a bicubic gather,
-#: and the most pixels per point at which a forward launch copies it. On CUDA
-#: (RTX 6000 Ada, 4 x 2048^2 channels-last, `bench_layouts.py --backward`) in
-#: place and copying first break even at about 450k points, 9.3 pixels per
-#: point. On Metal and the CPU in place was faster at every size. A backward
-#: launch writing only the image gradient copies at any number of points: at
-#: 1M points fwd+bwd took 3.64 ms in place against 2.54 ms copied (7.44 against
-#: 5.35 ms the other way round with the coordinates' gradient too). That was on
-#: sm_89, which scatters one float atomic per channel; sm_90+ adds a pixel's
-#: channels as one vector reduction (`_mojo/_interp.mojo`), unmeasured there.
-PACK_BICUBIC_DEVICES = ("cuda",)
-PACK_BICUBIC_PIXELS_PER_POINT = 9.3
+#: A sparse image is copied from one point per this many voxels per row of the
+#: stencil (``T ** (ndim - 1)`` rows for ``T`` taps per axis: 1 nearest, 2
+#: bilinear, 4 bicubic or trilinear -- see :func:`copies`). On CUDA (RTX 6000
+#: Ada; ``[::2, ::2]`` views of 4 x 2048^2 and 1 x 4096^2 images, a 256^3
+#: ``[::2, ::2, ::2]`` view) in place and copying first broke even at about 6
+#: voxels per point nearest (2D and 3D), 8-17 bilinear, 17-42 bicubic and 25
+#: trilinear: 6, 4-9, 4-10 and 6 per row. A small image (128^3) favours in place
+#: a little further, at a fraction of a millisecond either way.
+SPARSE_VOXELS_PER_STENCIL_ROW = 6
 
-#: The most pixels per point at which a sparse 2D image (see `copies`) is copied
-#: before a gather, by interpolation code (nearest, linear, cubic). On CUDA
-#: (RTX 6000 Ada, a 4 x 2048^2 `[:, 1::2, 1::2]` view) copying first wins below
-#: about 8-17 pixels per point for bilinear and 17-42 for bicubic, the middles
-#: of which these are; above them in place wins (bilinear at 100k points: 0.24
-#: against 0.40 ms). Metal and the CPU (M4 Pro) agree: at 42 pixels per point
-#: in place is 2-9x faster, at 4 copying is as fast or faster. Nearest takes
-#: linear's, unmeasured. A sparse 3D image is always copied (unmeasured).
-SPARSE_PIXELS_PER_POINT = (12.5, 12.5, 29.5)
-
-_BICUBIC = 2  # the interpolation code of a 2D bicubic sample
+_TAPS = (1, 2, 4)  # taps per axis, by interpolation code (nearest, linear, cubic)
 
 
 def resolved(t: torch.Tensor) -> torch.Tensor:
@@ -148,58 +135,31 @@ def _is_sparse(image: torch.Tensor) -> bool:
     return True
 
 
-def _is_channels_last_bicubic(image: torch.Tensor, ndim: int, interp: int) -> bool:
-    """Whether a launch is a bicubic gather of a channels-last 2D image."""
-    return (
-        interp == _BICUBIC
-        and ndim == 2
-        and image.device.type in PACK_BICUBIC_DEVICES
-        and 1 not in image.stride()[-2:]
-    )
-
-
 def copies(
-    image: torch.Tensor,
-    n: int,
-    ndim: int,
-    interp: int,
-    *,
-    grad_image: bool,
-    grad_coords: bool,
+    image: torch.Tensor, n: int, ndim: int, interp: int, *, grad_image: bool
 ) -> bool:
     """Whether a sample launch at ``n`` points reads a contiguous copy of ``image``.
 
-    ``grad_image`` / ``grad_coords``: the launch writes the image gradient
-    (which has the layout of the image it reads) / the coordinates' gradient;
-    both False for a forward launch. ``interp`` is the launch's interpolation
-    code.
+    ``grad_image``: the launch writes the image gradient, which has the layout
+    of the image it reads (False for a forward launch). ``interp`` is the
+    launch's interpolation code.
     """
     if image.is_contiguous():
         return False
-    pixels = image.shape[-2] * image.shape[-1] if ndim == 2 else 0
-    if grad_image:
-        if not is_dense(tuple(image.shape), image.stride()):
-            return True
-        return not grad_coords and _is_channels_last_bicubic(image, ndim, interp)
-    if _is_sparse(image):
-        return ndim != 2 or n * SPARSE_PIXELS_PER_POINT[interp] >= pixels
-    return (
-        _is_channels_last_bicubic(image, ndim, interp)
-        and n * PACK_BICUBIC_PIXELS_PER_POINT >= pixels
-    )
+    if grad_image and not is_dense(tuple(image.shape), image.stride()):
+        return True
+    if not _is_sparse(image):
+        return False
+    rows = _TAPS[interp] ** (ndim - 1)
+    voxels = math.prod(image.shape[-ndim:])
+    return n * rows * SPARSE_VOXELS_PER_STENCIL_ROW >= voxels
 
 
 def image_for(
-    image: torch.Tensor,
-    n: int,
-    ndim: int,
-    interp: int,
-    *,
-    grad_image: bool,
-    grad_coords: bool,
+    image: torch.Tensor, n: int, ndim: int, interp: int, *, grad_image: bool
 ) -> torch.Tensor:
     """The image a sample launch reads: ``image``, or its copy (see :func:`copies`)."""
-    if copies(image, n, ndim, interp, grad_image=grad_image, grad_coords=grad_coords):
+    if copies(image, n, ndim, interp, grad_image=grad_image):
         return image.contiguous()
     return image
 

@@ -36,6 +36,7 @@ from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.memory import MutOpaquePointer
 from std.python import PythonObject
 from std.sys import inlined_assembly
+from std.sys.info import _is_sm_9x_or_newer
 
 from layout import Coord, Idx, TileTensor
 from layout.tile_layout import Layout, TensorLayout, row_major
@@ -420,13 +421,24 @@ def _red_add_vector[n: Int](p: F32Ptr, offset: Int, v: SIMD[DType.float32, n]):
 def _add_vector[
     atomic: Bool, n: Int
 ](p: F32Ptr, offset: Int, v: SIMD[DType.float32, n]):
-    """`p[offset : offset + n] += v`: one vector reduction (sm_90+), or a plain
-    vector add where the caller guarantees disjoint writes (see `_add`)."""
-    comptime if atomic:
-        _red_add_vector[n](p, offset, v)
+    """`p[offset : offset + n] += v`, the address aligned to `4 * n` bytes.
+
+    Atomically (see `_add`): one vector reduction on NVIDIA sm_90+, `n` float
+    atomics elsewhere (Ada and older, and Metal, have no vector float atomics).
+    """
+    comptime if n == 1:
+        _add[atomic](p, offset, v[0])
+    elif atomic:
+        comptime if _is_sm_9x_or_newer():
+            _red_add_vector[n](p, offset, v)
+        else:
+            comptime for k in range(n):
+                _atomic_add(p, offset + k, v[k])
     else:
         var at = p.unsafe_offset(offset)
-        at.unsafe_store(val=at.unsafe_load[width=n]() + v)
+        at.unsafe_store[alignment = 4 * n](
+            val=at.unsafe_load[width=n, alignment = 4 * n]() + v
+        )
 
 
 @always_inline

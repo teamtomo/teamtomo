@@ -65,13 +65,13 @@ def _fill_zero_kernel(dst: F32Ptr, dp: DeviceParams):
 
 
 def _sample_forward_kernel[
-    ndim: Int, interp: Int, IL: TensorLayout, CL: TensorLayout
+    ndim: Int, interp: Int, runs: Bool, IL: TensorLayout, CL: TensorLayout
 ](img: Tensor[IL], coords: Tensor[CL], dst: F32Ptr, dp: DeviceParams):
     var s = global_idx.x
     if s >= Int(dp.total):
         return
     var p = dp.to_params(ndim, interp)
-    _sample_one[ndim, interp](img, coords, dst, s, p)
+    _sample_one[ndim, interp, runs=runs](img, coords, dst, s, p)
 
 
 def _sample_backward_kernel[
@@ -79,6 +79,7 @@ def _sample_backward_kernel[
     interp: Int,
     grad_image: Bool,
     grad_coords: Bool,
+    runs: Bool,
     IL: TensorLayout,
     CL: TensorLayout,
     SL: TensorLayout,
@@ -94,7 +95,7 @@ def _sample_backward_kernel[
     if s >= Int(dp.total):
         return
     var p = dp.to_params(ndim, interp)
-    _sample_backward_impl[ndim, interp, True, grad_image, grad_coords](
+    _sample_backward_impl[ndim, interp, True, grad_image, grad_coords, runs=runs](
         img, coords, gout, gimg, gcoords, s, p
     )
 
@@ -169,7 +170,7 @@ def _launch_fill_zero(
 
 @always_inline
 def _launch_sample_forward[
-    IL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int
+    IL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int, runs: Bool
 ](
     ctx: DeviceContext[],
     stream: Optional[DeviceStream[]],
@@ -180,7 +181,7 @@ def _launch_sample_forward[
 ) raises:
     var dp = p.to_device(p.n)
     var compiled = ctx.compile_function[
-        _sample_forward_kernel[ndim, interp, IL, CL]
+        _sample_forward_kernel[ndim, interp, runs, IL, CL]
     ]()
     if stream:
         stream.value().enqueue_function(
@@ -214,6 +215,7 @@ def _enqueue_sample_backward[
     interp: Int,
     grad_image: Bool,
     grad_coords: Bool,
+    runs: Bool,
 ](
     ctx: DeviceContext[],
     stream: Optional[DeviceStream[]],
@@ -226,7 +228,7 @@ def _enqueue_sample_backward[
 ) raises:
     var compiled = ctx.compile_function[
         _sample_backward_kernel[
-            ndim, interp, grad_image, grad_coords, IL, CL, SL
+            ndim, interp, grad_image, grad_coords, runs, IL, CL, SL
         ]
     ]()
     if stream:
@@ -257,7 +259,13 @@ def _enqueue_sample_backward[
 
 @always_inline
 def _launch_sample_backward[
-    IL: TensorLayout, CL: TensorLayout, SL: TensorLayout, //, ndim: Int, interp: Int
+    IL: TensorLayout,
+    CL: TensorLayout,
+    SL: TensorLayout,
+    //,
+    ndim: Int,
+    interp: Int,
+    runs: Bool,
 ](
     ctx: DeviceContext[],
     stream: Optional[DeviceStream[]],
@@ -277,15 +285,15 @@ def _launch_sample_backward[
     var dp = p.to_device(p.n)
     if p.need_grad_coords != 0:
         if p.need_grad_image != 0:
-            _enqueue_sample_backward[ndim, interp, True, True](
+            _enqueue_sample_backward[ndim, interp, True, True, runs](
                 ctx, stream, img, coords, gout, gimg, gcoords, dp
             )
         else:
-            _enqueue_sample_backward[ndim, interp, False, True](
+            _enqueue_sample_backward[ndim, interp, False, True, runs](
                 ctx, stream, img, coords, gout, gimg, gcoords, dp
             )
     else:
-        _enqueue_sample_backward[ndim, interp, True, False](
+        _enqueue_sample_backward[ndim, interp, True, False, runs](
             ctx, stream, img, coords, gout, gimg, gcoords, dp
         )
 

@@ -26,7 +26,7 @@ product taps. Edge handling mirrors the torch path of this package:
 """
 
 from std.math import floor
-from std.sys.info import _is_sm_9x_or_newer
+from std.sys import is_gpu
 
 from layout.tile_layout import TensorLayout
 
@@ -293,12 +293,20 @@ def _gather_channels[
 
 @always_inline
 def _sample_one[
-    IL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int, W: Int = 0
+    IL: TensorLayout,
+    CL: TensorLayout,
+    //,
+    ndim: Int,
+    interp: Int,
+    W: Int = 0,
+    runs: Bool = True,
 ](img: Tensor[IL], coords: Tensor[CL], dst: F32Ptr, s: Int, p: InterpParams):
     """Write samples[s, :] = image interpolated at coordinates[s].
 
     `dst` is the contiguous `(n, c)` output. `W` is the vector width of a voxel
-    (`p.inner`), or 0 to branch on `p.inner` at runtime.
+    (`p.inner`), or 0 to branch on `p.inner` at runtime. `runs`: whether the
+    image may be channels-last (see "Channels-last pixels"); False leaves that
+    path out of the kernel, and with it its registers.
     """
     var o = s * p.c
     var st = Stencil[ndim, interp](coords, s, img, p)
@@ -307,6 +315,17 @@ def _sample_one[
             dst[unsafe_offset=o * p.inner + j] = 0.0
         return
     var img_p = img.ptr
+    var width = _runs_of[ndim, runs](img, img, p)
+    if width != 0:
+        var at = o * p.inner
+        var run = p.c * p.inner
+        if width == 4:
+            _gather_run[ndim, interp, 4](img_p, p.inner, dst, at, run, st)
+        elif width == 2:
+            _gather_run[ndim, interp, 2](img_p, p.inner, dst, at, run, st)
+        else:
+            _gather_run[ndim, interp, 1](img_p, p.inner, dst, at, run, st)
+        return
     var cs = _stride[0](img)
     comptime if W == 0:
         if p.inner == 2:
@@ -326,6 +345,7 @@ def _sample_backward_one[
     ndim: Int,
     interp: Int,
     atomic: Bool = True,
+    runs: Bool = True,
 ](
     img: Tensor[IL],
     coords: Tensor[CL],
@@ -335,7 +355,7 @@ def _sample_backward_one[
     s: Int,
     p: InterpParams,
 ):
-    """Adjoint of `_sample_one` for sample `s`.
+    """Adjoint of `_sample_one` for sample `s` (`runs` as there).
 
     `grad_img` has `img`'s layout (the stencil is built for `img`);
     `grad_coords` is the contiguous `(n, ndim)` output.
@@ -347,15 +367,15 @@ def _sample_backward_one[
     """
     if p.need_grad_coords != 0:
         if p.need_grad_image != 0:
-            _sample_backward_impl[ndim, interp, atomic, True, True](
+            _sample_backward_impl[ndim, interp, atomic, True, True, runs=runs](
                 img, coords, grad_out, grad_img, grad_coords, s, p
             )
         else:
-            _sample_backward_impl[ndim, interp, atomic, False, True](
+            _sample_backward_impl[ndim, interp, atomic, False, True, runs=runs](
                 img, coords, grad_out, grad_img, grad_coords, s, p
             )
     else:
-        _sample_backward_impl[ndim, interp, atomic, True, False](
+        _sample_backward_impl[ndim, interp, atomic, True, False, runs=runs](
             img, coords, grad_out, grad_img, grad_coords, s, p
         )
 
@@ -410,25 +430,7 @@ def _sample_backward_channels[
     c: Int,
     st: Stencil[ndim, interp],
     mut gc: Array[Float32, 3],
-    vector: Int,
 ):
-    """`vector`: see `_vector_width`; 0 for one atomic per float."""
-    comptime if grad_image_needed and _vectors_scatter[atomic]():
-        if vector != 0:
-            if vector == 4:
-                _scatter_pixels[ndim, interp, atomic, 4, W](
-                    grad_out, go, gstep, grad_img, c, st
-                )
-            else:
-                _scatter_pixels[ndim, interp, atomic, 2, W](
-                    grad_out, go, gstep, grad_img, c, st
-                )
-            comptime if grad_coords_needed:
-                for ch in range(c):
-                    _sample_backward_taps[ndim, interp, atomic, False, True, W](
-                        img, grad_out, grad_img, go + ch * gstep, ch * cstride, st, gc
-                    )
-            return
     for ch in range(c):
         _sample_backward_taps[
             ndim, interp, atomic, grad_image_needed, grad_coords_needed, W
@@ -436,79 +438,214 @@ def _sample_backward_channels[
 
 
 # ---------------------------------------------------------------------------
-# Vector reductions of a channels-last image gradient (NVIDIA sm_90+)
+# Channels-last pixels
 #
-# A channels-last image keeps a pixel's channels in one run of `c * W` floats.
-# One float atomic per tap per channel packs a point's atomics onto few L2
-# sectors, where atomics to one sector serialise: that made scattering a
-# channels-last gradient ~1.5x slower than a planar one on an RTX 6000 Ada.
-# sm_90+ can add 2 or 4 floats in one reduction (`_red_add_vector`), so the run
-# is added `vector` floats at a time: a quarter (or half) the atomics. Ada and
-# older have no vector float atomics; there `_layouts.copies` copies the image
-# instead when only its gradient is needed. The CPU's partitioned scatter, which
-# adds without atomics, takes the same path with plain vector adds.
+# In a channels-last image (channel stride one voxel) a pixel's channels are
+# one run of `c * inner` floats. Looping over channels outside the taps, as the
+# planar cores above do, would fetch every sector of the stencil once per
+# channel: L1 can't keep them between passes, so a GPU would move the stencil
+# through L2 `c` times (with 8 channels, ~3x the sectors of a planar image),
+# and a scatter would pile a channel's atomics onto the sectors the last
+# channel just used. These cores loop over the taps inside, `RUN_CHUNK` floats
+# of the run (a 32-byte sector) at a time, in pieces of the widest vector the
+# run is aligned to (`_run_width`: 4, 2 or 1 floats): every sector is fetched
+# once, with a quarter of the load instructions, and on sm_90+ a quarter of the
+# gradient's atomics. A chunk's pieces past the end of the run are not touched,
+# so on a GPU any channel count takes this path. On the CPU a run that must be
+# moved a float at a time (an odd one) takes the planar loop instead: its
+# caches keep the stencil's lines between channels, and the per-float guards
+# made it ~25% slower (3-channel bicubic).
 # ---------------------------------------------------------------------------
 
 
-@always_inline
-def _vectors_scatter[atomic: Bool]() -> Bool:
-    """Whether a scatter adds a pixel's channels as vectors (see above)."""
-    return not atomic or _is_sm_9x_or_newer()
+comptime RUN_CHUNK[LW: Int] = 8 if LW > 1 else 4
+"""The floats of a pixel's run that one pass over the taps covers, moved `LW`
+at a time: a 32-byte sector, or 4 floats one at a time (fewer of a 3-channel
+run's lanes idle). Wider chunks were slower on Metal (4-channel bicubic, 2.4
+against 5.5 ms)."""
 
 
 @always_inline
-def _vector_width[
+def _is_pixel_run[IL: TensorLayout, //](img: Tensor[IL], p: InterpParams) -> Bool:
+    """Whether `img` is channels-last: more than one channel, one voxel apart."""
+    return p.c > 1 and _stride[0](img) == 1
+
+
+@always_inline
+def _run_width[
     IL: TensorLayout, //, ndim: Int
-](grad_img: Tensor[IL], p: InterpParams) -> Int:
-    """4 or 2 if the image gradient's pixels can take vector reductions, else 0.
+](t: Tensor[IL], p: InterpParams) -> Int:
+    """4, 2 or 1: the widest vector that every tap's run of `t` is made of.
 
-    It can when it is channels-last with more than one channel (channel stride
-    one voxel), the run of `c * inner` floats is a multiple of the width, and
-    every tap's address is aligned to it: the base address and every spatial
-    stride (in floats) a multiple of the width.
+    A run starts at the base address plus a sum of spatial strides, so its
+    pieces are aligned if those are; and its length must be a multiple of the
+    width, so that a piece is wholly inside the run or wholly past its end.
     """
-    if p.c < 2 or _stride[0](grad_img) != 1:
-        return 0
-    var run = p.c * p.inner
-    var address = Int(grad_img.ptr.unsafe_offset(0))
+    var address = Int(t.ptr.unsafe_offset(0))
     comptime for halvings in range(2):
         comptime width = 4 >> halvings
-        if run % width == 0 and address % (4 * width) == 0:
+        if (p.c * p.inner) % width == 0 and address % (4 * width) == 0:
             var aligned = True
             comptime for a in range(ndim):
-                if (_stride[4 - ndim + a](grad_img) * p.inner) % width != 0:
+                if (_stride[4 - ndim + a](t) * p.inner) % width != 0:
                     aligned = False
             if aligned:
                 return width
-    return 0
+    return 1
 
 
 @always_inline
-def _scatter_pixels[
-    ndim: Int, interp: Int, atomic: Bool, VEC: Int, W: Int
+def _runs_of[
+    IL: TensorLayout, //, ndim: Int, runs: Bool
+](img: Tensor[IL], also: Tensor[IL], p: InterpParams) -> Int:
+    """The piece width a sample moves `img`'s (and `also`'s) pixel runs in, or 0
+    if it takes the planar loop (see above). `runs` as in `_sample_one`."""
+    comptime if not runs:
+        return 0
+    if not _is_pixel_run(img, p):
+        return 0
+    var width = min(_run_width[ndim](img, p), _run_width[ndim](also, p))
+    comptime if not is_gpu():
+        if width == 1:
+            return 0
+    return width
+
+
+@always_inline
+def _load_run[
+    LW: Int
+](p: F32Ptr, at: Int, left: Int) -> SIMD[DType.float32, RUN_CHUNK[LW]]:
+    """The `RUN_CHUNK[LW]` floats at `p + at`, `LW` at a time; those from
+    `left` on (a multiple of `LW`) are not read, and are 0."""
+    var v = SIMD[DType.float32, RUN_CHUNK[LW]](0)
+    comptime for q in range(RUN_CHUNK[LW] // LW):
+        comptime o = q * LW
+        if o < left:
+            var piece = p.unsafe_load[width=LW, alignment = 4 * LW](
+                offset=at + o
+            )
+            comptime for k in range(LW):
+                v[o + k] = piece[k]
+    return v
+
+
+@always_inline
+def _add_run[
+    atomic: Bool, LW: Int
+](p: F32Ptr, at: Int, left: Int, v: SIMD[DType.float32, RUN_CHUNK[LW]]):
+    """`p[at : at + left] += v[:left]`, `LW` floats at a time (see `_add`)."""
+    comptime for q in range(RUN_CHUNK[LW] // LW):
+        comptime o = q * LW
+        if o < left:
+            _add_vector[atomic, LW](p, at + o, v.slice[LW, offset=o]())
+
+
+@always_inline
+def _gather_run[
+    ndim: Int, interp: Int, LW: Int
 ](
+    img: F32Ptr,
+    inner: Int,
+    dst: F32Ptr,
+    o: Int,
+    run: Int,
+    st: Stencil[ndim, interp],
+):
+    """`dst[o : o + run]` (floats) = the pixel runs of `img` gathered."""
+    for j0 in range(0, run, RUN_CHUNK[LW]):
+        var left = run - j0
+        var acc = SIMD[DType.float32, RUN_CHUNK[LW]](0)
+        comptime for i in range(st.NT):
+            acc += _load_run[LW](
+                img, st.offset[i]() * inner + j0, left
+            ) * SIMD[DType.float32, RUN_CHUNK[LW]](st.weight[i]())
+        comptime for k in range(RUN_CHUNK[LW]):
+            if k < left:
+                dst[unsafe_offset=o + j0 + k] = acc[k]
+
+
+@always_inline
+def _sample_backward_run[
+    ndim: Int,
+    interp: Int,
+    atomic: Bool,
+    grad_image_needed: Bool,
+    grad_coords_needed: Bool,
+    LW: Int,
+](
+    img: F32Ptr,
+    inner: Int,
     grad_out: F32Ptr,
     go: Int,
     gstep: Int,
     grad_img: F32Ptr,
+    run: Int,
+    st: Stencil[ndim, interp],
+    mut gc: Array[Float32, 3],
+):
+    """`_sample_backward_channels` for a channels-last image.
+
+    Float `j` of a run is part `j % inner` of channel `j // inner`.
+    """
+    var part = inner - 1  # inner is 1 or 2: j // inner == j >> part
+    for j0 in range(0, run, RUN_CHUNK[LW]):
+        var left = run - j0
+        var g = SIMD[DType.float32, RUN_CHUNK[LW]](0)
+        comptime for k in range(RUN_CHUNK[LW]):
+            if k < left:
+                var j = j0 + k
+                g[k] = grad_out[
+                    unsafe_offset=(go + (j >> part) * gstep) * inner + (j & part)
+                ]
+        comptime for i in range(st.NT):
+            var at = st.offset[i]() * inner + j0
+            comptime if grad_image_needed:
+                _add_run[atomic, LW](
+                    grad_img,
+                    at,
+                    left,
+                    g * SIMD[DType.float32, RUN_CHUNK[LW]](st.weight[i]()),
+                )
+            comptime if grad_coords_needed:
+                var gv = (g * _load_run[LW](img, at, left)).reduce_add()
+                comptime for a in range(ndim):
+                    gc[a] += gv * st.dweight[i, a]()
+
+
+@always_inline
+def _sample_backward_planar[
+    ndim: Int,
+    interp: Int,
+    atomic: Bool,
+    grad_image_needed: Bool,
+    grad_coords_needed: Bool,
+    W: Int,
+](
+    img: F32Ptr,
+    cs: Int,
+    gout: F32Ptr,
+    go: Int,
+    gstep: Int,
+    gimg: F32Ptr,
     c: Int,
     st: Stencil[ndim, interp],
+    mut gc: Array[Float32, 3],
+    inner: Int,
 ):
-    """`grad_img[tap's pixel] += grad_out[go] * weight`, `VEC` floats at a time.
-
-    Float `j` of a pixel's run is part `j % W` of channel `j // W`.
-    """
-    for j0 in range(0, c * W, VEC):
-        var g = SIMD[DType.float32, VEC](0)
-        comptime for k in range(VEC):
-            var j = j0 + k
-            g[k] = grad_out[unsafe_offset=(go + (j // W) * gstep) * W + j % W]
-        comptime for i in range(st.NT):
-            _add_vector[atomic, VEC](
-                grad_img,
-                st.offset[i]() * W + j0,
-                g * SIMD[DType.float32, VEC](st.weight[i]()),
-            )
+    """`_sample_backward_channels` at the voxel width `W`, or `inner` if 0."""
+    comptime if W == 0:
+        if inner == 2:
+            _sample_backward_channels[
+                ndim, interp, atomic, grad_image_needed, grad_coords_needed, 2
+            ](img, cs, gout, go, gstep, gimg, c, st, gc)
+        else:
+            _sample_backward_channels[
+                ndim, interp, atomic, grad_image_needed, grad_coords_needed, 1
+            ](img, cs, gout, go, gstep, gimg, c, st, gc)
+    else:
+        _sample_backward_channels[
+            ndim, interp, atomic, grad_image_needed, grad_coords_needed, W
+        ](img, cs, gout, go, gstep, gimg, c, st, gc)
 
 
 @always_inline
@@ -523,6 +660,7 @@ def _sample_backward_impl[
     grad_image_needed: Bool,
     grad_coords_needed: Bool,
     W: Int = 0,
+    runs: Bool = True,
 ](
     img: Tensor[IL],
     coords: Tensor[CL],
@@ -537,7 +675,7 @@ def _sample_backward_impl[
     The two gradients need very different register budgets (the coordinate
     gradient carries `ndim` weight derivatives per tap), so a GPU kernel
     specialised on the flags it actually needs runs at a higher occupancy
-    than one holding both paths behind a runtime branch. `W` as in
+    than one holding both paths behind a runtime branch. `W` and `runs` as in
     `_sample_one`.
     """
     var st = Stencil[ndim, interp](coords, s, img, p)
@@ -549,22 +687,27 @@ def _sample_backward_impl[
         var go = s * _stride[0](grad_out)
         var gstep = _stride[1](grad_out)
         var gimg_p = grad_img.ptr
-        var vector = 0
-        comptime if grad_image_needed and _vectors_scatter[atomic]():
-            vector = _vector_width[ndim](grad_img, p)
-        comptime if W == 0:
-            if p.inner == 2:
-                _sample_backward_channels[
+        var width = _runs_of[ndim, runs](
+            img, grad_img if grad_image_needed else img, p
+        )
+        if width != 0:
+            var run = p.c * p.inner
+            if width == 4:
+                _sample_backward_run[
+                    ndim, interp, atomic, grad_image_needed, grad_coords_needed, 4
+                ](img_p, p.inner, gout_p, go, gstep, gimg_p, run, st, gc)
+            elif width == 2:
+                _sample_backward_run[
                     ndim, interp, atomic, grad_image_needed, grad_coords_needed, 2
-                ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc, vector)
+                ](img_p, p.inner, gout_p, go, gstep, gimg_p, run, st, gc)
             else:
-                _sample_backward_channels[
+                _sample_backward_run[
                     ndim, interp, atomic, grad_image_needed, grad_coords_needed, 1
-                ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc, vector)
+                ](img_p, p.inner, gout_p, go, gstep, gimg_p, run, st, gc)
         else:
-            _sample_backward_channels[
+            _sample_backward_planar[
                 ndim, interp, atomic, grad_image_needed, grad_coords_needed, W
-            ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc, vector)
+            ](img_p, cs, gout_p, go, gstep, gimg_p, p.c, st, gc, p.inner)
     comptime if grad_coords_needed:
         comptime for a in range(ndim):
             grad_coords[unsafe_offset=s * ndim + a] = gc[a]

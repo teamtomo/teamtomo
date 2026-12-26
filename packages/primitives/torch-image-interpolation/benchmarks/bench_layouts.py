@@ -1,19 +1,15 @@
-"""In place against copying first, for the image layouts the Mojo backend copies.
+"""In place against copying first, for a stepped and a channels-last image.
 
-``_mojo_backend/_layouts.py`` copies a few image layouts to contiguous memory
-before a sample, where that measured faster than reading them in place. This
-script times both on the device at hand, over the number of points, so that
-the thresholds there (``SPARSE_PIXELS_PER_POINT``,
-``PACK_BICUBIC_PIXELS_PER_POINT``, and which devices ``PACK_BICUBIC_DEVICES``
-lists) can be checked or re-derived:
+``_mojo_backend/_layouts.py`` copies a sparse image to contiguous memory before
+a sample at enough points, and never a dense one. This script times both on the
+device at hand, over the number of points, so that those choices can be
+checked:
 
 - ``stepped``: a ``(c, h, w)`` view of every other pixel of a larger image, in
   which no voxel has a neighbour next to it in memory. Copied from 1 point per
-  ``SPARSE_PIXELS_PER_POINT`` pixels.
+  ``SPARSE_VOXELS_PER_STENCIL_ROW`` pixels per row of the stencil.
 - ``channels-last``: a ``(c, h, w)`` view of an ``(h, w, c)`` image, sampled
-  bicubically. Copied on the listed devices from 1 point per
-  ``PACK_BICUBIC_PIXELS_PER_POINT`` pixels, and whenever only the image needs a
-  gradient.
+  bicubically. Never copied: in place should be the faster at every size.
 
 Each row times ``sample_image_2d`` (Mojo backend) with the layout read in
 place and with the copy forced, the copy included: wall time per call after

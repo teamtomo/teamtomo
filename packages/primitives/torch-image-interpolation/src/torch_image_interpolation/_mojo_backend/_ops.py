@@ -174,9 +174,7 @@ def sample_forward(
     the launch read: ``image`` or its copy (``_layouts.image_for``), which a
     backward pass that only gathers can read again.
     """
-    image = image_for(
-        image, coords.shape[0], ndim, interp, grad_image=False, grad_coords=False
-    )
+    image = image_for(image, coords.shape[0], ndim, interp, grad_image=False)
     params = _params(image, coords, ndim, interp, layout_of(ndim, coords, image))
     out = torch.empty(out_shape, dtype=image.dtype, device=image.device)
     _launch("sample_forward", (image, coords, out), params)
@@ -207,14 +205,7 @@ def sample_backward(
     # grad_coords must start at zero; a memset is cheap there.
     on_gpu = dev.type != "cpu"
     zero_in_kernel = dev.type == "cuda"
-    image = image_for(
-        image,
-        coords.shape[0],
-        ndim,
-        interp,
-        grad_image=need_grad_image,
-        grad_coords=need_grad_coords,
-    )
+    image = image_for(image, coords.shape[0], ndim, interp, grad_image=need_grad_image)
     c = image.shape[0] if image.dim() == ndim + 1 else 1
     grad_samples = samples_for(grad_samples, c)
     params = _params(

@@ -77,6 +77,12 @@ from _device import (
 # A launch's layout (see `_common.mojo`) -> its input tensors -> the kernel
 # ---------------------------------------------------------------------------
 
+# Only a STRIDED image can be channels-last: DENSE and UNIT_X fix the x stride
+# at one voxel, so their sample kernels are built without the channels-last
+# path (`runs=False`, see `_interp.mojo`), which would only cost them registers.
+# (An image one pixel wide is UNIT_X whatever its strides; the planar path reads
+# it correctly.)
+
 
 def _sample_forward_as[
     ndim: Int, interp: Int
@@ -90,11 +96,11 @@ def _sample_forward_as[
     p: InterpParams,
 ) raises:
     if p.layout == DENSE:
-        _launch_sample_forward[ndim, interp](
+        _launch_sample_forward[ndim, interp, False](
             ctx, stream, dense_image(img, p), dense_coords[ndim](coords, p), dst, p
         )
     elif p.layout == UNIT_X:
-        _launch_sample_forward[ndim, interp](
+        _launch_sample_forward[ndim, interp, False](
             ctx,
             stream,
             unit_x_image(img, strided, p),
@@ -103,7 +109,7 @@ def _sample_forward_as[
             p,
         )
     else:
-        _launch_sample_forward[ndim, interp](
+        _launch_sample_forward[ndim, interp, True](
             ctx,
             stream,
             strided_image(img, strided, p),
@@ -127,7 +133,7 @@ def _sample_backward_as[
     p: InterpParams,
 ) raises:
     if p.layout == DENSE:
-        _launch_sample_backward[ndim, interp](
+        _launch_sample_backward[ndim, interp, False](
             ctx,
             stream,
             dense_image(img, p),
@@ -138,7 +144,7 @@ def _sample_backward_as[
             p,
         )
     elif p.layout == UNIT_X:
-        _launch_sample_backward[ndim, interp](
+        _launch_sample_backward[ndim, interp, False](
             ctx,
             stream,
             unit_x_image(img, strided, p),
@@ -149,7 +155,7 @@ def _sample_backward_as[
             p,
         )
     else:
-        _launch_sample_backward[ndim, interp](
+        _launch_sample_backward[ndim, interp, True](
             ctx,
             stream,
             strided_image(img, strided, p),

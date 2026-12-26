@@ -233,7 +233,7 @@ def test_strided_coordinates_sample_matches_torch(implementation, layout, ndim):
 
 
 def _strided_sample_gradients(backend, device, image, coords, ndim, mode, conj_loss):
-    """Gradients of a loss on the samples w.r.t. the BASE tensors of the views.
+    """The samples, and the gradients of a loss on them w.r.t. the BASE tensors.
 
     ``image`` and ``coords`` are stored permuted; the functions get the views.
     """
@@ -249,7 +249,7 @@ def _strided_sample_gradients(backend, device, image, coords, ndim, mode, conj_l
     else:  # an expanded (stride 0) gradient of the samples
         loss = out.real.sum() + 2 * out.imag.sum() if out.is_complex() else out.sum()
     loss.backward()
-    return image_base.grad.cpu(), _cpu(coords_base.grad)
+    return out.detach().cpu(), image_base.grad.cpu(), _cpu(coords_base.grad)
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
@@ -258,10 +258,17 @@ def _strided_sample_gradients(backend, device, image, coords, ndim, mode, conj_l
     ("dtype", "conj_loss"),
     [(torch.float32, False), (torch.complex64, False), (torch.complex64, True)],
 )
-def test_strided_sample_gradients_match_torch(implementation, ndim, dtype, conj_loss):
+# a channels-last pixel is one run of `c * inner` floats, moved in chunks of
+# four pieces of 4, 2 or 1 floats (`_interp.mojo`): runs of 2-24 floats, in
+# pieces of each width, within one chunk and over two
+@pytest.mark.parametrize("channels", [2, 3, 5, 12])
+def test_strided_sample_gradients_match_torch(
+    implementation, ndim, dtype, conj_loss, channels
+):
     """Permuted image and coordinates; an expanded or a conjugated grad_samples."""
-    # stored permuted: the views the functions get are channels-last-like
-    image = _image(ndim, dtype, 2).permute(tuple(reversed(range(ndim + 1))))
+    # stored permuted: the views the functions get are channels-last
+    order = tuple(reversed(range(ndim + 1)))
+    image = _image(ndim, dtype, channels).permute(order).contiguous()
     coords = grid_first(_coords(ndim))
     for mode in SAMPLE_MODES[ndim]:
         grads = {
@@ -270,9 +277,12 @@ def test_strided_sample_gradients_match_torch(implementation, ndim, dtype, conj_
             )
             for key, (backend, dev) in _runs(implementation)
         }
-        close(grads["expected"][0], grads["actual"][0], **_tolerance(implementation))
+        for i in (0, 1):  # the samples, the image gradient
+            close(
+                grads["expected"][i], grads["actual"][i], **_tolerance(implementation)
+            )
         if mode != "nearest":
-            close(grads["expected"][1], grads["actual"][1], rtol=1e-3, atol=1e-3)
+            close(grads["expected"][2], grads["actual"][2], rtol=1e-3, atol=1e-3)
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
