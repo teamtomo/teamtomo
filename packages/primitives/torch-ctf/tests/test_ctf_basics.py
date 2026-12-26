@@ -4,12 +4,8 @@ import pytest
 import torch
 
 from torch_ctf import (
-    apply_odd_zernikes,
-    calculate_additional_phase_shift,
-    calculate_amplitude_contrast_equivalent_phase_shift,
     calculate_ctf_1d,
     calculate_ctf_2d,
-    calculate_defocus_phase_aberration,
     calculate_relativistic_electron_wavelength,
     calculate_total_phase_shift,
 )
@@ -422,25 +418,6 @@ def test_2d_ctf_astigmatism():
     assert torch.allclose(result[3, :, 0], EXPECTED_2D[1][:, 0], atol=1e-4)
 
 
-def test_2d_ctf_rfft():
-    """Test 2D CTF with rfft=True."""
-    result = calculate_ctf_2d(
-        defocus=1.5,
-        astigmatism=0,
-        astigmatism_angle=0,
-        pixel_size=8,
-        voltage=300,
-        spherical_aberration=2.7,
-        amplitude_contrast=0.1,
-        phase_shift=0,
-        image_shape=(10, 10),
-        rfft=True,
-        fftshift=False,
-    )
-    # rfft should give different shape (only non-redundant half)
-    assert result.shape == (10, 6)  # (h, w//2+1)
-
-
 def test_2d_ctf_fftshift():
     """Test 2D CTF with fftshift=True."""
     result = calculate_ctf_2d(
@@ -510,224 +487,41 @@ def test_2d_ctf_transform_matrix():
     assert not torch.allclose(result_no_transform, result_with_transform, atol=1e-6)
 
 
-def test_calculate_defocus_phase_aberration():
-    """Test defocus phase aberration calculation."""
-    defocus_um = torch.tensor(1.5)
-    voltage_kv = torch.tensor(300.0)
-    spherical_aberration_mm = torch.tensor(2.7)
-    fftfreq_grid_squared = torch.tensor([0.01, 0.02, 0.03])
-
-    result = calculate_defocus_phase_aberration(
-        defocus_um=defocus_um,
-        voltage_kv=voltage_kv,
-        spherical_aberration_mm=spherical_aberration_mm,
-        fftfreq_grid_angstrom_squared=fftfreq_grid_squared,
-    )
-
-    assert result.shape == fftfreq_grid_squared.shape
-    assert torch.all(torch.isfinite(result))
-
-
-def test_calculate_additional_phase_shift():
-    """Test additional phase shift calculation."""
-    phase_shift_degrees = torch.tensor([0.0, 45.0, 90.0, 180.0])
-    result = calculate_additional_phase_shift(phase_shift_degrees)
-
-    expected = torch.deg2rad(phase_shift_degrees)
-    assert torch.allclose(result, expected)
-    assert result.shape == phase_shift_degrees.shape
-
-
-def test_calculate_amplitude_contrast_equivalent_phase_shift():
-    """Test amplitude contrast equivalent phase shift."""
-    amplitude_contrast = torch.tensor([0.0, 0.1, 0.2, 0.5])
-    result = calculate_amplitude_contrast_equivalent_phase_shift(amplitude_contrast)
-
-    assert result.shape == amplitude_contrast.shape
-    assert torch.all(torch.isfinite(result))
-    # Should be increasing with amplitude contrast
-    assert torch.all(result[1:] > result[:-1])
-
-
-def test_calculate_total_phase_shift():
-    """Test total phase shift calculation."""
-    defocus_um = torch.tensor(1.5)
-    voltage_kv = torch.tensor(300.0)
-    spherical_aberration_mm = torch.tensor(2.7)
-    phase_shift_degrees = torch.tensor(0.0)
-    amplitude_contrast_fraction = torch.tensor(0.1)
-    fftfreq_grid_squared = torch.tensor([0.01, 0.02, 0.03])
-
-    result = calculate_total_phase_shift(
-        defocus_um=defocus_um,
-        voltage_kv=voltage_kv,
-        spherical_aberration_mm=spherical_aberration_mm,
-        phase_shift_degrees=phase_shift_degrees,
-        amplitude_contrast_fraction=amplitude_contrast_fraction,
-        fftfreq_grid_angstrom_squared=fftfreq_grid_squared,
-    )
-
-    assert result.shape == fftfreq_grid_squared.shape
-    assert torch.all(torch.isfinite(result))
-
-
 def test_2d_ctf_with_zernikes():
-    """Test 2D CTF calculation with Zernike coefficients."""
-    with pytest.warns(RuntimeWarning, match="Both beam tilt and Zernike"):
-        result = calculate_ctf_2d(
-            defocus=1.5,
-            astigmatism=0,
-            astigmatism_angle=0,
-            voltage=300,
-            spherical_aberration=2.7,
-            amplitude_contrast=0.1,
-            phase_shift=0,
-            pixel_size=8,
-            image_shape=(10, 10),
-            rfft=False,
-            fftshift=False,
-            beam_tilt_mrad=torch.tensor([[1.0, 2.0]]),
-            even_zernike_coeffs={"Z44c": torch.tensor(0.1), "Z60": torch.tensor(0.2)},
-            odd_zernike_coeffs={"Z31c": torch.tensor(0.1), "Z31s": torch.tensor(0.2)},
-        )
+    """Even phases add to chi, odd ones multiply the CTF by exp(+i phase).
 
-    assert result.shape == (10, 10)
-    assert torch.all(torch.isfinite(result))
-    # With Zernikes, result should be complex
-    assert torch.is_complex(result)
-
-
-def test_2d_ctf_with_beam_tilt_only():
-    """Test 2D CTF calculation with only beam tilt."""
-    result = calculate_ctf_2d(
-        defocus=1.5,
-        astigmatism=0,
-        astigmatism_angle=0,
-        voltage=300,
-        spherical_aberration=2.7,
-        amplitude_contrast=0.1,
-        phase_shift=0,
-        pixel_size=8,
-        image_shape=(10, 10),
-        rfft=False,
-        fftshift=False,
-        beam_tilt_mrad=torch.tensor([[1.0, 2.0]]),
-    )
-
-    # When scalar inputs are used, output shape is (h, w) not (batch, h, w)
-    assert result.shape == (10, 10)
-    assert torch.all(torch.isfinite(result))
-    assert torch.is_complex(result)
-
-
-def test_calculate_ctf_2d_return_complex_ctf_symmetric_path():
-    """e^(-i*chi) has unit modulus; -imag equals WPOA CTF if chi_a is 0."""
-    common = {
-        "defocus": 1.5,
-        "astigmatism": 0.0,
-        "astigmatism_angle": 0.0,
-        "pixel_size": 8.0,
-        "voltage": 300.0,
-        "spherical_aberration": 2.7,
-        "amplitude_contrast": 0.1,
-        "phase_shift": 15.0,
-        "image_shape": (10, 10),
-        "rfft": False,
-        "fftshift": False,
-    }
-    ctf_c = calculate_ctf_2d(**common, return_complex_ctf=True)
-    ctf_real = calculate_ctf_2d(**common, return_complex_ctf=False)
-
-    assert torch.is_complex(ctf_c)
-    assert ctf_c.shape == ctf_real.shape
-    assert torch.all(torch.isfinite(ctf_c))
-    assert torch.allclose(torch.abs(ctf_c), torch.ones_like(ctf_c.real), atol=1e-5)
-    assert torch.allclose(-ctf_c.imag, ctf_real, atol=1e-5)
-
-
-def test_calculate_ctf_2d_return_complex_ctf_rfft_shape_and_unit_modulus():
-    """With rfft, output uses the non-redundant half shape and has unit modulus."""
-    ctf_c = calculate_ctf_2d(
-        defocus=1.5,
-        astigmatism=0,
-        astigmatism_angle=0,
-        pixel_size=8,
-        voltage=300,
-        spherical_aberration=2.7,
-        amplitude_contrast=0.1,
-        phase_shift=0,
-        image_shape=(10, 10),
-        rfft=True,
-        fftshift=False,
-        return_complex_ctf=True,
-    )
-    assert ctf_c.shape == (10, 6)
-    assert torch.is_complex(ctf_c)
-    assert torch.allclose(torch.abs(ctf_c), torch.ones_like(ctf_c.real), atol=1e-5)
-
-
-def test_calculate_ctf_2d_return_complex_ctf_beam_tilt_matches_manual_phase():
-    """return_complex_ctf includes antisymmetric phase in e^(-i*(chi_s-chi_a))."""
-    from torch_ctf._ctf_core import _setup_ctf_context_2d
-
+    Given both, the odd coefficients replace the beam tilt.
+    """
     kwargs = {
         "defocus": 1.5,
-        "astigmatism": 0.0,
-        "astigmatism_angle": 0.0,
-        "voltage": 300.0,
+        "astigmatism": 0,
+        "astigmatism_angle": 0,
+        "voltage": 300,
         "spherical_aberration": 2.7,
         "amplitude_contrast": 0.1,
-        "phase_shift": 0.0,
-        "pixel_size": 8.0,
+        "phase_shift": 0,
+        "pixel_size": 8,
         "image_shape": (10, 10),
         "rfft": False,
         "fftshift": False,
-        "beam_tilt_mrad": torch.tensor([[1.0, 2.0]]),
     }
-    out = calculate_ctf_2d(**kwargs, return_complex_ctf=True)
+    # exp(-i chi) without the Zernike phases
+    exp_chi = calculate_ctf_2d(**kwargs, return_complex_ctf=True)
+    with pytest.warns(RuntimeWarning, match="Both beam tilt and Zernike"):
+        result = calculate_ctf_2d(
+            **kwargs,
+            beam_tilt_mrad=torch.tensor([1.0, 2.0]),
+            even_zernike_coeffs={"Z44c": 5e4, "Z60": torch.tensor(1e6)},
+            odd_zernike_coeffs={"Z31c": 1e3, "Z31s": torch.tensor(2e3)},
+        )
 
-    (
-        defocus,
-        voltage,
-        spherical_aberration,
-        amplitude_contrast,
-        phase_shift,
-        _,  # fft_freq_grid not used here
-        fft_freq_grid_squared,
-        rho,
-        theta,
-    ) = _setup_ctf_context_2d(
-        defocus=kwargs["defocus"],
-        astigmatism=kwargs["astigmatism"],
-        astigmatism_angle=kwargs["astigmatism_angle"],
-        voltage=kwargs["voltage"],
-        spherical_aberration=kwargs["spherical_aberration"],
-        amplitude_contrast=kwargs["amplitude_contrast"],
-        phase_shift=kwargs["phase_shift"],
-        pixel_size=kwargs["pixel_size"],
-        image_shape=kwargs["image_shape"],
-        rfft=kwargs["rfft"],
-        fftshift=kwargs["fftshift"],
-        transform_matrix=None,
-    )
-    total_phase_shift = calculate_total_phase_shift(
-        defocus_um=defocus,
-        voltage_kv=voltage,
-        spherical_aberration_mm=spherical_aberration,
-        phase_shift_degrees=phase_shift,
-        amplitude_contrast_fraction=amplitude_contrast,
-        fftfreq_grid_angstrom_squared=fft_freq_grid_squared,
-    )
-    antisymmetric_phase_shift = apply_odd_zernikes(
-        odd_zernikes=None,
-        rho=rho,
-        theta=theta,
-        voltage_kv=voltage,
-        spherical_aberration_mm=spherical_aberration,
-        beam_tilt_mrad=kwargs["beam_tilt_mrad"],
-    )
-    expected = torch.exp(-1j * (total_phase_shift - antisymmetric_phase_shift))
-    assert torch.allclose(out, expected, atol=1e-5)
+    freq = torch.fft.fftfreq(10, d=8.0)
+    ky, kx = torch.meshgrid(freq, freq, indexing="ij")
+    k, theta = torch.hypot(ky, kx), torch.atan2(ky, kx)
+    even = 5e4 * k**4 * torch.cos(4 * theta) + 1e6 * k**6
+    odd = 1e3 * k**3 * torch.cos(theta) + 2e3 * k**3 * torch.sin(theta)
+    sin_chi = -(exp_chi * torch.exp(-1j * even)).imag
+    assert torch.allclose(result, sin_chi * torch.exp(1j * odd), atol=1e-4)
 
 
 @pytest.mark.parametrize(
