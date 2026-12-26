@@ -51,6 +51,7 @@ def affine_transform_image_3d(
     # apply matrix to coordinates
     grid = homogenise_coordinates(grid)  # (d, h, w, zyxw)
     grid = einops.rearrange(grid, "d h w zyxw -> d h w zyxw 1")
+    matrices = einops.rearrange(matrices, "... i j -> ... 1 1 1 i j")
     grid = matrices @ grid
     grid = grid[
         ..., :3, 0
