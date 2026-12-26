@@ -1,21 +1,10 @@
-import os
-import shutil
-
 import pandas as pd
 
 from mdocfile import read, write
-from mdocfile.data_models import Mdoc
 
 
 def test_read_tilt_series_mdoc(tilt_series_mdoc_file):
     df = read(tilt_series_mdoc_file)
-    assert isinstance(df, pd.DataFrame)
-    assert df.shape == (41, 26)
-    assert "TiltAngle" in df.columns
-
-
-def test_read_tilt_series_mdoc_string(tilt_series_mdoc_string):
-    df = Mdoc.from_string(tilt_series_mdoc_string).to_dataframe()
     assert isinstance(df, pd.DataFrame)
     assert df.shape == (41, 26)
     assert "TiltAngle" in df.columns
@@ -54,26 +43,8 @@ def test_read_frame_set_multiple_mdoc(frame_set_multiple_mdoc_file):
     assert num_cols >= 28  # (extra fields preserved)
 
 
-def test_write_tilt_series_mdoc(tilt_series_mdoc_file):
-    tmp_path = "tests/test_data/tmpdir/"
-    os.makedirs(tmp_path, exist_ok=True)
-
+def test_write_tilt_series_mdoc(tilt_series_mdoc_file, tmp_path):
     df = read(tilt_series_mdoc_file)
-    write(df, f"{tmp_path}/test.mdoc")
-    df2 = read(f"{tmp_path}/test.mdoc")
-
-    shutil.rmtree(tmp_path)
-    assert df.equals(df2)
-
-
-def test_write_tilt_series_mdoc_string(tilt_series_mdoc_string):
-    tmp_path = "tests/test_data/tmpdir/"
-    os.makedirs(tmp_path, exist_ok=True)
-
-    df = Mdoc.from_string(tilt_series_mdoc_string).to_dataframe()
-    write(df, f"{tmp_path}/test.mdoc")
-    df2 = read(f"{tmp_path}/test.mdoc")
-
-    shutil.rmtree(tmp_path)
-
+    write(df, tmp_path / "test.mdoc")
+    df2 = read(tmp_path / "test.mdoc")
     assert df.equals(df2)

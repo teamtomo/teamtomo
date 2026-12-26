@@ -1,5 +1,4 @@
 from pathlib import Path, PureWindowsPath
-from tempfile import NamedTemporaryFile
 
 import pytest
 
@@ -85,15 +84,12 @@ def test_mdoc_from_tilt_series_mdoc_file(tilt_series_mdoc_file):
 
 def test_to_string_is_valid_mdoc(tilt_series_mdoc_file):
     mdoc = Mdoc.from_file(tilt_series_mdoc_file)
-    with NamedTemporaryFile() as tmp:
-        tmp.write(mdoc.to_string().encode())
-        tmp.flush()
-        mdoc2 = Mdoc.from_file(tmp.name)
-    mdoc_dict = mdoc.section_data[0].model_dump()
-    mdoc2_dict = mdoc2.section_data[0].model_dump()
-    for (k1, v1), (k2, v2) in zip(mdoc_dict.items(), mdoc2_dict.items(), strict=False):
-        assert v1 == v2
-        assert k1 == k2
+    mdoc2 = Mdoc.from_string(mdoc.to_string())
+    assert mdoc2.titles == mdoc.titles
+    assert mdoc2.global_data == mdoc.global_data
+    assert len(mdoc2.section_data) == 41
+    for section, section2 in zip(mdoc.section_data, mdoc2.section_data, strict=True):
+        assert section2.model_dump() == section.model_dump()
 
 
 @pytest.mark.parametrize(
