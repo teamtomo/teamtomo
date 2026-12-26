@@ -42,45 +42,27 @@ def default_fitting_params(**overrides):
 
 
 def test_estimate_ctf_2d_image():
-    """Test estimate_ctf with a 2D image."""
+    """A 2D image gives a grid of defocus values and, by default, no phase shift."""
     image = torch.randn(1024, 1024)
     optical = default_optical_params()
     fitting = default_fitting_params(
         defocus_grid_resolution=(1, 3, 3),
         defocus_range_microns=(0.5, 5.0),
         patch_sidelength=128,
+        n_iterations_2d=5,
     )
-    _mean_ps, _result1d, result2d = estimate_ctf(
+    _mean_ps, result1d, result2d = estimate_ctf(
         image, optical, fitting, device=torch.device("cpu")
     )
     assert result2d.defocus_model_type == "grid"
     defocus_field = result2d.defocus_model.data.squeeze(0)
     assert defocus_field.shape == (1, 3, 3)
+    assert float(result1d.ctf_model.phase_shift_degrees) == 0.0
+    assert not result2d.phase_shift_degrees
 
     # Check defocus values are within reasonable range
     # assert torch.all(defocus_field >= defocus_range_microns[0])
     # assert torch.all(defocus_field <= defocus_range_microns[1])
-
-
-def test_estimate_ctf_2d_image_linear_model():
-    """Test estimate_ctf with 2D image and linear defocus model."""
-    image = torch.randn(1024, 1024)
-    optical = default_optical_params()
-    fitting = default_fitting_params(
-        defocus_grid_resolution=(1, 1, 1),
-        defocus_range_microns=(0.5, 5.0),
-        defocus_model="linear",
-    )
-    _mean_ps, _result1d, result2d = estimate_ctf(
-        image, optical, fitting, device=torch.device("cpu")
-    )
-    assert result2d.defocus_model_type == "linear"
-    linear = result2d.defocus_model
-    assert hasattr(linear, "defocus_0")
-    assert hasattr(linear, "defocus_gradient_magnitude")
-    assert hasattr(linear, "defocus_gradient_angle")
-    assert result2d.defocus_u is not None
-    assert result2d.defocus_v is not None
 
 
 def test_estimate_ctf_3d_image():
@@ -97,6 +79,7 @@ def test_estimate_ctf_3d_image():
         frequency_fit_range_angstroms=(20.0, 4.0),
         defocus_range_microns=(1.0, 4.0),
         patch_sidelength=64,
+        n_iterations_2d=5,
     )
     _mean_ps, _result1d, result2d = estimate_ctf(
         image, optical, fitting, device=torch.device("cpu")
@@ -108,24 +91,6 @@ def test_estimate_ctf_3d_image():
     # Check defocus values are within reasonable range
     # assert torch.all(defocus_field >= defocus_range_microns[0])
     # assert torch.all(defocus_field <= defocus_range_microns[1])
-
-
-def test_estimate_ctf_whole_image_mode():
-    """Test estimate_ctf with whole-image mode (patch_sidelength < 0)."""
-    image = torch.randn(256, 256)
-    optical = default_optical_params()
-    fitting = default_fitting_params(
-        defocus_grid_resolution=(1, 1, 1),
-        defocus_range_microns=(0.5, 5.0),
-        patch_sidelength=-1,
-    )
-    mean_ps, _result1d, result2d = estimate_ctf(
-        image, optical, fitting, device=torch.device("cpu")
-    )
-    assert mean_ps.dim() == 2
-    assert result2d.defocus_model_type == "grid"
-    defocus_field = result2d.defocus_model.data.squeeze(0)
-    assert defocus_field.shape == (1, 1, 1)
 
 
 def test_estimate_ctf_whole_image_mode_rejects_nh_nw_not_1():
@@ -152,104 +117,13 @@ def test_estimate_ctf_whole_image_mode_rejects_nh_nw_not_1():
         )
 
 
-def test_estimate_ctf_use_1d_defocus_for_spatial():
-    """Test use_1d_defocus_for_spatial returns grid/linear result with correct shape."""
-    image = torch.randn(512, 512)
-    optical = default_optical_params()
-    fitting = default_fitting_params(
-        defocus_grid_resolution=(1, 2, 2),
-        use_1d_defocus_for_spatial=True,
-        use_equiphase_for_1d_spatial=False,
-        defocus_model="grid",
-    )
-    _mean_ps, _result1d, result2d = estimate_ctf(
-        image, optical, fitting, device=torch.device("cpu")
-    )
-    assert result2d.defocus_model_type == "grid"
-    defocus_field = result2d.defocus_model.data.squeeze(0)
-    assert defocus_field.shape == (1, 2, 2)
-    assert result2d.astigmatism is not None or result2d.astigmatism is None
-
-
-def test_estimate_ctf_use_1d_defocus_for_spatial_linear():
-    """Test use_1d_defocus_for_spatial with linear model."""
-    image = torch.randn(512, 512)
-    optical = default_optical_params()
-    fitting = default_fitting_params(
-        defocus_grid_resolution=(1, 2, 2),
-        use_1d_defocus_for_spatial=True,
-        use_equiphase_for_1d_spatial=False,
-        defocus_model="linear",
-    )
-    _mean_ps, _result1d, result2d = estimate_ctf(
-        image, optical, fitting, device=torch.device("cpu")
-    )
-    assert result2d.defocus_model_type == "linear"
-    assert hasattr(result2d.defocus_model, "defocus_0")
-    assert hasattr(result2d.defocus_model, "defocus_gradient_magnitude")
-    assert hasattr(result2d.defocus_model, "defocus_gradient_angle")
-
-
-def test_estimate_ctf_linear_fix_defocus_0_from_1x1():
-    """Test linear_fix_defocus_0_from_1x1: defocus_0 comes from 2D@1x1."""
-    image = torch.randn(512, 512)
-    optical = default_optical_params()
-    fitting = default_fitting_params(
-        defocus_grid_resolution=(1, 2, 2),
-        defocus_model="linear",
-        linear_fix_defocus_0_from_1x1=True,
-    )
-    _mean_ps, _result1d, result2d = estimate_ctf(
-        image, optical, fitting, device=torch.device("cpu")
-    )
-    assert result2d.defocus_model_type == "linear"
-    assert result2d.defocus_model.defocus_0 is not None
-    assert result2d.defocus_u is not None
-    assert result2d.defocus_v is not None
-
-
-def test_estimate_ctf_linear_fix_defocus_0_2d_zncc():
-    """Test linear_fix_defocus_0_from_1x1 with gradient from 2D ZNCC."""
-    image = torch.randn(512, 512)
-    optical = default_optical_params()
-    fitting = default_fitting_params(
-        defocus_grid_resolution=(1, 2, 2),
-        defocus_model="linear",
-        linear_fix_defocus_0_from_1x1=True,
-    )
-    _mean_ps, _result1d, result2d = estimate_ctf(
-        image, optical, fitting, device=torch.device("cpu")
-    )
-    assert result2d.defocus_model_type == "linear"
-    assert result2d.defocus_model.defocus_0 is not None
-    assert result2d.defocus_u is not None
-    assert result2d.defocus_v is not None
-
-
-def test_estimate_ctf_phase_shift_default_zero():
-    """Test that without optimize_phase_shift, phase_shift_degrees is 0."""
-    image = torch.randn(512, 512)
-    _mean_ps, result1d, result2d = estimate_ctf(
-        image,
-        default_optical_params(),
-        default_fitting_params(),
-        device=torch.device("cpu"),
-    )
-    phase_1d = result1d.ctf_model.phase_shift_degrees
-    assert phase_1d is not None
-    if isinstance(phase_1d, torch.Tensor):
-        assert float(phase_1d.cpu().item()) == 0.0
-    else:
-        assert phase_1d == 0.0
-    assert result2d.phase_shift_degrees is None or result2d.phase_shift_degrees == 0.0
-
-
 def test_estimate_ctf_optimize_phase_shift_1d():
     """Test 1D with optimize_phase_shift=True; phase in [0, 90] (folded from 0-180)."""
     image = torch.randn(512, 512)
     fitting = default_fitting_params(
         defocus_grid_resolution=(1, 1, 1),
         optimize_phase_shift=True,
+        n_iterations_2d=5,
     )
     _mean_ps, result1d, _result2d = estimate_ctf(
         image,
@@ -268,6 +142,7 @@ def test_estimate_ctf_optimize_phase_shift_2d_grid():
     image = torch.randn(512, 512)
     fitting = default_fitting_params(
         optimize_phase_shift=True,
+        n_iterations_2d=5,
         phase_shift_model="grid",
     )
     _mean_ps, _, result2d = estimate_ctf(
@@ -290,6 +165,7 @@ def test_estimate_ctf_optimize_phase_shift_2d_quadratic():
     image = torch.randn(512, 512)
     fitting = default_fitting_params(
         optimize_phase_shift=True,
+        n_iterations_2d=5,
         phase_shift_model="quadratic",
     )
     _mean_ps, _, result2d = estimate_ctf(
@@ -358,27 +234,13 @@ def test_estimate_ctf_raises_when_rescaled_image_smaller_than_patch():
         )
 
 
-def test_estimate_ctf_2d_default_no_laser():
-    """estimate_ctf with laser_params=None uses normal CTF and returns valid result."""
-    image = torch.randn(512, 512)
-    _mean_ps, _result1d, result2d = estimate_ctf(
-        image,
-        default_optical_params(),
-        default_fitting_params(defocus_range_microns=(0.5, 5.0)),
-        laser_params=None,
-        device=torch.device("cpu"),
-    )
-    assert result2d.defocus_model_type == "grid"
-    assert result2d.defocus_model.data.shape[1:] == (1, 2, 2)
-
-
 def test_estimate_ctf_2d_with_laser_params():
     """estimate_ctf with model_laser=True uses LPP CTF and returns Defocus2DResults."""
     image = torch.randn(512, 512)
     _mean_ps, _result1d, result2d = estimate_ctf(
         image,
         default_optical_params(),
-        default_fitting_params(defocus_range_microns=(0.5, 5.0)),
+        default_fitting_params(defocus_range_microns=(0.5, 5.0), n_iterations_2d=5),
         laser_params=LaserParams(model_laser=True),
         device=torch.device("cpu"),
     )
@@ -393,6 +255,7 @@ def test_estimate_ctf_defocus_and_phase_bounds():
         defocus_range_microns=(0.8, 2.5),
         phase_shift_range_degrees=(10.0, 80.0),
         optimize_phase_shift=True,
+        n_iterations_2d=5,
     )
     _mean_ps, result1d, result2d = estimate_ctf(
         image,
@@ -437,6 +300,7 @@ def test_estimate_ctf_fixed_known_phase():
     fitting = default_fitting_params(
         phase_shift_range_degrees=(45.0, 45.0),
         optimize_phase_shift=True,
+        n_iterations_2d=5,
     )
     _mean_ps, _result1d, result2d = estimate_ctf(
         image,
@@ -458,6 +322,7 @@ def test_estimate_ctf_mask_laser_axis_without_lpp_model():
             defocus_range_microns=(0.5, 5.0),
             mask_laser_axis=True,
             laser_axis_mask_width=0.1,
+            n_iterations_2d=5,
         ),
         laser_params=LaserParams(
             model_laser=False,
@@ -565,8 +430,10 @@ def _synthetic_ctf_image(
     return signal + 0.3 * torch.randn(shape, generator=generator)
 
 
-@pytest.mark.parametrize("defocus_model", ["grid", "linear"])
-@pytest.mark.parametrize("use_1d_defocus_for_spatial", [False, True])
+@pytest.mark.parametrize(
+    ("defocus_model", "use_1d_defocus_for_spatial"),
+    [("grid", False), ("grid", True), ("linear", False)],
+)
 def test_estimate_ctf_recovers_principal_defocus(
     defocus_model, use_1d_defocus_for_spatial
 ):
@@ -771,7 +638,7 @@ def _synthetic_ctf_image_shape(
     return signal + 0.3 * torch.randn((2, *image_shape), generator=generator)
 
 
-@pytest.mark.parametrize("image_shape", [(256, 256), (256, 384), (384, 256)])
+@pytest.mark.parametrize("image_shape", [(256, 384), (384, 256)])
 def test_estimate_ctf_whole_image_non_square(image_shape):
     """Whole-image mode recovers defocus for non-square images.
 

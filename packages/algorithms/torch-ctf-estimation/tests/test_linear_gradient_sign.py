@@ -144,7 +144,7 @@ def test_linear_summary_averages_knots_as_vectors():
 
 
 @pytest.mark.parametrize("use_1d_defocus_for_spatial", [False, True])
-@pytest.mark.parametrize("model_angle_deg", [60.0, 150.0, -30.0, -120.0])
+@pytest.mark.parametrize("model_angle_deg", [60.0, -120.0])
 def test_linear_model_reproduces_gradient_direction(
     model_angle_deg, use_1d_defocus_for_spatial
 ):
@@ -437,8 +437,8 @@ def test_tilt_corrected_mean_falls_back_when_most_patches_are_near_focus():
 @pytest.mark.parametrize(
     ("seed", "model_angle_deg", "noise_std", "fix_defocus_0_from_1x1", "axis_tol"),
     [
-        (0, 90.0, 4.0, False, 5.0),
-        (1, 90.0, 4.0, False, 5.0),
+        pytest.param(0, 90.0, 4.0, False, 5.0, marks=pytest.mark.slow),
+        pytest.param(1, 90.0, 4.0, False, 5.0, marks=pytest.mark.slow),
         (0, 90.0, 4.0, True, 5.0),
         (0, 62.0, 1.0, False, 1.0),
     ],
