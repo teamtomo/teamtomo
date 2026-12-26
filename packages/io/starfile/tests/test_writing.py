@@ -2,6 +2,7 @@ import time
 from os.path import join as join_path
 from tempfile import TemporaryDirectory
 
+import numpy as np
 import pandas as pd
 import pytest
 from _starfile_constants import loop_simple, postprocess, test_df
@@ -128,3 +129,28 @@ def test_string_quoting_simple_datablock(
 def test_no_filename_error():
     with pytest.raises(ValueError):
         StarWriter(test_df).write()
+
+
+@pytest.mark.parametrize("separator", [None, "\t"])
+def test_float_format_and_na_rep(separator):
+    df = pd.DataFrame(
+        {
+            "float": [1.23456789, np.nan],
+            "float32": np.array([0.5, -2.0], dtype=np.float32),
+            "integer": [1, 2],
+            "mixed": [0.123, None],
+        }
+    ).astype({"mixed": object})
+
+    def cells(**kwargs):
+        text = StarWriter(df, separator=separator, **kwargs).to_string()
+        return [line.split() for line in text.rstrip().splitlines()[-2:]]
+
+    assert cells() == [
+        ["1.234568", "0.500000", "1", "0.123000"],
+        ["<NA>", "-2.000000", "2", "<NA>"],
+    ]
+    assert cells(float_format="%.2f", na_rep="missing") == [
+        ["1.23", "0.50", "1", "0.12"],
+        ["missing", "-2.00", "2", "missing"],
+    ]
