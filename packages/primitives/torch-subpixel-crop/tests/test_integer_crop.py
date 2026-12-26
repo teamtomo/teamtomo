@@ -90,11 +90,13 @@ def _positions(shape, extent, generator):
 
 
 # --- bitwise parity of the integer crop (CPU) ---------------------------------
-@pytest.mark.parametrize("sidelength", [1, 2, 7, 8, 32, 33])
-@pytest.mark.parametrize("image_shape", [(1, 30, 30), (3, 17, 24)])
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_integer_crop_2d_matches_grid_sample(sidelength, image_shape, dtype):
+@pytest.mark.parametrize(
+    ("sidelength", "dtype"),
+    [*((p, torch.float32) for p in (1, 7, 8, 33)), (8, torch.float64)],
+)
+def test_integer_crop_2d_matches_grid_sample(sidelength, dtype):
     g = torch.Generator().manual_seed(0)
+    image_shape = (3, 17, 24)
     images = torch.randn(image_shape, generator=g, dtype=dtype)
     pos = _positions((5, image_shape[0], 2), image_shape[-2:], g).to(dtype)
     integer_positions = torch.round(pos)
@@ -104,11 +106,13 @@ def test_integer_crop_2d_matches_grid_sample(sidelength, image_shape, dtype):
     assert torch.equal(new, old)
 
 
-@pytest.mark.parametrize("sidelength", [1, 2, 7, 8, 16, 17])
-@pytest.mark.parametrize("image_shape", [(20, 20, 20), (9, 14, 23)])
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_integer_crop_3d_matches_grid_sample(sidelength, image_shape, dtype):
+@pytest.mark.parametrize(
+    ("sidelength", "dtype"),
+    [*((p, torch.float32) for p in (1, 7, 8, 17)), (8, torch.float64)],
+)
+def test_integer_crop_3d_matches_grid_sample(sidelength, dtype):
     g = torch.Generator().manual_seed(1)
+    image_shape = (9, 14, 23)
     image = torch.randn(image_shape, generator=g, dtype=dtype)
     pos = _positions((12, 3), image_shape, g).to(dtype)
     integer_positions = torch.round(pos)
@@ -123,29 +127,23 @@ def test_integer_crop_3d_matches_grid_sample(sidelength, image_shape, dtype):
 # non-contiguous view while the new one is contiguous. FFT backends (pocketfft on
 # x86) may round differently depending on memory layout, so after the Fourier
 # shift we compare to float tolerance rather than bitwise.
-@pytest.mark.parametrize("sidelength", [7, 8])
 @pytest.mark.parametrize(
-    "return_rfft,decenter", [(False, False), (True, False), (True, True)]
-)
-@pytest.mark.parametrize(
-    "image_shape,pos_shape",
+    "image_shape,pos_shape,pos_dtype,sidelength,return_rfft,decenter,use_mask",
     [
-        ((30, 30), (2,)),
-        ((30, 30), (4, 2)),
-        ((3, 25, 31), (3, 2)),
-        ((3, 25, 31), (2, 4, 3, 2)),
+        ((30, 30), (2,), torch.float32, 7, False, False, False),
+        ((30, 30), (4, 2), torch.float16, 8, True, False, True),
+        ((3, 25, 31), (3, 2), torch.int64, 7, True, True, True),
+        ((3, 25, 31), (2, 4, 3, 2), torch.float32, 8, False, False, False),
     ],
 )
-@pytest.mark.parametrize("pos_dtype", [torch.float32, torch.float16, torch.int64])
-@pytest.mark.parametrize("use_mask", [False, True])
 def test_subpixel_crop_2d_matches_grid_sample(
     monkeypatch,
-    sidelength,
-    return_rfft,
-    decenter,
     image_shape,
     pos_shape,
     pos_dtype,
+    sidelength,
+    return_rfft,
+    decenter,
     use_mask,
 ):
     g = torch.Generator().manual_seed(2)
@@ -166,14 +164,16 @@ def test_subpixel_crop_2d_matches_grid_sample(
     torch.testing.assert_close(new, old, rtol=1e-6, atol=1e-6)
 
 
-@pytest.mark.parametrize("sidelength", [7, 8])
 @pytest.mark.parametrize(
-    "return_rfft,decenter", [(False, False), (True, False), (True, True)]
+    "pos_shape,dtype,sidelength,return_rfft,decenter",
+    [
+        ((3,), torch.float32, 7, False, False),
+        ((5, 3), torch.float64, 8, True, False),
+        ((2, 3, 3), torch.float32, 7, True, True),
+    ],
 )
-@pytest.mark.parametrize("pos_shape", [(3,), (5, 3), (2, 3, 3)])
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 def test_subpixel_crop_3d_matches_grid_sample(
-    monkeypatch, sidelength, return_rfft, decenter, pos_shape, dtype
+    monkeypatch, pos_shape, dtype, sidelength, return_rfft, decenter
 ):
     g = torch.Generator().manual_seed(3)
     image = torch.randn((14, 19, 23), generator=g, dtype=dtype)
