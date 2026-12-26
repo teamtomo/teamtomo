@@ -1,4 +1,3 @@
-import sys
 import time
 from os.path import join as join_path
 from tempfile import TemporaryDirectory
@@ -9,6 +8,7 @@ import pytest
 from _starfile_constants import loop_simple, postprocess, test_df
 from _starfile_utils import generate_large_star_file
 
+import starfile.writer
 from starfile.parser import StarParser
 from starfile.writer import StarWriter, format_cell
 
@@ -157,13 +157,16 @@ def test_float_format_and_na_rep(separator):
     ]
 
 
+def write_rows_with_pandas(monkeypatch):
+    """Format loop blocks with pandas, as for formats polars can't reproduce."""
+    monkeypatch.setattr(starfile.writer, "_polars_loop_body", lambda *a, **k: None)
+
+
 @pytest.fixture(params=["polars", "pandas"])
 def loop_writer(request, monkeypatch):
-    """Write loop blocks with polars, or with pandas as when polars is absent."""
-    if request.param == "polars":
-        pytest.importorskip("polars")
-    else:
-        monkeypatch.setitem(sys.modules, "polars", None)
+    """Write loop blocks with polars, or with pandas."""
+    if request.param == "pandas":
+        write_rows_with_pandas(monkeypatch)
     return request.param
 
 
@@ -204,10 +207,9 @@ def test_loop_block_matches_format_cell(loop_writer, kwargs):
 
 
 def test_polars_and_pandas_write_the_same_file(monkeypatch):
-    pytest.importorskip("polars")
     df = mixed_dataframe()
     with_polars = StarWriter(df, separator="\t").to_string()
-    monkeypatch.setitem(sys.modules, "polars", None)
+    write_rows_with_pandas(monkeypatch)
     assert StarWriter(df, separator="\t").to_string() == with_polars
 
 

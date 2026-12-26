@@ -90,11 +90,3 @@ For more advanced usage please check out the examples.
 ```shell
 pip install starfile
 ```
-
-With [polars](https://pola.rs) installed, `starfile.write` writes loop blocks
-about 20x faster when the separator is a single character and `float_format`
-is `"%.<n>f"` (the defaults). The output is the same either way.
-
-```shell
-pip install "starfile[polars]"
-```

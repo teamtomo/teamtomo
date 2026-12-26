@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+import polars as pl
 import pyarrow as pa
 
 if TYPE_CHECKING:
@@ -308,17 +309,13 @@ def _polars_loop_body(
 ) -> str | None:
     """The rows of a loop block, written by polars; None when polars can't.
 
-    polars is used when it is installed, the separator is one byte and
-    `float_format` is ``"%.<n>f"``, whose output polars reproduces exactly.
+    polars writes them when the separator is one byte and `float_format` is
+    ``"%.<n>f"``, whose output polars reproduces exactly.
     Float columns are formatted by polars; all other columns are formatted
     as strings first, with `format_column`.
     """
     precision = _fixed_precision(float_format)
     if precision is None or len(separator.encode()) != 1:
-        return None
-    try:
-        import polars as pl
-    except ImportError:
         return None
 
     columns = []
