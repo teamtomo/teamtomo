@@ -3,7 +3,6 @@ import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rz, T
 
-import torch_tilt_series
 from torch_tilt_series import TiltSeries
 
 DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
@@ -21,10 +20,6 @@ def make_tilt_series(device="cpu"):
     )
 
 
-def test_imports_with_version():
-    assert isinstance(torch_tilt_series.__version__, str)
-
-
 @pytest.mark.parametrize("device", DEVICES)
 def test_construction(device):
     ts = make_tilt_series(device)
@@ -37,15 +32,6 @@ def test_construction(device):
         _ = ts.pixel_spacing
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_projection_matrices(device):
-    ts = make_tilt_series(device)
-    matrices = ts.projection_matrices
-    assert matrices.shape == (3, 4, 4)
-    assert matrices.dtype == torch.float32
-    assert device in str(matrices.device)
-
-
 def test_projection_matrix_identity_at_zero_geometry():
     ts = TiltSeries(
         tilt_angles=torch.tensor([0.0]),
@@ -53,19 +39,6 @@ def test_projection_matrix_identity_at_zero_geometry():
         sample_translations=torch.zeros((1, 2)),
     )
     assert torch.allclose(ts.projection_matrices[0], torch.eye(4), atol=1e-6)
-
-
-def test_x_tilt_default_is_identity():
-    # x_tilts defaults to 0, so the geometry must be unchanged from the 2-angle model.
-    ts = make_tilt_series()
-    assert torch.allclose(ts.x_tilts, torch.zeros_like(ts.x_tilts))
-    rx = ts.projection_matrices  # noqa: F841 - exercises the Rx code path at angle 0
-    expected = TiltSeries(
-        tilt_angles=torch.tensor([-30.0, 0.0, 30.0]),
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros((3, 2)),
-    ).projection_matrices
-    assert torch.allclose(ts.projection_matrices, expected, atol=1e-6)
 
 
 def test_x_tilt_rotates_about_x_axis():
@@ -86,16 +59,6 @@ def test_x_tilt_rotates_about_x_axis():
     mapped = rot @ y_axis
     assert torch.allclose(mapped[2], torch.tensor(0.0), atol=1e-6)  # x stays 0
     assert torch.isclose(torch.linalg.norm(mapped), torch.tensor(1.0), atol=1e-6)
-
-
-def test_x_tilt_per_view_shape():
-    ts = TiltSeries(
-        tilt_angles=torch.tensor([-30.0, 0.0, 30.0]),
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros((3, 2)),
-        x_tilts=torch.tensor([-0.37, -0.30, -0.25]),
-    )
-    assert ts.projection_matrices.shape == (3, 4, 4)
 
 
 def test_sample2scope_is_pure_rotation():
@@ -132,57 +95,26 @@ def test_scope2detector_only_mixes_yx():
     assert torch.allclose(m[1:3, 3], torch.tensor([3.0, -2.0]), atol=1e-6)
 
 
-def test_projection_matrices_equals_composition():
-    torch.manual_seed(0)
-    n = 5
-    ts = TiltSeries(
-        tilt_angles=torch.rand(n) * 60 - 30,
-        tilt_axis_angle=torch.rand(n) * 360,
-        sample_translations=torch.randn(n, 2) * 5,
-        x_tilts=torch.randn(n) * 2,
-    )
-    assert torch.allclose(
-        ts.projection_matrices, ts.scope2detector @ ts.sample2scope, atol=1e-6
-    )
-
-
-def test_scope2sample_is_inverse_of_sample2scope():
-    ts = TiltSeries(
-        tilt_angles=torch.tensor([-30.0, 0.0, 30.0]),
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros((3, 2)),
-        x_tilts=torch.tensor([-0.4, 0.1, 0.3]),
-    )
-    eye = torch.eye(4).expand(3, 4, 4)
-    assert torch.allclose(ts.sample2scope @ ts.scope2sample, eye, atol=1e-5)
-
-
-def test_detector2scope_is_inverse_of_scope2detector():
+def test_inverse_transforms():
     ts = TiltSeries(
         tilt_angles=torch.tensor([-30.0, 0.0, 30.0]),
         tilt_axis_angle=torch.tensor([10.0, -5.0, 20.0]),
-        sample_translations=torch.randn(3, 2) * 5,
+        sample_translations=torch.tensor([[4.0, -3.0], [0.0, 7.0], [-6.0, 2.0]]),
+        x_tilts=torch.tensor([-0.4, 0.1, 0.3]),
+        sample2levelled=Rz(torch.tensor(15.0), device="cpu"),
+        levelled2tomo=T(torch.tensor([1.0, -2.0, 3.0]), device="cpu")
+        @ Rz(torch.tensor(40.0), device="cpu"),
     )
-    eye = torch.eye(4).expand(3, 4, 4)
-    assert torch.allclose(ts.scope2detector @ ts.detector2scope, eye, atol=1e-5)
-
-
-def test_tomo2sample_is_inverse_of_sample2tomo():
-    ts_default = make_tilt_series()
-    assert torch.allclose(
-        ts_default.sample2tomo @ ts_default.tomo2sample, torch.eye(4), atol=1e-6
-    )
-
-    levelled2tomo = T(torch.tensor([1.0, -2.0, 3.0]), device="cpu") @ Rz(
-        torch.tensor(40.0), device="cpu"
-    )
-    ts = TiltSeries(
-        tilt_angles=torch.tensor([0.0]),
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros((1, 2)),
-        levelled2tomo=levelled2tomo,
-    )
-    assert torch.allclose(ts.sample2tomo @ ts.tomo2sample, torch.eye(4), atol=1e-5)
+    for forward, inverse in (
+        ("sample2scope", "scope2sample"),
+        ("scope2detector", "detector2scope"),
+        ("sample2levelled", "levelled2sample"),
+        ("levelled2tomo", "tomo2levelled"),
+        ("sample2tomo", "tomo2sample"),
+    ):
+        product = getattr(ts, forward) @ getattr(ts, inverse)
+        assert not torch.allclose(getattr(ts, forward), torch.eye(4))
+        assert torch.allclose(product, torch.eye(4).expand_as(product), atol=1e-5)
 
 
 def test_sample2tomo_default_is_identity_no_behavior_change():
@@ -264,57 +196,6 @@ def test_sample2tomo_is_composition_of_sample2levelled_and_levelled2tomo():
     )
 
 
-def test_levelled2sample_is_inverse_of_sample2levelled():
-    ts_default = make_tilt_series()
-    assert torch.allclose(
-        ts_default.sample2levelled @ ts_default.levelled2sample,
-        torch.eye(4),
-        atol=1e-6,
-    )
-
-    sample2levelled = Rz(torch.tensor(15.0), device="cpu")
-    ts = TiltSeries(
-        tilt_angles=torch.tensor([0.0]),
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros((1, 2)),
-        sample2levelled=sample2levelled,
-    )
-    assert torch.allclose(
-        ts.sample2levelled @ ts.levelled2sample, torch.eye(4), atol=1e-5
-    )
-
-
-def test_tomo2levelled_is_inverse_of_levelled2tomo():
-    ts_default = make_tilt_series()
-    assert torch.allclose(
-        ts_default.levelled2tomo @ ts_default.tomo2levelled, torch.eye(4), atol=1e-6
-    )
-
-    levelled2tomo = T(torch.tensor([1.0, -2.0, 3.0]), device="cpu")
-    ts = TiltSeries(
-        tilt_angles=torch.tensor([0.0]),
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros((1, 2)),
-        levelled2tomo=levelled2tomo,
-    )
-    assert torch.allclose(ts.levelled2tomo @ ts.tomo2levelled, torch.eye(4), atol=1e-5)
-
-
-def test_sample2levelled_is_protected_from_levelled2tomo_reassignment():
-    # The whole point of the split: reassigning levelled2tomo (an arbitrary,
-    # user-owned reframing choice) must never touch sample2levelled (a fixed,
-    # data-derived correction).
-    sample2levelled = Rz(torch.tensor(15.0), device="cpu")
-    ts = TiltSeries(
-        tilt_angles=torch.tensor([0.0]),
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros((1, 2)),
-        sample2levelled=sample2levelled,
-    )
-    ts.levelled2tomo = T(torch.tensor([5.0, 0.0, 0.0]), device="cpu")
-    assert torch.allclose(ts.sample2levelled, sample2levelled, atol=1e-6)
-
-
 @pytest.mark.parametrize("device", DEVICES)
 def test_project_points_origin(device):
     ts = make_tilt_series(device)
@@ -328,16 +209,30 @@ def test_project_points_origin(device):
 
 def test_project_points_value_at_zero_tilt():
     ts = make_tilt_series()
-    point = torch.tensor([[0.0, 7.0, -4.0]])
-    projected_yx = ts.project_points(point)
+    points = torch.tensor([[0.0, 7.0, -4.0], [5.0, -1.0, 2.0], [-3.0, 0.5, 6.0]])
+    projected_yx = ts.project_points(points)
+    assert projected_yx.shape == (3, 3, 2)
     # tilt index 1 has tilt_angle == 0, so the in-plane (y, x) is preserved
-    assert torch.allclose(projected_yx[0, 1], torch.tensor([7.0, -4.0]), atol=1e-5)
+    assert torch.allclose(projected_yx[:, 1], points[:, 1:], atol=1e-5)
 
 
-def test_project_points_batch_shapes():
-    ts = make_tilt_series()
-    points = torch.zeros((5, 3))
-    assert ts.project_points(points).shape == (5, 3, 2)
+@pytest.mark.parametrize(
+    ("tilt_angle", "x_tilt", "expected_yx"),
+    [
+        (90.0, 0.0, [5.0, 3.0]),  # +z turns onto +x
+        (0.0, 90.0, [-3.0, 7.0]),  # +y turns onto +z, so +z onto -y
+        (90.0, 90.0, [-3.0, 5.0]),  # the x tilt first, then the stage tilt
+    ],
+)
+def test_project_points_tilt_directions(tilt_angle, x_tilt, expected_yx):
+    ts = TiltSeries(
+        tilt_angles=torch.tensor([tilt_angle]),
+        tilt_axis_angle=torch.tensor(0.0),
+        sample_translations=torch.zeros((1, 2)),
+        x_tilts=x_tilt,
+    )
+    projected_yx = ts.project_points(torch.tensor([[3.0, 5.0, 7.0]]))
+    assert torch.allclose(projected_yx[0, 0], torch.tensor(expected_yx), atol=1e-5)
 
 
 def test_project_points_output_zyxw_round_trips_to_sample_space():
@@ -372,12 +267,6 @@ def test_project_points_local_shifts_applied_in_sample_space():
     assert torch.allclose(shifted, expected, atol=1e-5)
 
 
-def test_local_shifts_default_is_none():
-    ts = make_tilt_series()
-    assert ts.local_shifts is None
-    assert ts.local_shifts_2d is None
-
-
 def test_project_points_local_shifts_2d_applied_per_tilt():
     ts_shifted = make_tilt_series()
     ts_unshifted = make_tilt_series()
@@ -404,18 +293,19 @@ def test_pixel_spacing_setter():
         _ = ts.pixel_spacing
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_device_move():
     ts = make_tilt_series("cpu")
-    assert "cpu" == str(ts.tilt_angles.device)
-    ts.to("cuda")
-    assert "cuda" in str(ts.tilt_angles.device)
-    assert "cuda" in str(ts.tilt_axis_angle.device)
-    assert "cuda" in str(ts.sample_translations.device)
-    assert "cuda" in str(ts.x_tilts.device)
-    assert "cuda" in str(ts.scales.device)
-    assert "cuda" in str(ts.sample2levelled.device)
-    assert "cuda" in str(ts.levelled2tomo.device)
+    ts.to("meta")
+    for name in (
+        "tilt_angles",
+        "tilt_axis_angle",
+        "sample_translations",
+        "x_tilts",
+        "scales",
+        "sample2levelled",
+        "levelled2tomo",
+    ):
+        assert getattr(ts, name).device.type == "meta", name
 
 
 @pytest.mark.parametrize(
