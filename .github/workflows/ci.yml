@@ -135,14 +135,18 @@ jobs:
           key: mojo-kernels-${{ steps.mojo.outputs.versions }}-${{ steps.mojo.outputs.target }}-${{ hashFiles('packages/**/*.mojo') }}
 
       # Fails the job if the kernels don't build or load: otherwise every Mojo
-      # test would skip and the job would pass without testing them.
+      # test would skip and the job would pass without testing them. Also builds the
+      # test modules of teamtomo-mojo-utils, so that the cache below holds them too.
       - name: Build and load the Mojo kernels
         run: |
           uv run --no-sync python - <<'EOF'
+          import pathlib
+
           import eerfile
           import torch_image_interpolation as tii
           import torch_fourier_slice as tfs
           from eerfile._mojo_backend import _kernels as eer_kernels
+          from teamtomo_mojo_utils import MOJO_INCLUDE_DIR, load_extension
           from torch_image_interpolation._mojo_backend import _kernels
 
           if not tfs.mojo_kernels_available():
@@ -151,6 +155,9 @@ jobs:
               _kernels.cpu_kernels()  # re-raises the build/load error
           if not eerfile.mojo_available("cpu"):
               eer_kernels.cpu_kernels()  # re-raises the build/load error
+          test_modules = pathlib.Path("packages/utils/teamtomo-mojo-utils/tests/_mojo")
+          for name in ("cubic_test", "spline_test"):
+              load_extension(name, test_modules, [MOJO_INCLUDE_DIR])
           print("Mojo kernels loaded")
           EOF
 

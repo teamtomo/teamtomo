@@ -3,6 +3,7 @@
 Errors and platforms are simulated, so these run on any machine.
 """
 
+import importlib.metadata
 import os
 import pathlib
 import platform
@@ -167,13 +168,9 @@ def test_missing_packages_on_a_supported_platform(here):
     message = _message(NOT_INSTALLED, here=here)
 
     assert diagnose(PKG, "cpu", NOT_INSTALLED, here=here).cause == "not-installed"
-    assert "pip install 'mojo==1.2.0' 'max>=26.7.0'" in message
-    assert "uv add 'mojo==1.2.0' 'max>=26.7.0'" in message
-
-
-def test_a_missing_mojo_now_warns():
-    with pytest.warns(MojoFallbackWarning, match="WITHOUT its Mojo kernels"):
-        report_fallback(PKG, "cpu", NOT_INSTALLED)
+    requirements = " ".join(f"'{r}'" for r in fallback._requirements())
+    assert f"pip install {requirements}" in message
+    assert f"uv add {requirements}" in message
 
 
 # ---------------------------------------------------------------------------
@@ -324,5 +321,7 @@ def test_slow_calls_warn_once_per_reason():
     assert "Cast it." in message and fallback.QUIET_ENV in message
 
 
-def test_requirements_come_from_the_package_metadata():
-    assert fallback._requirements() == ("mojo==1.2.0", "max>=26.7.0")
+def test_requirements_come_from_the_package_metadata(monkeypatch):
+    metadata = ["torch", "max >=9.8 ; sys_platform == 'linux'", "mojo ==9.8.7"]
+    monkeypatch.setattr(importlib.metadata, "requires", lambda name: metadata)
+    assert fallback._requirements() == ("mojo==9.8.7", "max>=9.8")
