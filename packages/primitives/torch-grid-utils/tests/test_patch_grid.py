@@ -46,53 +46,64 @@ def test_patch_grid(image_shape, patch_shape, patch_step, distribute_patches, ce
         assert torch.equal(patches[(slice(None), *position)], images[(..., *window)])
 
 
-def test_patch_grid_lazy_2d_basic():
-    """Test basic lazy patch grid for 2D."""
-    image = torch.randn(10, 10)
-    patch_shape = (3, 3)
-    patch_step = (2, 2)
+@pytest.mark.parametrize("batch_shape", [(), (2,)])
+@pytest.mark.parametrize("ndim", [2, 3])
+def test_patch_grid_lazy_matches_patch_grid(ndim, batch_shape):
+    """Indexing the lazy grid gives the same patches as indexing the full one."""
+    kwargs = {
+        "images": torch.randn(*batch_shape, *(12, 13, 14)[:ndim]),
+        "patch_shape": (2, 3, 4)[:ndim],
+        "patch_step": (2, 3, 2)[:ndim],
+    }
+    patches, centers = patch_grid(**kwargs)
+    lazy_patches, lazy_centers = patch_grid_lazy(**kwargs)
+    assert torch.equal(lazy_centers, centers)
+    assert lazy_patches.shape == patches.shape
 
-    lazy_patches, centers = patch_grid_lazy(
-        images=image,
-        patch_shape=patch_shape,
-        patch_step=patch_step,
-        distribute_patches=False,
-    )
+    grid_shape = centers.shape[:-1]
+    indices = torch.tensor([2, 0, 1, 2])
+    keys = [
+        slice(None),
+        slice(0, 3, 2),
+        torch.tensor([0, 3, 2]),  # the same numbers as the slice before it
+        indices,
+        [2, 0],
+        ...,
+        (1, 2),
+        (-1, slice(1, 3)),
+        (slice(0, 2), slice(0, 2)),
+        (slice(1, 3), -1),
+        (slice(None), indices),
+        (indices, indices.flip(0)),
+        (indices[:, None], indices[:2]),
+        torch.rand(grid_shape) > 0.5,
+        (slice(1, 3),) * ndim,
+        (indices,) * ndim,
+        (0,) * ndim,
+    ]
+    batch = (slice(None),) * len(batch_shape)
+    for key in keys:
+        grid_key = key if isinstance(key, tuple) else (key,)
+        expected = patches[(*batch, *grid_key)]
+        torch.testing.assert_close(lazy_patches[key], expected, rtol=0, atol=0)
 
-    # Check that centers are computed
-    assert centers.shape == (4, 4, 2)
-
-    # Check that lazy grid has correct shape property
-    assert lazy_patches.shape == (4, 4, 3, 3)
-
-    # Check that we can access patches (slicing first grid dimension)
-    subset = lazy_patches[0:2]
-    assert subset.shape == (2, 4, 3, 3)
-
-    # Check that indexing works (returns a tensor)
-    indexed = lazy_patches[0, 0]
-    assert isinstance(indexed, torch.Tensor)
-    assert indexed.shape[-2:] == patch_shape  # Last two dims should be patch shape
+    # a lone integer keeps its axis
+    for i in (0, 1, -1):
+        expected = patches[(*batch, [i])]
+        torch.testing.assert_close(lazy_patches[i], expected, rtol=0, atol=0)
+    with pytest.raises(IndexError):
+        lazy_patches[grid_shape[0]]
 
 
-def test_patch_grid_lazy_3d_basic():
-    """Test basic lazy patch grid for 3D."""
-    image = torch.randn(8, 10, 10)
-    patch_shape = (2, 3, 3)
-    patch_step = (2, 2, 2)
-
-    lazy_patches, centers = patch_grid_lazy(
-        images=image,
-        patch_shape=patch_shape,
-        patch_step=patch_step,
-        distribute_patches=False,
-    )
-
-    # Check that centers are computed
-    assert centers.shape == (3, 4, 4, 3)
-
-    # Check that lazy grid has correct shape property
-    assert lazy_patches.shape == (3, 4, 4, 2, 3, 3)
+@pytest.mark.parametrize("ndim", [2, 3])
+def test_patch_grid_lazy_leading_keys_index_the_batch(ndim):
+    images = torch.randn(3, *(12, 13, 14)[:ndim])
+    kwargs = {"patch_shape": (2, 3, 4)[:ndim], "patch_step": (2, 3, 2)[:ndim]}
+    patches, _ = patch_grid(images, **kwargs)
+    lazy_patches, _ = patch_grid_lazy(images, **kwargs)
+    for batch_key in (1, slice(1, 3)):
+        key = (batch_key, *(slice(1, 3), 0, slice(0, 2))[:ndim])
+        assert torch.equal(lazy_patches[key], patches[key])
 
 
 def test_patch_grid_lazy_random_subset():
