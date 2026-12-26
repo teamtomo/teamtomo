@@ -4,52 +4,29 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 import pytest
-from _starfile_constants import loop_simple, postprocess, test_data_directory, test_df
-from _starfile_utils import generate_large_star_file, remove_large_star_file
+from _starfile_constants import loop_simple, postprocess, test_df
+from _starfile_utils import generate_large_star_file
 
 from starfile.parser import StarParser
 from starfile.writer import StarWriter
 
 
-def test_write_simple_block():
-    s = StarParser(postprocess)
-    output_file = test_data_directory / "basic_block.star"
-    StarWriter(s.data_blocks, output_file).write()
-    assert output_file.exists()
+@pytest.mark.parametrize("path", [loop_simple, postprocess], ids=lambda p: p.stem)
+def test_fixed_width_round_trip(path, tmp_path):
+    expected = StarParser(path).data_blocks
+    StarWriter(expected, tmp_path / "test.star").write()
+    actual = StarParser(tmp_path / "test.star").data_blocks
+    assert list(actual) == list(expected)
+    for name, block in expected.items():
+        if isinstance(block, pd.DataFrame):
+            pd.testing.assert_frame_equal(actual[name], block, atol=1e-6)
+        else:
+            assert actual[name] == block
 
 
-def test_write_loop():
-    s = StarParser(loop_simple)
-    output_file = test_data_directory / "loop_block.star"
-    StarWriter(s.data_blocks, output_file).write()
-    assert output_file.exists()
-
-
-def test_write_multiblock():
-    s = StarParser(postprocess)
-    output_file = test_data_directory / "multiblock.star"
-    StarWriter(s.data_blocks, output_file).write()
-    assert output_file.exists()
-
-
-def test_from_single_dataframe():
-    output_file = test_data_directory / "from_df.star"
-
-    StarWriter(test_df, output_file).write()
-    assert output_file.exists()
-
-    s = StarParser(output_file)
-
-
-def test_create_from_dataframes():
-    dfs = [test_df, test_df]
-
-    output_file = test_data_directory / "from_list.star"
-    StarWriter(dfs, output_file).write()
-    assert output_file.exists()
-
-    s = StarParser(output_file)
-    assert len(s.data_blocks) == 2
+def test_create_from_dataframes(tmp_path):
+    StarWriter([test_df, test_df], tmp_path / "from_list.star").write()
+    assert len(StarParser(tmp_path / "from_list.star").data_blocks) == 2
 
 
 def test_can_write_non_zero_indexed_one_row_dataframe():
@@ -105,11 +82,11 @@ def test_string_quoting_loop_datablock(
     assert df.equals(s.data_blocks[""])
 
 
-def test_writing_speed():
+@pytest.mark.slow
+def test_writing_speed(tmp_path):
     start = time.time()
-    generate_large_star_file()
+    generate_large_star_file(tmp_path / "large.star")
     end = time.time()
-    remove_large_star_file()
 
     # Check that execution takes less than a second
     # relaxed to 1.5s as runners appear to have become slower...

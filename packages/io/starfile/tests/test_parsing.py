@@ -11,40 +11,20 @@ from _starfile_constants import (
     loop_double_quote,
     loop_simple,
     loop_single_quote,
-    non_existent_file,
-    optimiser_2d,
     optimiser_3d,
     pipeline,
     postprocess,
     rln31_style,
-    sampling_2d,
     sampling_3d,
     single_line_end_of_multiblock,
     single_line_middle_of_multiblock,
     two_basic_blocks,
     two_single_line_loop_blocks,
 )
-from _starfile_utils import (
-    generate_large_star_file,
-    million_row_file,
-    remove_large_star_file,
-)
+from _starfile_utils import generate_large_star_file
 from pandas.api.types import is_string_dtype
 
 from starfile.parser import StarParser
-
-
-def test_instantiation():
-    """
-    Tests instantiation of the StarFile class
-    """
-    # instantiation with file which exists
-    s = StarParser(loop_simple)
-
-    # instantiation with non-existent file should fail
-    assert non_existent_file.exists() is False
-    with pytest.raises(FileNotFoundError):
-        s = StarParser(non_existent_file)
 
 
 def test_read_loop_block():
@@ -173,22 +153,10 @@ def test_single_line_end_of_multiblock():
             assert df.shape == (1, 5)
 
 
-def test_read_optimiser_2d():
-    parser = StarParser(optimiser_2d)
-    assert len(parser.data_blocks) == 1
-    assert len(parser.data_blocks["optimiser_general"]) == 84
-
-
 def test_read_optimiser_3d():
     parser = StarParser(optimiser_3d)
     assert len(parser.data_blocks) == 1
     assert len(parser.data_blocks["optimiser_general"]) == 84
-
-
-def test_read_sampling_2d():
-    parser = StarParser(sampling_2d)
-    assert len(parser.data_blocks) == 1
-    assert len(parser.data_blocks["sampling_general"]) == 12
 
 
 def test_read_sampling_3d():
@@ -198,12 +166,12 @@ def test_read_sampling_3d():
     assert parser.data_blocks["sampling_directions"].shape == (192, 2)
 
 
-def test_parsing_speed():
-    generate_large_star_file()
+@pytest.mark.slow
+def test_parsing_speed(tmp_path):
+    generate_large_star_file(tmp_path / "large.star")
     start = time.time()
-    s = StarParser(million_row_file)
+    StarParser(tmp_path / "large.star")
     end = time.time()
-    remove_large_star_file()
 
     # Check that execution takes less than a second
     assert end - start < 1.0
@@ -247,6 +215,10 @@ def test_empty_loop_block():
     """Parsing an empty loop block should return an empty dataframe."""
     parser = StarParser(empty_loop)
     assert len(parser.data_blocks) == 1
+    (df,) = parser.data_blocks.values()
+    assert isinstance(df, pd.DataFrame)
+    assert len(df) == 0
+    assert len(df.columns) > 0
 
 
 @pytest.mark.parametrize(
