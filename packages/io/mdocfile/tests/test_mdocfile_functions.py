@@ -44,6 +44,8 @@ def test_read_frame_set_single_mdoc(frame_set_single_mdoc_file):
     num_rows, num_cols = df.shape
     assert num_rows == 1
     assert num_cols >= 26  # extra fields preserved
+    assert df["PixelSpacing"].to_list() == [1.2827]  # only in the section
+    assert df["Voltage"].to_list() == [300]  # only in the header
 
 
 def test_read_frame_set_multiple_mdoc(frame_set_multiple_mdoc_file):
