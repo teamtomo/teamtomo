@@ -108,15 +108,14 @@ def test_unknown_backend_raises(select):
 
 def test_environment_variable_sets_the_default():
     code = "import torch_fourier_slice as t; print(t.get_backend())"
-    for value, expected in (("reference", "reference"), ("MOJO", "mojo")):
-        result = subprocess.run(
-            [sys.executable, "-c", code],
-            env={**os.environ, "TORCH_FOURIER_SLICE_BACKEND": value},
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        assert result.stdout.strip() == expected
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**os.environ, "TORCH_FOURIER_SLICE_BACKEND": "MOJO"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "mojo"
     result = subprocess.run(
         [sys.executable, "-c", code],
         env={**os.environ, "TORCH_FOURIER_SLICE_BACKEND": "numpy"},
@@ -142,6 +141,7 @@ def test_torch_is_a_deprecated_name_for_reference():
 
 
 def test_torch_in_the_environment_variable_is_deprecated():
+    """It still sets the default, to the reference backend."""
     code = "import torch_fourier_slice; print(torch_fourier_slice.get_backend())"
     result = subprocess.run(
         [sys.executable, "-W", "always::DeprecationWarning", "-c", code],

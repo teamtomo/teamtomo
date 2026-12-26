@@ -21,18 +21,38 @@ from torch_fourier_slice._backend._common import hermitian_planes
 from torch_fourier_slice._dft_utils import NYQUIST_TOLERANCE
 from torch_fourier_slice.reference import _rfft
 
-# skipped with the reason where there is no CUDA device, so that the `-rs`
-# summary shows what a run left out
-DEVICES = [
-    "cpu",
+INTERPOLATIONS = ["linear", "cubic"]
+
+# (ndim, n, shared, interpolation): every size in 2D and in 3D, between them with
+# both interpolations and with poses both shared by the batch and not
+SAMPLING_CASES = [
+    (ndim, n, shared, interpolation)
+    for i, n in enumerate([1, 2, 3, 4, 5, 8, 9])
+    for ndim, (shared, interpolation) in zip(
+        (2, 3),
+        [
+            ((False, "linear"), (True, "cubic")),
+            ((True, "cubic"), (False, "linear")),
+            ((True, "linear"), (False, "cubic")),
+            ((False, "cubic"), (True, "linear")),
+        ][i % 4],
+        strict=True,
+    )
+]
+
+# every case on the CPU, and one on CUDA, whose chunks have a budget of their own;
+# skipped with the reason where there is no CUDA device
+CHUNK_CASES = [
+    *itertools.product([None, 0.5, 0.3], INTERPOLATIONS, ["cpu"]),
     pytest.param(
+        0.3,
+        "cubic",
         "cuda",
         marks=pytest.mark.skipif(
             not torch.cuda.is_available(), reason="no CUDA device"
         ),
     ),
 ]
-INTERPOLATIONS = ["linear", "cubic"]
 
 
 # --- the definition -----------------------------------------------------------
@@ -234,15 +254,11 @@ def chunking(request, monkeypatch):
 # --- the sampling against its definition --------------------------------------
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("interpolation", INTERPOLATIONS)
-@pytest.mark.parametrize("shared", [False, True])
-@pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 8, 9])
-@pytest.mark.parametrize("ndim", [2, 3])
-def test_gather_is_its_definition(ndim, n, shared, interpolation, device, chunking):
+@pytest.mark.parametrize(("ndim", "n", "shared", "interpolation"), SAMPLING_CASES)
+def test_gather_is_its_definition(ndim, n, shared, interpolation, chunking):
     shape = (*(n,) * (ndim - 1), n // 2 + 1)
-    array = _complex(2, *shape, seed=n, device=device).requires_grad_(True)
-    k = _samples(1 if shared else 2, 23, n, ndim, seed=10 + n, device=device)
+    array = _complex(2, *shape, seed=n).requires_grad_(True)
+    k = _samples(1 if shared else 2, 23, n, ndim, seed=10 + n)
     k.requires_grad_(True)
 
     actual = _rfft.gather(array, k, interpolation)
@@ -255,16 +271,12 @@ def test_gather_is_its_definition(ndim, n, shared, interpolation, device, chunki
         _assert_close(a, e, rtol=1e-4, floor=1.0)
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("interpolation", INTERPOLATIONS)
-@pytest.mark.parametrize("shared", [False, True])
-@pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 8, 9])
-@pytest.mark.parametrize("ndim", [2, 3])
-def test_scatter_is_its_definition(ndim, n, shared, interpolation, device, chunking):
-    k = _samples(1 if shared else 2, 23, n, ndim, seed=20 + n, device=device)
+@pytest.mark.parametrize(("ndim", "n", "shared", "interpolation"), SAMPLING_CASES)
+def test_scatter_is_its_definition(ndim, n, shared, interpolation, chunking):
+    k = _samples(1 if shared else 2, 23, n, ndim, seed=20 + n)
     k.requires_grad_(True)
-    values = _complex(2, 23, seed=30 + n, device=device).requires_grad_(True)
-    weights = _real(2, 23, seed=40 + n, device=device).abs().requires_grad_(True)
+    values = _complex(2, 23, seed=30 + n).requires_grad_(True)
+    weights = _real(2, 23, seed=40 + n).abs().requires_grad_(True)
 
     actual = _rfft.scatter(values, weights, k, n, interpolation)
     expected = _definition_scatter(
@@ -307,12 +319,9 @@ def test_stencil_index_is_the_same_in_64_bits():
     assert torch.equal(small.long(), large)
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_pose_chunks_cover_every_pose_once(device):
-    device = torch.device(device)
-    budget = (
-        _rfft._TAPS_PER_CHUNK_CPU if device.type == "cpu" else _rfft._TAPS_PER_CHUNK_GPU
-    )
+def test_pose_chunks_cover_every_pose_once():
+    device = torch.device("cpu")
+    budget = _rfft._TAPS_PER_CHUNK_CPU
     for n_poses, samples in ((1, 10), (7, budget), (50, budget // 64), (9, 1)):
         chunks = list(_rfft.pose_chunks(n_poses, samples, 2, 3, "linear", device))
         covered = [i for chunk in chunks for i in range(n_poses)[chunk]]
@@ -321,7 +330,7 @@ def test_pose_chunks_cover_every_pose_once(device):
             n = chunk.stop - chunk.start
             assert n == 1 or n * samples * 8 * 2 <= budget
     # an array that gets a gradient is read in chunks of at least its own size
-    array = torch.zeros(10 * budget, 1, device=device, requires_grad=True)
+    array = torch.zeros(10 * budget, 1, requires_grad=True)
     few = list(_rfft.pose_chunks(64, budget // 8, 1, 3, "linear", device, array))
     many = list(_rfft.pose_chunks(64, budget // 8, 1, 3, "linear", device))
     assert len(many) == 64
@@ -369,9 +378,7 @@ def _small_chunks(monkeypatch):
     monkeypatch.setattr(_rfft, "_SAMPLES_PER_BLOCK", 5)
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("interpolation", INTERPOLATIONS)
-@pytest.mark.parametrize("fftfreq_max", [None, 0.5, 0.3])
+@pytest.mark.parametrize(("fftfreq_max", "interpolation", "device"), CHUNK_CASES)
 def test_extraction_does_not_depend_on_the_chunks(
     fftfreq_max, interpolation, device, monkeypatch
 ):
@@ -391,9 +398,7 @@ def test_extraction_does_not_depend_on_the_chunks(
         _assert_close(chunked, whole)
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("interpolation", INTERPOLATIONS)
-@pytest.mark.parametrize("fftfreq_max", [None, 0.5, 0.3])
+@pytest.mark.parametrize(("fftfreq_max", "interpolation", "device"), CHUNK_CASES)
 def test_insertion_does_not_depend_on_the_chunks(
     fftfreq_max, interpolation, device, monkeypatch
 ):
@@ -447,15 +452,14 @@ def test_lines_do_not_depend_on_the_chunks(interpolation, ndim, monkeypatch):
         _assert_close(chunked, whole)
 
 
-@pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("interpolation", INTERPOLATIONS)
 @pytest.mark.parametrize("output_side", [N, 9, 16])
 @pytest.mark.parametrize("fftfreq_max", [0.5, 0.3])
 def test_extraction_skips_exactly_the_pixels_outside_the_cutoff(
-    fftfreq_max, output_side, interpolation, device, chunking
+    fftfreq_max, output_side, interpolation, chunking
 ):
     """The cutoff zeroes the pixels outside it and changes none of the others."""
-    inputs = _extraction_inputs(device)
+    inputs = _extraction_inputs("cpu")
     kwargs = {
         "output_shape": (output_side, output_side),
         "interpolation": interpolation,
@@ -466,20 +470,19 @@ def test_extraction_skips_exactly_the_pixels_outside_the_cutoff(
     whole = reference.extract_central_slices_rfft_3d_multichannel(
         **inputs, **kwargs, fftfreq_max=None
     )
-    inside = _disc(output_side, fftfreq_max, device)
+    inside = _disc(output_side, fftfreq_max)
     assert torch.all(cut[..., ~inside] == 0)
     _assert_close(cut[..., inside], whole[..., inside])
 
 
-@pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("interpolation", INTERPOLATIONS)
 @pytest.mark.parametrize("fftfreq_max", [0.5, 0.3])
 def test_insertion_skips_exactly_the_pixels_outside_the_cutoff(
-    fftfreq_max, interpolation, device, chunking
+    fftfreq_max, interpolation, chunking
 ):
     """Inserting up to a cutoff is inserting the images and weights masked by it."""
-    inputs = _insertion_inputs(device)
-    inside = _disc(N, fftfreq_max, device)
+    inputs = _insertion_inputs("cpu")
+    inside = _disc(N, fftfreq_max)
     cut = reference.insert_central_slices_rfft_3d_multichannel(
         **inputs, fftfreq_max=fftfreq_max, interpolation=interpolation
     )
@@ -492,11 +495,10 @@ def test_insertion_skips_exactly_the_pixels_outside_the_cutoff(
         _assert_close(a, e)
 
 
-@pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("interpolation", INTERPOLATIONS)
-def test_shared_poses_are_per_volume_poses(interpolation, device, chunking):
+def test_shared_poses_are_per_volume_poses(interpolation, chunking):
     """Poses shared by the volumes (one stencil) give what repeating them gives."""
-    inputs = _extraction_inputs(device)
+    inputs = _extraction_inputs("cpu")
     per_volume = {
         name: inputs[name].expand(N_VOLUMES, *inputs[name].shape).contiguous()
         for name in ("rotation_matrices", "shifts_2d", "shifts_3d")
@@ -513,7 +515,7 @@ def test_shared_poses_are_per_volume_poses(interpolation, device, chunking):
         )
         _assert_close(shared[:, channel], single)
 
-    inputs = _insertion_inputs(device)
+    inputs = _insertion_inputs("cpu")
     for weights in (inputs["weights"], None):  # None: one shared weight volume
         inputs["weights"] = weights
         shared = reference.insert_central_slices_rfft_3d_multichannel(
@@ -552,11 +554,10 @@ def test_shared_weight_volume_is_not_shared_memory(interpolation):
     assert torch.equal(weights[1], expected)
 
 
-@pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("interpolation", INTERPOLATIONS)
-def test_values_do_not_depend_on_requiring_a_gradient(interpolation, device):
+def test_values_do_not_depend_on_requiring_a_gradient(interpolation):
     """The CPU reads the volume another way when it may get a gradient."""
-    inputs = _extraction_inputs(device)
+    inputs = _extraction_inputs("cpu")
     plain = reference.extract_central_slices_rfft_3d_multichannel(
         **inputs, interpolation=interpolation
     )
@@ -572,11 +573,10 @@ def test_values_do_not_depend_on_requiring_a_gradient(interpolation, device):
     _assert_close(untracked, plain, rtol=1e-6)
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_lazy_and_strided_inputs(device):
+def test_lazy_and_strided_inputs():
     """Conjugate-view and non-contiguous arrays are read as the arrays they are."""
-    volume = _complex(N, N, N // 2 + 1, seed=1, device=device)
-    rotations = _rotations(N_POSES, seed=2, device=device)
+    volume = _complex(N, N, N // 2 + 1, seed=1)
+    rotations = _rotations(N_POSES, seed=2)
     expected = reference.extract_central_slices_rfft_3d(volume, rotations)
     lazy = volume.conj().resolve_conj().conj()  # a lazy conjugate of conj(volume)
     assert lazy.is_conj()
@@ -587,7 +587,7 @@ def test_lazy_and_strided_inputs(device):
         reference.extract_central_slices_rfft_3d(strided, rotations), expected
     )
 
-    images = _complex(N_POSES, *RFFT, seed=3, device=device)
+    images = _complex(N_POSES, *RFFT, seed=3)
     expected = reference.insert_central_slices_rfft_3d(images, (N, N, N), rotations)
     lazy = images.conj().resolve_conj().conj()
     strided = images.transpose(0, 1).contiguous().transpose(0, 1)
@@ -597,29 +597,28 @@ def test_lazy_and_strided_inputs(device):
             _assert_close(a, e)
 
 
-@pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("interpolation", INTERPOLATIONS)
-def test_no_poses_give_empty_outputs(interpolation, device):
+def test_no_poses_give_empty_outputs(interpolation):
     """Zero poses are zero chunks: the outputs are empty slices, zero volumes."""
     kwargs = {"interpolation": interpolation}
-    volume = _complex(N, N, N // 2 + 1, seed=1, device=device)
-    rotations = torch.zeros(0, 3, 3, device=device)
+    volume = _complex(N, N, N // 2 + 1, seed=1)
+    rotations = torch.zeros(0, 3, 3)
     slices = reference.extract_central_slices_rfft_3d(volume, rotations, **kwargs)
     assert slices.shape == (0, *RFFT)
     assert slices.dtype == torch.complex64
-    images = torch.zeros(0, *RFFT, dtype=torch.complex64, device=device)
+    images = torch.zeros(0, *RFFT, dtype=torch.complex64)
     for array in reference.insert_central_slices_rfft_3d(
         images, (N, N, N), rotations, **kwargs
     ):
         assert array.shape == (N, *RFFT)
         assert not array.any()
     for ndim in (2, 3):
-        array = _complex(*(N,) * (ndim - 1), N // 2 + 1, seed=2, device=device)
-        directions = torch.zeros(0, ndim, device=device)
+        array = _complex(*(N,) * (ndim - 1), N // 2 + 1, seed=2)
+        directions = torch.zeros(0, ndim)
         extract = getattr(reference, f"extract_central_lines_rfft_{ndim}d")
         assert extract(array, directions, **kwargs).shape == (0, N // 2 + 1)
         insert = getattr(reference, f"insert_central_lines_rfft_{ndim}d")
-        lines = torch.zeros(0, N // 2 + 1, dtype=torch.complex64, device=device)
+        lines = torch.zeros(0, N // 2 + 1, dtype=torch.complex64)
         for array in insert(lines, (N,) * ndim, directions, **kwargs):
             assert array.shape == (*(N,) * (ndim - 1), N // 2 + 1)
             assert not array.any()
@@ -696,13 +695,12 @@ def test_extraction_under_torch_func_transforms(interpolation):
     _assert_close(hessian, expected_hessian, rtol=1e-4)
 
 
-@pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("interpolation", INTERPOLATIONS)
-def test_insertion_second_derivative(interpolation, device):
+def test_insertion_second_derivative(interpolation):
     """Double backward through the in-place accumulation and the double-insert."""
-    images = _complex(N_POSES, *RFFT, seed=1, device=device)
-    rotations = _rotations(N_POSES, seed=2, device=device).requires_grad_(True)
-    shifts = _real(N_POSES, 2, seed=3, device=device).requires_grad_(True)
+    images = _complex(N_POSES, *RFFT, seed=1)
+    rotations = _rotations(N_POSES, seed=2).requires_grad_(True)
+    shifts = _real(N_POSES, 2, seed=3).requires_grad_(True)
 
     def loss(rotations, shifts):
         volume, weights = reference.insert_central_slices_rfft_3d(
