@@ -173,6 +173,10 @@ nav = [
       { "Overview" = "algorithms/torch-tsa-fit-to-tracks/index.md" },
       { "API reference" = "algorithms/torch-tsa-fit-to-tracks/api.md" },
     ] },
+    { "torch-tsa-minimize-learned-misalignment" = [
+      { "Overview" = "algorithms/torch-tsa-minimize-learned-misalignment/index.md" },
+      { "API reference" = "algorithms/torch-tsa-minimize-learned-misalignment/api.md" },
+    ] },
     { "torch-tsa-projection-matching" = [
       { "Overview" = "algorithms/torch-tsa-projection-matching/index.md" },
       { "API reference" = "algorithms/torch-tsa-projection-matching/api.md" },
