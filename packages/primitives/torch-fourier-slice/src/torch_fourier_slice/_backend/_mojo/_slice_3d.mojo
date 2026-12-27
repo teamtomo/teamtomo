@@ -17,7 +17,7 @@ from _common import (
     _ewald_sz,
     _fourier_coord,
     _in_nyquist_cube,
-    _input_pixel_scale,
+    _input_scale,
     _load_c2,
     _magnified_coord,
     _rfft_half,
@@ -102,19 +102,17 @@ def _insert_slice_3d_sample(
 ) -> ScatterSample:
     """What input rfft pixel (i_bv, i_bp, y, x) splats, and where (adjoint).
 
-    `valid` is False for a pixel that splats nothing: past the cutoff, the
-    redundant half of a Hermitian pair, or outside the Nyquist cube.
+    `valid` is False for a pixel that splats nothing: past the cutoff or
+    outside the Nyquist cube.
     """
     var coord_y = _fourier_coord(y, p.proj_sidelength)
     var coord_x = Float32(x)
     if coord_y * coord_y + coord_x * coord_x > p.radius_cutoff_sq:
         return ScatterSample.invalid()
-    # backprojection counts each Hermitian pair of the input image once
+    # an insertion counts each Hermitian pair of the input image once
     var scale: Float32 = 1.0
-    if p.skip_redundant != 0:
-        scale = _input_pixel_scale(y, x, p.proj_sidelength)
-        if scale == 0.0:
-            return ScatterSample.invalid()
+    if p.friedel_double != 0:
+        scale = _input_scale(x, p.proj_sidelength)
 
     # per-volume 4D view of the input projection block [bp, h, w, 2]
     var proj_half = p.proj_sidelength_half()

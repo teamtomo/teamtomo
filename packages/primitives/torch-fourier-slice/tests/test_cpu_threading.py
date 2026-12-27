@@ -52,7 +52,6 @@ def _params(num_threads: int, interpolation: str = "linear") -> KernelParams:
         has_shifts_2d=0,
         has_weights=0,
         friedel_double=0,
-        skip_redundant=0,
         interp=int(interpolation == "cubic"),
         ewald_curvature=0.0,
         has_shifts_3d=0,

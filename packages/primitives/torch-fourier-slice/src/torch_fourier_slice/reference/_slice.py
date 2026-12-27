@@ -14,7 +14,7 @@ import math
 import torch
 
 from .._backend._common import (
-    input_pixel_scale,
+    input_scale,
     radius_cutoff,
     sampling_scale,
 )
@@ -259,11 +259,10 @@ def insert_slices_3d(
     Returns the ``(bv, d, d, d // 2 + 1)`` data volume and the matching weight
     volume (of unit weights if ``weights`` is ``None``). Each input pixel's value
     and weight are scaled so that every Hermitian pair of
-    the input counts once (``input_pixel_scale``, ``_input_pixel_scale`` in
+    the input counts once (``input_scale``, ``_input_scale`` in
     ``_common.mojo``).
 
-    Only the pixels that count (inside the cutoff, with a non-zero scale) are
-    inserted, a chunk of poses at a time.
+    Only the pixels inside the cutoff are inserted, a chunk of poses at a time.
     """
     projections, weights = validate_slices(projections, weights)
     bv, bp, h, w = projections.shape
@@ -291,8 +290,8 @@ def insert_slices_3d(
         mag_params,
     )
     # each input pixel's Hermitian weight and the magnification's 1 / |det A|
-    scale = input_pixel_scale(h, device)
-    keep = _kept_pixels(inside & (scale != 0))
+    scale = input_scale(h, device).expand(h, w)
+    keep = _kept_pixels(inside)
     scale = _select_pixels(scale.reshape(-1), keep)
     if mag_params is not None:
         scale = scale * mag_params[4].to(torch.float32).to(device)

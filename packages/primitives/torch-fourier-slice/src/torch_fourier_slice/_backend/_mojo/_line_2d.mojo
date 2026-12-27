@@ -26,7 +26,7 @@ from _common import (
     _load_c2_line,
     _rfft_half,
     _store_c2_line,
-    _input_line_scale,
+    _input_scale,
 )
 from _gather import _interp_2d
 from _scatter import ScatterSample, _splat_2d
@@ -105,7 +105,7 @@ def _insert_line_2d_sample(
     # an insertion counts each Hermitian pair of the input line once
     var scale: Float32 = 1.0
     if p.friedel_double != 0:
-        scale = _input_line_scale(x, p.proj_sidelength)
+        scale = _input_scale(x, p.proj_sidelength)
     var vre = vin[0] * scale
     var vim = vin[1] * scale
 

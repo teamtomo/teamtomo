@@ -71,8 +71,8 @@ class KernelParams(NamedTuple):
     Read by NAME on the Mojo side (``params_obj.interp`` etc.) so there are no
     positional/index conventions to keep in sync. One layout serves all kernels;
     fields a given kernel doesn't use are 0 (e.g. ``has_weights`` /
-    ``friedel_double`` / ``skip_redundant`` are scatter-only). Shape-derived
-    params (bp, sidelength, batch sizes) are read from the tensors, not here.
+    ``friedel_double`` are scatter-only). Shape-derived params (bp, sidelength,
+    batch sizes) are read from the tensors, not here.
     """
 
     oversampling: float  # array index per projection index, see sampling_scale
@@ -80,7 +80,6 @@ class KernelParams(NamedTuple):
     has_shifts_2d: int
     has_weights: int
     friedel_double: int
-    skip_redundant: int
     interp: int
     ewald_curvature: float
     has_shifts_3d: int

@@ -34,7 +34,7 @@ from _common import (
     _rfft_half,
     _load_c2_line,
     _in_nyquist_cube,
-    _input_line_scale,
+    _input_scale,
 )
 from _gather_grad import _interp_3d_with_grad
 from _slice_3d_grad import _couple_shift_3d, _gather_weight_grad_3d, _redot
@@ -203,8 +203,8 @@ def _insert_line_3d_pose_grad_pixel[
     var pf = _line_3d_phase_factor(shifts_3d, i_bv, i_bp, k[0], k[1], k[2], p)
     # insertion applies the conjugate phase to the line value; both the direction
     # and shift terms pair that against the gathered grad_rec field.
-    # the insertion scaled each input sample (`_input_line_scale`)
-    var pvc = _cmul(pv, C2(pf[0], -pf[1])) * _input_line_scale(
+    # the insertion scaled each input sample (`_input_scale`)
+    var pvc = _cmul(pv, C2(pf[0], -pf[1])) * _input_scale(
         x, p.proj_sidelength
     )
     return _line_3d_pose_grad_terms(
@@ -308,5 +308,5 @@ def _insert_line_3d_weight_grad_pixel[
         )
     var line_half = p.proj_sidelength_half()
     grad_weight[unsafe_offset=(i_bv * p.bp + i_bp) * line_half + x] = (
-        _input_line_scale(x, p.proj_sidelength) * acc
+        _input_scale(x, p.proj_sidelength) * acc
     )

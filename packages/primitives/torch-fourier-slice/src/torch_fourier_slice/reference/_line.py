@@ -19,7 +19,7 @@ import math
 
 import torch
 
-from .._backend._common import input_line_scale, radius_cutoff, sampling_scale
+from .._backend._common import input_scale, radius_cutoff, sampling_scale
 from .._backend._validation import (
     interp_code,
     output_line_length,
@@ -118,7 +118,7 @@ def _insert(
     """Scatter lines into Hermitian rfft arrays of side ``sidelength``.
 
     Each sample's value and weight are scaled so that every Hermitian pair of the
-    line counts once (``input_line_scale``), and shifts apply the conjugate phase.
+    line counts once (``input_scale``), and shifts apply the conjugate phase.
     Without ``weights`` every sample weighs one, so the weights give the density.
     """
     device = lines.device
@@ -131,7 +131,7 @@ def _insert(
         device,
     )
     n_kept = sx.shape[0]
-    scale = input_line_scale(line_sidelength, device)[:n_kept]
+    scale = input_scale(line_sidelength, device)[:n_kept]
 
     # unit weights under directions the arrays share give one weight array
     arrays = new_arrays(bv, bv_dir if weights is None else bv, sidelength, ndim, device)
