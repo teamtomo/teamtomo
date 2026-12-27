@@ -33,8 +33,12 @@ def _reconstruct_subvolume(
     sidelength: int,
     output_pixel_spacing: float | None = None,
     gridding_correction: bool = True,
+    cos_tilt_weighting: bool = True,
+    weight_floor: float = 2.0,
 ) -> torch.Tensor:
     """Reconstruct subvolume(s), given already-loaded images."""
+    if weight_floor <= 0:
+        raise ValueError(f"weight_floor must be positive, got {weight_floor}")
     device = images.device
     input_pixel_spacing = tilt_series.pixel_spacing  # raises if unset
     if output_pixel_spacing is None:
@@ -77,6 +81,13 @@ def _reconstruct_subvolume(
         "n_positions n_tilts h w_rfft -> n_tilts n_positions h w_rfft",
     )
 
+    if cos_tilt_weighting:
+        # a noise weight, not geometry: no gradient to the tilt angles
+        cos_tilt = torch.cos(torch.deg2rad(tilt_series.tilt_angles.detach()))
+        particle_tilt_series_rfft = particle_tilt_series_rfft * einops.rearrange(
+            cos_tilt, "n_tilts -> n_tilts 1 1 1"
+        )
+
     patches_rfft, weights = insert_central_slices_rfft_3d_multichannel(
         image_rfft=particle_tilt_series_rfft,
         volume_shape=(sidelength_padded_output,) * 3,
@@ -85,14 +96,14 @@ def _reconstruct_subvolume(
         interpolation=_INTERPOLATION,
     )
 
-    # one weight volume per position, clamped (as torch-fourier-slice's
-    # backproject does) so sparsely sampled frequencies, with weights below 1,
-    # are not amplified into noise. Both are views of one autograd output, so
-    # divide in place (less peak memory) only when no gradient is needed
+    # one weight volume per position, clamped so that frequencies sampled by
+    # fewer than `weight_floor` tilts are not amplified into noise. Both are views
+    # of one autograd output, so divide in place (less peak memory) only when no
+    # gradient is needed
     if patches_rfft.requires_grad:
-        patches_rfft = patches_rfft / weights.clamp(min=1.0)
+        patches_rfft = patches_rfft / weights.clamp(min=weight_floor)
     else:
-        patches_rfft /= weights.clamp_(min=1.0)
+        patches_rfft /= weights.clamp_(min=weight_floor)
 
     patches = torch.fft.irfftn(
         patches_rfft,
@@ -190,6 +201,8 @@ def reconstruct_subvolume(
     edge_taper: float = 16,
     *,
     gridding_correction: bool = True,
+    cos_tilt_weighting: bool = True,
+    weight_floor: float = 2.0,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct 3D patch(es) at location(s) in the sample.
@@ -231,6 +244,16 @@ def reconstruct_subvolume(
         Divide the real-space result by sinc^2, which undoes the attenuation
         from linear interpolation in Fourier space. Turn it off for networks
         trained on uncorrected subvolumes, such as MissAlignment's.
+    cos_tilt_weighting : bool
+        Multiply each tilt by the cosine of its tilt angle, which
+        down-weights the noisier high tilts, where the beam crosses more
+        sample.
+    weight_floor : float
+        Each frequency is divided by the number of tilts that sample it (its
+        insertion weight), or by `weight_floor` where that is larger. A higher
+        floor damps the sparsely sampled high frequencies more. Use
+        `cos_tilt_weighting=False, weight_floor=1.0` for networks trained on
+        reconstructions without these weights, such as MissAlignment's.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -256,6 +279,8 @@ def reconstruct_subvolume(
         sidelength,
         output_pixel_spacing=output_pixel_spacing,
         gridding_correction=gridding_correction,
+        cos_tilt_weighting=cos_tilt_weighting,
+        weight_floor=weight_floor,
     )
 
 
@@ -312,6 +337,8 @@ def reconstruct_tomogram(
     edge_taper: float = 16,
     *,
     gridding_correction: bool = True,
+    cos_tilt_weighting: bool = True,
+    weight_floor: float = 2.0,
     **preprocessing_kwargs: Any,
 ) -> torch.Tensor:
     """Reconstruct the full tomogram by tiling reconstructed patches in 3D.
@@ -359,6 +386,16 @@ def reconstruct_tomogram(
         Divide the real-space result by sinc^2, which undoes the attenuation
         from linear interpolation in Fourier space. Turn it off for networks
         trained on uncorrected subvolumes, such as MissAlignment's.
+    cos_tilt_weighting : bool
+        Multiply each tilt by the cosine of its tilt angle, which
+        down-weights the noisier high tilts, where the beam crosses more
+        sample.
+    weight_floor : float
+        Each frequency is divided by the number of tilts that sample it (its
+        insertion weight), or by `weight_floor` where that is larger. A higher
+        floor damps the sparsely sampled high frequencies more. Use
+        `cos_tilt_weighting=False, weight_floor=1.0` for networks trained on
+        reconstructions without these weights, such as MissAlignment's.
     **preprocessing_kwargs : Any
         Forwarded to `preprocess_tilt_series_images`, overriding its defaults
         (`low`, `high`, `falloff`, `bandpass_padding`, `subtract_background`,
@@ -432,6 +469,8 @@ def reconstruct_tomogram(
             patch_sidelength,
             output_pixel_spacing=output_pixel_spacing,
             gridding_correction=gridding_correction,
+            cos_tilt_weighting=cos_tilt_weighting,
+            weight_floor=weight_floor,
         )
         patches_batch = patches_batch * window_3d
 

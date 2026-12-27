@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch_reconstruct_tomogram.reconstruct import _reconstruct_subvolume
@@ -13,9 +13,13 @@ if TYPE_CHECKING:
     from torch_tilt_series import TiltSeries
 
 # subvolume reconstruction as the pretrained networks saw it in training:
-# 2x oversampled, no CTF, Fourier weights clamped at 1 (the only behaviour of
-# _reconstruct_subvolume), no gridding correction
-RECONSTRUCTION_KWARGS = {"gridding_correction": False}
+# 2x oversampled, no CTF, tilts weighted equally, Fourier weights clamped at 1,
+# no gridding correction
+RECONSTRUCTION_KWARGS: dict[str, Any] = {
+    "gridding_correction": False,
+    "cos_tilt_weighting": False,
+    "weight_floor": 1.0,
+}
 
 
 @dataclass

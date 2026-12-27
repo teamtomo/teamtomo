@@ -200,11 +200,13 @@ def test_reconstruct_subvolume_inserts_with_projection_transpose(
     assert torch.allclose(captured["rotation_matrices"], projection.mT, atol=1e-6)
 
 
-def test_reconstruct_subvolume_clamps_insertion_weights(tmp_path, monkeypatch):
-    """A frequency inserted with total weight w < 1 keeps that fraction of its
-    value: the weights are clamped to 1 before dividing, as in
-    torch-fourier-slice's backproject. Dividing by w itself would amplify
-    sparsely sampled frequencies into noise."""
+@pytest.mark.parametrize(("kwargs", "floor"), [({}, 2.0), ({"weight_floor": 1.0}, 1.0)])
+def test_reconstruct_subvolume_clamps_insertion_weights(
+    kwargs, floor, tmp_path, monkeypatch
+):
+    """A frequency inserted with total weight w below the floor (2 by default)
+    keeps the fraction w / floor of its value. Dividing by w itself would
+    amplify sparsely sampled frequencies into noise."""
     import torch_reconstruct_tomogram.reconstruct as reconstruct_module
 
     real_insert = reconstruct_module.insert_central_slices_rfft_3d_multichannel
@@ -220,13 +222,42 @@ def test_reconstruct_subvolume_clamps_insertion_weights(tmp_path, monkeypatch):
             reconstruct_module, "insert_central_slices_rfft_3d_multichannel", uniform
         )
         return reconstruct_subvolume(
-            tilt_series, torch.zeros(3), sidelength=8, preprocess=False
+            tilt_series, torch.zeros(3), sidelength=8, preprocess=False, **kwargs
         )
 
     tilt_series = make_tilt_series(tmp_path)
-    fully_sampled = reconstruct_with_weight(1.0)
-    sparsely_sampled = reconstruct_with_weight(0.25)
-    assert torch.allclose(sparsely_sampled, 0.25 * fully_sampled, atol=1e-6)
+    well_sampled = reconstruct_with_weight(4.0)
+    at_floor = reconstruct_with_weight(floor)
+    sparsely_sampled = reconstruct_with_weight(0.25 * floor)
+    torch.testing.assert_close(at_floor, well_sampled)
+    torch.testing.assert_close(sparsely_sampled, 0.25 * well_sampled)
+
+
+def test_weight_floor_must_be_positive(tmp_path):
+    with pytest.raises(ValueError, match="weight_floor must be positive"):
+        reconstruct_subvolume(
+            make_tilt_series(tmp_path), torch.zeros(3), sidelength=8, weight_floor=0
+        )
+
+
+@pytest.mark.parametrize("function", ["subvolume", "tomogram"])
+def test_cos_tilt_weighting_scales_each_tilt(function, tmp_path):
+    """On by default: the same as multiplying each image by cos(tilt) first."""
+    tilt_series = make_tilt_series(tmp_path)
+    images = load_tilt_series_images(tilt_series)
+    cos_tilt = torch.cos(torch.deg2rad(tilt_series.tilt_angles))[:, None, None]
+
+    def reconstruct(images, **kwargs):
+        kwargs |= {"images": images, "sidelength": 8, "preprocess": False}
+        if function == "subvolume":
+            return reconstruct_subvolume(tilt_series, torch.zeros(3), **kwargs)
+        return reconstruct_tomogram(tilt_series, (16, 16, 16), **kwargs)
+
+    default = reconstruct(images)
+    unweighted = reconstruct(images, cos_tilt_weighting=False)
+    assert not torch.allclose(default, unweighted)
+    weighted_images = reconstruct(images * cos_tilt, cos_tilt_weighting=False)
+    torch.testing.assert_close(default, weighted_images, atol=1e-6, rtol=1e-4)
 
 
 def test_reconstruct_subvolume_is_differentiable_in_translations(tmp_path):
