@@ -87,8 +87,12 @@ def _reconstruct_subvolume(
 
     # one weight volume per position, clamped (as torch-fourier-slice's
     # backproject does) so sparsely sampled frequencies, with weights below 1,
-    # are not amplified into noise; dividing in place keeps peak memory down
-    patches_rfft /= weights.clamp_(min=1.0)
+    # are not amplified into noise. Both are views of one autograd output, so
+    # divide in place (less peak memory) only when no gradient is needed
+    if patches_rfft.requires_grad:
+        patches_rfft = patches_rfft / weights.clamp(min=1.0)
+    else:
+        patches_rfft /= weights.clamp_(min=1.0)
 
     patches = torch.fft.irfftn(
         patches_rfft,
