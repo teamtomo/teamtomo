@@ -41,6 +41,10 @@ class EERHeader(BaseModel):
         Camera serial number.
     timestamp: datetime or None
         Acquisition time; not read from the metadata, so None unless set.
+    orientation: int
+        TIFF orientation tag (1 to 8) of the frames: where their first row and
+        column belong in the image. It is not applied to the frames that are read.
+        Falcon 4 and 4i movies have 2 (top right); 1 (top left) if there is no tag.
     """
 
     acquisition_id: str = ""
@@ -56,6 +60,7 @@ class EERHeader(BaseModel):
     pixel_spacing_width_meters: float
     serial_number: str = ""
     timestamp: datetime | None = None
+    orientation: int = 1
 
     @property
     def pixel_spacing_height_angstroms(self) -> float:
@@ -115,7 +120,11 @@ class EERHeader(BaseModel):
         from tifffile import TiffFile
 
         with TiffFile(file) as tiff:
-            return cls.from_metadata(tiff.eer_metadata)
+            header = cls.from_metadata(tiff.eer_metadata)
+            # series 0 has the EER frames only, not an integrated image before them
+            frame = tiff.series[0].pages[0]
+            header.orientation = int(frame.tags.valueof(274, default=1))
+        return header
 
     @classmethod
     def from_metadata(cls, metadata: dict[str, Any]) -> "EERHeader":

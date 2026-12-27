@@ -159,13 +159,12 @@ def test_linear_model_reproduces_gradient_direction(
     optical = OpticalParams(
         pixel_spacing_angstroms=PIXEL_SPACING,
         amplitude_contrast_fraction=0.1,
-        target_pixel_spacing_angstroms=PIXEL_SPACING,
     )
     fitting = CTFFittingParams(
         defocus_grid_resolution=(1, 3, 3),
         frequency_fit_range_angstroms=(30.0, 5.0),
         defocus_range_microns=(0.5, 4.0),
-        patch_sidelength=128,
+        patch_sidelength_angstroms=128 * PIXEL_SPACING,
         defocus_model="linear",
         optimize_astigmatism=False,
         use_1d_defocus_for_spatial=use_1d_defocus_for_spatial,
@@ -288,13 +287,12 @@ def test_single_row_of_patches_skips_the_gradient_search(monkeypatch):
         OpticalParams(
             pixel_spacing_angstroms=PIXEL_SPACING,
             amplitude_contrast_fraction=0.1,
-            target_pixel_spacing_angstroms=PIXEL_SPACING,
         ),
         CTFFittingParams(
             defocus_grid_resolution=(1, 1, 1),
             frequency_fit_range_angstroms=(30.0, 5.0),
             defocus_range_microns=(0.5, 4.0),
-            patch_sidelength=128,
+            patch_sidelength_angstroms=128 * PIXEL_SPACING,
             defocus_model="linear",
             n_iterations_2d=5,
         ),
@@ -327,13 +325,12 @@ def test_zero_searched_gradient_keeps_the_fit_defaults(monkeypatch):
         OpticalParams(
             pixel_spacing_angstroms=PIXEL_SPACING,
             amplitude_contrast_fraction=0.1,
-            target_pixel_spacing_angstroms=PIXEL_SPACING,
         ),
         CTFFittingParams(
             defocus_grid_resolution=(1, 3, 3),
             frequency_fit_range_angstroms=(30.0, 5.0),
             defocus_range_microns=(0.5, 4.0),
-            patch_sidelength=128,
+            patch_sidelength_angstroms=128 * PIXEL_SPACING,
             defocus_model="linear",
             n_iterations_2d=5,
         ),
@@ -471,12 +468,12 @@ def test_steep_tilt_is_not_fitted_as_astigmatism(
         OpticalParams(
             pixel_spacing_angstroms=PIXEL_SPACING,
             amplitude_contrast_fraction=0.1,
-            target_pixel_spacing_angstroms=PIXEL_SPACING,
         ),
         CTFFittingParams(
             defocus_grid_resolution=(1, 1, 1),
             frequency_fit_range_angstroms=(40.0, 5.0),
             defocus_range_microns=(0.5, 6.0),
+            patch_sidelength_angstroms=256 * PIXEL_SPACING,
             defocus_model="linear",
             linear_fix_defocus_0_from_1x1=fix_defocus_0_from_1x1,
         ),

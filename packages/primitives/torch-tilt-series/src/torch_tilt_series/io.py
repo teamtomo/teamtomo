@@ -11,8 +11,10 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
+from torch_affine_utils.transforms_3d import Rx, Ry
 from torch_cubic_spline_grids import CubicBSplineGrid2d
 
+from torch_tilt_series.provenance import loader_provenance
 from torch_tilt_series.tilt_series import LocalShiftFn, TiltSeries, _writable
 
 if TYPE_CHECKING:
@@ -51,8 +53,9 @@ def from_aretomo_output(
     Returns
     -------
     tilt_series : TiltSeries
-        Tilt series with identity `sample2levelled`/`levelled2tomo` and
-        `x_tilts` of 0.
+        Tilt series with identity `stage2tomo` and `x_tilts` of 0. Its
+        `provenance` records the loader, the .aln file and the package
+        versions.
     """
     import alnfile
     from alnfile.data_model import AlnData
@@ -77,6 +80,7 @@ def from_aretomo_output(
         image_path=image_path,
         image_indices=_raw_image_indices(AlnData.from_file(aln_path)),
         pixel_spacing=pixel_spacing,
+        provenance=loader_provenance("from_aretomo_output", aln_path),
         device=device,
     )
 
@@ -114,11 +118,18 @@ def from_etomo_directory(
     The IMOD `.xf` transforms (which map images back to the aligned frame) are
     inverted to this package's forward model. They give both the per-view
     `tilt_axis_angle` and the shifts, which are converted from pixels to
-    Angstroms; the nominal tilt axis in the `.edf` is not used. The global
-    `XAXISTILT` (sign flipped to match this package's `Rx` convention) is added
-    to the per-view x-tilts; if all views then share one value it is stored as a
-    scalar. The raw stack path is resolved relative to `etomo_dir` unless
-    absolute.
+    Angstroms; the nominal tilt axis in the `.edf` is not used.
+
+    X-axis tilt: IMOD's `tilt` subtracts the global `XAXISTILT` (tilt.com)
+    from the per-view x-tilts (`.xtilt`, XTILTFILE), so each view's x-tilt is
+    `xtilt_i - XAXISTILT`, with the same sign as this package's `Rx`. (Checked
+    by reconstructing projections rendered by `project_points` with IMOD
+    5.1's `tilt`: points come back sharp and in place with these signs.)
+    Their mean is a rotation of the whole reconstruction, so it goes in
+    `stage2tomo` (`tomo2stage = Rx(mean)`) and `x_tilts` keeps the per-view
+    remainder; the projections are the same either way. tilt.com's `OFFSET`
+    and `SHIFT` are not read. The raw stack path is resolved relative to
+    `etomo_dir` unless absolute.
 
     Parameters
     ----------
@@ -133,8 +144,8 @@ def from_etomo_directory(
     Returns
     -------
     tilt_series : TiltSeries
-        Tilt series for the non-excluded views, with identity
-        `sample2levelled`/`levelled2tomo`.
+        Tilt series for the non-excluded views. Its `provenance` records the
+        loader, `etomo_dir` and the package versions.
 
     Raises
     ------
@@ -183,15 +194,12 @@ def from_etomo_directory(
     # Convert shifts from pixels to Angstroms
     corrected_shifts_ang = corrected_shifts * pixel_spacing
 
-    # X-axis tilt: IMOD combines a global scalar (XAXISTILT in tilt.com) with
-    # per-view values (XTILTFILE / .xtilt). This feeds
-    # sample2scope's Rx factor. IMOD's XAXISTILT sign convention is opposite
-    # to our Rx convention.
-    xaxistilt = -(df["xaxistilt"].iloc[0] or 0.0)
-    x_tilts_perview = np.nan_to_num(df["xtilt"].to_numpy(), nan=0.0)
-    x_tilts = xaxistilt + x_tilts_perview
-    if np.all(x_tilts == x_tilts[0]):
-        x_tilts = float(x_tilts[0])
+    # X-axis tilt of each view: xtilt_i - XAXISTILT (IMOD tilt's rule, same
+    # sign as our Rx). The mean goes in the per-series transform.
+    xaxistilt = df["xaxistilt"].iloc[0] or 0.0
+    x_tilts = np.nan_to_num(df["xtilt"].to_numpy(), nan=0.0) - xaxistilt
+    mean_x_tilt = float(x_tilts.mean())
+    tomo2stage = Rx(torch.tensor(mean_x_tilt))
 
     # Resolve the raw tilt stack path and the tilt selection/order.
     tilt_stack_name = df["image_path"][0].split("[")[0]
@@ -199,18 +207,16 @@ def from_etomo_directory(
     if not tilt_stack_path.is_absolute():
         tilt_stack_path = etomo_dir / tilt_stack_path
 
-    # sample2levelled/levelled2tomo left at their default identity: this
-    # loader draws no distinction between sample, levelled sample, and
-    # tomogram space. A caller wanting a leveled correction or an arbitrary
-    # reframing sets `ts.sample2levelled`/`ts.levelled2tomo` afterwards.
     return TiltSeries(
         tilt_angles=df["tlt"].to_numpy(),
         tilt_axis_angle=tilt_axis_angle,
         sample_translations=corrected_shifts_ang,
-        x_tilts=x_tilts,
+        x_tilts=x_tilts - mean_x_tilt,
+        stage2tomo=torch.linalg.inv(tomo2stage),
         image_path=tilt_stack_path,
         image_indices=df["idx_tilt"].to_numpy(),
         pixel_spacing=pixel_spacing,
+        provenance=loader_provenance("from_etomo_directory", etomo_dir),
         device=device,
     )
 
@@ -227,16 +233,19 @@ def from_warp_xml(
 
     Reads the global alignment: `Angles`, `AxisAngle`, `AxisOffsetX/Y`
     (Angstroms), `UseTilt` and the root attributes `LevelAngleX/Y` (Warp's
-    sample levelling, 0 when absent): `LevelAngleY` is added to every tilt
-    angle and `LevelAngleX` becomes `x_tilts` with the sign flipped, the same
-    convention the etomo loader uses for IMOD's x-axis tilt. The alignment is
+    levelling of the reconstruction, 0 when absent). Warp projects with
+    `Ry(Angles + LevelAngleY) Rx(-LevelAngleX)`; the level angles are common
+    to all tilts, so they go in the per-series transform, and `tilt_angles`
+    are Warp's `Angles`. The alignment is
     in Angstroms and is used as is; `pixel_spacing` only describes the images
     at `image_path`. It defaults to the CTF `PixelSize` of the XML (the
     raw-frame pixel) - pass it explicitly when `image_path` is a binned tilt
     stack. Warp's tomogram z axis points the opposite way to this package's
-    sample z axis, so `levelled2tomo` is set to a z flip: points given in Warp
-    tomogram coordinates (Angstroms, relative to the tomogram centre) project
-    to Warp image coordinates (Angstroms, relative to the image centre).
+    stage z axis, so `tomo2stage = Ry(LevelAngleY) Rx(-LevelAngleX) F` with
+    `F` a z flip: points given in Warp tomogram coordinates (Angstroms,
+    relative to the tomogram centre) project to Warp image coordinates
+    (Angstroms, relative to the image centre). `provenance` records the
+    loader, the XML file and the package versions.
 
     Warp's per-tilt local deformation grids (`GridMovementX/Y`, cubic
     B-splines through the node values) are applied by default: each tilt
@@ -257,7 +266,7 @@ def from_warp_xml(
 
     level_x = float(xml.attributes.get("LevelAngleX", 0.0))
     level_y = float(xml.attributes.get("LevelAngleY", 0.0))
-    tilt_angles = np.asarray(xml.angles) + level_y  # Warp: tilt = Angles + LevelAngleY
+    tilt_angles = np.asarray(xml.angles)
     tilt_axis_angle = np.asarray(xml.axis_angle)
     offset_x = np.asarray(xml.axis_offset_x)
     offset_y = np.asarray(xml.axis_offset_y)
@@ -286,18 +295,19 @@ def from_warp_xml(
                     device,
                 )
 
-    # Warp tomogram z -> sample z: z flip (zyxw).
+    # Warp tomogram -> stage: z flip, then Warp's levelling (zyxw).
     z_flip = torch.diag(torch.tensor([-1.0, 1.0, 1.0, 1.0]))
+    tomo2stage = Ry(torch.tensor(level_y)) @ Rx(torch.tensor(-level_x)) @ z_flip
     return TiltSeries(
         tilt_angles=tilt_angles[idx_valid],
         tilt_axis_angle=tilt_axis_angle[idx_valid],
         sample_translations=sample_translations[idx_valid],
-        levelled2tomo=z_flip,
-        x_tilts=-level_x,
+        stage2tomo=torch.linalg.inv(tomo2stage),
         local_shifts_2d=local_shifts_2d,
         image_path=image_path,
         image_indices=idx_valid,
         pixel_spacing=pixel_spacing,
+        provenance=loader_provenance("from_warp_xml", xml_path),
         device=device,
     )
 

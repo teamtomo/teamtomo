@@ -73,8 +73,8 @@ from _line_3d_grad import (
 )
 from _slice_3d import _extract_slice_3d_pixel, _insert_slice_3d_pixel
 from _slice_3d_grad import (
-    MAG_GRAD_WIDTH,
     POSE_GRAD_LANES,
+    _add_mag_grad,
     _insert_slice_3d_pose_grad_pixel,
     _extract_slice_3d_pose_grad_pixel,
     _insert_slice_3d_weight_grad_pixel,
@@ -858,12 +858,7 @@ def extract_central_slices_rfft_3d_pose_grad(
             grad_rot, grad_shift, grad_shift_3d, i_bv, i_bp, pose_sum, p
         )
         if p.compute_mag_grad != 0:
-            var mbase = vp * MAG_GRAD_WIDTH
-            _grad_add(grad_mag, mbase + 0, pose_sum[14], True)
-            _grad_add(grad_mag, mbase + 1, pose_sum[15], True)
-            _grad_add(grad_mag, mbase + 2, pose_sum[16], True)
-            _grad_add(grad_mag, mbase + 3, pose_sum[17], True)
-            _grad_add(grad_mag, mbase + 4, pose_sum[18], True)
+            _add_mag_grad(grad_mag, vp, pose_sum, True)
 
     var poses = bv * p.bp
     var workers = _cpu_workers(
@@ -883,10 +878,11 @@ def extract_central_slices_rfft_3d_pose_grad(
 def insert_central_slices_rfft_3d_pose_grad(
     bufs: PythonObject, params_obj: PythonObject
 ) raises -> PythonObject:
-    """Slice-insertion rotation/shift gradients on the CPU.
+    """Slice-insertion rotation/shift (and magnification) gradients on the CPU.
 
     bufs : (grad_rec, rot, shifts_2d, shifts_3d, proj, grad_rot, grad_shift,
-    grad_shift_3d); grad_* pre-zeroed.
+    grad_shift_3d, grad_mag); grad_* pre-zeroed. grad_mag is (bv, bp, 5), written
+    only with `params_obj.compute_mag_grad`.
     """
     var grad_rec = _ptr(bufs[0])
     var rot = _ptr(bufs[1])
@@ -896,6 +892,7 @@ def insert_central_slices_rfft_3d_pose_grad(
     var grad_rot = _ptr(bufs[5])
     var grad_shift = _ptr(bufs[6])
     var grad_shift_3d = _ptr(bufs[7])
+    var grad_mag = _ptr(bufs[8])
     var p = _slice_3d_grad_params(bufs, params_obj, 0)
     var bv = Int(py=bufs[0].shape[0])
 
@@ -922,6 +919,8 @@ def insert_central_slices_rfft_3d_pose_grad(
         _add_slice_3d_pose_grad(
             grad_rot, grad_shift, grad_shift_3d, i_bv, i_bp, pose_sum, p
         )
+        if p.compute_mag_grad != 0:
+            _add_mag_grad(grad_mag, vp, pose_sum, True)
 
     var poses = bv * p.bp
     var workers = _cpu_workers(

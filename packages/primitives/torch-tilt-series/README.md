@@ -12,7 +12,8 @@ Tilt series data structure, projection and subtilt extraction for cryo-ET.
 This package provides a `TiltSeries` class for working with cryo-ET tilt series alignment geometry in PyTorch, plus loading and preprocessing for the raw tilt images it describes. It supports
 
 * loading alignment metadata from AreTomo (`.aln`) and ETOMO directories using [`alnfile`](https://github.com/teamtomo/alnfile) and [`etomofiles`](https://github.com/teamtomo/etomofiles)
-* storing tilt series alignment parameters (tilt angles, tilt axis angles, translations, x-tilts) and coordinate-space transforms (see the `TiltSeries` docstring)
+* storing tilt series alignment parameters: one rigid body per tilt (tilt angle, tilt axis angle, x-tilt, translation, scale) and one per-series `stage2tomo` that places the reconstruction relative to the specimen (see the `TiltSeries` docstring for the spaces and gauge freedoms)
+* `provenance`: every loader records the loader, the source file, the teamtomo package versions and, from a source checkout, the git commit
 * computing projection matrices and projecting 3D points into 2D detector coordinates
 * `load_tilt_series_images()`: loading the raw tilt images a `TiltSeries` points to (`image_path`/`image_indices`), via [`mrcfile`](https://github.com/ccpem/mrcfile)
 * `normalize_on_central_crop()` / `subtract_plane()`: normalization and linear background subtraction building blocks (`torch_tilt_series.utils`)

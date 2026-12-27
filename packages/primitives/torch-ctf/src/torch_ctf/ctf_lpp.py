@@ -449,6 +449,65 @@ def calc_LPP_phase(
     return eta
 
 
+def _lpp_eta_and_origin_from_grid(
+    fft_freq_grid: torch.Tensor,
+    voltage: float | torch.Tensor,
+    NA: float,
+    laser_wavelength_angstrom: float,
+    focal_length_angstrom: float,
+    laser_xy_angle_deg: float,
+    laser_xz_angle_deg: float,
+    laser_long_offset_angstrom: float,
+    laser_trans_offset_angstrom: float,
+    laser_polarization_angle_deg: float,
+    peak_phase_deg: float,
+    dual_laser: bool,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Laser phase η(k) on a frequency grid and its value η(0) at k = 0, in radians.
+
+    With ``dual_laser`` the two cavities' phases are summed, for η(k) and η(0)
+    alike.
+
+    k = 0 is appended to the grid as one extra point along the last spatial axis,
+    so η(k) and η(0) come from the same `calc_LPP_phase` call and share one
+    peak-phase calibration (eta0). This works for any grid: full or rfft,
+    fftshifted or not, odd sizes, or query points that do not include k = 0. For
+    a grid that contains k = 0 the calibration is the same as on the grid alone.
+
+    Returns
+    -------
+    eta : torch.Tensor
+        η(k) in radians, shape (..., H, W) for a grid of shape (..., H, W, 2).
+    eta_origin : torch.Tensor
+        η(0) in radians, shape (..., H, 1) (the same value on every row), which
+        broadcasts against ``eta``.
+    """
+    xy_angles_deg = [laser_xy_angle_deg]
+    if dual_laser:
+        xy_angles_deg.append(laser_xy_angle_deg + 90)
+
+    origin = fft_freq_grid.new_zeros((*fft_freq_grid.shape[:-2], 1, 2))
+    grid_with_origin = torch.cat([fft_freq_grid, origin], dim=-2)
+
+    eta_with_origin = sum(
+        calc_LPP_phase(
+            fft_freq_grid=grid_with_origin,
+            NA=NA,
+            laser_wavelength_angstrom=laser_wavelength_angstrom,
+            focal_length_angstrom=focal_length_angstrom,
+            laser_xy_angle_deg=xy_angle_deg,
+            laser_xz_angle_deg=laser_xz_angle_deg,
+            laser_long_offset_angstrom=laser_long_offset_angstrom,
+            laser_trans_offset_angstrom=laser_trans_offset_angstrom,
+            laser_polarization_angle_deg=laser_polarization_angle_deg,
+            peak_phase_deg=peak_phase_deg,
+            voltage=voltage,
+        )
+        for xy_angle_deg in xy_angles_deg
+    )
+    return eta_with_origin[..., :-1], eta_with_origin[..., -1:]
+
+
 def _lpp_phase_shift_degrees_from_grid(
     fft_freq_grid: torch.Tensor,
     voltage: float | torch.Tensor,
@@ -463,51 +522,69 @@ def _lpp_phase_shift_degrees_from_grid(
     peak_phase_deg: float,
     dual_laser: bool,
 ) -> torch.Tensor:
-    """Build spatially varying LPP phase shift in degrees from a frequency grid."""
-    if dual_laser:
-        phase1 = calc_LPP_phase(
-            fft_freq_grid=fft_freq_grid,
-            NA=NA,
-            laser_wavelength_angstrom=laser_wavelength_angstrom,
-            focal_length_angstrom=focal_length_angstrom,
-            laser_xy_angle_deg=laser_xy_angle_deg,
-            laser_xz_angle_deg=laser_xz_angle_deg,
-            laser_long_offset_angstrom=laser_long_offset_angstrom,
-            laser_trans_offset_angstrom=laser_trans_offset_angstrom,
-            laser_polarization_angle_deg=laser_polarization_angle_deg,
-            peak_phase_deg=peak_phase_deg,
-            voltage=voltage,
-        )
-        phase2 = calc_LPP_phase(
-            fft_freq_grid=fft_freq_grid,
-            NA=NA,
-            laser_wavelength_angstrom=laser_wavelength_angstrom,
-            focal_length_angstrom=focal_length_angstrom,
-            laser_xy_angle_deg=laser_xy_angle_deg + 90,
-            laser_xz_angle_deg=laser_xz_angle_deg,
-            laser_long_offset_angstrom=laser_long_offset_angstrom,
-            laser_trans_offset_angstrom=laser_trans_offset_angstrom,
-            laser_polarization_angle_deg=laser_polarization_angle_deg,
-            peak_phase_deg=peak_phase_deg,
-            voltage=voltage,
-        )
-        laser_phase_radians = phase1 + phase2
-    else:
-        laser_phase_radians = calc_LPP_phase(
-            fft_freq_grid=fft_freq_grid,
-            NA=NA,
-            laser_wavelength_angstrom=laser_wavelength_angstrom,
-            focal_length_angstrom=focal_length_angstrom,
-            laser_xy_angle_deg=laser_xy_angle_deg,
-            laser_xz_angle_deg=laser_xz_angle_deg,
-            laser_long_offset_angstrom=laser_long_offset_angstrom,
-            laser_trans_offset_angstrom=laser_trans_offset_angstrom,
-            laser_polarization_angle_deg=laser_polarization_angle_deg,
-            peak_phase_deg=peak_phase_deg,
-            voltage=voltage,
-        )
+    """Laser phase η(k) in degrees on a frequency grid (dual lasers summed).
 
-    return torch.rad2deg(laser_phase_radians)
+    This is the phase the laser gives electrons at k, not the phase that enters
+    the CTF: for that, use `_lpp_plate_phase_shift_degrees_from_grid`, which
+    returns η(0) - η(k).
+    """
+    eta, _ = _lpp_eta_and_origin_from_grid(
+        fft_freq_grid=fft_freq_grid,
+        voltage=voltage,
+        NA=NA,
+        laser_wavelength_angstrom=laser_wavelength_angstrom,
+        focal_length_angstrom=focal_length_angstrom,
+        laser_xy_angle_deg=laser_xy_angle_deg,
+        laser_xz_angle_deg=laser_xz_angle_deg,
+        laser_long_offset_angstrom=laser_long_offset_angstrom,
+        laser_trans_offset_angstrom=laser_trans_offset_angstrom,
+        laser_polarization_angle_deg=laser_polarization_angle_deg,
+        peak_phase_deg=peak_phase_deg,
+        dual_laser=dual_laser,
+    )
+    return torch.rad2deg(eta)
+
+
+def _lpp_plate_phase_shift_degrees_from_grid(
+    fft_freq_grid: torch.Tensor,
+    voltage: float | torch.Tensor,
+    NA: float,
+    laser_wavelength_angstrom: float,
+    focal_length_angstrom: float,
+    laser_xy_angle_deg: float,
+    laser_xz_angle_deg: float,
+    laser_long_offset_angstrom: float,
+    laser_trans_offset_angstrom: float,
+    laser_polarization_angle_deg: float,
+    peak_phase_deg: float,
+    dual_laser: bool,
+) -> torch.Tensor:
+    """LPP plate phase η(0) - η(k) in degrees: the CTF's phase-shift term.
+
+    The laser shifts the unscattered beam (k = 0) by η(0) and electrons scattered
+    to k by η(k). Only the difference reaches the image, and it enters the CTF in
+    the same place, with the same sign, as the uniform shift of a Zernike or Volta
+    plate: symmetric phase χ - (η(0) - η(k)) - amplitude-contrast phase. So the
+    CTF at k = 0 is the same as without a plate, and off the laser lines beyond
+    the cut-on the plate adds η(0). η(0) is evaluated at k = 0 with the same laser
+    parameters and calibration as η(k), whether or not the grid contains k = 0;
+    with ``dual_laser`` both are sums over the two cavities.
+    """
+    eta, eta_origin = _lpp_eta_and_origin_from_grid(
+        fft_freq_grid=fft_freq_grid,
+        voltage=voltage,
+        NA=NA,
+        laser_wavelength_angstrom=laser_wavelength_angstrom,
+        focal_length_angstrom=focal_length_angstrom,
+        laser_xy_angle_deg=laser_xy_angle_deg,
+        laser_xz_angle_deg=laser_xz_angle_deg,
+        laser_long_offset_angstrom=laser_long_offset_angstrom,
+        laser_trans_offset_angstrom=laser_trans_offset_angstrom,
+        laser_polarization_angle_deg=laser_polarization_angle_deg,
+        peak_phase_deg=peak_phase_deg,
+        dual_laser=dual_laser,
+    )
+    return torch.rad2deg(eta_origin - eta)
 
 
 def _make_lpp_phase_shift_provider(
@@ -522,13 +599,17 @@ def _make_lpp_phase_shift_provider(
     peak_phase_deg: float,
     dual_laser: bool,
 ) -> PhaseShiftProvider:
-    """Build a named phase-shift provider for LPP-enabled CTF calculations."""
+    """Build a named phase-shift provider for LPP-enabled CTF calculations.
+
+    The provider returns the plate phase η(0) - η(k) in degrees (see
+    `_lpp_plate_phase_shift_degrees_from_grid`).
+    """
 
     def phase_shift_provider(
         fft_freq_grid_local: torch.Tensor,
         voltage_local: torch.Tensor,
     ) -> torch.Tensor:
-        return _lpp_phase_shift_degrees_from_grid(
+        return _lpp_plate_phase_shift_degrees_from_grid(
             fft_freq_grid=fft_freq_grid_local,
             voltage=voltage_local,
             NA=NA,
@@ -578,6 +659,12 @@ def calc_LPP_ctf_2D(
 
     This function is similar to calculate_ctf_2d but uses laser parameters to generate
     a spatially varying phase shift instead of a uniform phase shift.
+
+    The laser shifts the unscattered beam by η(0) and electrons scattered to k by
+    η(k), so the plate phase that enters the CTF (where a uniform phase plate's
+    ``phase_shift`` goes) is η(0) - η(k). The CTF at k = 0 is therefore the same
+    as without a plate (-amplitude contrast), and off the laser lines beyond the
+    cut-on the plate adds η(0) like a uniform plate.
 
     NOTE: The device of the input tensors is inferred from the `defocus` tensor.
 

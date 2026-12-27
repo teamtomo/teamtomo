@@ -42,6 +42,11 @@ except ImportError:
     torch_segment_tomogram = None  # type: ignore[assignment]
 
 try:
+    import torch_tilt_selection
+except ImportError:
+    torch_tilt_selection = None  # type: ignore[assignment]
+
+try:
     import torch_tiltxcorr
 except ImportError:
     torch_tiltxcorr = None  # type: ignore[assignment]
@@ -85,6 +90,7 @@ __all__ = [
     "torch_refine_tilt_axis_angle",
     "torch_segment_micrograph",
     "torch_segment_tomogram",
+    "torch_tilt_selection",
     "torch_tiltxcorr",
     "torch_local_resolution",
     "torch_reconstruct_tomogram",
