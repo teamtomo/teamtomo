@@ -44,7 +44,10 @@ def read_header(file: str | os.PathLike) -> EERHeader:
     """
     from ._tiff import read_layout
 
-    return EERHeader.from_metadata(read_layout(file).metadata())
+    layout = read_layout(file)
+    header = EERHeader.from_metadata(layout.metadata())
+    header.orientation = layout.orientation
+    return header
 
 
 __all__ = [
