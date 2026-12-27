@@ -7,6 +7,8 @@ checked: odd sizes put DC at ``n // 2 = (n - 1) / 2`` in a fftshifted DFT, which
 even case can't distinguish from ``n / 2``.
 """
 
+import functools
+
 import numpy as np
 import pytest
 import torch
@@ -139,6 +141,14 @@ def test_project_2d_to_1d_matches_real_space(backend, sidelength, pad_factor, mi
         assert _cc(line, _project(image, rotation)) > min_cc
 
 
+@functools.cache
+def _volume_and_its_images(sidelength: int) -> tuple[np.ndarray, ...]:
+    """A volume, 200 rotations and its images made in real space; don't modify them."""
+    volume = _gaussian_blobs(sidelength, ndim=3, n_blobs=12)
+    rotations = _zyx(Rotation.random(200, random_state=2).as_matrix())
+    return volume, rotations, np.stack([_project(volume, r) for r in rotations])
+
+
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("pad_factor, min_cc", [(2.0, 0.995), (1.0, 0.97)])
 @pytest.mark.parametrize("multichannel", [False, True])
@@ -146,10 +156,8 @@ def test_project_2d_to_1d_matches_real_space(backend, sidelength, pad_factor, mi
 def test_backproject_2d_to_3d_matches_real_space(
     backend, sidelength, multichannel, pad_factor, min_cc
 ):
-    # images of the volume made in real space
-    volume = _gaussian_blobs(sidelength, ndim=3, n_blobs=12)
-    rotations = _zyx(Rotation.random(200, random_state=2).as_matrix())
-    images = _tensor(np.stack([_project(volume, r) for r in rotations]))
+    volume, rotations, images = _volume_and_its_images(sidelength)
+    images = _tensor(images)
     if multichannel:
         images = torch.stack([images, images], dim=-3)
         reconstruction = backend.backproject_2d_to_3d_multichannel(

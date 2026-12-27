@@ -4,7 +4,6 @@ import pytest
 import torch
 
 from torch_ctf import (
-    apply_astigmatism_to_defocus,
     apply_even_zernikes,
     apply_odd_zernikes,
     beam_tilt_to_zernike_coeffs,
@@ -13,53 +12,6 @@ from torch_ctf import (
     resolve_odd_zernikes,
 )
 from torch_ctf._ctf_core import _build_freq_grid
-
-
-def test_beam_tilt_to_zernike_coeffs():
-    """Test beam tilt to Zernike coefficients conversion."""
-    beam_tilt_mrad = torch.tensor([[1.0, 2.0]])
-    voltage_kv = torch.tensor(300.0)
-    spherical_aberration_mm = torch.tensor(2.7)
-
-    result = beam_tilt_to_zernike_coeffs(
-        beam_tilt_mrad=beam_tilt_mrad,
-        voltage_kv=voltage_kv,
-        spherical_aberration_mm=spherical_aberration_mm,
-    )
-
-    assert isinstance(result, dict)
-    assert "Z31c" in result
-    assert "Z31s" in result
-    assert result["Z31c"].shape == (1,)
-    assert result["Z31s"].shape == (1,)
-    assert torch.all(torch.isfinite(result["Z31c"]))
-    assert torch.all(torch.isfinite(result["Z31s"]))
-
-
-def test_apply_astigmatism_to_defocus_direct():
-    """Test public astigmatism defocus adjustment helper directly."""
-    h, w = 6, 6
-    fft_freq_grid = torch.zeros((h, w, 2), dtype=torch.float32)
-    fft_freq_grid[..., 0] = torch.linspace(-0.2, 0.2, steps=w)
-    fft_freq_grid[..., 1] = torch.linspace(-0.2, 0.2, steps=h).unsqueeze(-1)
-    fft_freq_grid_squared = torch.sum(fft_freq_grid**2, dim=-1)
-
-    defocus = torch.tensor([2.0, 3.0], dtype=torch.float32).view(2, 1, 1)
-    astigmatism = torch.tensor([0.0, 0.4], dtype=torch.float32)
-    astigmatism_angle = torch.tensor([0.0, 45.0], dtype=torch.float32)
-
-    adjusted = apply_astigmatism_to_defocus(
-        defocus=defocus,
-        astigmatism=astigmatism,
-        astigmatism_angle=astigmatism_angle,
-        fft_freq_grid=fft_freq_grid,
-        fft_freq_grid_squared=fft_freq_grid_squared,
-    )
-
-    assert adjusted.shape == (2, h, w)
-    assert torch.all(torch.isfinite(adjusted))
-    assert torch.allclose(adjusted[0], torch.full((h, w), 2.0), atol=1e-6)
-    assert not torch.allclose(adjusted[1], torch.full((h, w), 3.0), atol=1e-6)
 
 
 def test_negative_astigmatism_equals_positive_at_angle_plus_90():
@@ -99,24 +51,6 @@ def test_astigmatism_gradient_finite_at_zero():
     )
     ctf.sum().backward()
     assert torch.isfinite(astigmatism.grad)
-
-
-def test_resolve_odd_zernikes_beam_tilt_only():
-    """Test resolve_odd_zernikes with only beam tilt."""
-    beam_tilt_mrad = torch.tensor([[1.0, 2.0]])
-    voltage_kv = torch.tensor(300.0)
-    spherical_aberration_mm = torch.tensor(2.7)
-
-    result = resolve_odd_zernikes(
-        beam_tilt_mrad=beam_tilt_mrad,
-        odd_zernike_coeffs=None,
-        voltage_kv=voltage_kv,
-        spherical_aberration_mm=spherical_aberration_mm,
-    )
-
-    assert isinstance(result, dict)
-    assert "Z31c" in result
-    assert "Z31s" in result
 
 
 def test_resolve_odd_zernikes_zernike_only():
@@ -171,45 +105,24 @@ def test_resolve_odd_zernikes_none():
 
 
 def test_apply_odd_zernikes():
-    """Test applying odd Zernike coefficients."""
-    odd_zernikes = {
-        "Z31c": torch.tensor(0.1),
-        "Z31s": torch.tensor(0.2),
-    }
-    rho = torch.ones((10, 10)) * 0.5
-    theta = torch.linspace(0, 2 * torch.pi, 100).reshape(10, 10)
-
+    """Each odd coefficient, a float or a tensor, scales its own polynomial."""
+    rho = torch.linspace(0, 1, 10)[:, None].expand(10, 10)
+    theta = torch.linspace(0, 2 * torch.pi, 10).expand(10, 10)
     result = apply_odd_zernikes(
-        odd_zernikes=odd_zernikes,
+        odd_zernikes={
+            "Z31c": 0.1,
+            "Z31s": torch.tensor(0.2),
+            "Z33c": torch.tensor(0.3),
+            "Z33s": 0.4,
+        },
         rho=rho,
         theta=theta,
         voltage_kv=torch.tensor(300.0),
         spherical_aberration_mm=torch.tensor(2.7),
     )
-
-    assert result.shape == (10, 10)
-    assert torch.all(torch.isfinite(result))
-
-
-def test_apply_odd_zernikes_trefoil():
-    """Test applying trefoil Zernike coefficients."""
-    odd_zernikes = {
-        "Z33c": torch.tensor(0.1),
-        "Z33s": torch.tensor(0.2),
-    }
-    rho = torch.ones((10, 10)) * 0.5
-    theta = torch.linspace(0, 2 * torch.pi, 100).reshape(10, 10)
-
-    result = apply_odd_zernikes(
-        odd_zernikes=odd_zernikes,
-        rho=rho,
-        theta=theta,
-        voltage_kv=torch.tensor(300.0),
-        spherical_aberration_mm=torch.tensor(2.7),
-    )
-
-    assert result.shape == (10, 10)
-    assert torch.all(torch.isfinite(result))
+    coma = 0.1 * torch.cos(theta) + 0.2 * torch.sin(theta)
+    trefoil = 0.3 * torch.cos(3 * theta) + 0.4 * torch.sin(3 * theta)
+    assert torch.allclose(result, rho**3 * (coma + trefoil), atol=1e-6)
 
 
 def test_apply_odd_zernikes_invalid():
@@ -229,27 +142,25 @@ def test_apply_odd_zernikes_invalid():
 
 
 def test_apply_even_zernikes():
-    """Test applying even Zernike coefficients."""
-    even_zernikes = {
-        "Z44c": 0.1,  # plain float
-        "Z44s": 0.2,  # plain float
-        "Z60": 0.3,  # plain float
-    }
-    total_phase_shift = torch.ones((10, 10)) * 0.5
-    rho = torch.ones((10, 10)) * 0.5
-    theta = torch.linspace(0, 2 * torch.pi, 100).reshape(10, 10)
-
+    """Each even coefficient, a float or a tensor, adds its own polynomial."""
+    rho = torch.linspace(0, 1, 10)[:, None].expand(10, 10)
+    theta = torch.linspace(0, 2 * torch.pi, 10).expand(10, 10)
     result = apply_even_zernikes(
-        even_zernikes=even_zernikes,
-        total_phase_shift=total_phase_shift,
+        even_zernikes={
+            "Z42c": torch.tensor(0.1),
+            "Z42s": 0.2,
+            "Z44c": 0.3,
+            "Z44s": torch.tensor(0.4),
+            "Z60": 0.5,
+        },
+        total_phase_shift=torch.full((10, 10), 0.6),
         rho=rho,
         theta=theta,
     )
-
-    assert result.shape == (10, 10)
-    assert torch.all(torch.isfinite(result))
-    # Result should be different from input
-    assert not torch.allclose(result, total_phase_shift)
+    two_fold = 0.1 * torch.cos(2 * theta) + 0.2 * torch.sin(2 * theta)
+    four_fold = 0.3 * torch.cos(4 * theta) + 0.4 * torch.sin(4 * theta)
+    expected = 0.6 + rho**4 * (two_fold + four_fold) + 0.5 * rho**6
+    assert torch.allclose(result, expected, atol=1e-6)
 
 
 def test_apply_even_zernikes_invalid():
@@ -260,70 +171,6 @@ def test_apply_even_zernikes_invalid():
     theta = torch.linspace(0, 2 * torch.pi, 100).reshape(10, 10)
 
     with pytest.raises(ValueError, match="Unknown even Zernike"):
-        apply_even_zernikes(
-            even_zernikes=even_zernikes,
-            total_phase_shift=total_phase_shift,
-            rho=rho,
-            theta=theta,
-        )
-
-
-def test_apply_even_zernikes_tensor_coeffs():
-    """Test applying even Zernike coefficients with tensor values."""
-    even_zernikes = {
-        "Z44c": torch.tensor(0.1),
-        "Z44s": torch.tensor(0.2),
-        "Z60": torch.tensor(0.3),
-    }
-    total_phase_shift = torch.ones((10, 10)) * 0.5
-    rho = torch.ones((10, 10)) * 0.5
-    theta = torch.linspace(0, 2 * torch.pi, 100).reshape(10, 10)
-
-    result = apply_even_zernikes(
-        even_zernikes=even_zernikes,
-        total_phase_shift=total_phase_shift,
-        rho=rho,
-        theta=theta,
-    )
-
-    assert result.shape == (10, 10)
-    assert torch.all(torch.isfinite(result))
-    # Result should be different from input
-    assert not torch.allclose(result, total_phase_shift)
-
-
-def test_apply_even_zernikes_mixed_coeffs():
-    """Test applying even Zernike coefficients with mixed float and tensor values."""
-    even_zernikes = {
-        "Z44c": 0.1,  # float
-        "Z44s": torch.tensor(0.2),  # tensor
-        "Z60": 0.3,  # float
-    }
-    total_phase_shift = torch.ones((10, 10)) * 0.5
-    rho = torch.ones((10, 10)) * 0.5
-    theta = torch.linspace(0, 2 * torch.pi, 100).reshape(10, 10)
-
-    result = apply_even_zernikes(
-        even_zernikes=even_zernikes,
-        total_phase_shift=total_phase_shift,
-        rho=rho,
-        theta=theta,
-    )
-
-    assert result.shape == (10, 10)
-    assert torch.all(torch.isfinite(result))
-
-
-def test_apply_even_zernikes_type_error():
-    """Test applying even Zernike coefficients with invalid type raises TypeError."""
-    even_zernikes = {"Z44c": "invalid"}  # string instead of float/tensor
-    total_phase_shift = torch.ones((10, 10)) * 0.5
-    rho = torch.ones((10, 10)) * 0.5
-    theta = torch.linspace(0, 2 * torch.pi, 100).reshape(10, 10)
-
-    with pytest.raises(
-        TypeError, match=r"Zernike coefficient must be float or torch\.Tensor"
-    ):
         apply_even_zernikes(
             even_zernikes=even_zernikes,
             total_phase_shift=total_phase_shift,
@@ -347,48 +194,6 @@ def test_apply_odd_zernikes_none():
 
     assert result.shape == (10, 10)
     assert torch.allclose(result, torch.zeros_like(rho))
-
-
-def test_apply_odd_zernikes_float_coeffs():
-    """Test applying odd Zernike coefficients with float values."""
-    odd_zernikes = {
-        "Z31c": 0.1,  # plain float
-        "Z31s": 0.2,  # plain float
-    }
-    rho = torch.ones((10, 10)) * 0.5
-    theta = torch.linspace(0, 2 * torch.pi, 100).reshape(10, 10)
-
-    result = apply_odd_zernikes(
-        odd_zernikes=odd_zernikes,
-        rho=rho,
-        theta=theta,
-        voltage_kv=torch.tensor(300.0),
-        spherical_aberration_mm=torch.tensor(2.7),
-    )
-
-    assert result.shape == (10, 10)
-    assert torch.all(torch.isfinite(result))
-
-
-def test_apply_odd_zernikes_mixed_coeffs():
-    """Test applying odd Zernike coefficients with mixed float and tensor values."""
-    odd_zernikes = {
-        "Z31c": 0.1,  # float
-        "Z31s": torch.tensor(0.2),  # tensor
-    }
-    rho = torch.ones((10, 10)) * 0.5
-    theta = torch.linspace(0, 2 * torch.pi, 100).reshape(10, 10)
-
-    result = apply_odd_zernikes(
-        odd_zernikes=odd_zernikes,
-        rho=rho,
-        theta=theta,
-        voltage_kv=torch.tensor(300.0),
-        spherical_aberration_mm=torch.tensor(2.7),
-    )
-
-    assert result.shape == (10, 10)
-    assert torch.all(torch.isfinite(result))
 
 
 def test_apply_odd_zernikes_with_beam_tilt():
@@ -430,29 +235,6 @@ def test_apply_odd_zernikes_type_error():
         )
 
 
-def test_resolve_odd_zernikes_with_trefoil():
-    """Test resolve_odd_zernikes with trefoil coefficients (Z33c, Z33s)."""
-    odd_zernike_coeffs = {
-        "Z33c": torch.tensor(0.1),
-        "Z33s": torch.tensor(0.2),
-    }
-    voltage_kv = torch.tensor(300.0)
-    spherical_aberration_mm = torch.tensor(2.7)
-
-    result = resolve_odd_zernikes(
-        beam_tilt_mrad=None,
-        odd_zernike_coeffs=odd_zernike_coeffs,
-        voltage_kv=voltage_kv,
-        spherical_aberration_mm=spherical_aberration_mm,
-    )
-
-    assert isinstance(result, dict)
-    assert "Z33c" in result
-    assert "Z33s" in result
-    assert result["Z33c"] == odd_zernike_coeffs["Z33c"]
-    assert result["Z33s"] == odd_zernike_coeffs["Z33s"]
-
-
 def test_resolve_odd_zernikes_beam_tilt_with_trefoil():
     """Test resolve_odd_zernikes with beam tilt and trefoil coefficients."""
     beam_tilt_mrad = torch.tensor([[1.0, 2.0]])
@@ -480,26 +262,24 @@ def test_resolve_odd_zernikes_beam_tilt_with_trefoil():
     assert result["Z33s"] == odd_zernike_coeffs["Z33s"]
 
 
-def test_beam_tilt_to_zernike_coeffs_broadcasting():
-    """Test beam_tilt_to_zernike_coeffs with different tensor shapes."""
-    # Test with batched beam tilt
-    beam_tilt_mrad = torch.tensor([[1.0, 2.0], [0.5, 1.5]])
-    voltage_kv = torch.tensor(300.0)
-    spherical_aberration_mm = torch.tensor(2.7)
-
+def test_beam_tilt_to_zernike_coeffs():
+    """Tilts (x, y) give 2 pi Cs lambda^2 tilt as (Z31c, Z31s), for each image."""
     result = beam_tilt_to_zernike_coeffs(
-        beam_tilt_mrad=beam_tilt_mrad,
-        voltage_kv=voltage_kv,
-        spherical_aberration_mm=spherical_aberration_mm,
+        beam_tilt_mrad=torch.tensor([[1.0, 2.0], [0.5, -1.5]]),
+        voltage_kv=torch.tensor(300.0),
+        spherical_aberration_mm=torch.tensor(2.7),
     )
-
-    assert isinstance(result, dict)
-    assert "Z31c" in result
-    assert "Z31s" in result
-    assert result["Z31c"].shape == (2,)
-    assert result["Z31s"].shape == (2,)
-    assert torch.all(torch.isfinite(result["Z31c"]))
-    assert torch.all(torch.isfinite(result["Z31s"]))
+    wavelength = 0.0196875  # Angstrom, at 300 kV
+    per_mrad = 2 * torch.pi * 2.7e7 * wavelength**2 * 1e-3
+    torch.testing.assert_close(
+        result,
+        {
+            "Z31c": per_mrad * torch.tensor([1.0, 0.5]),
+            "Z31s": per_mrad * torch.tensor([2.0, -1.5]),
+        },
+        rtol=1e-4,
+        atol=0,
+    )
 
 
 def test_zernike_phase_is_grid_independent():
@@ -587,25 +367,6 @@ def test_odd_zernike_matches_relion_convention():
     expected = z33c * k_physical**3 * torch.cos(3 * torch.atan2(ky, kx))
 
     assert torch.allclose(phase, expected, atol=1e-4)
-
-
-def test_apply_even_zernikes_secondary_astigmatism():
-    """Z42c/Z42s share the Z44 radial form with cos/sin(2*theta)."""
-    even_zernikes = {"Z42c": torch.tensor(0.1), "Z42s": torch.tensor(0.2)}
-    total_phase_shift = torch.zeros((10, 10))
-    rho = torch.full((10, 10), 0.5)
-    theta = torch.linspace(0, 2 * torch.pi, 100).reshape(10, 10)
-
-    result = apply_even_zernikes(
-        even_zernikes=even_zernikes,
-        total_phase_shift=total_phase_shift,
-        rho=rho,
-        theta=theta,
-    )
-    expected = 0.1 * rho**4 * torch.cos(2 * theta) + 0.2 * rho**4 * torch.sin(2 * theta)
-
-    assert torch.allclose(result, expected)
-    assert torch.all(torch.isfinite(result))
 
 
 def test_apply_odd_zernikes_per_image_coefficients():

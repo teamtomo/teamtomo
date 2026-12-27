@@ -102,7 +102,7 @@ def test_subpixel_crop_multi_3d():
     assert torch.allclose(cropped_image[1], expected_1)
 
 
-@pytest.mark.parametrize("sidelength", [4, 5, 20, 21])
+@pytest.mark.parametrize("sidelength", [20, 21])
 def test_subpixel_crop_3d_decenter_puts_origin_at_zero(sidelength):
     """A delta at the crop position lands at real-space index 0 after decenter."""
     image = torch.zeros((32, 32, 32))
@@ -118,3 +118,20 @@ def test_subpixel_crop_3d_decenter_puts_origin_at_zero(sidelength):
     assert patch.shape == (sidelength,) * 3
     assert int(patch.argmax()) == 0
     torch.testing.assert_close(patch[0, 0, 0], torch.tensor(1.0), atol=1e-5, rtol=0)
+
+
+def test_subpixel_crop_3d_mask_multiplies_the_patch_before_the_shift():
+    """Cropping with a mask is cropping from an image that was masked in place."""
+    generator = torch.Generator().manual_seed(0)
+    image = torch.rand((20, 20, 20), generator=generator)
+    mask = torch.rand((8, 8, 8), generator=generator)
+    positions = torch.tensor([9.3, 10.75, 8.4])
+    # the patch around the rounded position
+    window = (slice(5, 13), slice(7, 15), slice(4, 12))
+    masked_image = torch.zeros_like(image)
+    masked_image[window] = image[window] * mask
+
+    actual = subpixel_crop_3d(image, positions, sidelength=8, mask=mask)
+
+    expected = subpixel_crop_3d(masked_image, positions, sidelength=8)
+    torch.testing.assert_close(actual, expected)

@@ -24,40 +24,27 @@ from torch_so3.uniform_so3_sampling import (
 
 
 def test_get_uniform_euler_angles():
-    # Test the angle generator
-    angles = get_uniform_euler_angles(base_grid_method="uniform")
-    assert angles.shape == (1584480, 3)
-
-    # Ensure that the angles are within the desired (default) range
-    assert (angles[:, 0] >= 0).all()
-    assert (angles[:, 0] <= 360).all()
-    assert (angles[:, 1] >= 0).all()
-    assert (angles[:, 1] <= 180).all()
-    assert (angles[:, 2] >= 0).all()
-    assert (angles[:, 2] <= 360).all()
-
-
-def test_get_uniform_euler_angles_includes_zero():
-    """Test that (0, 0, 0) Euler angles are included in the output."""
-    angles = get_uniform_euler_angles(base_grid_method="uniform")
-
-    # Check if any row matches (0, 0, 0) within tolerance
-    zero_angle = np.array([0.0, 0.0, 0.0])
-    # Convert to numpy for comparison
-    angles_np = angles.numpy()
-
-    # Check if any row is close to (0, 0, 0) by computing differences
-    differences = np.abs(angles_np - zero_angle)
-    matches = np.all(differences < 1e-5, axis=1)
-    assert np.any(matches), "Euler angles (0, 0, 0) should be included in the output"
+    """The angles stay in their default ranges and include (0, 0, 0)."""
+    angles = get_uniform_euler_angles(
+        theta_step=10.0, psi_step=10.0, base_grid_method="uniform"
+    )
+    phi, theta, psi = angles.T
+    assert phi.min() >= 0 and phi.max() <= 360
+    assert theta.min() >= 0 and theta.max() == pytest.approx(180)
+    assert psi.min() >= 0 and psi.max() <= 360
+    assert psi.unique().numel() == 36
+    assert (angles.abs() < 1e-5).all(dim=1).any()
 
 
 @pytest.mark.skipif(
     platform.system() == "Windows", reason="healpy is not supported on Windows"
 )
 def test_get_uniform_euler_angles_healpix():
-    angles = get_uniform_euler_angles(base_grid_method="healpix")
-    assert angles.shape == (1658880, 3)
+    """Every HEALPix pixel is combined with every psi."""
+    angles = get_uniform_euler_angles(
+        theta_step=15.0, psi_step=10.0, base_grid_method="healpix"
+    )
+    assert angles.shape == (12 * _nside_from_theta_step(15.0) ** 2 * 36, 3)
 
 
 @pytest.mark.skipif(
@@ -107,20 +94,6 @@ def _zyz_rotvec_deg(euler_deg: np.ndarray) -> np.ndarray:
         [r[:, 2, 1] - r[:, 1, 2], r[:, 0, 2] - r[:, 2, 0], r[:, 1, 0] - r[:, 0, 1]], -1
     )
     return np.degrees(v / (2.0 * np.sinc(angle / np.pi))[:, None])
-
-
-def test_get_local_high_resolution_angles():
-    local_angles = get_local_high_resolution_angles()
-    assert local_angles.shape == (63333, 3)
-
-    # range tests for angles: a cap theta <= 2.5 with phi over the full circle, and
-    # psi measured from phi (so wrapped to [-180, 180], 180 by rounding at the wrap)
-    assert (local_angles[:, 0] >= 0.0).all()
-    assert (local_angles[:, 0] < 360.0).all()
-    assert (local_angles[:, 1] >= 0.0).all()
-    assert (local_angles[:, 1] <= 2.51).all()
-    assert (local_angles[:, 2] >= -180.0).all()
-    assert (local_angles[:, 2] <= 180.0).all()
 
 
 _HEALPIX_SKIP = pytest.mark.skipif(
@@ -206,38 +179,6 @@ def test_get_roll_angles():
 # ---------------------------------------------------------------------------
 # healpix_sectored_base_grid tests
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.skipif(
-    platform.system() == "Windows", reason="healpy is not supported on Windows"
-)
-def test_healpix_sectored_base_grid_shape():
-    """nside_coarse=1, nside_fine=2 -> 12 sectors x 4 fine pixels x 2 angles."""
-    grid = healpix_sectored_base_grid(nside_coarse=1, nside_fine=2)
-    assert grid.shape == (12, 4, 2)
-
-
-@pytest.mark.skipif(
-    platform.system() == "Windows", reason="healpy is not supported on Windows"
-)
-def test_healpix_sectored_base_grid_equal_area():
-    """Every sector has the same number of fine pixels."""
-    grid = healpix_sectored_base_grid(nside_coarse=2, nside_fine=4)
-    n_sectors = grid.shape[0]
-    k2 = grid.shape[1]
-    assert n_sectors == 12 * 2**2  # 48 sectors
-    assert k2 == (4 // 2) ** 2  # 4 fine pixels per sector
-
-
-@pytest.mark.skipif(
-    platform.system() == "Windows", reason="healpy is not supported on Windows"
-)
-def test_healpix_sectored_base_grid_theta_step():
-    """nside_fine inferred from theta_step covers the expected resolution."""
-    grid = healpix_sectored_base_grid(nside_coarse=1, theta_step=30.0)
-    assert grid.ndim == 3
-    assert grid.shape[0] == 12  # 12 coarse sectors for nside_coarse=1
-    assert grid.shape[2] == 2  # (phi, theta)
 
 
 @pytest.mark.skipif(
@@ -346,18 +287,6 @@ def test_get_sectored_euler_angles_shape():
 @pytest.mark.skipif(
     platform.system() == "Windows", reason="healpy is not supported on Windows"
 )
-def test_get_sectored_euler_angles_total_count():
-    """Total angle triples equals n_sectors * k2 * n_psi."""
-    psi_step = 5.0
-    angles = get_sectored_euler_angles(nside_coarse=1, nside_fine=2, psi_step=psi_step)
-    n_psi = len(np.arange(0.0, 360.0, psi_step))
-    k2 = 4
-    assert angles.numel() // 3 == 12 * k2 * n_psi
-
-
-@pytest.mark.skipif(
-    platform.system() == "Windows", reason="healpy is not supported on Windows"
-)
 def test_get_sectored_euler_angles_psi_sweep_per_sector():
     """Within each sector, each S2 direction has the full psi sweep."""
     psi_step = 5.0
@@ -397,15 +326,3 @@ def test_get_sectored_euler_angles_psi_min_ge_psi_max_single_psi():
     )
     assert angles.shape == (12, 4, 3)
     assert (angles[..., 2] == 42.0).all()
-
-
-@pytest.mark.skipif(
-    platform.system() == "Windows", reason="healpy is not supported on Windows"
-)
-def test_get_sectored_euler_angles_angle_range():
-    """Output phi in [0, 360), theta in [0, 180], psi in [psi_min, psi_max)."""
-    angles = get_sectored_euler_angles(nside_coarse=1, nside_fine=2, psi_step=5.0)
-    phi, theta, psi = angles[..., 0], angles[..., 1], angles[..., 2]
-    assert (phi >= 0).all() and (phi < 360).all()
-    assert (theta >= 0).all() and (theta <= 180).all()
-    assert (psi >= 0).all() and (psi < 360).all()

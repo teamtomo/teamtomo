@@ -16,7 +16,6 @@ def test_read(
     example_slicer_angle_files = [slicer_angle_model_file]
     expected_contour_columns = ["object_id", "contour_id", "x", "y", "z"]
     expected_slicer_angle_columns = [
-        "object_id",
         "slicer_angle_id",
         "time",
         "x_rot",
@@ -31,14 +30,12 @@ def test_read(
     for file in example_contour_files:
         contour_df = imodmodel.read(file)
         assert isinstance(contour_df, pd.DataFrame)
-        assert all(col in expected_contour_columns for col in contour_df.columns)
+        assert list(contour_df.columns) == expected_contour_columns
 
     for file in example_slicer_angle_files:
         slicer_angle_df = imodmodel.read(file, annotation="slicer_angles")
         assert isinstance(slicer_angle_df, pd.DataFrame)
-        assert all(
-            col in expected_slicer_angle_columns for col in slicer_angle_df.columns
-        )
+        assert list(slicer_angle_df.columns) == expected_slicer_angle_columns
 
 
 def test_no_slicer_angles(two_contour_model_file):

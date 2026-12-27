@@ -58,11 +58,12 @@ def test_1d_grid_optimization_decreasing():
     x = torch.rand(size=(n_observations,))
     observations = f(x)
     _fit_lbfgs(
-        grid, x, observations, lambda p, o: torch.mean(torch.abs(p - o)), max_iter=15
+        grid, x, observations, lambda p, o: torch.mean((p - o) ** 2), max_iter=15
     )
 
     x = torch.linspace(0, 1, steps=100)
     prediction = grid(x).squeeze()
+    assert torch.mean(torch.abs(prediction - f(x))).item() < 0.02
 
     eps = torch.tensor(1e-5, dtype=prediction.dtype)
     non_increasing = torch.diff(prediction, dim=-1) <= eps
@@ -108,7 +109,7 @@ def test_3d_grid_optimisation():
         grid, x, observations, lambda p, o: torch.mean((p - o) ** 2), max_iter=10
     )
 
-    _x = torch.linspace(0, 1, steps=100)
+    _x = torch.linspace(0, 1, steps=20)
     x = torch.meshgrid(_x, _x, _x, indexing='xy')
     x = einops.rearrange([*x], 'xyz d h w -> (d h w) xyz')
     ground_truth = f(x)

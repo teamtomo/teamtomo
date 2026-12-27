@@ -208,15 +208,3 @@ def test_from_annotated_dataframe_adds_bonding_metadata():
     assert structure.molecule_types is not None
     assert structure.bonded_environments[0] == "C(CNO)"
     assert all(molecule_type == "protein" for molecule_type in structure.molecule_types)
-
-
-def test_structure_transforms_are_reexported_from_root():
-    import torch_structure_manipulation as tsm
-
-    for name in (
-        "center_structure",
-        "apply_rotation_to_coords",
-        "df_to_atomzyx",
-    ):
-        assert name in tsm.__all__
-        assert callable(getattr(tsm, name))

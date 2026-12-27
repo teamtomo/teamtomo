@@ -25,7 +25,9 @@ class TiltImageAlignmentParameters(BaseModel):
     Attributes
     ----------
     sec : int
-        Zero-indexed position in the final aligned stack (excludes dark frames).
+        Image number. Depending on the AreTomo version it counts the images of the
+        raw tilt stack, from 1 (AreTomo3 2.0.7 and later) or from 0 (AreTomo2), or
+        only the kept images, from 0 (AreTomo3 1.0.10 to 2.0.6).
     rot : float
         Rotation angle of the tilt axis relative to Y-axis (degrees).
     gmag : float

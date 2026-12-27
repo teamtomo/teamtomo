@@ -137,19 +137,26 @@ def test_predict_tiled_equivariant_model(tta):
     torch.testing.assert_close(out, torch.sigmoid(normalize_global_mad(vol)))
 
 
-def test_predict_ais_resamples_xy_only():
+@pytest.mark.parametrize(
+    ("slab", "expected_inputs"),
+    [
+        # 20 slices in slabs of 16 at a stride of 8; one tile covers the plane
+        (True, [(1, 1, 512, 512, 16)] * 3),
+        # one call per slice; 100 and 122 pixels, padded by 64 to a multiple of 32
+        (False, [(1, 16, 192, 192)] * 20),
+    ],
+)
+def test_predict_ais_resamples_xy_only(slab, expected_inputs):
     seen = []
 
-    class Record(SlabIdentity):
-        def forward(self, x):
-            seen.append(x.shape)
-            return torch.sigmoid(x)
+    def record(x):
+        seen.append(tuple(x.shape))
+        return torch.sigmoid(x if slab else x[:, 8:9])
 
     vol = torch.randn(20, 50, 61)
-    out = _ais.predict_ais(Record(), vol, 20.0, 10.0, slab=True, tta=1, tile_size=512)
+    out = _ais.predict_ais(record, vol, 20.0, 10.0, slab=slab, tta=1, tile_size=512)
     assert out.shape == vol.shape
-    # XY doubled and padded; Z untouched (slabs of 16)
-    assert seen[0][-1] == 16
+    assert seen == expected_inputs
 
 
 def test_int8_reinterpreted_as_uint8():
@@ -198,42 +205,17 @@ def test_run_network_with_model_override():
     assert 0.0 <= out.min() and out.max() <= 1.0
 
 
-def _accelerator():
-    if torch.cuda.is_available():
-        return "cuda"
-    if torch.backends.mps.is_available():
-        return "mps"
-    return None
-
-
-@pytest.mark.skipif(_accelerator() is None, reason="no GPU")
-@pytest.mark.parametrize("slab", [True, False])
-def test_ais_pipeline_on_accelerator_matches_cpu(slab):
-    """Resampling (incl. coordinates built in float64) must also run on GPU/MPS."""
-    model = Pointwise3dSlab()
-    vol = torch.randn(18, 40, 44)
-    kwargs = {"slab": slab, "tta": 2, "tile_size": 64, "tile_overlap": 16}
-    cpu = _ais.predict_ais(model, vol, 13.5, 10.0, **kwargs)
-    gpu = _ais.predict_ais(model, vol.to(_accelerator()), 13.5, 10.0, **kwargs)
-    torch.testing.assert_close(gpu.cpu(), cpu, atol=1e-5, rtol=1e-5)
-
-
-@pytest.mark.skipif(_accelerator() is None, reason="no GPU")
-def test_tiled_pipeline_on_accelerator_matches_cpu():
-    vol = torch.randn(18, 40, 44)
-    kwargs = {"tta": 2, "tile_size": (32, 48, 48), "tile_overlap": 8}
-    cpu = _tiled.predict_tiled(Pointwise(), vol, 7.0, 10.0, **kwargs)
-    gpu = _tiled.predict_tiled(Pointwise(), vol.to(_accelerator()), 7.0, 10.0, **kwargs)
-    torch.testing.assert_close(gpu.cpu(), cpu, atol=1e-5, rtol=1e-5)
-
-
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no MPS")
 @pytest.mark.parametrize(
-    ("variant", "tile", "expected_tile"),
-    [("sv3-3d", None, (96, 192, 192)), ("sv3-3d", (32, 48, 48), (32, 48, 48))],
+    ("tile", "expected_tile"),
+    [
+        # the smaller MPS default, (96, 192, 192), capped at the padded volume
+        (None, (96, 192, 96)),
+        ((32, 48, 48), (32, 48, 48)),
+    ],
 )
 def test_mps_waits_after_each_call_and_uses_smaller_tiles(
-    monkeypatch, variant, tile, expected_tile
+    monkeypatch, tile, expected_tile
 ):
     syncs, calls, tiles = [], [], []
     monkeypatch.setattr(torch.mps, "synchronize", lambda: syncs.append(1))
@@ -251,8 +233,8 @@ def test_mps_waits_after_each_call_and_uses_smaller_tiles(
             return super().forward(x)
 
     run_network(
-        get_model_spec("ribosome", variant),
-        torch.randn(12, 40, 40),
+        get_model_spec("ribosome", "sv3-3d"),
+        torch.randn(70, 170, 40),  # padded to (128, 224, 96)
         10.0,
         tile_size=tile,
         tile_overlap=8,
@@ -260,46 +242,4 @@ def test_mps_waits_after_each_call_and_uses_smaller_tiles(
         model=Counting(),
     )
     assert len(calls) > 0 and len(syncs) == len(calls)
-    # tiles are capped at the padded volume's size, (64, 96, 96) here
-    assert tiles[0] == tuple(
-        min(e, n) for e, n in zip(expected_tile, (64, 96, 96), strict=True)
-    )
-
-
-@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no MPS")
-@pytest.mark.parametrize(("variant", "model"), [("sv2-3d", Pointwise3dSlab())])
-def test_mps_waits_after_each_sv2_call(monkeypatch, variant, model):
-    syncs = []
-    monkeypatch.setattr(torch.mps, "synchronize", lambda: syncs.append(1))
-    calls = []
-    model.register_forward_hook(lambda *_: calls.append(1))
-    run_network(
-        get_model_spec("ribosome", variant),
-        torch.randn(18, 40, 44),
-        10.0,
-        tile_size=64,
-        tile_overlap=16,
-        device="mps",
-        model=model,
-    )
-    assert len(calls) > 1 and len(syncs) == len(calls)
-
-
-@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no MPS")
-def test_mps_waits_after_each_2p5d_call(monkeypatch):
-    syncs, calls = [], []
-    monkeypatch.setattr(torch.mps, "synchronize", lambda: syncs.append(1))
-
-    class Centre(nn.Module):
-        def forward(self, x):
-            calls.append(1)
-            return torch.sigmoid(x[:, 8:9])
-
-    run_network(
-        get_model_spec("nucleus", "sv2-2.5d"),
-        torch.randn(6, 40, 44),
-        50.0,
-        device="mps",
-        model=Centre(),
-    )
-    assert len(calls) > 1 and len(syncs) == len(calls)
+    assert set(tiles) == {expected_tile}

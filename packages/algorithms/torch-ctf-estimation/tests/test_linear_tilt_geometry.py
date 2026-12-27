@@ -87,7 +87,7 @@ def test_estimate_ctf_reports_axis_perpendicular_to_gradient():
         defocus_grid_resolution=(1, 2, 2),
         frequency_fit_range_angstroms=(30.0, 5.0),
         defocus_range_microns=(0.5, 3.0),
-        patch_sidelength=128,
+        patch_sidelength_angstroms=384.0,
         defocus_model="linear",
     )
     _mean_ps, _result1d, result2d = estimate_ctf(

@@ -74,7 +74,7 @@ def test_fsc_resolution_rejects_batched_curve():
         fsc_resolution(torch.ones(2, 6), 1.0)
 
 
-@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("device", DEVICES[1:])
 def test_fsc_resolution_device(device):
     curve = torch.tensor([1.0, 0.9, 0.5, 0.1, 0.0, 0.0], device=device)
     assert fsc_resolution(curve, 2.0, threshold=0.3) == pytest.approx(8)

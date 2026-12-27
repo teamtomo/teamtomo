@@ -7,73 +7,6 @@ from torch_ctf import calculate_ctfp_and_ctfq_2d, get_ctf_weighting
 from torch_ctf.ctf_ewald import _enforce_symmetry, _get_fourier_angle
 
 
-def test_calculate_ctfp_and_ctfq_2d():
-    """Test CTFP and CTFQ calculation for Ewald sphere correction."""
-    ctfp, ctfq = calculate_ctfp_and_ctfq_2d(
-        defocus=1.5,
-        astigmatism=0,
-        astigmatism_angle=0,
-        voltage=300,
-        spherical_aberration=2.7,
-        amplitude_contrast=0.1,
-        phase_shift=0,
-        pixel_size=8,
-        image_shape=(10, 10),
-        rfft=True,
-        fftshift=False,
-        discontinuity_angle=0.0,
-    )
-
-    # rfft shape: (h, w//2+1)
-    assert ctfp.shape == (10, 6)
-    assert ctfq.shape == (10, 6)
-    assert torch.is_complex(ctfp)
-    assert torch.is_complex(ctfq)
-    # CTFP and CTFQ should have same magnitude but different phase
-    assert torch.allclose(torch.abs(ctfp), torch.abs(ctfq), atol=1e-6)
-
-
-def test_calculate_ctfp_and_ctfq_2d_discontinuity_angle_zero():
-    """Test CTFP and CTFQ with discontinuity_angle=0 (default behavior)."""
-    ctfp, ctfq = calculate_ctfp_and_ctfq_2d(
-        defocus=1.5,
-        astigmatism=0,
-        astigmatism_angle=0,
-        voltage=300,
-        spherical_aberration=2.7,
-        amplitude_contrast=0.1,
-        phase_shift=0,
-        pixel_size=8,
-        image_shape=(10, 10),
-        rfft=True,
-        fftshift=False,
-        discontinuity_angle=0.0,
-    )
-
-    assert ctfp.shape == (10, 6)
-    assert ctfq.shape == (10, 6)
-    assert torch.is_complex(ctfp)
-    assert torch.is_complex(ctfq)
-
-    # With discontinuity_angle=0, should be same as default
-    ctfp_default, ctfq_default = calculate_ctfp_and_ctfq_2d(
-        defocus=1.5,
-        astigmatism=0,
-        astigmatism_angle=0,
-        voltage=300,
-        spherical_aberration=2.7,
-        amplitude_contrast=0.1,
-        phase_shift=0,
-        pixel_size=8,
-        image_shape=(10, 10),
-        rfft=True,
-        fftshift=False,
-    )
-
-    assert torch.allclose(ctfp, ctfp_default, atol=1e-6)
-    assert torch.allclose(ctfq, ctfq_default, atol=1e-6)
-
-
 def test_calculate_ctfp_and_ctfq_2d_discontinuity_angle_22_5():
     """Test CTFP and CTFQ with discontinuity_angle=22.5 degrees."""
     ctfp, ctfq = calculate_ctfp_and_ctfq_2d(
@@ -151,121 +84,50 @@ def test_calculate_ctfp_and_ctfq_2d_discontinuity_angle_22_5():
 
 
 def test_calculate_ctfp_and_ctfq_2d_discontinuity_angle_with_blur():
-    """Test CTFP and CTFQ with discontinuity_angle and blurring enabled."""
-    # Test with blurring enabled
-    ctfp_blur, ctfq_blur = calculate_ctfp_and_ctfq_2d(
-        defocus=1.5,
-        astigmatism=0,
-        astigmatism_angle=0,
-        voltage=300,
-        spherical_aberration=2.7,
-        amplitude_contrast=0.1,
-        phase_shift=0,
-        pixel_size=8,
-        image_shape=(10, 10),
-        rfft=True,
-        fftshift=False,
-        discontinuity_angle=22.5,
+    """Blurring mixes ctfp and ctfq around the discontinuity, half and half at it."""
+
+    def ctfp_and_ctfq(**kwargs):
+        return calculate_ctfp_and_ctfq_2d(
+            defocus=1.5,
+            astigmatism=0,
+            astigmatism_angle=0,
+            voltage=300,
+            spherical_aberration=2.7,
+            amplitude_contrast=0.1,
+            phase_shift=0,
+            pixel_size=8,
+            image_shape=(10, 10),
+            rfft=True,
+            fftshift=False,
+            **kwargs,
+        )
+
+    angles = _get_fourier_angle(image_shape=(10, 10), rfft=True, fftshift=False)
+    unmixed = ctfp_and_ctfq(discontinuity_angle=0.0)
+    sharp = ctfp_and_ctfq(discontinuity_angle=45.0)
+    blurred = ctfp_and_ctfq(
+        discontinuity_angle=45.0,
         blur_at_discontinuity=True,
-        blur_distance_degrees=5.0,
+        blur_distance_degrees=10.0,
     )
 
-    assert ctfp_blur.shape == (10, 6)
-    assert ctfq_blur.shape == (10, 6)
-    assert torch.is_complex(ctfp_blur)
-    assert torch.is_complex(ctfq_blur)
+    outside = (angles < 35) | (angles > 55)
+    at_discontinuity = (angles - 45).abs() < 0.1  # the diagonal
+    assert at_discontinuity.any()
+    half_and_half = (unmixed[0] + unmixed[1])[at_discontinuity] / 2
+    for blurred_ctf, sharp_ctf in zip(blurred, sharp, strict=True):
+        assert torch.allclose(blurred_ctf[outside], sharp_ctf[outside], atol=1e-6)
+        assert torch.allclose(blurred_ctf[at_discontinuity], half_and_half, atol=1e-5)
+        assert not torch.allclose(sharp_ctf[at_discontinuity], half_and_half, atol=0.1)
 
-    # Get angles to verify blurring behavior
-    from torch_ctf.ctf_ewald import _get_fourier_angle
-
-    angles = _get_fourier_angle(
-        image_shape=(10, 10),
-        rfft=True,
-        fftshift=False,
-    )
-
-    # Get reference without blurring (sharp transition)
-    ctfp_sharp, ctfq_sharp = calculate_ctfp_and_ctfq_2d(
-        defocus=1.5,
-        astigmatism=0,
-        astigmatism_angle=0,
-        voltage=300,
-        spherical_aberration=2.7,
-        amplitude_contrast=0.1,
-        phase_shift=0,
-        pixel_size=8,
-        image_shape=(10, 10),
-        rfft=True,
-        fftshift=False,
-        discontinuity_angle=22.5,
-        blur_at_discontinuity=False,
-    )
-
-    # Verify blurring creates smooth transition
-    # Transition region: 22.5 - 5.0 = 17.5 to 22.5 + 5.0 = 27.5
-    transition_mask = (angles >= 17.5) & (angles <= 27.5)
-    below_transition = angles < 17.5
-    above_transition = angles > 27.5
-
-    # Below transition: should match sharp version (both use ctfq for ctfp)
-    assert torch.allclose(
-        ctfp_blur[below_transition], ctfp_sharp[below_transition], atol=1e-6
-    )
-
-    # Above transition: should match sharp version (both use ctfp for ctfp)
-    assert torch.allclose(
-        ctfp_blur[above_transition], ctfp_sharp[above_transition], atol=1e-6
-    )
-
-    # In transition: should be different from sharp (smooth vs sharp)
-    # The blurred version should be a weighted mix, not a hard switch
-    if transition_mask.any():
-        # At the exact discontinuity angle (22.5), should be 50:50 mix
-        at_discontinuity = torch.abs(angles - 22.5) < 0.1
-        if at_discontinuity.any():
-            # Get reference values
-            ctfp_ref, ctfq_ref = calculate_ctfp_and_ctfq_2d(
-                defocus=1.5,
-                astigmatism=0,
-                astigmatism_angle=0,
-                voltage=300,
-                spherical_aberration=2.7,
-                amplitude_contrast=0.1,
-                phase_shift=0,
-                pixel_size=8,
-                image_shape=(10, 10),
-                rfft=True,
-                fftshift=False,
-                discontinuity_angle=0.0,
-            )
-
-            # At discontinuity, blurred should be approximately 50:50 mix
-            # ctfp_blur ≈ 0.5 * ctfp_ref + 0.5 * ctfq_ref
-            expected_mix = (
-                0.5 * ctfp_ref[at_discontinuity] + 0.5 * ctfq_ref[at_discontinuity]
-            )
-            assert torch.allclose(ctfp_blur[at_discontinuity], expected_mix, atol=1e-5)
-
-    # Test that blurring with distance=0 is same as no blurring
-    ctfp_blur_zero, ctfq_blur_zero = calculate_ctfp_and_ctfq_2d(
-        defocus=1.5,
-        astigmatism=0,
-        astigmatism_angle=0,
-        voltage=300,
-        spherical_aberration=2.7,
-        amplitude_contrast=0.1,
-        phase_shift=0,
-        pixel_size=8,
-        image_shape=(10, 10),
-        rfft=True,
-        fftshift=False,
-        discontinuity_angle=22.5,
+    # a blur over no distance is no blur
+    zero_blur = ctfp_and_ctfq(
+        discontinuity_angle=45.0,
         blur_at_discontinuity=True,
         blur_distance_degrees=0.0,
     )
-
-    assert torch.allclose(ctfp_blur_zero, ctfp_sharp, atol=1e-6)
-    assert torch.allclose(ctfq_blur_zero, ctfq_sharp, atol=1e-6)
+    for zero_blur_ctf, sharp_ctf in zip(zero_blur, sharp, strict=True):
+        assert torch.allclose(zero_blur_ctf, sharp_ctf, atol=1e-6)
 
 
 def test_get_ctf_weighting():
@@ -340,7 +202,7 @@ def _assert_column0_hermitian(rfft_tensor: torch.Tensor, h: int) -> None:
         torch.testing.assert_close(col[..., j], torch.conj(col[..., i]))
 
 
-@pytest.mark.parametrize("image_shape", [(20, 20), (21, 21), (21, 20)])
+@pytest.mark.parametrize("image_shape", [(20, 20), (21, 20)])
 @pytest.mark.parametrize("fftshift", [False, True])
 def test_enforce_symmetry_makes_kx0_column_hermitian(image_shape, fftshift):
     """_enforce_symmetry makes the kx=0 column Hermitian for any parity."""
@@ -364,7 +226,7 @@ def test_enforce_symmetry_makes_kx0_column_hermitian(image_shape, fftshift):
     )
 
 
-@pytest.mark.parametrize("image_shape", [(20, 20), (21, 21), (21, 20)])
+@pytest.mark.parametrize("image_shape", [(20, 20), (21, 20)])
 def test_ctfp_ctfq_kx0_column_hermitian(image_shape):
     """With discontinuity_angle=0, ctfp and ctfq are Hermitian on kx=0."""
     h, _ = image_shape

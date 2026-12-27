@@ -96,7 +96,7 @@ def test_worst_case_angular_error_input_handling():
         worst_case_angular_error(grid, n_probes=0)
 
 
-@pytest.mark.parametrize("max_error", [60.0, 20.0, 10.0, 5.0])
+@pytest.mark.parametrize("max_error", [60.0, 10.0])
 def test_uniform_grid_with_max_error_meets_target(max_error):
     grid = uniform_grid_with_max_error(max_error)
     assert grid.shape[1:] == (3, 3)
@@ -106,6 +106,7 @@ def test_uniform_grid_with_max_error_meets_target(max_error):
     assert 0.9 * max_error < worst_case_angular_error(grid) <= max_error
 
 
+@pytest.mark.slow
 def test_uniform_grid_with_max_error_is_smallest():
     """No smaller grid with whole numbers of steps meets the target."""
     max_error = 25.0

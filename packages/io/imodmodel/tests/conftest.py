@@ -57,13 +57,6 @@ def multiple_objects_model_file() -> Path:
 
 
 @pytest.fixture
-def multiple_objects_model_file_handle(slicer_angle_model_file):
-    """A file handle with multiple object data."""
-    with open(slicer_angle_model_file, mode="rb") as file_handle:
-        yield file_handle
-
-
-@pytest.fixture
 def point_sizes_model_file() -> Path:
     """A model file containing multiple object data."""
     return TEST_DATA_DIRECTORY / "point_sizes_example.mod"
