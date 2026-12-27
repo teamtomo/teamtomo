@@ -60,6 +60,7 @@ members = [
     "torch-tsa-fit-to-tracks",
     "torch-tsa-minimize-learned-misalignment",
     "torch-tsa-projection-matching",
+    "ttts-level-sample",
 ]
 overrides = [{ name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" }]
 
@@ -4191,6 +4192,7 @@ dependencies = [
     { name = "torch-tsa-fit-to-tracks" },
     { name = "torch-tsa-minimize-learned-misalignment" },
     { name = "torch-tsa-projection-matching" },
+    { name = "ttts-level-sample" },
 ]
 
 [package.dev-dependencies]
@@ -4279,6 +4281,7 @@ requires-dist = [
     { name = "torch-tsa-fit-to-tracks", editable = "packages/algorithms/torch-tsa-fit-to-tracks" },
     { name = "torch-tsa-minimize-learned-misalignment", editable = "packages/algorithms/torch-tsa-minimize-learned-misalignment" },
     { name = "torch-tsa-projection-matching", editable = "packages/algorithms/torch-tsa-projection-matching" },
+    { name = "ttts-level-sample", editable = "packages/algorithms/ttts-level-sample" },
 ]
 
 [package.metadata.requires-dev]
@@ -7002,6 +7005,58 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/29/86/b00b6262b8a25e78b72e6d46c7594eaa7767005df0092941b81c94543fa5/ttsim3d-0.4.2.tar.gz", hash = "sha256:20ffcc3d31e4e0c2d25a577d080d79a9bbf19f2db4241ac1c6dfc36cc3b09d00", size = 56990, upload-time = "2026-02-16T19:06:10.674Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/06/0c/e8759e9cb88f31c3783b139b0300c253a1bf093f6e8e5a52cddb29c56bb3/ttsim3d-0.4.2-py3-none-any.whl", hash = "sha256:c839570b1ec776e7258aedb6e209234199c7bce07e3ae56708a61a38bc609e65", size = 51154, upload-time = "2026-02-16T19:06:09.312Z" },
+]
+
+[[package]]
+name = "ttts-level-sample"
+source = { editable = "packages/algorithms/ttts-level-sample" }
+dependencies = [
+    { name = "torch" },
+    { name = "torch-fourier-rescale" },
+    { name = "torch-reconstruct-tomogram" },
+    { name = "torch-segment-tomogram" },
+    { name = "torch-tilt-series", extra = ["io"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "torch" },
+    { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
+    { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
+    { name = "torch-segment-tomogram", editable = "packages/algorithms/torch-segment-tomogram" },
+    { name = "torch-tilt-series", extras = ["io"], editable = "packages/primitives/torch-tilt-series" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
 ]
 
 [[package]]

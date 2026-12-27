@@ -185,6 +185,10 @@ nav = [
       { "Overview" = "algorithms/torch-tsa-projection-matching/index.md" },
       { "API reference" = "algorithms/torch-tsa-projection-matching/api.md" },
     ] },
+    { "ttts-level-sample" = [
+      { "Overview" = "algorithms/ttts-level-sample/index.md" },
+      { "API reference" = "algorithms/ttts-level-sample/api.md" },
+    ] },
   ] },
   { "I/O" = [
     "io/index.md",
