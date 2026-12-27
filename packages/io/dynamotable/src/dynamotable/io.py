@@ -78,7 +78,7 @@ def write(df: pd.DataFrame, filename: str) -> None:
         tomo_names = df["tomo_file"].unique()
         tomo_name_idx = {name: index for index, name in enumerate(tomo_names)}
         tomo_idx = [tomo_name_idx[name] for name in df["tomo_file"]]
-        df["tomo"] = tomo_idx
+        df = df.assign(tomo=tomo_idx)  # a copy: the caller's table stays as it was
 
     # Initialise empty dictionary to store data before writing and generate some
     # data for empty columns

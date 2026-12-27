@@ -162,7 +162,7 @@ def test_estimate_ctf_whole_image_use_1d_spatial_equiphase_smoke():
         defocus_grid_resolution=(1, 1, 1),
         frequency_fit_range_angstroms=(30.0, 5.0),
         defocus_range_microns=(0.5, 3.0),
-        patch_sidelength=-1,
+        patch_sidelength_angstroms=-1,
         use_1d_defocus_for_spatial=True,
         use_equiphase_for_1d_spatial=True,
         equiphase_n_theta=12,

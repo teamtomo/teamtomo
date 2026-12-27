@@ -16,6 +16,7 @@ from torch_tilt_series.io import (
     load_tilt_series_images,
 )
 from torch_tilt_series.preprocessing import preprocess_tilt_series_images
+from torch_tilt_series.provenance import loader_provenance
 from torch_tilt_series.tilt_series import TiltSeries
 from torch_tilt_series.utils import normalize_on_central_crop, subtract_plane
 
@@ -32,6 +33,7 @@ TiltSeries.from_warp_xml = classmethod(  # type: ignore[attr-defined]
 __all__ = [
     "TiltSeries",
     "load_tilt_series_images",
+    "loader_provenance",
     "normalize_on_central_crop",
     "preprocess_tilt_series_images",
     "subtract_plane",

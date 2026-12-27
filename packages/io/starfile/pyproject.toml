@@ -47,6 +47,7 @@ classifiers = [
 dependencies = [
     "numpy>=2.3",
     "pandas>=2.1.1",
+    "polars>=1",
     "pyarrow",
     "typing-extensions",
 ]

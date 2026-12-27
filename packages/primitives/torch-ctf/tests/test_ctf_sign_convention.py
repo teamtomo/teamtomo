@@ -38,13 +38,13 @@ LPP_PARAMS = {
     "voltage": 300.0,
     "spherical_aberration": 2.7,
     "amplitude_contrast": 0.07,
-    "pixel_size": 1.0,
-    "image_shape": (32, 32),
+    "pixel_size": 4.0,
+    "image_shape": (64, 64),
     "rfft": True,
     "fftshift": False,
     "NA": 0.05,
     "laser_wavelength_angstrom": 1.064e4,
-    "focal_length_angstrom": 2e7,
+    "focal_length_angstrom": 2e8,
     "laser_xy_angle_deg": 0.0,
     "laser_xz_angle_deg": 0.0,
     "laser_long_offset_angstrom": 0.0,
@@ -315,8 +315,34 @@ def test_ewald_ctfp_ctfq_from_complex_ctf():
 
 
 def test_lpp_ctf_is_dark_at_low_frequency():
+    """The plate darkens low frequencies and leaves k = 0 at -amplitude_contrast.
+
+    The plate phase is eta(0) - eta(k): zero at k = 0 and close to eta(0) across
+    the laser beyond its waist. At 64 A across the laser (kx = 1/64 1/A; the laser
+    runs along ky) defocus alone gives little contrast.
+    """
+    optics = {
+        key: LPP_PARAMS[key]
+        for key in (
+            "defocus",
+            "astigmatism",
+            "astigmatism_angle",
+            "voltage",
+            "spherical_aberration",
+            "amplitude_contrast",
+            "pixel_size",
+            "image_shape",
+            "rfft",
+            "fftshift",
+        )
+    }
     ctf = calc_LPP_ctf_2D(**LPP_PARAMS)
-    assert ctf[0, 0] < -0.5
+    no_plate = calculate_ctf_2d(**optics, phase_shift=0.0)
+
+    assert ctf[0, 0].item() == pytest.approx(-LPP_PARAMS["amplitude_contrast"])
+    assert ctf[0, 0].item() == pytest.approx(no_plate[0, 0].item())
+    assert no_plate[0, 4] > -0.2
+    assert ctf[0, 4] < -0.5
 
 
 def test_thickness_amplitude_ctf_matches_ctf_at_zero_thickness():

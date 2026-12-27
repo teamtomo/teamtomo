@@ -33,7 +33,7 @@ _TYPE_INT = {1: "u1", 3: "u2", 4: "u4", 6: "i1", 8: "i2", 9: "i4", 13: "u4"}
 _TYPE_INT |= {16: "u8", 17: "i8", 18: "u8"}
 
 # tags read from every page
-_WIDTH, _LENGTH, _COMPRESSION = 256, 257, 259
+_WIDTH, _LENGTH, _COMPRESSION, _ORIENTATION = 256, 257, 259, 274
 _STRIP_OFFSETS, _ROWS_PER_STRIP, _STRIP_BYTE_COUNTS = 273, 278, 279
 # EER tags: XML metadata (65001-65006), code lengths of compression 65002
 _XML_TAGS = range(65001, 65007)
@@ -64,6 +64,7 @@ class EERLayout:
     frame_offsets: np.ndarray  # int64 [n_frames]
     frame_nbytes: np.ndarray  # int64 [n_frames]
     single_strip: bool
+    orientation: int = 1  # of the first frame, as in `EERHeader`
     metadata_xml: list[bytes] = field(default_factory=list)
     # the file's bytes (and padding), if it was read whole (`_io.load_layout`)
     data: np.ndarray | None = field(default=None, repr=False)
@@ -199,6 +200,7 @@ def _read_layout(path: str, size: int, r: _Reader) -> EERLayout:
     single_strip = True
     geometry: tuple[int, int, int] | None = None
     bits: tuple[int, int, int] | None = None
+    orientation = 1  # the TIFF default
     xml: list[bytes] = []
     first = True
     offset = r.first_ifd
@@ -236,6 +238,8 @@ def _read_layout(path: str, size: int, r: _Reader) -> EERLayout:
                 if code in page
             }
             bits = code_bits(compression, eer)
+            if _ORIENTATION in page:
+                orientation = r.ints(page[_ORIENTATION])[0]
         elif geometry != (width, length, compression):
             raise EERFormatError(f"the frames of {path} differ in shape or encoding")
         strip_offsets = r.ints(page[_STRIP_OFFSETS])
@@ -263,5 +267,6 @@ def _read_layout(path: str, size: int, r: _Reader) -> EERLayout:
         frame_offsets=frame_offsets,
         frame_nbytes=frame_nbytes,
         single_strip=single_strip,
+        orientation=orientation,
         metadata_xml=xml,
     )
