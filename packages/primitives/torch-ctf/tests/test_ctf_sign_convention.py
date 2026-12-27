@@ -66,7 +66,7 @@ def _negate_frequency(x: torch.Tensor) -> torch.Tensor:
     return torch.roll(torch.flip(x, dims=(-2, -1)), shifts=(1, 1), dims=(-2, -1))
 
 
-@pytest.mark.parametrize("amplitude_contrast", [0.0, 0.07, 0.1, 0.3])
+@pytest.mark.parametrize("amplitude_contrast", [0.0, 0.1, 0.3])
 def test_ctf_1d_dc_is_minus_amplitude_contrast(amplitude_contrast):
     ctf = calculate_ctf_1d(
         **{**ISSUE_PARAMS, "amplitude_contrast": amplitude_contrast},
@@ -320,6 +320,7 @@ def test_lpp_ctf_is_dark_at_low_frequency():
 
 
 def test_thickness_amplitude_ctf_matches_ctf_at_zero_thickness():
+    """At zero thickness every option acts as in the CTFs without thickness."""
     one_d = {**ISSUE_PARAMS, "n_samples": 64, "oversampling_factor": 3}
     assert torch.allclose(
         calculate_ctf_thickness_1d(False, 0.0, **one_d),
@@ -327,14 +328,19 @@ def test_thickness_amplitude_ctf_matches_ctf_at_zero_thickness():
         atol=1e-6,
     )
 
-    two_d = {
-        **ISSUE_PARAMS,
+    aberrations = {
         "astigmatism": 0.2,
         "astigmatism_angle": 30.0,
+        "beam_tilt_mrad": torch.tensor([[1.0, -2.0]]),
+        "even_zernike_coeffs": {"Z44c": 20.0, "Z60": torch.tensor(30.0)},
+        "transform_matrix": torch.tensor([[1.02, 0.01], [0.0, 0.97]]),
+    }
+    two_d = {
+        **ISSUE_PARAMS,
+        **aberrations,
         "image_shape": (16, 16),
         "rfft": True,
         "fftshift": False,
-        "beam_tilt_mrad": torch.tensor([[1.0, -2.0]]),
     }
     assert torch.allclose(
         calculate_ctf_thickness_2d(False, 0.0, **two_d),
@@ -342,8 +348,10 @@ def test_thickness_amplitude_ctf_matches_ctf_at_zero_thickness():
         atol=1e-6,
     )
 
-    assert torch.allclose(
-        calculate_ctf_thickness_lpp(False, 0.0, **LPP_PARAMS),
-        calc_LPP_ctf_2D(**LPP_PARAMS),
-        atol=1e-6,
-    )
+    for options in ({}, {**aberrations, "dual_laser": True}):
+        lpp = {**LPP_PARAMS, **options}
+        assert torch.allclose(
+            calculate_ctf_thickness_lpp(False, 0.0, **lpp),
+            calc_LPP_ctf_2D(**lpp),
+            atol=1e-6,
+        )

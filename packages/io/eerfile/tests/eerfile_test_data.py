@@ -30,6 +30,18 @@ def render_frame_groups(*args, **kwargs) -> torch.Tensor:
     return torch.stack(list(eerfile.render_frame_groups(*args, **kwargs)))
 
 
+def assert_same_values(got: torch.Tensor, expected: np.ndarray) -> None:
+    """Shapes and values are equal, whatever the dtype.
+
+    ``torch.equal`` is ~100x faster than ``assert_array_equal`` on large arrays,
+    which then only reports where they differ.
+    """
+    got = got.cpu().to(torch.int64)
+    if not torch.equal(got, torch.from_numpy(expected)):
+        np.testing.assert_array_equal(got.numpy(), expected)
+        raise AssertionError(f"shapes differ: {got.shape}, {expected.shape}")
+
+
 # EMPIAR-10973 (apoferritin, Falcon 4, 371 frames, compression 65001), one movie
 REAL_MOVIE = "FoilHole_2851198_Data_2816361_2816363_20210904_123726_EER.eer"
 REAL_MOVIE_URL = (

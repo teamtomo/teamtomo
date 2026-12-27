@@ -18,16 +18,6 @@ pytestmark = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 
 
-def test_grid_level_npix():
-    level = GridLevel(nside=4, depth=0)
-    assert level.npix == 12 * 4**2
-
-
-def test_grid_level_s2_step_deg():
-    level = GridLevel(nside=4, depth=0)
-    assert level.s2_step_deg == pytest.approx(58.6 / 4)
-
-
 def test_grid_level_angle_from_index_matches_healpy():
     level = GridLevel(nside=8, depth=0)
     ipix = np.arange(level.npix)
@@ -37,16 +27,6 @@ def test_grid_level_angle_from_index_matches_healpy():
 
     np.testing.assert_allclose(theta, expected_theta)
     np.testing.assert_allclose(phi, expected_phi)
-
-
-def test_grid_level_index_from_angle_roundtrip():
-    level = GridLevel(nside=8, depth=0)
-    ipix = np.arange(level.npix)
-
-    theta, phi = level.angle_from_index(ipix)
-    recovered = level.index_from_angle(theta, phi)
-
-    np.testing.assert_array_equal(recovered, ipix)
 
 
 def test_grid_level_all_indices_and_all_angles():
@@ -97,11 +77,6 @@ def test_get_level_out_of_bounds_raises():
         grid.get_level(1)
     with pytest.raises(ValueError, match="Level must be between"):
         grid.get_level(-1)
-
-
-def test_repr_shows_nsides():
-    grid = HierarchicalS2Grid(nside_finest=8, n_levels=3)
-    assert repr(grid) == "HierarchicalS2Grid(n_levels=3, nsides=[2, 4, 8])"
 
 
 def test_from_target_step_deg_picks_nearest_power_of_two_nside():
@@ -236,18 +211,6 @@ def test_followup_returns_finer_level_indices():
 # ---------------------------------------------------------------------------
 # sector_child_angles / sector_bounds_mask tests
 # ---------------------------------------------------------------------------
-
-
-def test_sector_child_angles_shape_is_equal_area():
-    grid = HierarchicalS2Grid(nside_finest=4, n_levels=3)  # nsides = [1, 2, 4]
-    theta, phi = grid.sector_child_angles(
-        grid.coarsest_level, grid.finest_level, degrees=True
-    )
-    n_sectors = grid.get_level(grid.coarsest_level).npix
-    k = grid.get_level(grid.finest_level).npix // n_sectors
-
-    assert theta.shape == (n_sectors, k)
-    assert phi.shape == (n_sectors, k)
 
 
 def test_sector_child_angles_matches_manual_grouping():

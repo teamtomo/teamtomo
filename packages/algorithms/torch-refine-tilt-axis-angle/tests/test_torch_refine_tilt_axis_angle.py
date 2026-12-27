@@ -55,8 +55,10 @@ def _angular_distance(a: float, b: float) -> float:
     return abs((a - b + 90) % 180 - 90)
 
 
-@pytest.mark.parametrize("image_shape", [(96, 96), (80, 128), (128, 80)])
-@pytest.mark.parametrize("true_angle", [10.0, 55.0, 100.0, 150.0])
+@pytest.mark.parametrize(
+    ("image_shape", "true_angle"),
+    [((96, 96), 10.0), ((80, 128), 55.0), ((128, 80), 100.0), ((80, 128), 150.0)],
+)
 def test_refine_tilt_axis_angle_recovers_known_angle(image_shape, true_angle):
     """The common line direction should be recovered to sub-degree precision."""
     tilt_series = _tilt_series_with_common_line(image_shape, tilt_axis_angle=true_angle)
@@ -105,13 +107,10 @@ def _projected_blob_tilt_series(
     return torch.einsum("b,tby,tbx->tyx", amplitudes, gy, gx)
 
 
-@pytest.mark.parametrize("image_shape", [(128, 128), (192, 192)])
 @pytest.mark.parametrize("true_angle", [-5.0, 40.0, 100.0, 150.0])
-def test_refine_tilt_axis_angle_recovers_angle_from_projected_blobs(
-    image_shape, true_angle
-):
+def test_refine_tilt_axis_angle_recovers_angle_from_projected_blobs(true_angle):
     """Regression test: bright, uneven specimens must not bias the angle."""
-    tilt_series = _projected_blob_tilt_series(image_shape, tilt_axis_angle=true_angle)
+    tilt_series = _projected_blob_tilt_series((128, 128), tilt_axis_angle=true_angle)
 
     result = refine_tilt_axis_angle(tilt_series)
 

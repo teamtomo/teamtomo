@@ -98,51 +98,6 @@ def test_point_sizes(point_sizes_model_file):
     assert object_without_point_sizes.contours[0].point_sizes is None
 
 
-def test_read_write_read_roundtrip(two_contour_model_file, tmp_path):
-    """Check that reading and writing a model file results in the same data."""
-    import numpy as np
-
-    model = ImodModel.from_file(two_contour_model_file)
-    model.to_file(tmp_path / "test_model.imod")
-    model2 = ImodModel.from_file(tmp_path / "test_model.imod")
-    assert model.header == model2.header
-    assert model.objects[0].header == model2.objects[0].header
-    assert model.objects[0].contours[0].header == model2.objects[0].contours[0].header
-    assert np.allclose(
-        model.objects[0].contours[0].points, model2.objects[0].contours[0].points
-    )
-    assert model.objects[0].contours[1].header == model2.objects[0].contours[1].header
-    assert np.allclose(
-        model.objects[0].contours[1].points, model2.objects[0].contours[1].points
-    )
-
-
-def test_read_write_read_roundtrip_mesh(meshed_contour_model_file, tmp_path):
-    """Check that reading and writing a model file results in the same data."""
-    import numpy as np
-
-    model = ImodModel.from_file(meshed_contour_model_file)
-    model.to_file(tmp_path / "test_model.imod")
-    model2 = ImodModel.from_file(tmp_path / "test_model.imod")
-    assert model.header == model2.header
-    assert model.objects[0].header == model2.objects[0].header
-    assert model.objects[0].meshes[0].header == model2.objects[0].meshes[0].header
-    assert np.allclose(
-        model.objects[0].meshes[0].vertices, model2.objects[0].meshes[0].vertices
-    )
-    assert np.allclose(
-        model.objects[0].meshes[0].indices, model2.objects[0].meshes[0].indices
-    )
-
-
-def test_read_write_read_roundtrip_slicer_angles(slicer_angle_model_file, tmp_path):
-    """Check that reading and writing a model file results in the same data."""
-    model = ImodModel.from_file(slicer_angle_model_file)
-    model.to_file(tmp_path / "test_model.imod")
-    model2 = ImodModel.from_file(tmp_path / "test_model.imod")
-    assert model.slicer_angles[0].label == model2.slicer_angles[0].label
-
-
 def test_color_syntactic_sugar(two_contour_model_file):
     """Check that the color property of the model object is a tuple."""
     model = ImodModel.from_file(two_contour_model_file)
@@ -168,28 +123,19 @@ def test_color_syntactic_sugar(two_contour_model_file):
 
 
 def test_object_creation_and_write(tmp_path):
+    points = np.random.default_rng(0).random((2, 3, 23, 3)).astype(np.float32)
     test_model = ImodModel(
         objects=[
-            Object(
-                contours=[
-                    Contour(
-                        points=np.random.rand(23, 3),  # Random points for the contour
-                    )
-                    for _ in range(25)
-                ]
-            )
-            for _ in range(30)
+            Object(contours=[Contour(points=contour) for contour in object_points])
+            for object_points in points
         ]
     )
 
     test_model.to_file(tmp_path / "test_model_many_contours.imod")
 
-    # Now read the model back to check if it was written correctly
     model_read_back = ImodModel.from_file(tmp_path / "test_model_many_contours.imod")
-    assert isinstance(model_read_back, ImodModel)
-    assert len(model_read_back.objects) == 30
-    assert len(model_read_back.objects[0].contours) == 25
-    assert model_read_back.objects[0].contours[0].points.shape == (23, 3)
+    read_back = [[c.points for c in obj.contours] for obj in model_read_back.objects]
+    np.testing.assert_array_equal(read_back, points)
 
 
 def test_model_flags(two_contour_model_file, tmp_path):

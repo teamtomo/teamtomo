@@ -15,7 +15,7 @@ def test_exit_wave_to_intensity_uniform():
 def test_exit_wave_to_intensity_batched():
     exit_wave = torch.randn(2, 3, 16, 16, dtype=torch.complex64)
     intensity = exit_wave_to_intensity(exit_wave)
-    assert intensity.shape == (2, 3, 16, 16)
+    assert torch.allclose(intensity, exit_wave.abs() ** 2)
 
 
 def test_validate_exit_wave_rejects_real():

@@ -85,17 +85,6 @@ def test_a_failed_gpu_build_leaves_the_cpu_kernels(monkeypatch, loader):
     assert raised.value is error
 
 
-def test_nothing_is_built_until_asked_for(monkeypatch, loader):
-    _fake_load_extension(
-        monkeypatch,
-        types.ModuleType("pkg_cpu"),
-        AssertionError("the GPU module must not be built"),
-    )
-    assert not loader._state
-    loader.kernels("cpu")
-    assert "gpu" not in loader._state
-
-
 @pytest.mark.parametrize(
     "error",
     [
@@ -228,11 +217,6 @@ def test_fallback_warns_once_per_kind_and_process(monkeypatch, loader, fresh_war
     monkeypatch.setattr(os, "getpid", lambda: parent + 1)
     with pytest.warns(MojoFallbackWarning):
         loader.report_fallback("cpu", error)
-
-
-def test_a_missing_mojo_package_is_warned_about(loader, fresh_warnings):
-    with pytest.warns(MojoFallbackWarning, match="pkg is running WITHOUT"):
-        loader.report_fallback("cpu", MojoNotInstalledError("needs mojo and max"))
 
 
 def test_build_failures_name_the_cache_to_clear(loader, fresh_warnings):

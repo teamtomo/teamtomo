@@ -1,6 +1,6 @@
 from pathlib import Path, PureWindowsPath
-from tempfile import NamedTemporaryFile
 
+import pandas as pd
 import pytest
 
 from mdocfile.data_models import Mdoc, MdocGlobalData, MdocSectionData
@@ -85,15 +85,12 @@ def test_mdoc_from_tilt_series_mdoc_file(tilt_series_mdoc_file):
 
 def test_to_string_is_valid_mdoc(tilt_series_mdoc_file):
     mdoc = Mdoc.from_file(tilt_series_mdoc_file)
-    with NamedTemporaryFile() as tmp:
-        tmp.write(mdoc.to_string().encode())
-        tmp.flush()
-        mdoc2 = Mdoc.from_file(tmp.name)
-    mdoc_dict = mdoc.section_data[0].model_dump()
-    mdoc2_dict = mdoc2.section_data[0].model_dump()
-    for (k1, v1), (k2, v2) in zip(mdoc_dict.items(), mdoc2_dict.items(), strict=False):
-        assert v1 == v2
-        assert k1 == k2
+    mdoc2 = Mdoc.from_string(mdoc.to_string())
+    assert mdoc2.titles == mdoc.titles
+    assert mdoc2.global_data == mdoc.global_data
+    assert len(mdoc2.section_data) == 41
+    for section, section2 in zip(mdoc.section_data, mdoc2.section_data, strict=True):
+        assert section2.model_dump() == section.model_dump()
 
 
 @pytest.mark.parametrize(
@@ -237,6 +234,31 @@ UnknownCustomField = some_value
     mdoc2 = Mdoc.from_dataframe(df)
     assert mdoc2.section_data[0].model_extra["CountsPerElectron"] == "42.0"
     assert mdoc2.section_data[0].model_extra["UnknownCustomField"] == "some_value"
+
+
+def test_dataframe_keeps_section_pixel_spacing_and_voltage():
+    """A section's own value wins over the global one, which fills the gaps."""
+    mdoc = Mdoc.from_string("""PixelSpacing = 5.4
+
+[ZValue = 0]
+PixelSpacing = 1.2
+Voltage = 200
+
+[ZValue = 1]
+Voltage = 300
+
+[ZValue = 2]
+PixelSpacing = 2.4
+""")
+    df = mdoc.to_dataframe()
+    assert df["PixelSpacing"].to_list() == [1.2, 5.4, 2.4]
+    assert df["Voltage"].to_list()[:2] == [200, 300]
+    assert pd.isna(df["Voltage"][2])
+
+    # values that differ between sections are written in the sections
+    mdoc2 = Mdoc.from_string(Mdoc.from_dataframe(df).to_string())
+    assert [s.Voltage for s in mdoc2.section_data] == [200, 300, None]
+    pd.testing.assert_frame_equal(mdoc2.to_dataframe(), df)
 
 
 def test_to_string_writes_integers_booleans_and_nan_like_serialem(

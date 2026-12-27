@@ -25,11 +25,11 @@ def test_get_phase_shifts_2d_rfft():
     assert torch.allclose(phase_shifts, expected)
 
     shifts = torch.tensor([[1, 2]])
-    phase_shifts = phase_shift_grid_2d(shifts, image_shape=(2, 2), rfft=False)
-    expected = torch.tensor(
-        [[[1 + 0.0000e00j, 1 + 1.7485e-07j], [-1 - 8.7423e-08j, -1 - 2.3850e-08j]]]
-    )
-    assert torch.allclose(phase_shifts, expected)
+    phase_shifts = phase_shift_grid_2d(shifts, image_shape=(4, 4), rfft=True)
+    expected_h = torch.tensor([1, -1j, -1, 1j])
+    expected_w = torch.tensor([1, -1, 1])
+    expected = (expected_h[:, None] * expected_w)[None]
+    assert torch.allclose(phase_shifts, expected, atol=1e-6)
 
 
 def test_fourier_shift_image_2d():
@@ -59,12 +59,10 @@ def test_fourier_shift_image_2d():
     expected[2, 3] = 1
     assert torch.allclose(shifted, expected, atol=1e-5)
 
-
-def test_fourier_shift_preserves_dimensions_2d():
-    """Test that fourier_shift_image_1d preserves input dimensions."""
-    image_2d_odd = torch.randn((127, 127))
-    shifts = torch.tensor((5.0, 5.0))
-    shifted_2d_odd = fourier_shift_image_2d(image_2d_odd, shifts)
-    assert shifted_2d_odd.shape == image_2d_odd.shape, (
-        f"2D odd: Expected {image_2d_odd.shape}, got {shifted_2d_odd.shape}"
-    )
+    # +1px in each dimension of an odd-sized image
+    image = torch.zeros((5, 5))
+    image[2, 2] = 1
+    shifted = fourier_shift_image_2d(image, torch.ones((1, 2)))
+    expected = torch.zeros((5, 5))
+    expected[3, 3] = 1
+    assert torch.allclose(shifted, expected, atol=1e-5)

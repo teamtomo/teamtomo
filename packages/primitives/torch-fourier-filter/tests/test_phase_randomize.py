@@ -12,37 +12,34 @@ def test_phase_randomize():
     image_shape_2d = (64, 64)
     image_shape_3d = (32, 64, 64)
     cuton = 0.1
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # Generate random 2D and 3D DFTs
-    dft_2d = torch.fft.fft2(torch.rand(image_shape_2d, device=device))
-    dft_3d = torch.fft.fftn(torch.rand(image_shape_3d, device=device))
+    dft_2d = torch.fft.fft2(torch.rand(image_shape_2d))
+    dft_3d = torch.fft.fftn(torch.rand(image_shape_3d))
 
     # Test 2D phase randomization preserves magnitudes
-    randomized_2d = phase_randomize(dft_2d, image_shape_2d, cuton=cuton, device=device)
+    randomized_2d = phase_randomize(dft_2d, image_shape_2d, cuton=cuton)
     assert torch.allclose(torch.abs(dft_2d), torch.abs(randomized_2d)), (
         "Magnitude spectrum not preserved for 2D input"
     )
 
     # Test 3D phase randomization preserves magnitudes
-    randomized_3d = phase_randomize(dft_3d, image_shape_3d, cuton=cuton, device=device)
+    randomized_3d = phase_randomize(dft_3d, image_shape_3d, cuton=cuton)
     assert torch.allclose(torch.abs(dft_3d), torch.abs(randomized_3d)), (
         "Magnitude spectrum not preserved for 3D input"
     )
 
     # Test rfft preserves magnitudes
-    dft_2d_rfft = torch.fft.rfft2(torch.rand(image_shape_2d, device=device))
+    dft_2d_rfft = torch.fft.rfft2(torch.rand(image_shape_2d))
     randomized_2d_rfft = phase_randomize(
-        dft_2d_rfft, image_shape_2d, rfft=True, cuton=cuton, device=device
+        dft_2d_rfft, image_shape_2d, rfft=True, cuton=cuton
     )
     assert torch.allclose(torch.abs(dft_2d_rfft), torch.abs(randomized_2d_rfft)), (
         "Magnitude spectrum not preserved for rfft input"
     )
 
     # Ensure phases are randomized only at or above cuton
-    freq_grid_2d = fftfreq_norm(
-        image_shape_2d, rfft=False, fftshift=False, device=device
-    )
+    freq_grid_2d = fftfreq_norm(image_shape_2d, rfft=False, fftshift=False)
     freq_mask_2d = torch.abs(freq_grid_2d) >= cuton
     original_phases_2d = torch.angle(dft_2d)
     randomized_phases_2d = torch.angle(randomized_2d)
@@ -53,9 +50,7 @@ def test_phase_randomize():
         original_phases_2d[freq_mask_2d], randomized_phases_2d[freq_mask_2d]
     ), "Phases not randomized at or above cuton for 2D input"
 
-    freq_grid_3d = fftfreq_norm(
-        image_shape_3d, rfft=False, fftshift=False, device=device
-    )
+    freq_grid_3d = fftfreq_norm(image_shape_3d, rfft=False, fftshift=False)
     freq_mask_3d = torch.abs(freq_grid_3d) >= cuton
     original_phases_3d = torch.angle(dft_3d)
     randomized_phases_3d = torch.angle(randomized_3d)
@@ -67,37 +62,26 @@ def test_phase_randomize():
     ), "Phases not randomized at or above cuton for 3D input"
 
 
-def test_phase_randomize_cuton_zero():
-    image_shape = (32, 32)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    dft = torch.fft.fft2(torch.rand(image_shape, device=device))
-    out = phase_randomize(dft, image_shape, cuton=0, device=device)
-    assert torch.allclose(torch.abs(dft), torch.abs(out))
-
-
 def test_phase_permutation():
     image_shape_2d = (64, 64)
     image_shape_3d = (32, 64, 64)
     cuton = 0.1
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    dft_2d = torch.fft.fft2(torch.rand(image_shape_2d, device=device))
-    permuted_2d = phase_permutation(dft_2d, image_shape_2d, cuton=cuton, device=device)
+    dft_2d = torch.fft.fft2(torch.rand(image_shape_2d))
+    permuted_2d = phase_permutation(dft_2d, image_shape_2d, cuton=cuton)
     assert torch.allclose(torch.abs(dft_2d), torch.abs(permuted_2d))
 
-    dft_3d = torch.fft.fftn(torch.rand(image_shape_3d, device=device))
-    permuted_3d = phase_permutation(dft_3d, image_shape_3d, cuton=cuton, device=device)
+    dft_3d = torch.fft.fftn(torch.rand(image_shape_3d))
+    permuted_3d = phase_permutation(dft_3d, image_shape_3d, cuton=cuton)
     assert torch.allclose(torch.abs(dft_3d), torch.abs(permuted_3d))
 
-    dft_2d_rfft = torch.fft.rfft2(torch.rand(image_shape_2d, device=device))
+    dft_2d_rfft = torch.fft.rfft2(torch.rand(image_shape_2d))
     permuted_rfft = phase_permutation(
-        dft_2d_rfft, image_shape_2d, rfft=True, cuton=cuton, device=device
+        dft_2d_rfft, image_shape_2d, rfft=True, cuton=cuton
     )
     assert torch.allclose(torch.abs(dft_2d_rfft), torch.abs(permuted_rfft))
 
-    freq_grid_2d = fftfreq_norm(
-        image_shape_2d, rfft=False, fftshift=False, device=device
-    )
+    freq_grid_2d = fftfreq_norm(image_shape_2d, rfft=False, fftshift=False)
     freq_mask_2d = torch.abs(freq_grid_2d) >= cuton
     op = torch.angle(dft_2d)
     pp = torch.angle(permuted_2d)
@@ -129,9 +113,8 @@ def _max_circular_nn_distance(a: torch.Tensor, b: torch.Tensor) -> float:
 def test_phase_permutation_cuton_zero():
     """Full-spectrum permutation uses _permute_all_phases (no freq grid)."""
     image_shape = (24, 24)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    dft = torch.fft.fft2(torch.rand(image_shape, device=device))
-    out = phase_permutation(dft, image_shape, cuton=0, device=device)
+    dft = torch.fft.fft2(torch.rand(image_shape))
+    out = phase_permutation(dft, image_shape, cuton=0)
     assert torch.allclose(torch.abs(dft), torch.abs(out))
     # Phase angle is ill-defined where |dft|≈0. Compare multiset only on bins
     # with meaningful magnitude, in float64.
@@ -148,12 +131,11 @@ def test_phase_permutation_cuton_zero():
 def test_phase_randomize_fftshift():
     image_shape = (32, 32)
     cuton = 0.1
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    x = torch.rand(image_shape, device=device)
+    x = torch.rand(image_shape)
     dft = torch.fft.fftshift(torch.fft.fft2(x), dim=(-2, -1))
-    out = phase_randomize(dft, image_shape, cuton=cuton, fftshift=True, device=device)
+    out = phase_randomize(dft, image_shape, cuton=cuton, fftshift=True)
     assert torch.allclose(torch.abs(dft), torch.abs(out))
-    freq_grid = fftfreq_norm(image_shape, rfft=False, fftshift=True, device=device)
+    freq_grid = fftfreq_norm(image_shape, rfft=False, fftshift=True)
     freq_mask = torch.abs(freq_grid) >= cuton
     op = torch.angle(dft)
     out_phases = torch.angle(out)
@@ -164,12 +146,11 @@ def test_phase_randomize_fftshift():
 def test_phase_permutation_fftshift():
     image_shape = (32, 32)
     cuton = 0.1
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    x = torch.rand(image_shape, device=device)
+    x = torch.rand(image_shape)
     dft = torch.fft.fftshift(torch.fft.fft2(x), dim=(-2, -1))
-    out = phase_permutation(dft, image_shape, cuton=cuton, fftshift=True, device=device)
+    out = phase_permutation(dft, image_shape, cuton=cuton, fftshift=True)
     assert torch.allclose(torch.abs(dft), torch.abs(out))
-    freq_grid = fftfreq_norm(image_shape, rfft=False, fftshift=True, device=device)
+    freq_grid = fftfreq_norm(image_shape, rfft=False, fftshift=True)
     freq_mask = torch.abs(freq_grid) >= cuton
     op = torch.angle(dft)
     out_phases = torch.angle(out)
@@ -179,8 +160,10 @@ def test_phase_permutation_fftshift():
     assert torch.allclose(torch.sort(wo)[0], torch.sort(wp)[0], atol=1e-3, rtol=1e-4)
 
 
-@pytest.mark.parametrize("image_shape", [(20, 20), (21, 21), (21, 20), (9, 11, 10)])
-@pytest.mark.parametrize("cuton", [0.0, 0.1])
+@pytest.mark.parametrize(
+    ("image_shape", "cuton"),
+    [((20, 20), 0.0), ((21, 21), 0.1), ((21, 20), 0.1), ((9, 11, 10), 0.0)],
+)
 def test_phase_randomize_rfft_keeps_magnitudes_after_round_trip(image_shape, cuton):
     """Randomized rfft is Hermitian: a real round trip keeps every magnitude."""
     dims = tuple(range(-len(image_shape), 0))
@@ -191,8 +174,10 @@ def test_phase_randomize_rfft_keeps_magnitudes_after_round_trip(image_shape, cut
     torch.testing.assert_close(round_trip.abs(), dft.abs(), atol=1e-3, rtol=1e-4)
 
 
-@pytest.mark.parametrize("image_shape", [(20, 20), (21, 21), (21, 20)])
-@pytest.mark.parametrize("fftshift", [False, True])
+@pytest.mark.parametrize(
+    ("image_shape", "fftshift"),
+    [((20, 20), False), ((21, 21), True), ((21, 20), False), ((21, 20), True)],
+)
 def test_phase_randomize_full_fft_gives_real_image(image_shape, fftshift):
     """Randomized full DFT is Hermitian, so its inverse is real."""
     dft = torch.fft.fftn(torch.rand(image_shape))

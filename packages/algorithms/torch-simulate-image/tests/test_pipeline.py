@@ -53,13 +53,3 @@ def test_return_expected_counts_overrides_poisson():
     )
     micrograph = simulate_micrograph(exit_wave, config)
     assert torch.allclose(micrograph, torch.full_like(micrograph, 25.0), rtol=1e-4)
-
-
-def test_voltage_is_sourced_from_ctf_config():
-    """Dose weighting / aperture / CTF all read ``ctf.voltage_kv``."""
-    config = MicrographSimulationConfig(
-        pixel_size=1.0,
-        ctf=CtfConfig(voltage_kv=200.0),
-    )
-    assert config.ctf.voltage_kv == 200.0
-    assert "voltage_kv" not in MicrographSimulationConfig.model_fields

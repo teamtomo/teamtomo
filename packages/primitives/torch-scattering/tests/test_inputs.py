@@ -13,6 +13,17 @@ PropagationMode = Callable[
 MODES: tuple[PropagationMode, ...] = (multislice, rytov, firstborn, projection)
 
 
+def _with_modes(*bad_inputs):
+    """Every bad input with one mode, and the first with the others.
+
+    All modes call the same validation, so one input shows that each does.
+    """
+    first_mode, *other_modes = MODES
+    return [(first_mode, bad) for bad in bad_inputs] + [
+        (mode, bad_inputs[0]) for mode in other_modes
+    ]
+
+
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize(
     ("real_dtype", "complex_dtype"),
@@ -38,15 +49,14 @@ def test_complex_absorptive_potential_is_supported(mode: PropagationMode):
     assert torch.all(wave.abs() < 1)
 
 
-@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize(
-    "potential",
-    [
+    ("mode", "potential"),
+    _with_modes(
         torch.zeros((4, 4)),
         torch.zeros((0, 4, 4)),
         torch.zeros((2, 0, 4)),
         torch.zeros((2, 4, 0)),
-    ],
+    ),
 )
 def test_invalid_potential_shape_is_rejected(
     mode: PropagationMode, potential: torch.Tensor
@@ -55,14 +65,13 @@ def test_invalid_potential_shape_is_rejected(
         mode(potential, 1.0, 300.0)
 
 
-@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize(
-    "potential",
-    [
+    ("mode", "potential"),
+    _with_modes(
         torch.zeros((2, 4, 4), dtype=torch.int64),
         torch.zeros((2, 4, 4), dtype=torch.float16),
         torch.zeros((2, 4, 4), dtype=torch.bfloat16),
-    ],
+    ),
 )
 def test_unsupported_potential_dtype_is_rejected(
     mode: PropagationMode, potential: torch.Tensor
@@ -71,10 +80,9 @@ def test_unsupported_potential_dtype_is_rejected(
         mode(potential, 1.0, 300.0)
 
 
-@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize(
-    ("pixel_size", "voltage"),
-    [
+    ("mode", "scalars"),
+    _with_modes(
         (0.0, 300.0),
         (-1.0, 300.0),
         (float("nan"), 300.0),
@@ -85,13 +93,13 @@ def test_unsupported_potential_dtype_is_rejected(
         (1.0, float("inf")),
         (torch.ones(1), 300.0),
         (1.0, torch.ones(1)),
-    ],
+    ),
 )
 def test_invalid_physical_scalars_are_rejected(
     mode: PropagationMode,
-    pixel_size: float | torch.Tensor,
-    voltage: float | torch.Tensor,
+    scalars: tuple[float | torch.Tensor, float | torch.Tensor],
 ):
+    pixel_size, voltage = scalars
     with pytest.raises(ValueError):
         mode(torch.zeros((2, 4, 4)), pixel_size, voltage)
 

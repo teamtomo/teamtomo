@@ -11,10 +11,21 @@ from eerfile import _io
 from eerfile._tiff import EERFormatError, read_layout
 
 
-@pytest.mark.parametrize("variant", list(VARIANTS))
-@pytest.mark.parametrize("byteorder", "<>")
-@pytest.mark.parametrize("integrated", [False, True])
-@pytest.mark.parametrize("whole", [False, True])
+@pytest.mark.parametrize(
+    ("variant", "byteorder", "integrated", "whole"),
+    [
+        ("65000", "<", False, False),
+        ("65000", ">", True, True),
+        ("65001", "<", True, False),
+        ("65001", ">", False, True),
+        ("65002-7-2-2", "<", False, True),
+        ("65002-7-2-2", ">", True, False),
+        ("65002-6-1-3", "<", True, True),
+        ("65002-6-1-3", ">", False, False),
+        ("65002-9-3-3", "<", False, False),
+        ("65002-9-3-3", ">", True, True),
+    ],
+)
 def test_layout_matches_tifffile(tmp_path, variant, byteorder, integrated, whole):
     image = np.ones((24, 96), np.uint16) if integrated else None
     path, frames = make_movie(

@@ -6,32 +6,29 @@ import pytest
 import alnfile
 
 
-def test_imports_with_version():
-    """Test that alnfile can be imported and has a version."""
-    assert isinstance(alnfile.__version__, str)
-
-
-def test_read_function_available():
-    """Test that the read function is available."""
-    assert hasattr(alnfile, "read")
-    assert callable(alnfile.read)
-
-
-def test_import():
-    """Test that alnfile can be imported and has the read function."""
-    assert hasattr(alnfile, "read")
-    assert callable(alnfile.read)
-
-
-@pytest.mark.parametrize("file_fixture", ["file_with_local", "file_no_local"])
-def test_read_global_alignments(file_fixture, request):
+@pytest.mark.parametrize(
+    ("file_fixture", "n_images", "second_row"),
+    [
+        (
+            "file_with_local",
+            37,
+            [1, 84.4445, 1.0, 1.680, -5.046, 1.0, 1.0, 1.0, 0.0, -25.70],
+        ),
+        (
+            "file_no_local",
+            61,
+            [2, -95.4040, 1.0, 18.660, 84.977, 1.0, 1.0, 1.0, 0.0, -61.20],
+        ),
+    ],
+)
+def test_read_global_alignments(file_fixture, n_images, second_row, request):
     """Test reading only global alignments from both file types."""
     file = request.getfixturevalue(file_fixture)
     df = alnfile.read(file, alignment_type="global")
 
     # Check basic structure
     assert isinstance(df, pd.DataFrame)
-    assert len(df) > 0
+    assert len(df) == n_images
 
     # Check columns
     expected_cols = [
@@ -53,6 +50,8 @@ def test_read_global_alignments(file_fixture, request):
     for col in ["rot", "gmag", "tx", "ty", "smean", "sfit", "scale", "base", "tilt"]:
         assert pd.api.types.is_numeric_dtype(df[col])
 
+    assert df.iloc[1].tolist() == second_row
+
 
 def test_read_local_alignments(file_with_local):
     """Test reading only local alignments from file with local alignment."""
@@ -60,7 +59,7 @@ def test_read_local_alignments(file_with_local):
 
     # Check basic structure
     assert isinstance(df, pd.DataFrame)
-    assert len(df) > 0
+    assert len(df) == 37 * 16  # images, patches
 
     # Check columns
     expected_cols = [
@@ -79,6 +78,9 @@ def test_read_local_alignments(file_with_local):
     assert df["patch_idx"].dtype == "int64"
     for col in ["center_x", "center_y", "shift_x", "shift_y", "is_reliable"]:
         assert pd.api.types.is_numeric_dtype(df[col])
+
+    # the second patch of the second image
+    assert df.iloc[17].tolist() == [1, 1, -581.18, -1436.53, -2.40, -20.75, 1.0]
 
 
 def test_read_local_raises_if_not_present(file_no_local):

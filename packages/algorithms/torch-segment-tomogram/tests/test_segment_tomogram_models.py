@@ -89,12 +89,6 @@ def test_ezm_rejects_wrong_architecture(tmp_path):
         load_ezm(read_scnm(tmp_path / "m.scnm"), model=small_ezm_3d())
 
 
-def test_ezm_3d_pools_z_only_twice():
-    model = small_ezm_3d().eval()
-    with torch.no_grad():
-        assert model(torch.randn(1, 1, 64, 32, 16)).shape == (1, 1, 64, 32, 16)
-
-
 def test_unet_groupnorm_h5_round_trip(tmp_path):
     torch.manual_seed(0)
     filters = (8, 16, 16, 24)

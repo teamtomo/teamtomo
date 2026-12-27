@@ -10,15 +10,25 @@ from torch_estimate_tomogram_misalignment import (
 )
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def model():
     torch.manual_seed(0)
     return MisalignmentScorer().eval()
 
 
-def test_patch_grid_and_centers(model):
-    tomogram = torch.randn(150, 200, 120)
-    result = estimate_tomogram_misalignment(tomogram, pixel_spacing=10.0, model=model)
+@pytest.fixture(scope="module")
+def tomogram():
+    generator = torch.Generator().manual_seed(1)
+    return torch.randn(150, 200, 120, generator=generator)
+
+
+@pytest.fixture(scope="module")
+def six_patch_result(tomogram, model):
+    return estimate_tomogram_misalignment(tomogram, pixel_spacing=10.0, model=model)
+
+
+def test_patch_grid_and_centers(six_patch_result):
+    result = six_patch_result
     assert result.n_patches == 3 * 2  # y starts 0, 52, 104; x starts 0, 24
     assert result.iteration is None
     centers = result.patch_centers
@@ -28,9 +38,8 @@ def test_patch_grid_and_centers(model):
     assert sorted(set(centers[:, 2].tolist())) == [48, 72]
 
 
-def test_weighted_aggregation(model):
-    tomogram = torch.randn(100, 180, 180)
-    r = estimate_tomogram_misalignment(tomogram, pixel_spacing=10.0, model=model)
+def test_weighted_aggregation(six_patch_result):
+    r = six_patch_result
     s = r.patch_scores.double()
     p = r.patch_log_precisions.double().exp()
     w = p / p.sum()
@@ -46,11 +55,11 @@ def test_weighted_aggregation(model):
 
 
 def test_resampling_maps_centers_back(model):
-    tomogram = torch.randn(60, 150, 150)
+    tomogram = torch.randn(60, 75, 75)
     result = estimate_tomogram_misalignment(tomogram, pixel_spacing=20.0, model=model)
-    # 20 A -> 10 A doubles every axis: 120 x 300 x 300
-    assert result.n_patches == 4 * 4
-    assert result.patch_centers[:, 1].max() <= 149
+    # 20 A -> 10 A doubles every axis: 120 x 150 x 150
+    assert result.n_patches == 2 * 2
+    assert result.patch_centers[:, 1].max() <= 74
     assert result.patch_centers[:, 0].unique().numel() == 1
 
 
@@ -89,11 +98,10 @@ def test_credits():
     assert "GPL" in CREDITS.weights_license
 
 
-def test_patch_matches_tomogram_patch(model):
-    tomogram = torch.randn(130, 200, 120)
-    r = estimate_tomogram_misalignment(tomogram, pixel_spacing=10.0, model=model)
+def test_patch_matches_tomogram_patch(tomogram, six_patch_result, model):
+    r = six_patch_result
     # first patch of the grid: central 96 slices, y 0:96, x 0:96
-    patch = tomogram[17:113, :96, :96]
+    patch = tomogram[27:123, :96, :96]
     p = estimate_patch_misalignment(patch, pixel_spacing=10.0, model=model)
     assert p.iteration is None
     assert p.score.shape == ()
