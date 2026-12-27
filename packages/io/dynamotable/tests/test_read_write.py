@@ -89,7 +89,9 @@ def test_write_fills_missing_columns(tmp_path):
 def test_write_numbers_tomograms_from_their_files(tmp_path):
     """Without a tomo column, files are numbered in order of first appearance."""
     files = ["b.mrc", "a.mrc", "b.mrc", "c.mrc"]
-    dynamotable.write(pd.DataFrame({"tomo_file": files}), tmp_path / "out.tbl")
+    table = pd.DataFrame({"tomo_file": files})
+    dynamotable.write(table, tmp_path / "out.tbl")
+    assert list(table.columns) == ["tomo_file"]  # the caller's table is unchanged
 
     assert (tmp_path / "out.doc").read_text().split("\n") == [
         "0 b.mrc",
