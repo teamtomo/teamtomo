@@ -230,6 +230,7 @@ def refine_defocus_and_thickness_1d(
     result1d = Defocus1DResults(
         cross_correlation_final=cc_final,
         frequencies_1d=freqs,
+        pixel_spacing_angstroms=pixel_spacing_angstroms,
         powerspectrum_1d=bg_result.rotationally_averaged_power_spectrum,
         background_model=bg_result.background_model,
         ctf_model=CTF(
