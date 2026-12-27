@@ -191,11 +191,13 @@ def _fit_slab(
 ) -> tuple[float, float]:
     """Z center and thickness (Angstroms) of the specimen in a reconstruction.
 
-    The slab is where the band-passed standard deviation of each z slice,
-    over the central region and in three strips across the tilt axis,
-    rises above background + 50% of (peak - background); background is the
-    median of the top and bottom 10% of slices. The union of the strips plus
-    `margin` on each side is returned.
+    The slab is where the band-passed (15-60 A) standard deviation of each z
+    slice, over the central region and in three strips across the tilt axis
+    and smoothed over 100 A in z, rises above background + 50% of
+    (peak - background); background is the median of the top and bottom 10%
+    of slices. The union of the strips plus `margin` on each side is
+    returned. Every length is in Angstroms, so the measurement is the same
+    at any pixel spacing.
     """
     spacing = tilt_series.pixel_spacing
     matrices, offsets = affine_projection(tilt_series)
@@ -207,12 +209,19 @@ def _fit_slab(
     across = min(wv, max(image_shape))
     x0 = wv // 2 - int(0.3 * across)
     core = volume[:, hv // 4 : 3 * hv // 4, x0 : x0 + int(0.6 * across)]
-    core = _gaussian(core, 0.75) - _gaussian(core, 3.0)
+    # band-pass of 15-60 A (0.75-3 voxels at 20 A), never finer than 0.75-3
+    # voxels: below 15 A the specimen barely rises above the noise
+    core = _gaussian(core, max(0.75, 15.0 / spacing)) - _gaussian(
+        core, max(3.0, 60.0 / spacing)
+    )
+    smooth = 2 * max(2, round(50.0 / spacing)) + 1  # slices over >= 100 A
     edge = max(1, d // 10)
     lows, highs = [], []
     for strip in torch.tensor_split(core, 3, dim=2):
         profile = strip.reshape(d, -1).std(dim=1)
-        profile = F.avg_pool1d(profile[None, None], 5, stride=1, padding=2)[0, 0]
+        profile = F.avg_pool1d(
+            profile[None, None], smooth, stride=1, padding=smooth // 2
+        )[0, 0]
         background = torch.cat([profile[:edge], profile[-edge:]]).median()
         above = torch.nonzero(
             profile > background + 0.5 * (profile.max() - background)
