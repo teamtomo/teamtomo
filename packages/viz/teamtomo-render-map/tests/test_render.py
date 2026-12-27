@@ -7,7 +7,6 @@ from teamtomo_render_map import (
     marching_cubes,
     render_map,
     render_surface,
-    render_tilt_images,
     soft_light,
 )
 from teamtomo_render_map._kernels import KERNELS
@@ -91,7 +90,7 @@ def test_smaller_z_is_in_front(device):
 
 @pytest.mark.parametrize("device", ["cpu", *GPUS])
 @pytest.mark.parametrize("n", [48, 49])
-def test_tilt_images_lie_over_projections(device, n):
+def test_pictures_at_scale_lie_over_projections(device, n):
     # four balls that no rotation takes to their mirror image, off the map's centre
     centres = torch.tensor([[14.0, 20, 30], [30, 18, 22], [24, 34, 24], [20, 26, 16]])
     radii = torch.tensor([6.0, 5, 4, 3])
@@ -100,9 +99,6 @@ def test_tilt_images_lie_over_projections(device, n):
     c, s, zero, one = tilt.cos(), tilt.sin(), 0 * tilt, 0 * tilt + 1
     about_y = torch.stack([c, zero, -s, zero, one, zero, s, zero, c], -1).view(-1, 3, 3)
     in_plane = torch.tensor([[1.0, 0, 0], [0, 0.8, 0.6], [0, -0.6, 0.8]])
-    matrices = torch.eye(4).repeat(3, 1, 1)
-    matrices[:, :3, :3] = in_plane @ about_y
-    matrices[:, 1:3, 3] = 500  # where the particle is does not matter
     particle = torch.linalg.qr(torch.tensor([[2.0, 1, 0], [-1, 1, 3], [1, 4, 1]]))[0]
     particle = particle * particle.det()
     poses = in_plane @ about_y @ particle
@@ -118,8 +114,9 @@ def test_tilt_images_lie_over_projections(device, n):
     surface = marching_cubes(volume.to(device), 0.0)
     light = torch.ones(len(surface.vertices), device=device)
     for size, scale in ((n, 1.0), (101, 2.0)):
-        images = render_tilt_images(
-            surface, light, matrices, particle, size, scale, background=None, outline=0
+        style = {"background": None, "outline": 0, "scale": scale}
+        images = torch.stack(
+            [render_surface(surface, light, pose, size, **style) for pose in poses]
         )
         drawn, expected = images[..., 3].cpu() > 0.5, discs(size, scale)
         # they differ only on the rim, and equally on all sides
@@ -132,12 +129,6 @@ def test_tilt_images_lie_over_projections(device, n):
     projection = project_3d_to_2d((volume > 0).float(), poses) > 1.5
     both, either = projection & discs(n, 1.0), projection | discs(n, 1.0)
     assert both.sum() > 0.9 * either.sum()
-
-
-def test_tilt_images_need_a_matrix_for_each_tilt():
-    surface = marching_cubes(ONE, 0.0)
-    with pytest.raises(ValueError, match="projection matrices"):
-        render_tilt_images(surface, soft_light(surface), torch.eye(3))
 
 
 @pytest.mark.parametrize("device", GPUS)

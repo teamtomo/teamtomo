@@ -24,32 +24,12 @@ images = [render_surface(surface, light, rotation) for rotation in rotations]
 to the right, y down and z away from the viewer. `render_surface` also takes a colour per
 vertex.
 
-### Next to a tilt image
+### Over an image
 
-`render_tilt_images` draws a particle as it lies in every image of a tilt series, at the
-scale of the images and centred like a crop around the particle:
-
-```python
-from teamtomo_render_map import marching_cubes, render_tilt_images, soft_light
-
-surface = marching_cubes(volume, level=0.02)
-images = render_tilt_images(
-    surface,
-    soft_light(surface),
-    tilt_series.projection_matrices @ tilt_series.tomo2sample,  # torch_tilt_series
-    rotation=particle_rotation,  # 3x3, from the map to the tomogram
-    size=256,  # side of the crops, in pixels
-    scale=voxel_spacing / pixel_spacing,  # of the map and of the tilt images
-)  # (n_tilts, 256, 256, 3)
-```
-
-The map's centre is voxel `n // 2` and lands on pixel `size // 2`, as in the rest of
-TeamTomo. Show the crop and the picture with row 0 at the top. For one image, pass
-`scale` and `rotation=projection[:3, :3] @ particle_rotation` to `render_map`: the same
-matrix gives the matching projection from `torch_fourier_slice.project_3d_to_2d`.
-
-A tilt image does not tell the front of a particle from its back. The picture shows the
-side with the smaller z.
+With `scale`, the pixels of the picture per voxel, the map's centre (voxel `n // 2`) lands
+on pixel `size // 2`, as in the rest of TeamTomo. The same `rotation` then gives the
+matching projection from `torch_fourier_slice.project_3d_to_2d`. `background=None` makes
+the picture transparent around the surface.
 
 ## How it works
 

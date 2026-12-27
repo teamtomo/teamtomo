@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from typing import Any
 
 import torch
 import torch.nn.functional as F
@@ -180,62 +179,6 @@ def render_surface(
         color, opacity = image[..., :3], image[..., 3:]
         image = torch.cat([color / opacity.clamp(min=1e-6), opacity], dim=-1)
     return image
-
-
-def render_tilt_images(
-    surface: Surface,
-    light: torch.Tensor,
-    projection_matrices: torch.Tensor,
-    rotation: torch.Tensor | None = None,
-    size: int = 256,
-    scale: float = 1.0,
-    **style: Any,
-) -> torch.Tensor:
-    """Draw a particle as it lies in every image of a tilt series.
-
-    The pictures match crops of `size` pixels around the particle's position in the tilt
-    images: same orientation, scale and centre.
-
-    Parameters
-    ----------
-    surface, light
-        As in `render_surface`.
-    projection_matrices : torch.Tensor
-        `(t, 3, 3)` or `(t, 4, 4)` matrices from the tomogram to the detector, acting on
-        zyx column vectors, such as `TiltSeries.projection_matrices @
-        TiltSeries.tomo2sample` of `torch_tilt_series`. Their translations are not used:
-        the particle is always in the middle.
-    rotation : torch.Tensor, optional
-        `(3, 3)` orientation of the particle: the matrix from the map to the tomogram.
-    size : int
-        Side of the pictures, in pixels.
-    scale : float
-        Voxel spacing of the map divided by the pixel spacing of the tilt images.
-    **style
-        `color`, `background`, `outline`, `brightness` or `supersample` of
-        `render_surface`.
-
-    Returns
-    -------
-    images : torch.Tensor
-        `(t, size, size, 3)` RGB, from 0 to 1, or `(t, size, size, 4)` with opacity if
-        `background` is `None`.
-    """
-    if projection_matrices.ndim != 3 or projection_matrices.shape[1:] not in (
-        (3, 3), (4, 4),
-    ):  # fmt: skip
-        raise ValueError(
-            "expected (t, 3, 3) or (t, 4, 4) projection matrices, got shape"
-            f" {tuple(projection_matrices.shape)}"
-        )
-    poses = projection_matrices[:, :3, :3]
-    if rotation is not None:
-        poses = poses @ rotation.to(poses)
-    images = [
-        render_surface(surface, light, pose, size, scale=scale, **style)
-        for pose in poses
-    ]
-    return torch.stack(images)
 
 
 def _outline(depth: torch.Tensor, width: float, jump: float = 0.03) -> torch.Tensor:
