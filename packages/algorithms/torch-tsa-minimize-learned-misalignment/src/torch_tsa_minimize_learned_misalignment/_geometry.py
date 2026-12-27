@@ -186,10 +186,13 @@ def alignment_error(
     per_tilt: torch.Tensor
         ``(n_tilts,)`` residual magnitude per tilt, in Å.
     """
-    diff = (tilt_series.sample_translations - reference.sample_translations).detach()
-    p = _projection_2x3(reference).detach().double()
+    # float64 on the CPU: MPS has no float64
+    diff = tilt_series.sample_translations - reference.sample_translations
+    diff = diff.detach().cpu()
+    p = _projection_2x3(reference).detach().cpu().double()
     a = p.reshape(-1, 3)  # (2 n_tilts, 3)
     shift = torch.linalg.lstsq(a, diff.double().reshape(-1, 1)).solution
     residual = (diff.double().reshape(-1, 1) - a @ shift).reshape(-1, 2)
     per_tilt = residual.norm(dim=-1)
-    return per_tilt.pow(2).mean().sqrt().float(), per_tilt.float()
+    device = tilt_series.sample_translations.device
+    return per_tilt.pow(2).mean().sqrt().float().to(device), per_tilt.float().to(device)

@@ -120,7 +120,12 @@ def preprocess_images(images: torch.Tensor, patch_size: int = 96) -> torch.Tenso
     """
     if images.ndim != 3:
         raise ValueError(f"expected (n, h, w) images, got shape {tuple(images.shape)}")
-    images = subtract_plane(images.double()).float()
+    if images.device.type == "mps":
+        # MPS has no float64, so fit the plane on the CPU.
+        # TODO: remove once MPS supports float64.
+        images = subtract_plane(images.cpu().double()).float().to(images.device)
+    else:
+        images = subtract_plane(images.double()).float()
 
     h, w = images.shape[-2:]
     # reflect padding needs pad < size; only images under 129 px are affected
