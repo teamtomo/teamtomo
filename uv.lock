@@ -51,7 +51,6 @@ members = [
     "torch-so3",
     "torch-structure-manipulation",
     "torch-subpixel-crop",
-    "torch-subtract-membranes-tilt-series",
     "torch-tilt-selection",
     "torch-tilt-series",
     "torch-tiltxcorr",
@@ -60,6 +59,8 @@ members = [
     "torch-tsa-fit-to-tracks",
     "torch-tsa-minimize-learned-misalignment",
     "torch-tsa-projection-matching",
+    "ttts-membrane-subtraction",
+    "ttts-signal-subtraction",
 ]
 overrides = [{ name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" }]
 
@@ -6386,58 +6387,6 @@ test = [
 ]
 
 [[package]]
-name = "torch-subtract-membranes-tilt-series"
-source = { editable = "packages/wip/torch-subtract-membranes-tilt-series" }
-dependencies = [
-    { name = "numpy" },
-    { name = "scipy" },
-    { name = "torch" },
-    { name = "torch-cubic-spline-grids" },
-    { name = "torch-tilt-series" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "ipython" },
-    { name = "mypy" },
-    { name = "pdbpp" },
-    { name = "pre-commit" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "rich" },
-    { name = "ruff" },
-]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "numpy" },
-    { name = "scipy" },
-    { name = "torch" },
-    { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
-    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "ipython" },
-    { name = "mypy" },
-    { name = "pdbpp" },
-    { name = "pre-commit" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "rich" },
-    { name = "ruff" },
-]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
-
-[[package]]
 name = "torch-tilt-selection"
 source = { editable = "packages/algorithms/torch-tilt-selection" }
 dependencies = [
@@ -6996,6 +6945,106 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/29/86/b00b6262b8a25e78b72e6d46c7594eaa7767005df0092941b81c94543fa5/ttsim3d-0.4.2.tar.gz", hash = "sha256:20ffcc3d31e4e0c2d25a577d080d79a9bbf19f2db4241ac1c6dfc36cc3b09d00", size = 56990, upload-time = "2026-02-16T19:06:10.674Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/06/0c/e8759e9cb88f31c3783b139b0300c253a1bf093f6e8e5a52cddb29c56bb3/ttsim3d-0.4.2-py3-none-any.whl", hash = "sha256:c839570b1ec776e7258aedb6e209234199c7bce07e3ae56708a61a38bc609e65", size = 51154, upload-time = "2026-02-16T19:06:09.312Z" },
+]
+
+[[package]]
+name = "ttts-membrane-subtraction"
+source = { editable = "packages/wip/ttts-membrane-subtraction" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "torch" },
+    { name = "torch-cubic-spline-grids" },
+    { name = "torch-tilt-series" },
+    { name = "ttts-signal-subtraction" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "torch" },
+    { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
+    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
+    { name = "ttts-signal-subtraction", editable = "packages/wip/ttts-signal-subtraction" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[[package]]
+name = "ttts-signal-subtraction"
+source = { editable = "packages/wip/ttts-signal-subtraction" }
+dependencies = [
+    { name = "torch" },
+    { name = "torch-tilt-series" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "torch" },
+    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
 ]
 
 [[package]]

@@ -4,22 +4,10 @@ import time
 
 import torch
 from torch_tilt_series import TiltSeries
+from ttts_signal_subtraction import refine_model, subtract_model
 
-from torch_subtract_membranes_tilt_series.fit import (
-    apply_transfer,
-    fit_transfer,
-    lowpass_filter,
-    radial_shells,
-)
-from torch_subtract_membranes_tilt_series.geometry import (
-    membrane_geometry,
-    upsample_geometry,
-)
-from torch_subtract_membranes_tilt_series.model import MembraneModel
-from torch_subtract_membranes_tilt_series.project import (
-    project_voxels,
-    voxel_projection_matrices,
-)
+from ttts_membrane_subtraction.geometry import membrane_geometry, upsample_geometry
+from ttts_membrane_subtraction.model import MembraneModel
 
 
 def model_membranes(
@@ -136,46 +124,33 @@ def model_membranes(
             f"({time.perf_counter() - start:.1f} s)"
         )
 
-    matrices = voxel_projection_matrices(tilt_series, geometry.shape, pixel_spacing)
-    images_rfft = torch.fft.rfft2(images)
-    shells = radial_shells(images.shape[-2:], n_shells, images.device)
-    lowpass = lowpass_filter(
-        images.shape[-2:], pixel_spacing, resolution, images.device
-    )
+    def report(i: int, loss: float) -> None:
+        if verbose and (i % 10 == 0 or i == n_iterations - 1):
+            print(f"step {i:4d}  relative residual {loss:.5f}")
+
     # profiles move 5x slower: Adam's normalised steps otherwise let the weakly
     # constrained bins in the taper drift on noise
-    optimiser = torch.optim.Adam(
+    refine_model(
+        model,
+        geometry.voxels,
+        geometry.shape,
+        tilt_series,
+        images,
+        pixel_spacing,
         [
             {"params": [model.profiles], "lr": 0.2 * learning_rate},
             {
                 "params": model.displacement.parameters(),
                 "lr": displacement_learning_rate / pixel_spacing,  # voxels
             },
-            {"params": model.amplitude.parameters()},
+            {"params": model.amplitude.parameters(), "lr": learning_rate},
         ],
-        lr=learning_rate,
+        n_iterations=n_iterations,
+        tilts_per_iteration=tilts_per_iteration,
+        n_shells=n_shells,
+        resolution=resolution,
+        on_step=report,
     )
-    for i in range(n_iterations):
-        tilts = torch.randperm(len(images))[:tilts_per_iteration].to(images.device)
-        projections = project_voxels(
-            model(), geometry.voxels, matrices[tilts], images.shape[-2:]
-        )
-        projections_rfft = torch.fft.rfft2(projections)
-        transfer = fit_transfer(
-            images_rfft[tilts], projections_rfft.detach(), shells, n_shells
-        )
-        residual = images_rfft[tilts] - apply_transfer(
-            projections_rfft, transfer, shells
-        )
-        weight = lowpass.square()
-        loss = (residual.abs().square() * weight).mean() / (
-            images_rfft[tilts].abs().square() * weight
-        ).mean()
-        optimiser.zero_grad()
-        loss.backward()
-        optimiser.step()
-        if verbose and (i % 10 == 0 or i == n_iterations - 1):
-            print(f"step {i:4d}  relative residual {loss.item():.5f}")
     if verbose:
         print(f"modelled membranes in {time.perf_counter() - start:.1f} s")
     return model
@@ -215,17 +190,13 @@ def subtract_membranes(
         images and `(t, n_shells)` transfer per tilt.
     """
     g = model.geometry
-    matrices = voxel_projection_matrices(tilt_series, g.shape, pixel_spacing)
-    projections = project_voxels(model(), g.voxels, matrices, images.shape[-2:])
-    projections_rfft = torch.fft.rfft2(projections)
-    images_rfft = torch.fft.rfft2(images)
-    shells = radial_shells(images.shape[-2:], n_shells, images.device)
-    transfer = fit_transfer(images_rfft, projections_rfft, shells, n_shells)
-    lowpass = lowpass_filter(
-        images.shape[-2:], pixel_spacing, resolution, images.device
+    return subtract_model(
+        model(),
+        g.voxels,
+        g.shape,
+        tilt_series,
+        images,
+        pixel_spacing,
+        n_shells,
+        resolution,
     )
-    membranes = torch.fft.irfft2(
-        apply_transfer(projections_rfft, transfer, shells) * lowpass,
-        s=images.shape[-2:],
-    )
-    return images - membranes, membranes, transfer

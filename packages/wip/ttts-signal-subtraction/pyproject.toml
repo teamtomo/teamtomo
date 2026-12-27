@@ -11,10 +11,10 @@ fallback-version = "0.1.0"
 [tool.hatch.version.raw-options]
 search_parent_directories = true
 # Parse tags of the form: <package-name>@v<semver>
-tag_regex = "^torch-subtract-membranes-tilt-series@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
+tag_regex = "^ttts-signal-subtraction@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
 # Constrain git-describe so it only considers this package's tags, not other workspace tags.
 # See https://github.com/ofek/hatch-vcs/issues/71
-git_describe_command = "git describe --dirty --tags --long --match 'torch-subtract-membranes-tilt-series@v[0-9]*.[0-9]*.[0-9]*'"
+git_describe_command = "git describe --dirty --tags --long --match 'ttts-signal-subtraction@v[0-9]*.[0-9]*.[0-9]*'"
 
 # read more about configuring hatch at:
 # https://hatch.pypa.io/latest/config/build/
@@ -24,9 +24,9 @@ sources = ["src"]
 
 # https://peps.python.org/pep-0621/
 [project]
-name = "torch-subtract-membranes-tilt-series"
+name = "ttts-signal-subtraction"
 dynamic = ["version"]
-description = "Model membranes in 3D and subtract them from cryo-ET tilt images (work in progress)"
+description = "Project 3D models into cryo-ET tilt images, fit them per tilt and subtract them (work in progress)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "BSD-3-Clause" }
@@ -45,14 +45,10 @@ classifiers = [
 # Add your package dependencies here
 dependencies = [
     "torch",
-    "numpy",
-    "scipy",
-    "torch-cubic-spline-grids",
     "torch-tilt-series",
 ]
 
 [tool.uv.sources]
-torch-cubic-spline-grids = { workspace = true }
 torch-tilt-series = { workspace = true }
 
 [project.urls]
@@ -76,7 +72,7 @@ dev = [
 # https://peps.python.org/pep-0621/#entry-points
 # same as console_scripts entry point
 # [project.scripts]
-# torch-subtract-membranes-tilt-series-cli = "torch_subtract_membranes_tilt_series:main_cli"
+# ttts-signal-subtraction-cli = "ttts_signal_subtraction:main_cli"
 
 # https://docs.astral.sh/ruff
 [tool.ruff]
@@ -143,7 +139,7 @@ exclude_lines = [
 ]
 
 [tool.coverage.run]
-source = ["torch_subtract_membranes_tilt_series"] # Replace with your package's snake_case name
+source = ["ttts_signal_subtraction"]
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here
