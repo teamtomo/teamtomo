@@ -46,6 +46,7 @@ dependencies = [
     "torch",
     "teamtomo-render-map",
     "torch-affine-utils",
+    "torch-image-interpolation",
     "torch-transform-image",
 ]
 

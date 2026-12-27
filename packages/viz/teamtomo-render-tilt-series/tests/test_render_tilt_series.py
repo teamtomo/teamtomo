@@ -7,9 +7,11 @@ from teamtomo_render_tilt_series import (
     Particles,
     align_tilt_images,
     lay_over,
+    project_tomogram,
     render_particles,
     render_tilt_images,
     render_tilt_series,
+    smooth_tomogram,
 )
 
 PIXEL, VOXEL = 4.0, 5.0
@@ -197,3 +199,49 @@ def test_rejects_shapes_that_do_not_match(ball):
         render_particles(particles, MATRICES, (8, 8), PIXEL)
     with pytest.raises(ValueError, match="tilt_axis_angle"):
         render_tilt_series(torch.zeros(3, 8, 8), MATRICES, PIXEL)
+    with pytest.raises(ValueError, match="projection matrices"):
+        project_tomogram(torch.zeros(4, 4, 4), torch.eye(4), (8, 8), VOXEL, PIXEL)
+
+
+@pytest.mark.parametrize("align", [True, False])
+@pytest.mark.parametrize("shape", [(120, 150), (121, 151)])
+def test_projected_tomogram_lies_over_the_images(shape, align):
+    position = torch.tensor([[25.0, 60.0, -50.0]])
+    size = (31, 80, 91)
+    voxels = grid(*size) - torch.tensor([side // 2 for side in size])
+    distance = (voxels * VOXEL - position).norm(dim=-1)
+    tomogram = -torch.exp(-distance.square() / (2 * 10.0**2))
+    images, matrices = dots(detector_pixels(position, shape), shape), MATRICES
+    if align:
+        images, matrices, _ = align_tilt_images(images, MATRICES, AXIS, PIXEL)
+    pictures = project_tomogram(tomogram, matrices, shape, VOXEL, PIXEL)
+    for picture, image in zip(pictures, images, strict=True):
+        dark = -picture.nan_to_num(0.0)
+        # the grid need not hit the darkest point, which costs up to a tenth
+        assert 0.85 < dark.max() <= 1
+        assert (middle(dark) - middle(image)).abs().max() < 0.1
+
+
+def test_projected_tomogram_values():
+    tomogram = torch.randn(9, 12, 14, generator=torch.manual_seed(0))
+    straight = torch.eye(4)[None]
+
+    def project(**options):
+        [picture] = project_tomogram(tomogram, straight, (16, 14), 2.0, 2.0, **options)
+        assert picture[:2].isnan().all() and picture[-2:].isnan().all()
+        return picture[2:-2]
+
+    torch.testing.assert_close(project(), tomogram.amin(0))
+    torch.testing.assert_close(project(mode="max"), tomogram.amax(0))
+    averaged = tomogram.unfold(0, 3, 1).mean(-1).amin(0)
+    torch.testing.assert_close(project(average=6.0), averaged)
+
+
+def test_smooth_tomogram():
+    tomogram = torch.zeros(21, 25, 31)
+    tomogram[10, 11, 17] = 1
+    smooth = smooth_tomogram(tomogram, sigma=4.0, voxel_spacing=2.0)
+    away = (grid(21, 25, 31) - torch.tensor([10.0, 11, 17])).square().sum(-1)
+    expected = torch.exp(-away / 8) / torch.exp(-away / 8).sum()
+    # the kernel ends three standard deviations away
+    torch.testing.assert_close(smooth, expected, atol=1e-4, rtol=0)
