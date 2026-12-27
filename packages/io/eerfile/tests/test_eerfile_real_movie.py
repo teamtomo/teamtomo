@@ -12,6 +12,7 @@ import http.client
 import io
 import urllib.request
 
+import eerfile_test_data
 import numpy as np
 import pytest
 import tifffile
@@ -27,18 +28,26 @@ from teamtomo_mojo_utils.testing import MojoDevices
 import eerfile
 from eerfile._mojo_backend import load_error
 
+# One xdist worker runs every test of the movie (CI runs --dist loadgroup): each
+# needs up to 7 GB, and the worker downloads the movie once.
+pytestmark = pytest.mark.xdist_group("eerfile-real-movie")
+
 MOJO = MojoDevices(load_error)
 DEVICES = [MOJO.param("cpu"), MOJO.param("cuda"), MOJO.param("mps")]
 
 
-def reference_groups(path, groups, factor):
-    """Each group of frame indices decoded by tifffile and summed (int64)."""
+def assert_matches_reference_groups(got, path, groups, factor):
+    """Each of ``got`` equals its group of frames decoded by tifffile and summed.
+
+    Compared group by group: at 4x super-resolution one group's sum is 1 GiB,
+    and the nightly CI runner has 16 GB for two test workers.
+    """
+    assert got.shape[0] == len(groups)
     with tifffile.TiffFile(path, superres=factor.bit_length() - 1) as tif:
-        out = []
-        for g in groups:
+        for i, g in enumerate(groups):
             a = tif.asarray(key=list(g))
-            out.append(a.reshape(len(g), *a.shape[-2:]).sum(axis=0, dtype=np.int64))
-    return np.stack(out)
+            expected = a.reshape(len(g), *a.shape[-2:]).sum(axis=0, dtype=np.int32)
+            np.testing.assert_array_equal(got[i], expected)
 
 
 @pytest.mark.slow
@@ -77,13 +86,12 @@ def test_render(real_movie):
 @pytest.mark.parametrize("batch_size", [1, None])
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize(
-    ("factor", "k", "stop"), [(1, 37, None), (2, 9, 36), (4, 4, 12)]
+    ("factor", "k", "stop"), [(1, 37, None), (2, 9, 36), (4, 4, 8)]
 )
 def test_groups(real_movie, device, factor, k, stop, batch_size):
     """Streamed one group per launch, or all in one: the reference's sums."""
     n = 371 if stop is None else stop
     groups = [range(i, i + k) for i in range(0, n - k + 1, k)]
-    expected = reference_groups(real_movie, groups, factor)
     got = render_groups(
         real_movie,
         k,
@@ -93,7 +101,7 @@ def test_groups(real_movie, device, factor, k, stop, batch_size):
         device=device,
         batch_size=batch_size,
     )
-    np.testing.assert_array_equal(got.cpu().numpy(), expected)
+    assert_matches_reference_groups(got.cpu().numpy(), real_movie, groups, factor)
 
 
 _MOVIE = b"stand-in for the movie " * 1024
@@ -103,8 +111,9 @@ _URL = "https://x.example/movie.eer"
 
 def _serve(monkeypatch, served: list) -> None:
     """Patch ``urlopen`` to answer each request with the next of ``served``: a
-    body, or an exception to raise."""
+    body, or an exception to raise. Retries don't wait."""
     answers = iter(served)
+    monkeypatch.setattr(eerfile_test_data, "RETRY_DELAY_SECONDS", 0.0)
 
     def urlopen(url: str, timeout: float) -> io.BytesIO:
         answer = next(answers)

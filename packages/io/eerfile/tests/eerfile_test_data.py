@@ -9,6 +9,7 @@ import hashlib
 import http.client
 import os
 import shutil
+import time
 import urllib.request
 from pathlib import Path
 
@@ -71,23 +72,28 @@ def _data_dir() -> Path:
 
 
 DOWNLOAD_TRIES = 3
+# between tries, so a server that refuses connections for a while can recover
+RETRY_DELAY_SECONDS = 30.0
 
 
 def download_verified(url: str, path: Path, sha256: str) -> Path:
     """``path``, downloaded from ``url`` unless already there, with ``sha256``.
 
     A file that fails the check, cached or new, is deleted and fetched again,
-    up to ``DOWNLOAD_TRIES`` times.
+    up to ``DOWNLOAD_TRIES`` times, ``RETRY_DELAY_SECONDS`` apart.
     """
     if path.exists() and _sha256(path) != sha256:
         path.unlink()  # e.g. cached from a cut download before this check
     if path.exists():
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
-    # via a temporary name, so an interrupted download is never reused
-    partial = path.with_name(path.name + ".part")
+    # via a temporary name of this process's own, so an interrupted download is
+    # never reused and two processes never write the same file
+    partial = path.with_name(f"{path.name}.{os.getpid()}.part")
     errors = []
-    for _ in range(DOWNLOAD_TRIES):
+    for attempt in range(DOWNLOAD_TRIES):
+        if attempt:
+            time.sleep(RETRY_DELAY_SECONDS)
         try:
             with urllib.request.urlopen(url, timeout=60) as response:
                 with open(partial, "wb") as f:
@@ -107,10 +113,17 @@ def download_verified(url: str, path: Path, sha256: str) -> Path:
 
 @pytest.fixture(scope="session")
 def real_movie() -> Path:
-    """The public EMPIAR-10973 movie (138 MiB), downloaded once and verified."""
-    return download_verified(
-        REAL_MOVIE_URL, _data_dir() / REAL_MOVIE, REAL_MOVIE_SHA256
-    )
+    """The public EMPIAR-10973 movie (138 MiB), downloaded once and verified.
+
+    Skips, rather than errors, when it can't be downloaded: an outage at EMPIAR
+    is no failure of eerfile.
+    """
+    try:
+        return download_verified(
+            REAL_MOVIE_URL, _data_dir() / REAL_MOVIE, REAL_MOVIE_SHA256
+        )
+    except OSError as e:
+        pytest.skip(f"EMPIAR-10973 movie unavailable: {e}")
 
 
 # compression -> encoder keywords (code lengths); 65002 with unusual ones too
