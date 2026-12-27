@@ -21,6 +21,8 @@ By default (`preprocess=True`) the images are preprocessed with `torch_tilt_seri
 
 After preprocessing (and also with `preprocess=False`), the border of each image is faded to the image mean over `edge_taper=16` output voxels with a cosine, as Warp does. Without it, each tilt's field-of-view edge is backprojected along that tilt's direction and draws lines through the tomogram. The width is in output voxels, so it covers the same part of the tomogram at any `output_pixel_spacing`; `edge_taper=0` turns it off.
 
+Each tilt is multiplied by the cosine of its tilt angle (`cos_tilt_weighting=True`), which down-weights the noisier high tilts, and each frequency is divided by the number of tilts that sample it, but by no less than `weight_floor=2.0`, which keeps sparsely sampled high frequencies from being amplified into noise. `cos_tilt_weighting=False, weight_floor=1.0` weights all tilts equally and only stops frequencies sampled by less than one tilt from being amplified; use it for networks trained on such reconstructions, such as MissAlignment's.
+
 ## Installation
 
 ```bash
@@ -36,6 +38,13 @@ pip install torch-tilt-series[io]
 ## Examples
 
 See the [`examples/`](examples/) folder for scripts showing how to load a tilt series, reconstruct subvolumes and tomograms, and save the result.
+
+## Changed in 0.9.0
+
+- **Breaking:** `reconstruct_subvolume` and `reconstruct_tomogram` weight each
+  tilt by cos(tilt angle) and divide by insertion weights of at least 2 instead
+  of 1, so the values and power spectrum of every reconstruction change. Pass
+  `cos_tilt_weighting=False, weight_floor=1.0` for the previous result.
 
 ## Changed in 0.8.0
 
