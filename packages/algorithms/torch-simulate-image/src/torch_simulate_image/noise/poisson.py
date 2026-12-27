@@ -43,14 +43,22 @@ def poisson_sample(
     Every call uses a freshly seeded generator. Do not reuse one generator
     across calls: on CUDA, ``torch.poisson`` advances the Philox offset too
     little per call, so consecutive draws can be correlated.
+
+    MPS has no ``torch.poisson``, so MPS counts are drawn on the CPU and moved
+    back; they equal the CPU draw for the same seed and index.
     """
     validate_real_image(expected_counts)
     if not config.apply:
         return expected_counts
 
-    generator = torch.Generator(device=expected_counts.device)
+    device = expected_counts.device
+    sample_device = torch.device("cpu") if device.type == "mps" else device
+    generator = torch.Generator(device=sample_device)
     generator.manual_seed(_resolve_seed(config.seed, draw_index))
-    return torch.poisson(expected_counts.clamp(min=0.0), generator=generator)
+    counts = torch.poisson(
+        expected_counts.to(sample_device).clamp(min=0.0), generator=generator
+    )
+    return counts.to(device)
 
 
 def _resolve_seed(seed: int | None, draw_index: int | None) -> int:

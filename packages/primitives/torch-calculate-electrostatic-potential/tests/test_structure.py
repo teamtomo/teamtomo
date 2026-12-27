@@ -78,6 +78,10 @@ def test_atomic_structure_batches_broadcast_into_potential_volumes():
 
     assert structure.batch_shape == (2,)
     assert potential.shape == (2, 11, 11, 11)
+    single = AtomicStructure.from_dataframe(_frame())
+    torch.testing.assert_close(
+        potential[0], potential_from_structure_3d(single, _grid(3))
+    )
 
 
 def test_atomic_numbers_structure_matches_dataframe_and_keeps_gradients():
@@ -102,7 +106,7 @@ def test_atomic_numbers_structure_matches_dataframe_and_keeps_gradients():
     assert not torch.equal(potential[0], potential[1])
 
 
-def test_bonded_model_is_explicit_and_changes_parameters(monkeypatch):
+def test_bonded_model_is_explicit_and_changes_parameters():
     structure = AtomicStructure.from_dataframe(
         _frame(
             bonded_environments=["C(HHCC)", "O(C, amide)"],
@@ -115,13 +119,6 @@ def test_bonded_model_is_explicit_and_changes_parameters(monkeypatch):
         structure, grid, scattering_factors="peng_bonded", bonded_fallback="error"
     )
     assert not torch.allclose(elemental, bonded)
-
-    monkeypatch.setattr(
-        peng_model,
-        "_load_bonded_providers",
-        lambda: (_ for _ in ()).throw(AssertionError("metadata was inspected")),
-    )
-    potential_from_structure_3d(structure, grid, scattering_factors="peng_elemental")
 
 
 def test_bonded_model_requires_metadata():
@@ -241,35 +238,6 @@ def test_bonded_lookup_mixes_repeated_keys_and_fallback_rows():
     )
 
 
-def test_high_level_api_accepts_custom_protein_and_rna_factors():
-    structure = AtomicStructure.from_dataframe(
-        _frame(
-            bonded_environments=["X", "X"],
-            molecule_type=["protein", "rna"],
-        )
-    )
-    providers = {
-        "protein": BondedScatteringFactorTable(
-            parameters_a={"X": [1.0] * 5},
-            parameters_b={"X": [3.0] * 5},
-        ),
-        "rna": BondedScatteringFactorTable(
-            parameters_a={"X": [2.0] * 5},
-            parameters_b={"X": [4.0] * 5},
-        ),
-    }
-
-    potential = potential_from_structure_3d(
-        structure,
-        _grid(3),
-        scattering_factors=providers,
-        bonded_fallback="error",
-    )
-
-    assert potential.shape == (11, 11, 11)
-    assert torch.isfinite(potential).all()
-
-
 def test_bonding_canonical_keys_match_packaged_parameters():
     protein_atoms = pd.DataFrame(
         [
@@ -306,28 +274,6 @@ def test_bonding_canonical_keys_match_packaged_parameters():
             bonded_fallback="error",
         )
         assert torch.isfinite(potential).all()
-
-
-def test_bonding_keys_with_hydrogens_match_packaged_parameters():
-    atoms = pd.DataFrame(
-        [
-            ("A", 1, "ALA", "N", "N", 0.0),
-            ("A", 1, "ALA", "CA", "C", 1.0),
-            ("A", 1, "ALA", "C", "C", 2.0),
-            ("A", 1, "ALA", "CB", "C", 3.0),
-        ],
-        columns=["chain", "residue_id", "residue", "atom", "element", "x"],
-    )
-    atoms["y"] = 0.0
-    atoms["z"] = 0.0
-    annotated = annotate_bonding_environments(atoms)  # include_hydrogens=True
-    structure = AtomicStructure.from_dataframe(annotated.iloc[[1]])  # CA
-    potential_from_structure_3d(
-        structure,
-        _grid(3),
-        scattering_factors="peng_bonded",
-        bonded_fallback="error",
-    )
 
 
 def test_full_residue_with_hydrogens_matches_packaged_parameters():

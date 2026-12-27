@@ -17,11 +17,8 @@ single_line_end_of_multiblock = (
 single_line_middle_of_multiblock = (
     test_data_directory / "single_line_middle_of_multiblock.star"
 )
-optimiser_2d = relion_tutorial / "run_it025_optimiser_2D.star"
 optimiser_3d = relion_tutorial / "run_it025_optimiser_3D.star"
-sampling_2d = relion_tutorial / "run_it025_sampling_2D.star"
 sampling_3d = relion_tutorial / "run_it025_sampling_3D.star"
-non_existent_file = test_data_directory / "non_existent_file.star"
 two_single_line_loop_blocks = test_data_directory / "two_single_line_loop_blocks.star"
 two_basic_blocks = test_data_directory / "two_basic_blocks.star"
 empty_loop = test_data_directory / "empty_loop.star"

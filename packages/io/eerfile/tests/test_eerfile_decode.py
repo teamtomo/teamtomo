@@ -7,12 +7,15 @@ against a real movie is ``test_real_movie.py``.
 
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 import pytest
 import tifffile
 import torch
 from eerfile_test_data import (
     VARIANTS,
+    assert_same_values,
     make_movie,
     render_frame_groups,
     render_groups,
@@ -42,6 +45,12 @@ def reference_groups(path, k: int, factor: int = 1, start=0, stop=None) -> np.nd
     return a[: n * k].reshape(n, k, *a.shape[1:]).sum(axis=1)
 
 
+@functools.lru_cache(maxsize=4)
+def cached_reference_groups(path, k: int, factor: int) -> np.ndarray:
+    """``reference_groups`` of a fixture's movie, which no test rewrites."""
+    return reference_groups(path, k, factor)
+
+
 def max_factor(path) -> int:
     from eerfile._tiff import read_layout
 
@@ -62,13 +71,21 @@ def test_encoder_is_the_inverse_of_the_reference_decoder(variant, tmp_path):
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("factor", FACTORS)
 @pytest.mark.parametrize("k", [1, 3])
-@pytest.mark.parametrize("gpu_usable", [True, False])
-def test_groups_match_reference(movie, device, factor, k, gpu_usable, monkeypatch):
-    """A GPU output is decoded there, or on the CPU if the GPU kernels can't run."""
-    if not gpu_usable:
-        if device == "cpu":
-            pytest.skip("a CPU output is always decoded on the CPU")
-        monkeypatch.setattr(_render, "_gpu_usable", lambda name: False)
+def test_groups_match_reference(movie, device, factor, k, monkeypatch):
+    """A CPU output is decoded on the CPU, a GPU output on the GPU."""
+    _check_groups(movie, device, factor, k, monkeypatch, on_gpu=device != "cpu")
+
+
+@pytest.mark.parametrize("device", DEVICES[1:])
+@pytest.mark.parametrize("factor", FACTORS)
+@pytest.mark.parametrize("k", [1, 3])
+def test_gpu_groups_decoded_on_the_cpu(movie, device, factor, k, monkeypatch):
+    """A GPU output is decoded on the CPU if the GPU kernels can't run."""
+    monkeypatch.setattr(_render, "_gpu_usable", lambda name: False)
+    _check_groups(movie, device, factor, k, monkeypatch, on_gpu=False)
+
+
+def _check_groups(movie, device, factor, k, monkeypatch, on_gpu):
     if factor > max_factor(movie):
         pytest.skip("beyond the sub-pixel resolution of the file")
     launched = []
@@ -76,7 +93,6 @@ def test_groups_match_reference(movie, device, factor, k, gpu_usable, monkeypatc
     monkeypatch.setattr(
         _ops, "render_gpu", lambda *a: (launched.append(1), render_gpu(*a))
     )
-    expected = reference_groups(movie, k, factor)
     got = render_groups(
         movie,
         k,
@@ -86,8 +102,8 @@ def test_groups_match_reference(movie, device, factor, k, gpu_usable, monkeypatc
         backend="mojo",
     )
     assert got.device.type == device
-    assert bool(launched) == (device != "cpu" and gpu_usable)
-    np.testing.assert_array_equal(got.cpu().numpy(), expected)
+    assert bool(launched) == on_gpu
+    assert_same_values(got, cached_reference_groups(movie, k, factor))
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -157,7 +173,7 @@ def test_lanes_match_reference(long_movie, k, rows, threads, monkeypatch):
     for factor in (1, 2, 4):
         if factor > max_factor(long_movie):
             continue
-        expected = reference_groups(long_movie, k, factor)
+        expected = cached_reference_groups(long_movie, k, factor)
         for dtype in (torch.int32, torch.uint8):
             got = render_groups(
                 long_movie,
@@ -168,7 +184,7 @@ def test_lanes_match_reference(long_movie, k, rows, threads, monkeypatch):
                 backend="mojo",
                 threads=threads,
             )
-            np.testing.assert_array_equal(got.to(torch.int64).numpy(), expected)
+            assert_same_values(got, expected)
 
 
 @pytest.mark.parametrize("tail", [b"", b"\0\0", b"\xab\xcd\xef\x01"])
@@ -193,9 +209,15 @@ def test_lanes_unterminated_streams(tmp_path, tail):
         np.testing.assert_array_equal(got.numpy(), reference_groups(path, k))
 
 
-@pytest.mark.parametrize("k", [255, 256, 600])
 @pytest.mark.parametrize(
-    "dtype", [torch.uint8, torch.int16, torch.uint16, torch.int32, torch.float32]
+    ("k", "dtype"),
+    [
+        (256, torch.uint8),
+        (255, torch.int16),
+        (256, torch.uint16),
+        (600, torch.int32),
+        (600, torch.float32),
+    ],
 )
 def test_more_frames_than_8_bit_counts_hold(tmp_path, k, dtype):
     """Every frame hits every pixel: counts reach ``k`` (and wrap as uint8)."""
@@ -411,8 +433,22 @@ def test_read_matches_tifffile(movie, factor):
         np.testing.assert_array_equal(got, expected)
 
 
-@pytest.mark.parametrize("chunk_size", [None, 1, 2])
-@pytest.mark.parametrize("dose_per_output_frame", [1.0, 2.0, 3.0])
+@pytest.mark.parametrize(
+    ("movie", "chunk_size", "dose_per_output_frame"),
+    [
+        ("65000", None, 1.0),
+        ("65001", 1, 2.0),
+        ("65002-7-2-2", 2, 3.0),
+        ("65002-6-1-3", None, 2.0),
+        ("65002-9-3-3", 1, 3.0),
+        ("65000", 2, 1.0),
+        ("65001", None, 3.0),
+        ("65002-7-2-2", 1, 1.0),
+        ("65002-6-1-3", 2, 2.0),
+        ("65002-9-3-3", None, 1.0),
+    ],
+    indirect=["movie"],
+)
 def test_render_matches_reference(movie, chunk_size, dose_per_output_frame):
     # 8 frames at 0.5 e/A^2 each
     kwargs = {"total_fluence": 4.0, "chunk_size": chunk_size}
@@ -601,6 +637,7 @@ def test_render_reference_backend_runs_no_mojo(movie, monkeypatch):
         np.testing.assert_array_equal(got, expected[f])
 
 
+@pytest.mark.parametrize("movie", ["65001"], indirect=True)
 @pytest.mark.parametrize("batch_size", [1, None])
 @pytest.mark.parametrize("chunk_bytes", [1, None])
 @pytest.mark.parametrize(

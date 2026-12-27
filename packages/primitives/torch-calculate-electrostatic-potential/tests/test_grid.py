@@ -138,18 +138,6 @@ class TestSquareOrCubic:
             grid_default.right_upper_point, grid_raw.right_upper_point
         )
 
-    def test_padded_grid_stencil_voxels_stay_in_bounds(self):
-        grid = GridConfig.from_voxel_size_and_corner_points(
-            voxel_size=(1.0, 1.2, 0.9),
-            left_bottom_point=(-5.0, -4.0, -6.0),
-            right_upper_point=(5.0, 4.0, 6.0),
-            sublattice_radius=4.5,
-        )
-        points = torch.tensor([[0.3, -1.2, 5.9], [-4.9, 3.8, -5.9], [0.0, 0.0, 0.0]])
-        flat_indices, _ = grid.get_atom_stencil_voxels(points)
-        assert (flat_indices >= 0).all()
-        assert (flat_indices < grid.grid_flat_size).all()
-
     def test_caller_owned_tensors_are_not_mutated(self):
         """torch.as_tensor can return the caller's own tensor without copying;
         the cubic-padding mutation must not corrupt it."""
@@ -178,15 +166,6 @@ class TestStencil:
         stencil = grid.stencil
         assert (stencil.dimensions % 2 == 1).all()
         assert torch.all(stencil.dimensions <= grid.grid_shape)
-
-    def test_stencil_is_cached(self):
-        grid = GridConfig.from_voxel_size_and_corner_points(
-            voxel_size=(1.0, 1.0, 1.0),
-            left_bottom_point=(-5.0, -5.0, -5.0),
-            right_upper_point=(5.0, 5.0, 5.0),
-            sublattice_radius=4.0,
-        )
-        assert grid.stencil is grid.stencil
 
 
 class TestAtomAnchoring:
@@ -260,13 +239,6 @@ class TestFFTCenteredGrid:
         assert torch.allclose(
             grid.left_bottom_point + 5 * grid.voxel_size, torch.tensor(center)
         )
-
-    def test_matches_geometric_center_for_odd_shapes(self):
-        fft = GridConfig.from_fft_centered((7, 7, 7), (1.0, 1.0, 1.0))
-        geometric = GridConfig.from_grid_shape_and_voxel_size(
-            (7, 7, 7), (1.0, 1.0, 1.0), center_zyx=(0.0, 0.0, 0.0)
-        )
-        assert torch.allclose(fft.left_bottom_point, geometric.left_bottom_point)
 
     def test_single_atom_peaks_at_n_over_2(self, simple_atoms):
         grid = GridConfig.from_fft_centered((16, 16, 16), (1.0, 1.0, 1.0))

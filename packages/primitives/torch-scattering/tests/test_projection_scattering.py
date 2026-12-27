@@ -29,3 +29,14 @@ def test_projection_conserves_energy_for_real_potential():
     output_energy = exit_wave.abs().pow(2).sum()
     expected_energy = torch.tensor(8.0 * 8.0)
     assert torch.allclose(output_energy, expected_energy, rtol=1e-4)
+
+
+def test_projection_value():
+    """The phase is sigma * dz * sum_z V, with Kirkland's sigma at 300 kV."""
+    potential = torch.zeros(3, 4, 4, dtype=torch.float64)
+    potential[:, 1, 2] = torch.tensor([400.0, -100.0, 700.0])  # V
+    exit_wave = projection(potential, pixel_size=1.5, voltage=300.0)
+    expected = torch.ones(4, 4, dtype=torch.complex128)
+    phase = torch.tensor(6.526e-4 * 1.5 * 1000.0)  # just under 1 rad
+    expected[1, 2] = torch.complex(torch.cos(phase), torch.sin(phase))
+    assert torch.allclose(exit_wave, expected, atol=1e-3)

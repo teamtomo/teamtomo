@@ -1,23 +1,9 @@
+import math
+
 import pytest
 import torch
 
 from torch_grid_utils.shapes_2d import circle, rectangle, soft_circle, square, wedge
-
-dims = [5, (5,) * 2]
-
-
-@pytest.mark.parametrize("image_shape", dims)
-def test_circle(image_shape):
-    # Test basic circle creation
-    result = circle(radius=2.0, image_shape=image_shape)
-    assert isinstance(result, torch.Tensor)
-
-
-@pytest.mark.parametrize("image_shape", dims)
-def test_soft_circle(image_shape):
-    result = soft_circle(radius=2.0, image_shape=image_shape, smoothing_radius=1.0)
-    assert result.shape == (5, 5)
-    assert result.dtype == torch.float32
 
 
 @pytest.mark.parametrize(
@@ -60,22 +46,41 @@ def test_soft_circle_without_smoothing_is_binary():
     torch.testing.assert_close(mask, circle(radius=10, image_shape=(32, 32)))
 
 
-@pytest.mark.parametrize("image_shape", dims)
-def test_rectangle(image_shape):
-    # Test basic rectangle creation
-    result = rectangle(dimensions=(3.0, 2.0), image_shape=image_shape)
-    assert isinstance(result, torch.Tensor)
+def test_rectangle():
+    mask = rectangle(dimensions=(3, 5), image_shape=(9, 12))
+    expected = torch.zeros(9, 12)
+    expected[3:6, 4:9] = 1  # 3 rows and 5 columns around pixel (4, 6)
+    torch.testing.assert_close(mask, expected)
 
 
-@pytest.mark.parametrize("image_shape", dims)
-def test_square(image_shape):
-    # Test basic square creation
-    result = square(sidelength=3.0, image_shape=image_shape)
-    assert isinstance(result, torch.Tensor)
+def test_square():
+    mask = square(sidelength=3, image_shape=(9, 12), center=(2, 7))
+    expected = torch.zeros(9, 12)
+    expected[1:4, 6:9] = 1
+    torch.testing.assert_close(mask, expected)
 
 
-@pytest.mark.parametrize("image_shape", dims)
-def test_wedge(image_shape):
-    # Test basic wedge creation
-    result = wedge(aperture=90.0, image_shape=image_shape)
-    assert isinstance(result, torch.Tensor)
+@pytest.mark.parametrize("principal_axis", [(1, 0), (0, 2)])
+def test_wedge(principal_axis):
+    """A 60 degree wedge holds the pixels within 30 degrees of its axis."""
+    mask = wedge(aperture=60, image_shape=(9, 12), principal_axis=principal_axis)
+    h, w = torch.meshgrid(torch.arange(9) - 4, torch.arange(12) - 6, indexing="ij")
+    along, across = (h, w) if principal_axis[0] else (w, h)
+    expected = across.abs() <= along.abs() * math.tan(math.radians(30))
+    torch.testing.assert_close(mask, expected.float())
+
+
+@pytest.mark.parametrize(
+    ("shape", "size"),
+    [
+        (circle, {"radius": 2}),
+        (soft_circle, {"radius": 2}),
+        (rectangle, {"dimensions": (3, 2)}),
+        (square, {"sidelength": 3}),
+        (wedge, {"aperture": 60}),
+    ],
+)
+def test_int_image_shape_is_square(shape, size):
+    torch.testing.assert_close(
+        shape(**size, image_shape=7), shape(**size, image_shape=(7, 7))
+    )

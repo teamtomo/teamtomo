@@ -9,6 +9,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pandas as pd
 
 if TYPE_CHECKING:
@@ -166,6 +167,24 @@ def quote(
     return str(x)
 
 
+def format_cell(
+    x: Any,
+    *,
+    float_format: str = "%.6f",
+    na_rep: str = "<NA>",
+    quote_character: str = '"',
+    quote_all_strings: bool = False,
+) -> str:
+    """Represent one value of a loop block as a string."""
+    if x is None or (pd.api.types.is_scalar(x) and pd.isna(x)):
+        return na_rep
+    if isinstance(x, float | np.floating):
+        return float_format % x
+    return quote(
+        x, quote_character=quote_character, quote_all_strings=quote_all_strings
+    )
+
+
 def simple_block(
     block_name: str,
     data: dict[str, str | int | float],
@@ -221,19 +240,21 @@ def loop_block(
         yield f"_{column_name} #{idx}"
 
     ### Data
-    quoted_df = df.map(
-        lambda x: quote(
-            x, quote_character=quote_character, quote_all_strings=quote_all_strings
+    string_df = df.map(
+        lambda x: format_cell(
+            x,
+            float_format=float_format,
+            na_rep=na_rep,
+            quote_character=quote_character,
+            quote_all_strings=quote_all_strings,
         )
     )
 
     # Fixed-width output
     if separator is None:
-        string_output = quoted_df.to_string(
+        string_output = string_df.to_string(
             header=False,
             index=False,
-            na_rep=na_rep,
-            float_format=lambda x: float_format % x,
             max_rows=None,
             max_cols=None,
             line_width=None,
@@ -242,10 +263,9 @@ def loop_block(
         )
     # Delimited output
     else:
-        string_output = quoted_df.to_csv(
+        string_output = string_df.to_csv(
             header=False,
             index=False,
-            na_rep=na_rep,
             sep=separator,
             quoting=csv.QUOTE_NONE,
             escapechar=None,

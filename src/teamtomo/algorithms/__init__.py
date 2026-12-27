@@ -67,6 +67,11 @@ except ImportError:
     torch_tsa_fiducial_tracking = None  # type: ignore[assignment]
 
 try:
+    import torch_tsa_minimize_learned_misalignment
+except ImportError:
+    torch_tsa_minimize_learned_misalignment = None  # type: ignore[assignment]
+
+try:
     import torch_tsa_projection_matching
 except ImportError:
     torch_tsa_projection_matching = None  # type: ignore[assignment]
@@ -85,5 +90,6 @@ __all__ = [
     "torch_reconstruct_tomogram",
     "torch_tsa_fit_to_tracks",
     "torch_tsa_fiducial_tracking",
+    "torch_tsa_minimize_learned_misalignment",
     "torch_tsa_projection_matching",
 ]

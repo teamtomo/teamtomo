@@ -6,6 +6,7 @@ import warnings
 import einops
 import torch
 from scipy.signal import savgol_filter
+from torch_fourier_shift import fourier_shift_dft_2d
 from torch_grid_utils.patch_grid import patch_grid_lazy
 
 from torch_motion_correction.correct_motion import correct_motion, correct_motion_fast
@@ -21,6 +22,9 @@ from torch_motion_correction.types import (
 )
 from torch_motion_correction.utils import make_filtered_rfft
 
+# Frames cross-correlated at once by estimate_global_motion
+_FRAME_BATCH_SIZE = 4
+
 
 def estimate_global_motion(
     image: torch.Tensor,  # (t, h, w)
@@ -31,8 +35,18 @@ def estimate_global_motion(
     verbose: bool = False,
     downsample_factor: int = 1,
     working_pixel_spacing: float | None = None,
+    max_iterations: int = 20,
 ) -> DeformationField:
     """Estimate motion using cross-correlation for the whole image.
+
+    Every frame is first matched against `reference_frame`. The shifts are then
+    refined by matching each frame against the sum of all the other frames, aligned
+    with the shifts found so far, so that only its own noise counts at low dose. This
+    is repeated until no shift changes by more than 0.01 working pixels.
+
+    The frames' cropped rffts are kept on `device`, so that iterating does not read
+    and transform the frames again. Together they are about the size of the movie in
+    float32 at `working_pixel_spacing`.
 
     Parameters
     ----------
@@ -42,9 +56,9 @@ def estimate_global_motion(
     pixel_spacing : float
         Pixel spacing in angstroms
     reference_frame : int, optional
-        Frame index to cross-correlate the other frames against. If None, uses the
-        middle frame. The returned shifts are zero-mean in y and in x, like those of
-        the other estimators, so this frame's shift is not zero in general.
+        Frame index to cross-correlate the other frames against first. If None, uses
+        the middle frame. The returned shifts are zero-mean in y and in x, like those
+        of the other estimators, so this frame's shift is not zero in general.
     fourier_filter : FourierFilterConfig, optional
         Fourier-space filtering parameters. Defaults to `FourierFilterConfig()`
         when None.
@@ -63,6 +77,10 @@ def estimate_global_motion(
         the cutoff frequency: the cross-correlation peak spans enough pixels for
         the parabola through it and its neighbors to stay sub-pixel precise. Never
         finer than `pixel_spacing`.
+    max_iterations : int
+        Maximum number of refinements against the sum of the other frames. Default is
+        20; most movies need 2 to 5. With 0, the frames are matched against
+        `reference_frame` only.
 
     Returns
     -------
@@ -118,28 +136,53 @@ def estimate_global_motion(
         frame_std, frame_mean = torch.std_mean(frame[hl:hu, wl:wu])
         return filtered_rfft((frame - frame_mean) / frame_std)
 
-    reference_fft = _prepare_frame_fft(reference_frame)
+    def _align(frame_ffts: torch.Tensor, shifts: torch.Tensor) -> torch.Tensor:
+        """Undo the frames' (n, 2) yx shifts."""
+        return fourier_shift_dft_2d(
+            frame_ffts, (h_ds, w_ds), -shifts, rfft=True, fftshifted=False
+        )
 
-    # Calculate shifts for each frame
-    shifts = torch.zeros((t, 2), device=device)  # (y, x) shifts
-
-    for frame_idx in range(t):
-        if frame_idx == reference_frame:
-            continue  # Reference frame has zero shift
-
-        # Cross-correlation in frequency domain
-        frame_fft = _prepare_frame_fft(frame_idx)
-        cross_corr_fft = torch.conj(reference_fft) * frame_fft
-        cross_corr = torch.fft.irfftn(cross_corr_fft, s=(h_ds, w_ds))
-
-        # Find peak position, refined to sub-pixel precision
-        peak_y, peak_x = _find_peaks(cross_corr[None])
-
+    def _measure_shifts(
+        reference_ffts: torch.Tensor, frame_ffts: torch.Tensor
+    ) -> torch.Tensor:
+        """(n, 2) yx shifts of frames relative to references, in working pixels."""
+        cross_corr = torch.fft.irfftn(
+            torch.conj(reference_ffts) * frame_ffts, s=(h_ds, w_ds), dim=(-2, -1)
+        )
+        # Find peak positions, refined to sub-pixel precision
+        peak_y, peak_x = _find_peaks(cross_corr)
         # Convert to shifts (handle wraparound)
         shift_y = torch.where(peak_y <= h_ds // 2, peak_y, peak_y - h_ds)
         shift_x = torch.where(peak_x <= w_ds // 2, peak_x, peak_x - w_ds)
+        return torch.stack([shift_y, shift_x], dim=-1)
 
-        shifts[frame_idx] = torch.stack([shift_y[0], shift_x[0]])
+    fft_batches = [
+        torch.stack([_prepare_frame_fft(int(frame_idx)) for frame_idx in batch])
+        for batch in torch.arange(t).split(_FRAME_BATCH_SIZE)
+    ]
+    reference_fft = _prepare_frame_fft(reference_frame)
+    shifts = torch.cat([_measure_shifts(reference_fft, ffts) for ffts in fft_batches])
+
+    for iteration in range(max_iterations if t > 1 else 0):
+        shift_batches = shifts.split(_FRAME_BATCH_SIZE)
+        aligned_sum = torch.zeros_like(reference_fft)
+        for ffts, batch_shifts in zip(fft_batches, shift_batches, strict=True):
+            aligned_sum += _align(ffts, batch_shifts).sum(dim=0)
+
+        residuals = []
+        for ffts, batch_shifts in zip(fft_batches, shift_batches, strict=True):
+            aligned_ffts = _align(ffts, batch_shifts)
+            residuals.append(_measure_shifts(aligned_sum - aligned_ffts, aligned_ffts))
+
+        # A residual is relative to the mean of the other t - 1 frames. Scaled, it is
+        # relative to the mean of all t, which the update leaves in place.
+        updates = torch.cat(residuals) * (t - 1) / t
+        shifts = shifts + updates
+        largest_update = updates.abs().max().item()
+        if verbose:
+            print(f"Iteration {iteration + 1}: largest update {largest_update:.3f} px")
+        if largest_update < 0.01:
+            break
 
     # working pixels to Angstroms, per axis: the crop rounds h and w separately
     shifts = shifts * torch.tensor(spacing, device=device)

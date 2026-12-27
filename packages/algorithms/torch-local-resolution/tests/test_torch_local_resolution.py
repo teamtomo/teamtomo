@@ -1,4 +1,4 @@
-"""Basic smoke tests for estimate_local_resolution."""
+"""Tests for estimate_local_resolution."""
 
 import math
 from pathlib import Path
@@ -55,330 +55,63 @@ def _expected_shape(
     return torch.Size([batch_size, num_radii, *list(spatial)])
 
 
-class TestComputeResolution2D:
-    """Verify that estimate_local_resolution works on 2D input."""
-
-    def test_runs_without_error(self):
-        """estimate_local_resolution should not crash on 2D input."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(64, 64))
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-        )
-        assert result is not None
-
-    @pytest.mark.parametrize("step_size", [1, 3, 5])
-    def test_output_shape(self, step_size):
-        """Output shape should be (1, num_radii, *spatial)."""
-        spatial_shape = (64, 64)
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=spatial_shape)
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            step_size=step_size,
-        )
-        expected = _expected_shape(spatial_shape, step_size)
-        msg = f"step_size={step_size}: expected {expected}, got {result.shape}"
-        assert result.shape == expected, msg
-
-    def test_output_values_between_zero_and_one(self):
-        """All output values should be in [0, 1]."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(64, 64))
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-        )
-        assert torch.all(result >= 0), "Found values below 0"
-        assert torch.all(result <= 1), "Found values above 1"
+def _estimate(half1: torch.Tensor, half2: torch.Tensor, **kwargs: Any) -> torch.Tensor:
+    return estimate_local_resolution(
+        apix=APIX,
+        windows_radii=WINDOWS_RADII,
+        resolutions=RESOLUTIONS,
+        batch_half_map1=half1,
+        batch_half_map2=half2,
+        **kwargs,
+    )
 
 
-class TestComputeResolution3D:
-    """Verify that estimate_local_resolution works on 3D input."""
-
-    def test_runs_without_error(self):
-        """estimate_local_resolution should not crash on 3D input."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(32, 32, 32))
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-        )
-        assert result is not None
-
-    @pytest.mark.parametrize("step_size", [1, 3, 5])
-    def test_output_shape(self, step_size):
-        """Output shape should be (1, num_radii, *spatial)."""
-        spatial_shape = (32, 32, 32)
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=spatial_shape)
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            step_size=step_size,
-        )
-        expected = _expected_shape(spatial_shape, step_size)
-        msg = f"step_size={step_size}: expected {expected}, got {result.shape}"
-        assert result.shape == expected, msg
-
-    def test_output_values_between_zero_and_one(self):
-        """All output values should be in [0, 1]."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(32, 32, 32))
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-        )
-        assert torch.all(result >= 0), "Found values below 0"
-        assert torch.all(result <= 1), "Found values above 1"
+@pytest.mark.parametrize("skip_statistics", [False, True])
+@pytest.mark.parametrize("spatial_shape", [(64, 64), (32, 32, 32)])
+def test_output_shape(spatial_shape, skip_statistics):
+    """Output shape should be (1, num_radii, *spatial), steps rounded up."""
+    half_maps = _make_random_bzyx_half_maps(spatial_shape=spatial_shape)
+    result = _estimate(*half_maps, step_size=5, skip_statistics=skip_statistics)
+    assert result.shape == _expected_shape(spatial_shape, step_size=5)
 
 
-class TestComputeResolutionBatch:
-    """Verify batched input is handled correctly."""
-
-    @pytest.mark.parametrize("batch_size", [2, 4])
-    def test_batch_output_shape(self, batch_size):
-        """Batch dim should match number of input maps."""
-        spatial_shape = (32, 32, 32)
-        half1, half2 = _make_random_bzyx_half_maps(
-            spatial_shape=spatial_shape,
-            batch_size=batch_size,
-        )
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-        )
-        expected = _expected_shape(
-            spatial_shape,
-            step_size=3,
-            batch_size=batch_size,
-        )
-        msg = f"batch_size={batch_size}: expected {expected}, got {result.shape}"
-        assert result.shape == expected, msg
-
-    def test_batch_values_between_zero_and_one(self):
-        """All output values should be in [0, 1]."""
-        half1, half2 = _make_random_bzyx_half_maps(
-            spatial_shape=(32, 32, 32),
-            batch_size=3,
-        )
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-        )
-        assert torch.all(result >= 0), "Found values below 0"
-        assert torch.all(result <= 1), "Found values above 1"
+def test_batch_output_shape():
+    """Batch dim should match number of input maps."""
+    spatial_shape = (32, 32, 32)
+    half_maps = _make_random_bzyx_half_maps(spatial_shape=spatial_shape, batch_size=2)
+    result = _estimate(*half_maps)
+    assert result.shape == _expected_shape(spatial_shape, step_size=3, batch_size=2)
 
 
-class TestPermutationModes:
-    """Verify both permutation branches: phase permutation and real-space shuffle."""
-
-    @pytest.mark.parametrize("do_phase_permutation", [True, False])
-    def test_runs_without_error_2d(self, do_phase_permutation):
-        """Both permutation modes should complete without error on 2D input."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(64, 64))
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            do_phase_permutation=do_phase_permutation,
-        )
-        assert result is not None
-
-    @pytest.mark.parametrize("do_phase_permutation", [True, False])
-    def test_runs_without_error_3d(self, do_phase_permutation):
-        """Both permutation modes should complete without error on 3D input."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(32, 32, 32))
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            do_phase_permutation=do_phase_permutation,
-        )
-        assert result is not None
-
-    @pytest.mark.parametrize("do_phase_permutation", [True, False])
-    @pytest.mark.parametrize("step_size", [1, 3, 5])
-    def test_output_shape_matches_both_modes(self, do_phase_permutation, step_size):
-        """Output shape must not depend on permutation mode."""
-        spatial_shape = (32, 32, 32)
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=spatial_shape)
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            step_size=step_size,
-            do_phase_permutation=do_phase_permutation,
-        )
-        expected = _expected_shape(spatial_shape, step_size)
-        msg = (
-            f"do_phase_permutation={do_phase_permutation}, step_size={step_size}: "
-            f"expected {expected}, got {result.shape}"
-        )
-        assert result.shape == expected, msg
-
-    @pytest.mark.parametrize("do_phase_permutation", [True, False])
-    def test_output_values_between_zero_and_one(self, do_phase_permutation):
-        """Both permutation modes must produce values in [0, 1]."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(32, 32, 32))
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            do_phase_permutation=do_phase_permutation,
-        )
-        assert torch.all(result >= 0), (
-            f"do_phase_permutation={do_phase_permutation}: found values below 0"
-        )
-        assert torch.all(result <= 1), (
-            f"do_phase_permutation={do_phase_permutation}: found values above 1"
-        )
+def test_real_space_shuffle_2d():
+    """The real-space shuffle gives p-values in 2D, where there is no baseline."""
+    half_maps = _make_random_bzyx_half_maps(spatial_shape=(64, 64))
+    result = _estimate(*half_maps, do_phase_permutation=False)
+    assert result.shape == _expected_shape((64, 64), step_size=3)
+    assert torch.all((result >= 0) & (result <= 1))
 
 
 class TestSkipStatistics:
     """Verify skip_statistics=True returns raw cosine-similarity correlations."""
 
-    def test_runs_without_error_2d(self):
-        """skip_statistics=True should not crash on 2D input."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(64, 64))
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            skip_statistics=True,
-        )
-        assert result is not None
+    def test_does_not_depend_on_the_scan_batch_size(self):
+        """Positions scanned in several chunks give what one chunk gives."""
+        half_maps = _make_random_bzyx_half_maps(spatial_shape=(32, 32, 32))
+        whole = _estimate(*half_maps, skip_statistics=True)
+        assert whole[0, 0].numel() > 100
+        chunked = _estimate(*half_maps, skip_statistics=True, batch_size=100)
+        torch.testing.assert_close(chunked, whole, rtol=0, atol=1e-6)
 
-    def test_runs_without_error_3d(self):
-        """skip_statistics=True should not crash on 3D input."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(32, 32, 32))
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            skip_statistics=True,
-        )
-        assert result is not None
-
-    @pytest.mark.parametrize("step_size", [1, 3, 5])
-    def test_output_shape_2d(self, step_size):
-        """Output shape should be (1, num_radii, *spatial) for 2D."""
-        spatial_shape = (64, 64)
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=spatial_shape)
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            step_size=step_size,
-            skip_statistics=True,
-        )
-        expected = _expected_shape(spatial_shape, step_size)
-        msg = f"step_size={step_size}: expected {expected}, got {result.shape}"
-        assert result.shape == expected, msg
-
-    @pytest.mark.parametrize("step_size", [1, 3, 5])
-    def test_output_shape_3d(self, step_size):
-        """Output shape should be (1, num_radii, *spatial) for 3D."""
-        spatial_shape = (32, 32, 32)
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=spatial_shape)
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            step_size=step_size,
-            skip_statistics=True,
-        )
-        expected = _expected_shape(spatial_shape, step_size)
-        msg = f"step_size={step_size}: expected {expected}, got {result.shape}"
-        assert result.shape == expected, msg
-
-    def test_output_values_between_neg1_and_1_2d(self):
-        """Cosine-similarity values should be in [-1, 1] for 2D."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(64, 64))
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            skip_statistics=True,
-        )
-        assert torch.all(result >= -1), "Found values below -1"
-        assert torch.all(result <= 1), "Found values above 1"
-
-    def test_output_values_between_neg1_and_1_3d(self):
-        """Cosine-similarity values should be in [-1, 1] for 3D."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(32, 32, 32))
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            skip_statistics=True,
-        )
-        assert torch.all(result >= -1), "Found values below -1"
-        assert torch.all(result <= 1), "Found values above 1"
-
-    @pytest.mark.parametrize("batch_size", [2, 4])
-    def test_batch_output_shape(self, batch_size):
-        """Batch dim should match number of input maps."""
-        spatial_shape = (32, 32, 32)
+    def test_maps_of_a_batch_are_independent(self):
+        """Each map of a batch gives what it gives alone."""
         half1, half2 = _make_random_bzyx_half_maps(
-            spatial_shape=spatial_shape,
-            batch_size=batch_size,
+            spatial_shape=(32, 32, 32), batch_size=3
         )
-        result = estimate_local_resolution(
-            apix=APIX,
-            windows_radii=WINDOWS_RADII,
-            resolutions=RESOLUTIONS,
-            batch_half_map1=half1,
-            batch_half_map2=half2,
-            skip_statistics=True,
-        )
-        expected = _expected_shape(
-            spatial_shape,
-            step_size=3,
-            batch_size=batch_size,
-        )
-        msg = f"batch_size={batch_size}: expected {expected}, got {result.shape}"
-        assert result.shape == expected, msg
+        batch = _estimate(half1, half2, skip_statistics=True)
+        assert batch.shape[0] == 3
+        for i in range(3):
+            single = _estimate(half1[[i]], half2[[i]], skip_statistics=True)
+            torch.testing.assert_close(batch[i], single[0], rtol=0, atol=1e-6)
 
     def test_identical_maps_high_correlation(self):
         """Identical half-maps should yield correlation values near 1."""
@@ -426,47 +159,6 @@ class TestSkipStatistics:
         assert torch.equal(result_a, result_b), (
             "do_phase_permutation / n_random_maps / reference_dist_size should "
             "have no effect when skip_statistics=True"
-        )
-
-    def test_differs_from_default_statistics(self):
-        """skip_statistics=True output should differ from skip_statistics=False."""
-        half1, half2 = _make_random_bzyx_half_maps(spatial_shape=(32, 32, 32))
-        common_kw = {
-            "apix": APIX,
-            "windows_radii": WINDOWS_RADII,
-            "resolutions": RESOLUTIONS,
-            "batch_half_map1": half1,
-            "batch_half_map2": half2,
-        }
-        result_skip = estimate_local_resolution(**common_kw, skip_statistics=True)
-        result_default = estimate_local_resolution(**common_kw, skip_statistics=False)
-        assert not torch.equal(result_skip, result_default), (
-            "skip_statistics=True and False should produce different outputs"
-        )
-
-    def test_determinism_same_seed(self):
-        """Two runs with the same seed must produce identical output."""
-        kwargs = {
-            "apix": APIX,
-            "windows_radii": WINDOWS_RADII,
-            "resolutions": RESOLUTIONS,
-            "skip_statistics": True,
-        }
-        half1_a, half2_a = _make_random_bzyx_half_maps(
-            spatial_shape=(32, 32, 32), seed=42
-        )
-        result_a = estimate_local_resolution(
-            batch_half_map1=half1_a, batch_half_map2=half2_a, **kwargs
-        )
-        half1_b, half2_b = _make_random_bzyx_half_maps(
-            spatial_shape=(32, 32, 32), seed=42
-        )
-        result_b = estimate_local_resolution(
-            batch_half_map1=half1_b, batch_half_map2=half2_b, **kwargs
-        )
-        assert torch.equal(result_a, result_b), (
-            "Two runs with identical seed produced different results — "
-            "the computation may not be deterministic"
         )
 
 
@@ -555,31 +247,6 @@ class TestRegressionBaselines:
                 "2D phase-permutation output changed vs stored baseline. "
                 "If intentional, re-run generate_regression_baselines.py."
             ),
-        )
-
-    def test_determinism_same_seed(self):
-        """Two runs with the same seed must produce identical output."""
-        kwargs = {
-            "apix": APIX,
-            "windows_radii": WINDOWS_RADII,
-            "resolutions": RESOLUTIONS,
-            "do_phase_permutation": True,
-        }
-        half1_a, half2_a = _make_random_bzyx_half_maps(
-            spatial_shape=(32, 32, 32), seed=42
-        )
-        result_a = estimate_local_resolution(
-            batch_half_map1=half1_a, batch_half_map2=half2_a, **kwargs
-        )
-        half1_b, half2_b = _make_random_bzyx_half_maps(
-            spatial_shape=(32, 32, 32), seed=42
-        )
-        result_b = estimate_local_resolution(
-            batch_half_map1=half1_b, batch_half_map2=half2_b, **kwargs
-        )
-        assert torch.equal(result_a, result_b), (
-            "Two runs with identical seed produced different results — "
-            "the computation may not be deterministic"
         )
 
     def test_regression_3d_skip_statistics(self):

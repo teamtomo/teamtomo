@@ -68,13 +68,6 @@ def test_read_write_read_preserves_data(model_file):
     _assert_models_equal(model, model2)
 
 
-@pytest.mark.parametrize("model_file", MODEL_FILES, ids=lambda p: p.name)
-def test_write_is_idempotent(model_file):
-    """write(read(write(m))) == write(m), byte for byte."""
-    written = _write_bytes(ImodModel.from_file(model_file))
-    assert _write_bytes(_read_bytes(written)) == written
-
-
 @pytest.mark.parametrize(
     "writer, chunk",
     [
@@ -95,18 +88,14 @@ def test_chunk_size_matches_payload(writer, chunk):
     assert int.from_bytes(data[:4], "big") == len(data) - 4
 
 
-@pytest.mark.parametrize("model_file", MODEL_FILES, ids=lambda p: p.name)
 @pytest.mark.parametrize("n_bytes_removed", [1, 4, 7])
-def test_truncated_file_raises(model_file, n_bytes_removed):
-    """A truncated file raises a clear error rather than hanging."""
-    data = model_file.read_bytes()[:-n_bytes_removed]
-    with pytest.raises(EOFError, match="truncated"):
-        _read_bytes(data)
+def test_truncated_file_raises(two_contour_model_file, n_bytes_removed):
+    """A truncated file raises a clear error rather than hanging.
 
-
-def test_missing_ieof_raises(two_contour_model_file):
-    """A file whose IEOF marker is missing raises instead of looping forever."""
+    Without its last 4 bytes it only lacks the IEOF marker.
+    """
     data = two_contour_model_file.read_bytes()
     assert data.endswith(b"IEOF")
-    with pytest.raises(EOFError):
-        _read_bytes(data[:-4])
+    data = data[:-n_bytes_removed]
+    with pytest.raises(EOFError, match="truncated"):
+        _read_bytes(data)

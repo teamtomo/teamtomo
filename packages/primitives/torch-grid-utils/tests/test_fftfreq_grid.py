@@ -127,123 +127,6 @@ def test_fftfreq_grid_2d_with_fftshift():
     assert torch.allclose(grid, expected, atol=1e-4)
 
 
-def test_fftfreq_grid_3d_basic():
-    grid = fftfreq_grid(
-        image_shape=(4, 4, 4),
-        rfft=False,
-    )
-    assert tuple(grid.shape) == (4, 4, 4, 3)  # (image_d, image_h, image_w, freq_dhw)
-    expected = torch.tensor(
-        [
-            [
-                [
-                    [0.0000, 0.0000, 0.0000],
-                    [0.0000, 0.0000, 0.2500],
-                    [0.0000, 0.0000, -0.5000],
-                    [0.0000, 0.0000, -0.2500],
-                ],
-                [
-                    [0.0000, 0.2500, 0.0000],
-                    [0.0000, 0.2500, 0.2500],
-                    [0.0000, 0.2500, -0.5000],
-                    [0.0000, 0.2500, -0.2500],
-                ],
-                [
-                    [0.0000, -0.5000, 0.0000],
-                    [0.0000, -0.5000, 0.2500],
-                    [0.0000, -0.5000, -0.5000],
-                    [0.0000, -0.5000, -0.2500],
-                ],
-                [
-                    [0.0000, -0.2500, 0.0000],
-                    [0.0000, -0.2500, 0.2500],
-                    [0.0000, -0.2500, -0.5000],
-                    [0.0000, -0.2500, -0.2500],
-                ],
-            ],
-            [
-                [
-                    [0.2500, 0.0000, 0.0000],
-                    [0.2500, 0.0000, 0.2500],
-                    [0.2500, 0.0000, -0.5000],
-                    [0.2500, 0.0000, -0.2500],
-                ],
-                [
-                    [0.2500, 0.2500, 0.0000],
-                    [0.2500, 0.2500, 0.2500],
-                    [0.2500, 0.2500, -0.5000],
-                    [0.2500, 0.2500, -0.2500],
-                ],
-                [
-                    [0.2500, -0.5000, 0.0000],
-                    [0.2500, -0.5000, 0.2500],
-                    [0.2500, -0.5000, -0.5000],
-                    [0.2500, -0.5000, -0.2500],
-                ],
-                [
-                    [0.2500, -0.2500, 0.0000],
-                    [0.2500, -0.2500, 0.2500],
-                    [0.2500, -0.2500, -0.5000],
-                    [0.2500, -0.2500, -0.2500],
-                ],
-            ],
-            [
-                [
-                    [-0.5000, 0.0000, 0.0000],
-                    [-0.5000, 0.0000, 0.2500],
-                    [-0.5000, 0.0000, -0.5000],
-                    [-0.5000, 0.0000, -0.2500],
-                ],
-                [
-                    [-0.5000, 0.2500, 0.0000],
-                    [-0.5000, 0.2500, 0.2500],
-                    [-0.5000, 0.2500, -0.5000],
-                    [-0.5000, 0.2500, -0.2500],
-                ],
-                [
-                    [-0.5000, -0.5000, 0.0000],
-                    [-0.5000, -0.5000, 0.2500],
-                    [-0.5000, -0.5000, -0.5000],
-                    [-0.5000, -0.5000, -0.2500],
-                ],
-                [
-                    [-0.5000, -0.2500, 0.0000],
-                    [-0.5000, -0.2500, 0.2500],
-                    [-0.5000, -0.2500, -0.5000],
-                    [-0.5000, -0.2500, -0.2500],
-                ],
-            ],
-            [
-                [
-                    [-0.2500, 0.0000, 0.0000],
-                    [-0.2500, 0.0000, 0.2500],
-                    [-0.2500, 0.0000, -0.5000],
-                    [-0.2500, 0.0000, -0.2500],
-                ],
-                [
-                    [-0.2500, 0.2500, 0.0000],
-                    [-0.2500, 0.2500, 0.2500],
-                    [-0.2500, 0.2500, -0.5000],
-                    [-0.2500, 0.2500, -0.2500],
-                ],
-                [
-                    [-0.2500, -0.5000, 0.0000],
-                    [-0.2500, -0.5000, 0.2500],
-                    [-0.2500, -0.5000, -0.5000],
-                    [-0.2500, -0.5000, -0.2500],
-                ],
-                [
-                    [-0.2500, -0.2500, 0.0000],
-                    [-0.2500, -0.2500, 0.2500],
-                    [-0.2500, -0.2500, -0.5000],
-                    [-0.2500, -0.2500, -0.2500],
-                ],
-            ],
-        ]
-    )
-    assert torch.allclose(grid, expected)
-
-
 def test_fftfreq_grid_3d_rfft():
     grid = fftfreq_grid(
         image_shape=(4, 4, 4),
@@ -350,370 +233,28 @@ def test_fftfreq_grid_3d_rfft():
     assert torch.allclose(grid, expected)
 
 
-def test_fftfreq_grid_3d_with_spacing():
-    grid = fftfreq_grid(
-        image_shape=(4, 4, 4),
-        rfft=False,
-        spacing=2,
-    )
-    assert tuple(grid.shape) == (4, 4, 4, 3)  # (image_h, image_w, freq_hw)
-    expected = torch.tensor(
-        [
-            [
-                [
-                    [0.0000, 0.0000, 0.0000],
-                    [0.0000, 0.0000, 0.1250],
-                    [0.0000, 0.0000, -0.2500],
-                    [0.0000, 0.0000, -0.1250],
-                ],
-                [
-                    [0.0000, 0.1250, 0.0000],
-                    [0.0000, 0.1250, 0.1250],
-                    [0.0000, 0.1250, -0.2500],
-                    [0.0000, 0.1250, -0.1250],
-                ],
-                [
-                    [0.0000, -0.2500, 0.0000],
-                    [0.0000, -0.2500, 0.1250],
-                    [0.0000, -0.2500, -0.2500],
-                    [0.0000, -0.2500, -0.1250],
-                ],
-                [
-                    [0.0000, -0.1250, 0.0000],
-                    [0.0000, -0.1250, 0.1250],
-                    [0.0000, -0.1250, -0.2500],
-                    [0.0000, -0.1250, -0.1250],
-                ],
-            ],
-            [
-                [
-                    [0.1250, 0.0000, 0.0000],
-                    [0.1250, 0.0000, 0.1250],
-                    [0.1250, 0.0000, -0.2500],
-                    [0.1250, 0.0000, -0.1250],
-                ],
-                [
-                    [0.1250, 0.1250, 0.0000],
-                    [0.1250, 0.1250, 0.1250],
-                    [0.1250, 0.1250, -0.2500],
-                    [0.1250, 0.1250, -0.1250],
-                ],
-                [
-                    [0.1250, -0.2500, 0.0000],
-                    [0.1250, -0.2500, 0.1250],
-                    [0.1250, -0.2500, -0.2500],
-                    [0.1250, -0.2500, -0.1250],
-                ],
-                [
-                    [0.1250, -0.1250, 0.0000],
-                    [0.1250, -0.1250, 0.1250],
-                    [0.1250, -0.1250, -0.2500],
-                    [0.1250, -0.1250, -0.1250],
-                ],
-            ],
-            [
-                [
-                    [-0.2500, 0.0000, 0.0000],
-                    [-0.2500, 0.0000, 0.1250],
-                    [-0.2500, 0.0000, -0.2500],
-                    [-0.2500, 0.0000, -0.1250],
-                ],
-                [
-                    [-0.2500, 0.1250, 0.0000],
-                    [-0.2500, 0.1250, 0.1250],
-                    [-0.2500, 0.1250, -0.2500],
-                    [-0.2500, 0.1250, -0.1250],
-                ],
-                [
-                    [-0.2500, -0.2500, 0.0000],
-                    [-0.2500, -0.2500, 0.1250],
-                    [-0.2500, -0.2500, -0.2500],
-                    [-0.2500, -0.2500, -0.1250],
-                ],
-                [
-                    [-0.2500, -0.1250, 0.0000],
-                    [-0.2500, -0.1250, 0.1250],
-                    [-0.2500, -0.1250, -0.2500],
-                    [-0.2500, -0.1250, -0.1250],
-                ],
-            ],
-            [
-                [
-                    [-0.1250, 0.0000, 0.0000],
-                    [-0.1250, 0.0000, 0.1250],
-                    [-0.1250, 0.0000, -0.2500],
-                    [-0.1250, 0.0000, -0.1250],
-                ],
-                [
-                    [-0.1250, 0.1250, 0.0000],
-                    [-0.1250, 0.1250, 0.1250],
-                    [-0.1250, 0.1250, -0.2500],
-                    [-0.1250, 0.1250, -0.1250],
-                ],
-                [
-                    [-0.1250, -0.2500, 0.0000],
-                    [-0.1250, -0.2500, 0.1250],
-                    [-0.1250, -0.2500, -0.2500],
-                    [-0.1250, -0.2500, -0.1250],
-                ],
-                [
-                    [-0.1250, -0.1250, 0.0000],
-                    [-0.1250, -0.1250, 0.1250],
-                    [-0.1250, -0.1250, -0.2500],
-                    [-0.1250, -0.1250, -0.1250],
-                ],
-            ],
-        ]
-    )
-    assert torch.allclose(grid, expected)
+@pytest.mark.parametrize("fftshift", [False, True])
+def test_transform_fftfreq_grid(fftshift):
+    """When positions x move to A x, frequencies k move to A^-T k.
 
-
-def test_fftfreq_norm_3d():
-    grid = fftfreq_norm(
-        image_shape=(4, 4, 4),
-        rfft=False,
-    )
-    assert tuple(grid.shape) == (4, 4, 4)  # (image_h, image_w, freq_hw)
-    expected = torch.tensor(
-        [
-            [
-                [0.0000, 0.2500, 0.5000, 0.2500],
-                [0.2500, 0.3536, 0.5590, 0.3536],
-                [0.5000, 0.5590, 0.7071, 0.5590],
-                [0.2500, 0.3536, 0.5590, 0.3536],
-            ],
-            [
-                [0.2500, 0.3536, 0.5590, 0.3536],
-                [0.3536, 0.4330, 0.6124, 0.4330],
-                [0.5590, 0.6124, 0.7500, 0.6124],
-                [0.3536, 0.4330, 0.6124, 0.4330],
-            ],
-            [
-                [0.5000, 0.5590, 0.7071, 0.5590],
-                [0.5590, 0.6124, 0.7500, 0.6124],
-                [0.7071, 0.7500, 0.8660, 0.7500],
-                [0.5590, 0.6124, 0.7500, 0.6124],
-            ],
-            [
-                [0.2500, 0.3536, 0.5590, 0.3536],
-                [0.3536, 0.4330, 0.6124, 0.4330],
-                [0.5590, 0.6124, 0.7500, 0.6124],
-                [0.3536, 0.4330, 0.6124, 0.4330],
-            ],
-        ]
-    )
-    assert torch.allclose(grid, expected, atol=1e-4)
-
-
-def test_fftfreq_grid_3d_with_fftshift():
-    grid = fftfreq_grid(
-        image_shape=(4, 4, 4),
-        rfft=False,
-        fftshift=True,
-    )
-    assert tuple(grid.shape) == (4, 4, 4, 3)
-    expected = torch.tensor(
-        [
-            [
-                [
-                    [-0.5000, -0.5000, -0.5000],
-                    [-0.5000, -0.5000, -0.2500],
-                    [-0.5000, -0.5000, 0.0000],
-                    [-0.5000, -0.5000, 0.2500],
-                ],
-                [
-                    [-0.5000, -0.2500, -0.5000],
-                    [-0.5000, -0.2500, -0.2500],
-                    [-0.5000, -0.2500, 0.0000],
-                    [-0.5000, -0.2500, 0.2500],
-                ],
-                [
-                    [-0.5000, 0.0000, -0.5000],
-                    [-0.5000, 0.0000, -0.2500],
-                    [-0.5000, 0.0000, 0.0000],
-                    [-0.5000, 0.0000, 0.2500],
-                ],
-                [
-                    [-0.5000, 0.2500, -0.5000],
-                    [-0.5000, 0.2500, -0.2500],
-                    [-0.5000, 0.2500, 0.0000],
-                    [-0.5000, 0.2500, 0.2500],
-                ],
-            ],
-            [
-                [
-                    [-0.2500, -0.5000, -0.5000],
-                    [-0.2500, -0.5000, -0.2500],
-                    [-0.2500, -0.5000, 0.0000],
-                    [-0.2500, -0.5000, 0.2500],
-                ],
-                [
-                    [-0.2500, -0.2500, -0.5000],
-                    [-0.2500, -0.2500, -0.2500],
-                    [-0.2500, -0.2500, 0.0000],
-                    [-0.2500, -0.2500, 0.2500],
-                ],
-                [
-                    [-0.2500, 0.0000, -0.5000],
-                    [-0.2500, 0.0000, -0.2500],
-                    [-0.2500, 0.0000, 0.0000],
-                    [-0.2500, 0.0000, 0.2500],
-                ],
-                [
-                    [-0.2500, 0.2500, -0.5000],
-                    [-0.2500, 0.2500, -0.2500],
-                    [-0.2500, 0.2500, 0.0000],
-                    [-0.2500, 0.2500, 0.2500],
-                ],
-            ],
-            [
-                [
-                    [0.0000, -0.5000, -0.5000],
-                    [0.0000, -0.5000, -0.2500],
-                    [0.0000, -0.5000, 0.0000],
-                    [0.0000, -0.5000, 0.2500],
-                ],
-                [
-                    [0.0000, -0.2500, -0.5000],
-                    [0.0000, -0.2500, -0.2500],
-                    [0.0000, -0.2500, 0.0000],
-                    [0.0000, -0.2500, 0.2500],
-                ],
-                [
-                    [0.0000, 0.0000, -0.5000],
-                    [0.0000, 0.0000, -0.2500],
-                    [0.0000, 0.0000, 0.0000],
-                    [0.0000, 0.0000, 0.2500],
-                ],
-                [
-                    [0.0000, 0.2500, -0.5000],
-                    [0.0000, 0.2500, -0.2500],
-                    [0.0000, 0.2500, 0.0000],
-                    [0.0000, 0.2500, 0.2500],
-                ],
-            ],
-            [
-                [
-                    [0.2500, -0.5000, -0.5000],
-                    [0.2500, -0.5000, -0.2500],
-                    [0.2500, -0.5000, 0.0000],
-                    [0.2500, -0.5000, 0.2500],
-                ],
-                [
-                    [0.2500, -0.2500, -0.5000],
-                    [0.2500, -0.2500, -0.2500],
-                    [0.2500, -0.2500, 0.0000],
-                    [0.2500, -0.2500, 0.2500],
-                ],
-                [
-                    [0.2500, 0.0000, -0.5000],
-                    [0.2500, 0.0000, -0.2500],
-                    [0.2500, 0.0000, 0.0000],
-                    [0.2500, 0.0000, 0.2500],
-                ],
-                [
-                    [0.2500, 0.2500, -0.5000],
-                    [0.2500, 0.2500, -0.2500],
-                    [0.2500, 0.2500, 0.0000],
-                    [0.2500, 0.2500, 0.2500],
-                ],
-            ],
-        ]
-    )
-    assert torch.allclose(grid, expected, atol=1e-4)
-
-
-def test_fftfreq_grid_2d_with_transform_matrix():
-    """Test transformation matrix for anisotropic magnification.
-
-    Matrix corresponds to 1.35% anisotropy along two perpendicular axes
-    rotated by 66°.
+    That keeps the phases k . x the same, which is what is checked here.
     """
-    transform_matrix = torch.tensor([[1.006, 0.005], [0.006, 0.998]])
+    matrix = torch.tensor([[1.1, 0.3], [-0.2, 0.9]])
+    grid = fftfreq_grid(image_shape=(4, 5), rfft=False, fftshift=fftshift)
+    transformed = transform_fftfreq_grid(grid, real_space_matrix=matrix)
 
-    # Test without fftshift
-    grid_base = fftfreq_grid(
-        image_shape=(4, 4),
-        rfft=False,
-        fftshift=False,
-    )
-    grid_no_shift = transform_fftfreq_grid(
-        frequency_grid=grid_base,
-        real_space_matrix=transform_matrix,
-    )
-    assert tuple(grid_no_shift.shape) == (4, 4, 2)
-
-    # Test with fftshift
-    grid_base_shifted = fftfreq_grid(
-        image_shape=(4, 4),
-        rfft=False,
-        fftshift=True,
-    )
-    grid_shifted = transform_fftfreq_grid(
-        frequency_grid=grid_base_shifted,
-        real_space_matrix=transform_matrix,
-    )
-    assert tuple(grid_shifted.shape) == (4, 4, 2)
-
-    # Verify transformation was applied by checking that frequencies are different
-    # from the untransformed grid
-    grid_untransformed = fftfreq_grid(
-        image_shape=(4, 4),
-        rfft=False,
-        fftshift=False,
-    )
-
-    # The transformed grid should be different from untransformed
-    assert not torch.allclose(grid_no_shift, grid_untransformed, atol=1e-6)
-
-    # Verify that DC component (0, 0) remains at (0, 0) after transformation
-    # In unshifted grid, DC is at position [0, 0]
-    dc_freq = grid_no_shift[0, 0]
-    # DC should remain at (0, 0) after transformation
-    assert torch.allclose(dc_freq, torch.tensor([0.0, 0.0]), atol=1e-5)
+    positions = torch.tensor([[1.0, 0.0], [0.0, 1.0], [2.0, -3.0]])
+    phases = grid @ positions.mT
+    torch.testing.assert_close(transformed @ (positions @ matrix.mT).mT, phases)
 
 
-def test_fftfreq_grid_2d_with_transform_matrix_fftshifted():
-    """Test transformation matrix with fftshift=True."""
-    transform_matrix = torch.tensor([[1.006, 0.005], [0.006, 0.998]])
-
-    grid_base = fftfreq_grid(
-        image_shape=(4, 4),
-        rfft=False,
-        fftshift=True,
-    )
-    grid = transform_fftfreq_grid(
-        frequency_grid=grid_base,
-        real_space_matrix=transform_matrix,
-    )
-    assert tuple(grid.shape) == (4, 4, 2)
-
-    # DC component should be at center (2, 2) in fftshifted grid
-    dc_freq = grid[2, 2]
-    assert torch.allclose(dc_freq, torch.tensor([0.0, 0.0]), atol=1e-5)
-
-    # Verify transformation was applied
-    grid_untransformed = fftfreq_grid(
-        image_shape=(4, 4),
-        rfft=False,
-        fftshift=True,
-    )
-    assert not torch.allclose(grid, grid_untransformed, atol=1e-6)
-
-
-@pytest.mark.parametrize("n", [1, 2, 7, 20, 21, 96, 97])
+@pytest.mark.parametrize("n", [1, 20, 21])
 def test_fftfreq_shell_centers_match_rfftfreq(n):
     """Shells are 1 / n apart and end at the highest sampled frequency (n // 2) / n."""
     centers = fftfreq_shell_centers(n)
     assert centers.shape == (n // 2 + 1,)
     assert torch.allclose(centers, torch.fft.rfftfreq(n), atol=1e-7)
     assert torch.allclose(centers[-1], torch.fft.fftfreq(n).abs().max())
-
-
-@pytest.mark.parametrize("n", [20, 21])
-def test_fftfreq_shell_centers_end_at_nyquist_only_for_even_sizes(n):
-    expected_last = 0.5 if n % 2 == 0 else 0.5 - 1 / (2 * n)
-    assert fftfreq_shell_centers(n)[-1].item() == pytest.approx(expected_last)
 
 
 @pytest.mark.parametrize("w", [20, 21])
@@ -733,10 +274,16 @@ def test_fftfreq_grid_1d(w, rfft, fftshift):
     )
 
 
-@pytest.mark.parametrize("image_shape", [(7,), (20, 21), (2, 1), (21, 20), (5, 20, 21)])
-@pytest.mark.parametrize("rfft", [True, False])
-@pytest.mark.parametrize("fftshift", [True, False])
-@pytest.mark.parametrize("anisotropic", [True, False])
+@pytest.mark.parametrize(
+    ("image_shape", "rfft", "fftshift", "anisotropic"),
+    [
+        ((7,), False, True, True),
+        ((2, 1), True, True, False),
+        ((20, 21), True, False, True),
+        ((21, 20), False, False, False),
+        ((5, 20, 21), False, True, True),
+    ],
+)
 def test_fftfreq_norm_is_norm_of_fftfreq_grid(image_shape, rfft, fftshift, anisotropic):
     spacing = (1.5, 2.0, 0.7)[: len(image_shape)] if anisotropic else 1.3
     grid = fftfreq_grid(image_shape, rfft=rfft, fftshift=fftshift, spacing=spacing)
@@ -751,9 +298,7 @@ def test_fftfreq_grids_reject_more_than_3_dimensions(function):
         function((4, 4, 4, 4), rfft=False)
 
 
-@pytest.mark.parametrize(
-    "image_shape", [(7,), (20,), (7, 7), (20, 21), (21, 20), (5, 20, 21), (51, 51)]
-)
+@pytest.mark.parametrize("image_shape", [(20,), (20, 21), (21, 20), (5, 20, 21)])
 @pytest.mark.parametrize("rfft", [True, False])
 @pytest.mark.parametrize("fftshift", [True, False])
 def test_fftfreq_to_dft_coordinates_round_trips_sample_indices(

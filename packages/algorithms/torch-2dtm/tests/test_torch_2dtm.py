@@ -1,3 +1,5 @@
+import itertools
+
 import pytest
 import torch
 import torch.nn.functional as F
@@ -8,41 +10,32 @@ from scipy.stats import special_ortho_group
 from torch_2dtm.utils import normalize_template_projection
 
 
-def test_template_match_dft_2d():
-    # Create random test data
-    # 1. Create a random image and compute its FFT
-    image_size = (128, 128)
-    image = torch.randn(*image_size, dtype=torch.float32)
-    image_dft = torch.fft.rfftn(image, dim=(0, 1))  # Shape: (128, 65)
-
-    # 2. Create a random 3D template and compute its FFT
-    template_size = (64, 64, 64)
-    template = torch.randn(*template_size, dtype=torch.float32)
-    template_dft = torch.fft.rfftn(template, dim=(0, 1, 2))  # Shape: (64, 64, 33)
-
-    # 3. Create a batch of random rotation matrices with shape (b, 3, 3)
-    num_orientations = 10
+def test_batched_filters_and_orientations_match_single_calls():
+    """Each filter and orientation of a batch gives what a call with it alone gives."""
+    generator = torch.Generator().manual_seed(0)
+    image_shape = (64, 64)
+    n = 24
+    inputs = {
+        "image_dft": torch.fft.rfftn(torch.randn(image_shape, generator=generator)),
+        "template_dft": torch.fft.rfftn(torch.randn((n, n, n), generator=generator)),
+        "image_shape": image_shape,
+    }
     rotation_matrices = torch.tensor(
-        special_ortho_group.rvs(size=num_orientations, dim=3), dtype=torch.float32
+        special_ortho_group.rvs(size=2, dim=3, random_state=0), dtype=torch.float32
+    )
+    # filters multiply the rffts of the 2D projections: (..., h, w // 2 + 1)
+    filters = torch.rand((2, 3, n, n // 2 + 1), generator=generator).to(torch.complex64)
+
+    batch = torch_2dtm.match_template_dft_2d(
+        rotation_matrices=rotation_matrices, filters=filters, **inputs
     )
 
-    # 4. Create an arbitrary stack of Fourier space filters (identity filter here)
-    # These filters operate on rffts of the 2D projection images
-    # Filter shape: (..., h, w // 2 + 1)
-    filters_shape = (5, 4, 3, template_size[0], template_size[1] // 2 + 1)
-    filters = torch.ones(filters_shape, dtype=torch.complex64)
-
-    # Perform template matching
-    cross_correlation = torch_2dtm.match_template_dft_2d(
-        image_dft=image_dft,
-        template_dft=template_dft,
-        rotation_matrices=rotation_matrices,
-        filters=filters,
-        image_shape=image_size,
-    )
-
-    # correct output shape is (..., num_orientations, h, w)
-    assert cross_correlation.shape == (5, 4, 3, num_orientations, *image_size)
+    assert batch.shape == (2, 3, 2, *image_shape)
+    for i, j, k in itertools.product(range(2), range(3), range(2)):
+        single = torch_2dtm.match_template_dft_2d(
+            rotation_matrices=rotation_matrices[[k]], filters=filters[i, j], **inputs
+        )
+        torch.testing.assert_close(batch[i, j, k], single[0], rtol=0, atol=1e-4)
 
 
 def _off_centre_blob_volume(n: int) -> torch.Tensor:
@@ -68,8 +61,8 @@ def _circular_cross_correlation(image: torch.Tensor, kernel: torch.Tensor):
     return torch.einsum("ijhw,hw->ij", windows, kernel)
 
 
-@pytest.mark.parametrize("image_shape", [(128, 128), (128, 129), (129, 129)])
-@pytest.mark.parametrize("template_size", [32, 33])
+@pytest.mark.parametrize("image_shape", [(64, 64), (64, 65), (65, 65)])
+@pytest.mark.parametrize("template_size", [24, 25])
 def test_match_template_dft_2d_odd_sizes(image_shape, template_size):
     h_im, w_im = image_shape
     n = template_size
@@ -84,7 +77,7 @@ def test_match_template_dft_2d_odd_sizes(image_shape, template_size):
     projection = volume.sum(dim=0)  # (n, n)
 
     # plant the (contrast-inverted) projection at a known offset on top of noise
-    offset = (37, 58)
+    offset = (13, 22)
     generator = torch.Generator().manual_seed(0)
     image = 0.05 * torch.randn(image_shape, dtype=torch.float64, generator=generator)
     image[offset[0] : offset[0] + n, offset[1] : offset[1] + n] -= projection

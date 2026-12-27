@@ -60,7 +60,7 @@ xf_matrices_yx = alnfile.df_to_xf(df, yx=True)  # Returns (n_tilts, 2, 3) array
 
 | Column | Type  | Description                                                             |
 |--------|-------|-------------------------------------------------------------------------|
-| sec    | int   | Zero-indexed position in the final aligned stack (excludes dark frames) |
+| sec    | int   | Image number, see [Image numbers](#image-numbers)                       |
 | rot    | float | Rotation angle of the tilt axis relative to Y-axis (degrees)            |
 | gmag   | float | Global magnification adjustment factor                                  |
 | tx     | float | X shift (pixels)                                                        |
@@ -70,6 +70,29 @@ xf_matrices_yx = alnfile.df_to_xf(df, yx=True)  # Returns (n_tilts, 2, 3) array
 | scale  | float | Scaling parameter for this tilt                                         |
 | base   | float | Implementation-specific parameter (see AreTomo docs)                    |
 | tilt   | float | Nominal tilt angle (degrees)                                            |
+
+#### Image numbers
+
+What `sec` counts depends on the AreTomo version that wrote the file:
+
+| AreTomo version                       | `sec`                                                        |
+|---------------------------------------|--------------------------------------------------------------|
+| AreTomo3 2.0.7 and later              | Image in the raw tilt stack, counted from 1                  |
+| AreTomo2, first AreTomo3 releases     | Image in the raw tilt stack, counted from 0                  |
+| AreTomo3 1.0.10 to 2.0.6              | Position among the kept (not dark) images, counted from 0    |
+
+The `# DarkFrame` lines tell these apart. They list every image AreTomo rejected as dark by its
+number in the raw stack, counted from the same number as `sec`. If a `sec` is also the number of
+a dark image, `sec` counts only the kept images. `alnfile.read()` does not return these lines;
+get them from the data model:
+
+```python
+from alnfile.data_model import AlnData
+
+aln = AlnData.from_file("path/to/your/file.aln")
+dark_numbers = [dark.val2 for dark in aln.DarkFrames]
+n_raw_images = aln.RawSize[2]
+```
 
 #### Local Alignment DataFrame
 

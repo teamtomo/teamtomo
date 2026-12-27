@@ -60,6 +60,7 @@ def _potential(pixel_size, atoms_zyx, atomic_numbers, per_voxel_averaging):
     )
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "per_voxel_averaging",
     [

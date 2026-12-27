@@ -12,11 +12,6 @@ from torch_segment_micrograph._fiducial import (
 from torch_segment_micrograph._unet import ResidualUNet18
 
 
-def test_model_returns_two_class_logits():
-    out = ResidualUNet18()(torch.rand(2, 1, 128, 128))
-    assert out.shape == (2, 2, 128, 128)
-
-
 @pytest.mark.parametrize("lightning_style", [True, False])
 def test_load_model(tmp_path, lightning_style):
     state_dict = ResidualUNet18().state_dict()
@@ -30,15 +25,6 @@ def test_load_model(tmp_path, lightning_style):
     assert not model.training
     for key, value in model.state_dict().items():
         assert torch.equal(value, state_dict[key])
-
-
-def test_tiled_prediction():
-    """Images larger than a tile give per-pixel probabilities."""
-    image = torch.rand(600, 520)
-    out = _predict_tiled(image, ResidualUNet18().eval())
-    assert out.shape == image.shape
-    assert out.min() >= 0
-    assert out.max() <= 1
 
 
 @pytest.mark.parametrize("size", [(300, 200), (40, 70)])
@@ -83,11 +69,11 @@ def test_segments_synthetic_fiducials():
     assert mask.sum() < 4 * beads.sum()  # masks are somewhat larger than the discs
 
 
-@pytest.mark.parametrize("shape", [(64, 64), (120, 179), (179, 600)])
-def test_tiled_prediction_of_images_smaller_than_a_tile(shape):
+@pytest.mark.parametrize("shape", [(64, 64), (120, 179), (179, 600), (600, 520)])
+def test_tiled_prediction_covers_the_image(shape):
     """Tiler gives no tiles for sides <= its overlap (179 px); these are padded.
 
-    Without padding the output is all zeros. A network with all-zero logits
+    Pixels that no tile covers would be zero. A network with all-zero logits
     predicts exactly 0.5 everywhere, which keeps the check deterministic.
     """
     network = torch.nn.Conv2d(1, 2, kernel_size=1)

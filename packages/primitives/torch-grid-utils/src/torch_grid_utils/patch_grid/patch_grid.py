@@ -265,12 +265,18 @@ class LazyPatchGrid:
         """
         Extract patches on-demand based on indexing.
 
-        This is where the magic happens - only the requested patches are computed.
+        Only the requested patches are computed. `key` indexes the grid of patches
+        as it would index `patch_centers`: `lazy[key]` holds the patches centered
+        at `patch_centers[key]`. The one exception is a lone integer, which keeps
+        its grid axis with length 1: `lazy[i]` is `lazy[i : i + 1]`.
 
         Parameters
         ----------
         key: int | slice | tuple | Any
-            Indexing key (int, slice, tuple, etc.) to extract patches from.
+            Index into the grid of patches: integers, slices, tensors of indices,
+            a boolean mask, or a tuple of them. In a tuple with more entries than
+            the grid has dimensions, the leading ones index the batch dimensions
+            of the images.
 
         Returns
         -------
@@ -283,11 +289,7 @@ class LazyPatchGrid:
         if cache_key in self._cache:
             return self._cache[cache_key]
 
-        # Extract patches based on the key
-        if self.ndim == 2:
-            patches = self._extract_patches_2d(key)
-        else:  # ndim == 3
-            patches = self._extract_patches_3d(key)
+        patches = self._extract_patches(key)
 
         # Cache the result
         self._cache[cache_key] = patches
@@ -299,7 +301,7 @@ class LazyPatchGrid:
 
         return patches
 
-    def _make_cache_key(self, key: int | slice | tuple | Any) -> tuple | int | Any:
+    def _make_cache_key(self, key: int | slice | tuple | Any) -> tuple:
         """
         Convert indexing key to a hashable cache key.
 
@@ -310,26 +312,17 @@ class LazyPatchGrid:
 
         Returns
         -------
-        cache_key: tuple | int | Any
-            Hashable cache key.
+        cache_key: tuple
+            Hashable cache key, different for keys that select different patches.
         """
-        if isinstance(key, tuple):
-            return tuple(
-                (s.start, s.stop, s.step)
-                if isinstance(s, slice)
-                else s
-                if isinstance(s, (int, type(Ellipsis)))
-                else tuple(s.tolist())
-                if isinstance(s, torch.Tensor)
-                else s
-                for s in key
-            )
+        if isinstance(key, (tuple, list)):
+            return (type(key), *(self._make_cache_key(k) for k in key))
         elif isinstance(key, slice):
-            return (key.start, key.stop, key.step)
+            return (slice, key.start, key.stop, key.step)
         elif isinstance(key, torch.Tensor):
-            return tuple(key.tolist())
+            return (torch.Tensor, key.dtype, key.shape, *key.flatten().tolist())
         else:
-            return key
+            return (type(key), key)
 
     def _evict_cache(self) -> None:
         """
@@ -344,9 +337,9 @@ class LazyPatchGrid:
             self._cache.pop(key, None)
             self._cache_keys.discard(key)
 
-    def _extract_patches_2d(self, key: int | slice | tuple | Any) -> torch.Tensor:
+    def _extract_patches(self, key: int | slice | tuple | Any) -> torch.Tensor:
         """
-        Extract 2D patches for the given key.
+        Extract the patches at the grid positions that the key selects.
 
         Parameters
         ----------
@@ -356,121 +349,38 @@ class LazyPatchGrid:
         Returns
         -------
         patches: torch.Tensor
-            Patches at the specified indices.
+            `(..., *selected, *patch_shape)` patches, where `selected` is the shape
+            that the key gives when it indexes the grid.
         """
-        # Handle different indexing patterns
-        if isinstance(key, tuple) and len(key) >= 2:
-            # Extract grid indices (last 2 dimensions of the key)
-            batch_key = key[:-2] if len(key) > 2 else ()
-            grid_key = key[-2:]
-            gh_key, gw_key = grid_key
-        elif isinstance(key, (int, slice)):
-            batch_key = ()
-            gh_key, gw_key = key, slice(None)
+        if isinstance(key, int):
+            key = [key]
+        if not isinstance(key, tuple):
+            key = (key,)
+        batch_key, grid_key = key[: -self.ndim], key[-self.ndim :]
+        images = self.images[batch_key] if batch_key else self.images
+
+        patch_indices: tuple[torch.Tensor, ...]
+        if self.ndim == 2:
+            patch_indices = (self.patch_idx_h, self.patch_idx_w)
         else:
-            batch_key = ()
-            gh_key, gw_key = slice(None), slice(None)
+            patch_indices = (self.patch_idx_d, self.patch_idx_h, self.patch_idx_w)
 
-        # Get subset of patch indices
-        patch_idx_h_subset = self.patch_idx_h[gh_key]
-        patch_idx_w_subset = self.patch_idx_w[gw_key]
-
-        # Select image subset
-        if batch_key:
-            image_subset = self.images[batch_key]
-        else:
-            image_subset = self.images
-
-        # Extract patches using advanced indexing
-        patches = image_subset[..., patch_idx_h_subset, patch_idx_w_subset]
-        return patches
-
-    def _extract_patches_3d(self, key: int | slice | tuple | Any) -> torch.Tensor:
-        """
-        Extract 3D patches for the given key.
-
-        Parameters
-        ----------
-        key: int | slice | tuple | Any
-            Indexing key to extract patches from.
-
-        Returns
-        -------
-        patches: torch.Tensor
-            Patches at the specified indices.
-        """
-        # Handle different indexing patterns
-        if isinstance(key, tuple) and len(key) >= 3:
-            batch_key = key[:-3] if len(key) > 3 else ()
-            grid_key = key[-3:]
-            gd_key, gh_key, gw_key = grid_key
-        elif isinstance(key, tuple) and len(key) == 2:
-            batch_key = ()
-            gd_key = slice(None)
-            gh_key, gw_key = key
-        elif isinstance(key, (int, slice)):
-            batch_key = ()
-            gd_key, gh_key, gw_key = key, slice(None), slice(None)
-        else:
-            batch_key = ()
-            gd_key, gh_key, gw_key = slice(None), slice(None), slice(None)
-
-        # For the complex indexing structure, we need to use the original
-        # patch_grid approach. The patch indices have shapes like
-        # (gd, 1, 1, pd, 1, 1), (1, gh, 1, 1, ph, 1), etc.
-
-        # Handle the complex indexing by creating the right selection
-        if isinstance(gd_key, torch.Tensor):
-            # Random indexing case
-            if isinstance(gh_key, torch.Tensor) and isinstance(gw_key, torch.Tensor):
-                # All are tensor indices - use advanced indexing
-
-                # Select image subset
-                if batch_key:
-                    image_subset = self.images[batch_key]
-                else:
-                    image_subset = self.images
-
-                # Extract patches one by one and stack them
-                patches_list = []
-                for i in range(len(gd_key)):
-                    gd_idx = gd_key[i].item()
-                    gh_idx = gh_key[i].item()
-                    gw_idx = gw_key[i].item()
-
-                    # Get the specific patch indices for this grid position
-                    patch_d_idx = self.patch_idx_d[gd_idx]
-                    patch_h_idx = self.patch_idx_h[gh_idx]
-                    patch_w_idx = self.patch_idx_w[gw_idx]
-
-                    # Extract the single patch
-                    patch = image_subset[..., patch_d_idx, patch_h_idx, patch_w_idx]
-                    patches_list.append(patch)
-
-                # Stack all patches
-                patches = torch.stack(
-                    patches_list, dim=-4
-                )  # Stack in the patch dimension
-                return patches
-            else:
-                raise NotImplementedError("Mixed tensor/slice indexing not supported")
-        else:
-            # Original slice-based approach should work
-            patch_idx_d_subset = self.patch_idx_d[gd_key]
-            patch_idx_h_subset = self.patch_idx_h[gh_key]
-            patch_idx_w_subset = self.patch_idx_w[gw_key]
-
-            # Select image subset
-            if batch_key:
-                image_subset = self.images[batch_key]
-            else:
-                image_subset = self.images
-
-            # Extract patches using advanced indexing
-            patches = image_subset[
-                ..., patch_idx_d_subset, patch_idx_h_subset, patch_idx_w_subset
-            ]
-            return patches
+        # Per image dimension: the grid position of each selected patch along it,
+        # then the pixels of those patches, which broadcast over the other
+        # dimensions of the patch
+        pixels = []
+        for dim, patch_idx in enumerate(patch_indices):
+            grid_length, patch_length = self.grid_shape[dim], self.patch_shape[dim]
+            grid_view, patch_view = [1] * self.ndim, [1] * self.ndim
+            grid_view[dim], patch_view[dim] = grid_length, patch_length
+            positions = torch.arange(grid_length, device=self.device)
+            selected = positions.view(grid_view).expand(self.grid_shape)[grid_key]
+            pixels.append(
+                patch_idx.reshape(grid_length, patch_length)[selected].reshape(
+                    *selected.shape, *patch_view
+                )
+            )
+        return images[(..., *pixels)]
 
     def random_subset(self, n_patches: int) -> tuple[torch.Tensor, torch.Tensor]:
         """

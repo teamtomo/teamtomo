@@ -1,4 +1,5 @@
 import torch
+from torch_ctf import calculate_ctf_2d
 
 from torch_simulate_image import CtfConfig, LppConfig, apply_ctf_to_exit_wave
 
@@ -19,54 +20,46 @@ def test_apply_ctf_disabled_returns_input():
     assert torch.allclose(result, exit_wave)
 
 
-def test_apply_ctf_changes_wave():
+def test_apply_ctf_matches_primitive():
+    """Every field of the config reaches the complex CTF that multiplies the wave."""
     exit_wave = _structured_exit_wave()
-    config = CtfConfig(apply=True, defocus_um=1.5, voltage_kv=300.0)
-    result = apply_ctf_to_exit_wave(exit_wave, config, pixel_size=1.0)
-    assert result.shape == exit_wave.shape
-    assert not torch.allclose(result, exit_wave)
-
-
-def test_apply_ctf_voltage_affects_result():
-    exit_wave = _structured_exit_wave()
-    result_300 = apply_ctf_to_exit_wave(
-        exit_wave, CtfConfig(defocus_um=1.5, voltage_kv=300.0), pixel_size=1.0
+    even_zernikes, odd_zernikes = {"Z60": 50.0}, {"Z33s": 30.0}
+    transform_matrix = torch.tensor([[1.02, 0.01], [0.0, 0.97]])
+    config = CtfConfig(
+        voltage_kv=200.0,
+        defocus_um=1.5,
+        astigmatism_um=0.3,
+        astigmatism_angle_deg=30.0,
+        spherical_aberration_mm=2.0,
+        amplitude_contrast=0.1,
+        phase_shift_deg=20.0,
+        beam_tilt_mrad=(1.0, -0.5),
+        even_zernike_coeffs=even_zernikes,
+        odd_zernike_coeffs=odd_zernikes,
+        transform_matrix=transform_matrix,
     )
-    result_200 = apply_ctf_to_exit_wave(
-        exit_wave, CtfConfig(defocus_um=1.5, voltage_kv=200.0), pixel_size=1.0
+    ctf = calculate_ctf_2d(
+        voltage=200.0,
+        defocus=1.5,
+        astigmatism=0.3,
+        astigmatism_angle=30.0,
+        spherical_aberration=2.0,
+        amplitude_contrast=0.1,
+        phase_shift=20.0,
+        beam_tilt_mrad=torch.tensor([1.0, -0.5]),
+        even_zernike_coeffs=even_zernikes,
+        odd_zernike_coeffs=odd_zernikes,
+        transform_matrix=transform_matrix,
+        pixel_size=1.3,
+        image_shape=(64, 64),
+        rfft=False,
+        fftshift=False,
+        return_complex_ctf=True,
     )
-    assert not torch.allclose(result_300, result_200)
-
-
-def test_apply_ctf_with_astigmatism_beam_tilt_and_zernike():
-    exit_wave = _structured_exit_wave()
-    baseline = apply_ctf_to_exit_wave(
-        exit_wave, CtfConfig(defocus_um=1.5), pixel_size=1.0
-    )
-    with_extras = apply_ctf_to_exit_wave(
-        exit_wave,
-        CtfConfig(
-            defocus_um=1.5,
-            astigmatism_um=0.05,
-            astigmatism_angle_deg=30.0,
-            beam_tilt_mrad=(0.1, -0.05),
-            even_zernike_coeffs={"Z60": 0.1},
-        ),
-        pixel_size=1.0,
-    )
-    assert with_extras.shape == exit_wave.shape
-    assert not torch.allclose(baseline, with_extras)
-
-
-def test_apply_ctf_with_odd_zernikes_runs():
-    exit_wave = _structured_exit_wave()
-    result = apply_ctf_to_exit_wave(
-        exit_wave,
-        CtfConfig(defocus_um=1.5, odd_zernike_coeffs={"Z31c": 0.5, "Z33s": 0.2}),
-        pixel_size=1.0,
-    )
-    assert result.shape == exit_wave.shape
-    assert torch.isfinite(result.real).all()
+    result = apply_ctf_to_exit_wave(exit_wave, config, pixel_size=1.3)
+    expected = torch.fft.ifft2(torch.fft.fft2(exit_wave) * ctf)
+    assert torch.allclose(result, expected, atol=1e-5)
+    assert not torch.allclose(result, exit_wave, atol=0.1)
 
 
 def test_apply_ctf_lpp_changes_result_vs_standard():
