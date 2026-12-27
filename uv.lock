@@ -49,6 +49,7 @@ members = [
     "torch-so3",
     "torch-structure-manipulation",
     "torch-subpixel-crop",
+    "torch-tilt-selection",
     "torch-tilt-series",
     "torch-tiltxcorr",
     "torch-transform-image",
@@ -4173,6 +4174,7 @@ dependencies = [
     { name = "torch-so3" },
     { name = "torch-structure-manipulation" },
     { name = "torch-subpixel-crop" },
+    { name = "torch-tilt-selection" },
     { name = "torch-tilt-series" },
     { name = "torch-tiltxcorr" },
     { name = "torch-transform-image" },
@@ -4258,6 +4260,7 @@ requires-dist = [
     { name = "torch-so3", editable = "packages/primitives/torch-so3" },
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
     { name = "torch-subpixel-crop", editable = "packages/primitives/torch-subpixel-crop" },
+    { name = "torch-tilt-selection", editable = "packages/algorithms/torch-tilt-selection" },
     { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
     { name = "torch-tiltxcorr", editable = "packages/algorithms/torch-tiltxcorr" },
     { name = "torch-transform-image", editable = "packages/primitives/torch-transform-image" },
@@ -6253,6 +6256,58 @@ requires-dist = [
     { name = "torch" },
     { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[[package]]
+name = "torch-tilt-selection"
+source = { editable = "packages/algorithms/torch-tilt-selection" }
+dependencies = [
+    { name = "h5py" },
+    { name = "numpy" },
+    { name = "pooch" },
+    { name = "torch" },
+    { name = "torch-fourier-rescale" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "h5py" },
+    { name = "numpy", specifier = ">=2.3" },
+    { name = "pooch" },
+    { name = "torch" },
+    { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
 ]
 
 [package.metadata.requires-dev]

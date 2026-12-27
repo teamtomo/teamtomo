@@ -55,6 +55,7 @@ dependencies = [
     "starfile",
     "teamtomo-orientation-distribution",
     "torch-segment-tomogram",
+    "torch-tilt-selection",
     "torch-estimate-tomogram-misalignment",
     "torch-tsa-minimize-learned-misalignment",
 ]
@@ -109,6 +110,7 @@ mdocfile = { workspace = true }
 starfile = { workspace = true }
 teamtomo-orientation-distribution = { workspace = true }
 torch-segment-tomogram = { workspace = true }
+torch-tilt-selection = { workspace = true }
 torch-estimate-tomogram-misalignment = { workspace = true }
 torch-tsa-minimize-learned-misalignment = { workspace = true }
 
