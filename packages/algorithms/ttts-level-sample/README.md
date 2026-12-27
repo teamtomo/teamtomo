@@ -64,6 +64,21 @@ To use your own segmentation, call `fit_sample_slab`, optionally
 `refine_sample_slab`, and `levelling_transform`, and compose the result onto
 `stage2tomo` yourself.
 
+## What to expect
+
+Tested on a FIB lamella (HeLa) and three plunge-frozen series of EMPIAR-10499,
+against references the method does not see: the plane of Warp's CTF fit, and two
+parallel planes through the gold beads on the two surfaces of the ice.
+
+| tilt series | reference tilt | fitted tilt | left, by the reference | found by a second run |
+|---|---|---|---|---|
+| lamella | 9.4° | 9.4° | 0.2° | 0.1° |
+| TS_01 | 6.7° (17 beads) | 6.7° | 3.3° | 0.6° |
+| TS_02 | 2.2° (9 beads) | 1.4° | 2.1° | 0.4° |
+| TS_03 | 5.9° (8 beads, one on the bottom) | 3.1° | 3.2° | 0.6° |
+
+On TS_01 and TS_02 what is left is mostly tilt around the tilt axis, probably
+because the missing wedge blurs the surfaces in that direction.
 
 ## Limits
 
