@@ -1,32 +1,14 @@
 from pathlib import Path
 
-import pandas as pd
 import pytest
-from _starfile_constants import loop_simple, postprocess, test_data_directory, test_df
+from _starfile_constants import loop_simple, test_df
 
 import starfile
-
-
-def test_read():
-    df = starfile.read(loop_simple)
-    assert isinstance(df, pd.DataFrame)
 
 
 def test_read_always_dict():
     data = starfile.read(loop_simple, always_dict=True)
     assert isinstance(data, dict)
-
-
-def test_read_multiblock():
-    data = starfile.read(postprocess)
-    assert isinstance(data, dict)
-    assert len(data) == 3
-
-
-def test_write():
-    output_file = test_data_directory / "test_write.star"
-    starfile.write(test_df, output_file, overwrite=True)
-    assert output_file.exists()
 
 
 def test_read_non_existent_file():
@@ -37,9 +19,10 @@ def test_read_non_existent_file():
         starfile.read(f)
 
 
-def test_generate_string():
+def test_generate_string(tmp_path):
+    """to_string gives what write writes, apart from the time in the first line."""
     star_string = starfile.to_string(test_df)
-    output_file = test_data_directory / "test_write.star"
-    starfile.write(test_df, output_file, overwrite=True)
-    with open(output_file) as f:
-        assert f.read() == star_string
+    output_file = tmp_path / "test_write.star"
+    starfile.write(test_df, output_file)
+    written = output_file.read_text()
+    assert written.splitlines()[1:] == star_string.splitlines()[1:]

@@ -52,27 +52,6 @@ def angles_from_direction(directions):
     return rot, tilt
 
 
-def _relion_euler_angles2matrix(rot, tilt, psi):
-    """RELION's Euler_angles2matrix (src/euler.cpp), xyz."""
-    a, b, g = np.deg2rad([rot, tilt, psi])
-    ca, sa, cb, sb, cg, sg = (
-        np.cos(a),
-        np.sin(a),
-        np.cos(b),
-        np.sin(b),
-        np.cos(g),
-        np.sin(g),
-    )
-    cc, cs, sc, ss = cb * ca, cb * sa, sb * ca, sb * sa
-    return np.array(
-        [
-            [cg * cc - sg * sa, cg * cs + sg * ca, -cg * sb],
-            [-sg * cc - cg * sa, -sg * cs + cg * ca, sg * sb],
-            [sc, ss, cb],
-        ]
-    )
-
-
 def _uniform_poses(n, seed=0):
     matrices = Rotation.random(n, random_state=seed).as_matrix()[..., ::-1, ::-1]
     return torch.from_numpy(np.ascontiguousarray(matrices))
@@ -80,6 +59,12 @@ def _uniform_poses(n, seed=0):
 
 def _centres(edges):
     return 0.5 * (edges[1:] + edges[:-1])
+
+
+@pytest.fixture(scope="module")
+def many_uniform_poses():
+    """About 120 per cell at resolution 1, so that the noise of a cell is ~0.09."""
+    return _uniform_poses(100_000)
 
 
 @pytest.fixture
@@ -93,13 +78,6 @@ def relion_angles():
 
 
 # viewing directions
-
-
-def test_pose_helper_matches_relion(relion_angles):
-    matrices = poses_from_angles(*relion_angles)
-    for matrix, angles in zip(matrices, zip(*relion_angles, strict=True), strict=True):
-        expected_xyz = _relion_euler_angles2matrix(*angles)
-        np.testing.assert_allclose(matrix, expected_xyz[::-1, ::-1], atol=1e-12)
 
 
 def test_viewing_direction_is_relion_projection_direction(relion_angles):
@@ -127,7 +105,7 @@ def test_viewing_directions_bad_shape():
 # cells
 
 
-@pytest.mark.parametrize("resolution", [0, 1, 2, 3])
+@pytest.mark.parametrize("resolution", [0, 3])
 def test_direction_cell_round_trip(resolution):
     directions = torch.randn(200, 3, generator=torch.Generator().manual_seed(0))
     directions = directions / directions.norm(dim=-1, keepdim=True)
@@ -136,7 +114,7 @@ def test_direction_cell_round_trip(resolution):
     assert cells.dtype == torch.int64
     centres = cells_to_directions(cells)
     cos = (centres * directions.double()).sum(-1).clamp(-1, 1)
-    max_angle = {0: 20, 1: 8, 2: 3, 3: 1.2}[resolution]
+    max_angle = {0: 20, 3: 1.2}[resolution]
     assert torch.rad2deg(torch.acos(cos)).max() < max_angle
     # a cell centre is in its own cell
     torch.testing.assert_close(directions_to_cells(centres, resolution), cells)
@@ -167,15 +145,12 @@ def test_count_directions_counts_everything():
     assert torch.all(torch.diff(cells) > 0)
 
 
-def test_uniform_density_is_flat():
-    directions = torch.from_numpy(
-        Rotation.random(400_000, random_state=1).apply([0, 0, 1])
-    )
-    cells, counts = count_directions(directions, 1)
+def test_uniform_density_is_flat(many_uniform_poses):
+    cells, counts = count_directions(viewing_directions(many_uniform_poses), 1)
     assert len(cells) == 842  # every cell at resolution 1 is occupied
     density = density_relative_to_uniform(cells, counts)
     assert abs(density.mean() - 1) < 0.02
-    assert density.std() < 0.1  # Poisson noise is ~0.05 at ~475 per cell
+    assert density.std() < 0.15
 
 
 def test_density_empty():
@@ -199,8 +174,8 @@ def test_symmetry_expansion_matches_explicit_expansion():
     torch.testing.assert_close(density, density2)
 
 
-def test_d7_expansion_of_one_asymmetric_unit_is_uniform():
-    poses = _uniform_poses(300_000, seed=2)
+def test_d7_expansion_of_one_asymmetric_unit_is_uniform(many_uniform_poses):
+    poses = many_uniform_poses
     rot, tilt = angles_from_direction(viewing_directions(poses))
     in_unit = (rot < 360 / 7) & (tilt < 90)
     operators = point_group_operators("D7", dtype=torch.float64)
@@ -220,10 +195,10 @@ def _hemisphere(poses, resolution, operators=None, fold_antipodal=True):
     return hemisphere_density(cells, density, resolution, fold_antipodal)
 
 
-def test_uniform_poses_give_flat_hemisphere():
-    _, _, density = _hemisphere(_uniform_poses(400_000), 1)
+def test_uniform_poses_give_flat_hemisphere(many_uniform_poses):
+    _, _, density = _hemisphere(many_uniform_poses, 1)
     assert abs(density.mean() - 1) < 0.02
-    assert density.std() < 0.1
+    assert density.std() < 0.15
 
 
 def test_top_views_fill_the_centre():

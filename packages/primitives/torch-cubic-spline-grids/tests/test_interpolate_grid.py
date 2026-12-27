@@ -1,7 +1,45 @@
+import itertools
+
+import pytest
 import torch
 
-from torch_cubic_spline_grids import interpolate_grids
-from torch_cubic_spline_grids._constants import CUBIC_B_SPLINE_MATRIX
+from torch_cubic_spline_grids import interpolate_grids, interpolate_pieces, pad_grids
+from torch_cubic_spline_grids._constants import (
+    CUBIC_B_SPLINE_MATRIX,
+    CUBIC_CATMULL_ROM_MATRIX,
+)
+
+
+@pytest.mark.parametrize('matrix', [CUBIC_B_SPLINE_MATRIX, CUBIC_CATMULL_ROM_MATRIX])
+@pytest.mark.parametrize('resolution', [(6,), (5, 4), (3, 4, 5), (3, 2, 4, 3)])
+def test_interpolate_grid_matches_interpolate_pieces(resolution, matrix):
+    """The grid interpolation equals interpolating pieces one axis at a time."""
+    ndim = len(resolution)
+    generator = torch.Generator().manual_seed(0)
+    grid = torch.randn((2, *resolution), generator=generator, dtype=torch.float64)
+    matrix = matrix.double()
+    corners = torch.tensor(list(itertools.product((0.0, 1.0), repeat=ndim)))
+    u = torch.cat([torch.rand((50, ndim), generator=generator), corners]).double()
+
+    # padding adds one point before the grid, so the piece of the interval
+    # [i, i + 1] starts at index i of the padded grid
+    position = u * (torch.tensor(resolution) - 1)
+    interval = position.floor().minimum(torch.tensor(resolution) - 2.0).long()
+    padded = getattr(pad_grids, f'pad_grid_{ndim}d')(grid)
+    pieces = torch.stack(
+        [
+            padded[(slice(None), *(slice(i, i + 4) for i in start))]
+            for start in interval.tolist()
+        ]
+    )
+    interpolate = getattr(interpolate_pieces, f'interpolate_pieces_{ndim}d')
+    t = position - interval
+    expected = interpolate(pieces, t[:, 0] if ndim == 1 else t, matrix=matrix)
+
+    interpolate_grid = getattr(interpolate_grids, f'interpolate_grid_{ndim}d')
+    actual = interpolate_grid(grid, u, matrix=matrix)
+    # the grid positions are float32, with an offset of 1e-6 at the edges
+    torch.testing.assert_close(actual, expected, atol=5e-5, rtol=0)
 
 
 def test_interpolate_grid_1d():

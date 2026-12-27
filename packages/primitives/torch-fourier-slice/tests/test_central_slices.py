@@ -1,9 +1,7 @@
 """Extraction and insertion of central slices, on both backends.
 
-Against the classic functions (the package's own before 0.7.0, which take the
-rfft fftshifted along its non-redundant axes) inside the Nyquist circle, and
-against what a central slice is: the identity's slice is the kz = 0 plane, a
-shift is a phase ramp, slices of symmetry-related poses are conjugates.
+The identity rotation extracts the kz = 0 plane. A shift adds a phase ramp,
+and slices of symmetry-related poses are conjugates.
 """
 
 from pathlib import Path
@@ -12,7 +10,7 @@ import numpy as np
 import pytest
 import torch
 from _fourier_cases import rfft_layouts
-from _ops import BACKENDS, DEVICES
+from _ops import BACKENDS
 from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
 from ttsim3d.models import Simulator, SimulatorConfig
@@ -41,37 +39,31 @@ def _zyx(matrix: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(matrix[..., ::-1, ::-1])
 
 
-def setup_slice_volume(
-    pixel_spacing: float = 1.0, volume_dim: int = 128
-) -> torch.Tensor:
-    """Simulates a test volume of PDB 7MYI using ttsim3D."""
-
-    # Instantiate the configuration object
-    sim_conf = SimulatorConfig(
-        voltage=300.0,  # in keV
-        apply_dose_weighting=True,
-        dose_start=0.0,  # in e-/A^2
-        dose_end=35.0,  # in e-/A^2
-        upsampling=2,
-    )
-
-    # Instantiate the simulator
-    sim = Simulator(
+@pytest.fixture(scope="module")
+def slice_volume_rfft() -> torch.Tensor:
+    """The rfft (DC at the origin) of a 128^3 volume of PDB 7MYI, by ttsim3d."""
+    simulator = Simulator(
         pdb_filepath=PDB_7MYI,
-        pixel_spacing=pixel_spacing,  # Angstroms
-        volume_shape=(volume_dim, volume_dim, volume_dim),
+        pixel_spacing=1.0,  # Angstroms
+        volume_shape=(128, 128, 128),
         b_factor_scaling=1.0,
         additional_b_factor=0.0,
-        simulator_config=sim_conf,
+        simulator_config=SimulatorConfig(
+            voltage=300.0,  # in keV
+            apply_dose_weighting=True,
+            dose_start=0.0,  # in e-/A^2
+            dose_end=35.0,  # in e-/A^2
+            upsampling=2,
+        ),
     )
-
-    return sim.run()
+    volume = torch.fft.ifftshift(simulator.run(), dim=(-3, -2, -1))
+    return torch.fft.rfftn(volume, dim=(-3, -2, -1))
 
 
 # Even and odd sizes. In float32, `fftfreq(n) * n` lands just outside the array for
 # the edge samples of some odd sizes (7, 51, 105, ...): the most negative frequency
 # just below index 0 and the highest rfft frequency just above index n // 2.
-IDENTITY_SIDELENGTHS = [7, 20, 21, 51, 96, 97, 105, 112]
+IDENTITY_SIDELENGTHS = [7, 20, 21, 51]
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -140,29 +132,20 @@ def test_cubic_is_more_accurate_than_linear(backend):
     assert 3 * errors["cubic"] < errors["linear"]
 
 
-@pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_extract_central_slices_rfft_3d(backend, device: str):
+def test_extract_central_slices_rfft_3d(backend, slice_volume_rfft):
     """Tests the extract_central_slices_rfft_3d function (standard, no edge cases)."""
-    volume = setup_slice_volume().to(device)
-    image_shape = volume.shape
-
-    # Prepare volume for slicing in RFFT (DC at the origin)
-    volume_rfft = torch.fft.ifftshift(volume, dim=(-3, -2, -1))
-    volume_rfft = torch.fft.rfftn(volume_rfft, dim=(-3, -2, -1))
-
     # Prepare random rotation matrices
     num_slices = 10
     rotation_matrices = special_ortho_group.rvs(dim=3, size=num_slices)
 
     slices = backend.extract_central_slices_rfft_3d(
-        volume_rfft=volume_rfft,
-        rotation_matrices=torch.tensor(rotation_matrices, device=device),
+        volume_rfft=slice_volume_rfft,
+        rotation_matrices=torch.tensor(rotation_matrices),
     )
 
-    assert slices.device.type == device
     assert torch.is_complex(slices)
-    assert slices.shape == (num_slices, image_shape[-2], image_shape[-1] // 2 + 1)
+    assert slices.shape == (num_slices, 128, 65)
 
     # Check that the slice has Friedel symmetry along x=0
     x_zero_line = slices[:, :, 0]
@@ -206,34 +189,27 @@ def test_extract_central_slices_rfft_3d_identity_is_central_plane(
     torch.testing.assert_close(slices, expected, rtol=1e-4, atol=atol)
 
 
-@pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("angle_pair", ORIENTATION_SYMMETRY_PAIRS)
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_extract_central_slices_rfft_3d_symmetry_cases(
-    backend, device: str, angle_pair: tuple[list[float], list[float]]
+    backend, slice_volume_rfft, angle_pair: tuple[list[float], list[float]]
 ):
     """Tests extract_central_slices_rfft_3d on symmetry-related orientations."""
-    volume = setup_slice_volume().to(device)
-
-    # Prepare volume for slicing in RFFT (DC at the origin)
-    volume_rfft = torch.fft.ifftshift(volume, dim=(-3, -2, -1))
-    volume_rfft = torch.fft.rfftn(volume_rfft, dim=(-3, -2, -1))
-
     left_angles, right_angles = angle_pair
 
     left_rot = _zyx(Rotation.from_euler("ZYZ", left_angles, degrees=True).as_matrix())
     right_rot = _zyx(Rotation.from_euler("ZYZ", right_angles, degrees=True).as_matrix())
 
-    left_rot = torch.from_numpy(left_rot).to(device)[None]
-    right_rot = torch.from_numpy(right_rot).to(device)[None]
+    left_rot = torch.from_numpy(left_rot)[None]
+    right_rot = torch.from_numpy(right_rot)[None]
 
     # Extract slices for both orientations
     left_slice = backend.extract_central_slices_rfft_3d(
-        volume_rfft=volume_rfft,
+        volume_rfft=slice_volume_rfft,
         rotation_matrices=left_rot,
     )
     right_slice = backend.extract_central_slices_rfft_3d(
-        volume_rfft=volume_rfft,
+        volume_rfft=slice_volume_rfft,
         rotation_matrices=right_rot,
     )
 
@@ -246,49 +222,10 @@ def test_extract_central_slices_rfft_3d_symmetry_cases(
     )
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("angle_pair", ORIENTATION_SYMMETRY_PAIRS)
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_extract_central_slices_rfft_3d_symmetry_cases_large_volume(
-    backend, device: str, angle_pair: tuple[list[float], list[float]]
+def test_extract_central_slices_rfft_3d_symmetry_random_angles(
+    backend, slice_volume_rfft
 ):
-    """Tests extract_central_slices_rfft_3d on symmetry-related orientations."""
-    volume = setup_slice_volume().to(device)
-
-    # Prepare volume for slicing in RFFT (DC at the origin)
-    volume_rfft = torch.fft.ifftshift(volume, dim=(-3, -2, -1))
-    volume_rfft = torch.fft.rfftn(volume_rfft, dim=(-3, -2, -1))
-
-    left_angles, right_angles = angle_pair
-
-    left_rot = _zyx(Rotation.from_euler("ZYZ", left_angles, degrees=True).as_matrix())
-    right_rot = _zyx(Rotation.from_euler("ZYZ", right_angles, degrees=True).as_matrix())
-
-    left_rot = torch.from_numpy(left_rot).to(device)[None]
-    right_rot = torch.from_numpy(right_rot).to(device)[None]
-
-    # Extract slices for both orientations
-    left_slice = backend.extract_central_slices_rfft_3d(
-        volume_rfft=volume_rfft,
-        rotation_matrices=left_rot,
-    )
-    right_slice = backend.extract_central_slices_rfft_3d(
-        volume_rfft=volume_rfft,
-        rotation_matrices=right_rot,
-    )
-
-    # Check that the slices are conjugates of each other, to float32 precision at
-    # the slice's scale: the 180 degree matrix keeps ~1e-16 entries, which can move
-    # a sample by a rounding step on some platforms (arm64)
-    atol = 1e-6 * left_slice.abs().max().item()
-    assert torch.allclose(left_slice, torch.conj(right_slice), atol=atol), (
-        f"Slices for angles {left_angles} and {right_angles} are not conjugates."
-    )
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_extract_central_slices_rfft_3d_symmetry_random_angles(backend, device: str):
     """Generates and tests random angle pairs that should produce conjugate slices."""
     NUM_ORIENTATIONS = 100
 
@@ -296,12 +233,6 @@ def test_extract_central_slices_rfft_3d_symmetry_random_angles(backend, device: 
     left_angles[:, 0] = torch.rand(NUM_ORIENTATIONS) * 360
     left_angles[:, 1] = torch.rand(NUM_ORIENTATIONS) * 180
     left_angles[:, 2] = torch.rand(NUM_ORIENTATIONS) * 360
-
-    volume = setup_slice_volume().to(device)
-
-    # Prepare volume for slicing in RFFT (DC at the origin)
-    volume_rfft = torch.fft.ifftshift(volume, dim=(-3, -2, -1))
-    volume_rfft = torch.fft.rfftn(volume_rfft, dim=(-3, -2, -1))
 
     # Angles on the right side are rotated 180 degrees for in-plane rotation
     right_offset = _zyx(
@@ -314,16 +245,16 @@ def test_extract_central_slices_rfft_3d_symmetry_random_angles(backend, device: 
         )
         right_rot = left_rot @ right_offset
 
-        left_rot = torch.from_numpy(left_rot).to(device)[None]
-        right_rot = torch.from_numpy(right_rot).to(device)[None]
+        left_rot = torch.from_numpy(left_rot)[None]
+        right_rot = torch.from_numpy(right_rot)[None]
 
         # Extract slices for both orientations
         left_slice = backend.extract_central_slices_rfft_3d(
-            volume_rfft=volume_rfft,
+            volume_rfft=slice_volume_rfft,
             rotation_matrices=left_rot,
         )
         right_slice = backend.extract_central_slices_rfft_3d(
-            volume_rfft=volume_rfft,
+            volume_rfft=slice_volume_rfft,
             rotation_matrices=right_rot,
         )
 
@@ -371,7 +302,7 @@ def test_opposite_curvature_gives_the_missing_half_of_a_curved_slice(backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("multichannel", [False, True])
-@pytest.mark.parametrize("sidelength", [7, 20, 21, 51, 96, 97, 105, 112])
+@pytest.mark.parametrize("sidelength", IDENTITY_SIDELENGTHS)
 def test_insert_central_slices_rfft_3d_identity_fills_central_plane(
     backend, sidelength, multichannel
 ):

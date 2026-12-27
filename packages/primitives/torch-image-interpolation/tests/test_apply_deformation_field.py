@@ -98,10 +98,19 @@ def test_torch_path_samples_at_pixel_plus_shift(spline):
         torch.testing.assert_close(actual[i], expected)
 
 
+def _with_options(cases):
+    """Each case with both splines and both interpolations, in two of the four pairs."""
+    return [
+        (case, spline, INTERPOLATIONS[(i + j) % 2])
+        for i, case in enumerate(cases)
+        for j, spline in enumerate(SPLINES)
+    ]
+
+
 @pytest.mark.parametrize("device", MOJO_DEVICES)
-@pytest.mark.parametrize("interpolation", INTERPOLATIONS)
-@pytest.mark.parametrize("spline", SPLINES)
-@pytest.mark.parametrize("case", CASES, ids=str)
+@pytest.mark.parametrize(
+    ("case", "spline", "interpolation"), _with_options(CASES), ids=str
+)
 def test_mojo_matches_torch(device, spline, interpolation, case):
     frames, shifts = _inputs(*case)
     with use_backend("reference"):
@@ -223,9 +232,9 @@ def _assert_gradient_close(actual, expected, rtol=1e-4):
 
 
 @pytest.mark.parametrize("device", MOJO_DEVICES)
-@pytest.mark.parametrize("interpolation", INTERPOLATIONS)
-@pytest.mark.parametrize("spline", SPLINES)
-@pytest.mark.parametrize("case", CASES + LARGE_CASES, ids=str)
+@pytest.mark.parametrize(
+    ("case", "spline", "interpolation"), _with_options(CASES + LARGE_CASES), ids=str
+)
 def test_mojo_gradients_match_torch(device, spline, interpolation, case):
     """Against the torch path's autograd in float64."""
     frames, shifts = _inputs(*case)

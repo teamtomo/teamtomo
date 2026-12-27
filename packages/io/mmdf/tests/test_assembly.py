@@ -83,15 +83,9 @@ def c3_file(tmp_path):
     return path
 
 
-@pytest.fixture
-def ferritin_file(test_data_directory):
-    """PDB 1dat: one deposited ferritin chain, assembly 1 is the 24-mer."""
-    return test_data_directory / "1dat.cif.gz"
-
-
-def test_ferritin_reads_as_24mer_by_default(ferritin_file):
+def test_ferritin_reads_as_24mer_by_default(ferritin_file, ferritin_24mer):
     deposited = mmdf.read(ferritin_file, assembly=False)
-    assembled = mmdf.read(ferritin_file)
+    assembled = ferritin_24mer
 
     assert set(deposited["chain"]) == {"A"}
     assert len(deposited) == 1506

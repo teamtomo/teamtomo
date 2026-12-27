@@ -27,12 +27,13 @@ def default_optical_params(**overrides):
 
 
 def default_fitting_params(**overrides):
-    """Build CTFFittingParams with test defaults; overrides merged in."""
+    """Build CTFFittingParams with fast test defaults; overrides merged in."""
     p = {
         "defocus_grid_resolution": (1, 2, 2),
         "frequency_fit_range_angstroms": (30.0, 5.0),
         "defocus_range_microns": (0.5, 3.0),
         "patch_sidelength": 128,
+        "n_iterations_2d": 5,
     }
     p.update(overrides)
     return CTFFittingParams(**p)

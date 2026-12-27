@@ -105,6 +105,21 @@ def test_batching():
             )
 
 
+def test_batched_matrices_equal_single_matrices():
+    """Entry (i, j) of a batch is the matrix for input (i, j)."""
+    angles = torch.tensor([[10.0, 90.0, 200.0], [-30.0, 45.0, 0.0]])
+    for op in [R]:
+        matrices = op(angles)
+        for i, j in torch.cartesian_prod(torch.arange(2), torch.arange(3)):
+            assert torch.allclose(matrices[i, j], op(angles[i, j]))
+
+    vectors = torch.tensor([[2.0, 3.0], [4.0, 5.0]])
+    for op in [T, S]:
+        matrices = op(vectors)
+        for i in range(2):
+            assert torch.allclose(matrices[i], op(vectors[i]))
+
+
 def test_backpropagation_gradients():
     """Test that gradients can be back propagated from output to input."""
     for op in TRANSFORMS:

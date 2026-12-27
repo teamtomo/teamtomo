@@ -1,7 +1,8 @@
 """Bit-exact against the reference on a real movie (EMPIAR-10973, Falcon 4).
 
-Slow: downloads 138 MiB once (cached outside the repository, see conftest).
-Run with ``pytest -m slow``.
+The tests of the movie are slow: they download 138 MiB once (cached outside the
+repository, see conftest). Run them with ``pytest -m slow``. The tests of the
+download itself need no network.
 """
 
 from __future__ import annotations
@@ -29,8 +30,6 @@ from eerfile._mojo_backend import load_error
 MOJO = MojoDevices(load_error)
 DEVICES = [MOJO.param("cpu"), MOJO.param("cuda"), MOJO.param("mps")]
 
-pytestmark = pytest.mark.slow
-
 
 def reference_groups(path, groups, factor):
     """Each group of frame indices decoded by tifffile and summed (int64)."""
@@ -42,6 +41,7 @@ def reference_groups(path, groups, factor):
     return np.stack(out)
 
 
+@pytest.mark.slow
 def test_header(real_movie):
     header = eerfile.read_header(real_movie)
     assert header.n_frames == 371
@@ -49,6 +49,7 @@ def test_header(real_movie):
     assert header == eerfile.EERHeader.from_file(real_movie)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("factor", [1, 2, 4])
 def test_event_positions(real_movie, factor):
     """Single frames (= every event's position) at each resolution."""
@@ -61,6 +62,7 @@ def test_event_positions(real_movie, factor):
         np.testing.assert_array_equal(got, expected)
 
 
+@pytest.mark.slow
 def test_render(real_movie):
     """The whole movie, as eerfile 0.0.4 renders it (41 x 4096 x 4096 uint16)."""
     expected = eerfile.render(
@@ -71,6 +73,7 @@ def test_render(real_movie):
     np.testing.assert_array_equal(got, expected)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("batch_size", [1, None])
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize(

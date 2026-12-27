@@ -87,12 +87,10 @@ def test_fourier_shift_image_3d():
     expected[2, 2, 3] = 1
     assert torch.allclose(shifted, expected, atol=1e-5)
 
-
-def test_fourier_shift_preserves_dimensions_3d():
-    """Test that fourier_shift_image_1d preserves input dimensions."""
-    image_3d_odd = torch.randn((127, 127, 127))
-    shifts = torch.tensor((5.0, 5.0, 5.0))
-    shifted_3d_odd = fourier_shift_image_3d(image_3d_odd, shifts)
-    assert shifted_3d_odd.shape == image_3d_odd.shape, (
-        f"3D odd: Expected {image_3d_odd.shape}, got {shifted_3d_odd.shape}"
-    )
+    # +1px in each dimension of an odd-sized image
+    image = torch.zeros((5, 5, 5))
+    image[2, 2, 2] = 1
+    shifted = fourier_shift_image_3d(image, torch.ones((1, 3)))
+    expected = torch.zeros((5, 5, 5))
+    expected[3, 3, 3] = 1
+    assert torch.allclose(shifted, expected, atol=1e-5)
