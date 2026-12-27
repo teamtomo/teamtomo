@@ -211,18 +211,24 @@ class Diagnosis:
     fix: str
 
 
-def _requirements() -> tuple[str, ...]:
-    """The mojo / max requirements of this package, as pinned in its metadata."""
-    try:
-        requires = importlib.metadata.requires("teamtomo-mojo-utils") or []
-    except importlib.metadata.PackageNotFoundError:
-        return _DEFAULT_REQUIREMENTS
-    pins = []
-    for requirement in requires:
-        spec = requirement.split(";")[0].strip().replace(" ", "")
-        if re.match(r"^(mojo|max)\b", spec):
-            pins.append(spec)
-    return tuple(sorted(pins, reverse=True)) or _DEFAULT_REQUIREMENTS
+def _requirements(package: str) -> tuple[str, ...]:
+    """The mojo / max pins ``package`` needs, as in its metadata and this one's.
+
+    A package's own pin wins over this package's: the GPU packages require
+    ``max`` themselves, while this package requires only ``mojo``.
+    """
+    pins: dict[str, str] = {}
+    for name in (package, "teamtomo-mojo-utils"):
+        try:
+            requires = importlib.metadata.requires(name) or []
+        except importlib.metadata.PackageNotFoundError:
+            continue
+        for requirement in requires:
+            spec = requirement.split(";")[0].strip().replace(" ", "")
+            match = re.match(r"^(mojo|max)\b", spec)
+            if match:
+                pins.setdefault(match.group(1), spec)
+    return tuple(sorted(pins.values(), reverse=True)) or _DEFAULT_REQUIREMENTS
 
 
 def _quoted(requirements: Iterable[str]) -> str:
@@ -376,7 +382,7 @@ def diagnose(
         diagnosis = _platform_diagnosis(package, here)
         if diagnosis is not None:
             return diagnosis
-        requirements = _quoted(_requirements())
+        requirements = _quoted(_requirements(package))
         return Diagnosis(
             "not-installed",
             "the mojo and max packages (the Mojo compiler and runtime) are not\n"
@@ -449,7 +455,7 @@ def diagnose(
                 "      export MODULAR_NVPTX_COMPILER_PATH=$(command -v ptxas)",
             )
     if isinstance(error, MojoBuildError):
-        requirements = _quoted(_requirements())
+        requirements = _quoted(_requirements(package))
         clear = (
             "      rm -rf " + " ".join(f"'{c}'" for c in caches)
             if caches

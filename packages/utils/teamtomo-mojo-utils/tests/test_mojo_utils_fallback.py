@@ -168,7 +168,7 @@ def test_missing_packages_on_a_supported_platform(here):
     message = _message(NOT_INSTALLED, here=here)
 
     assert diagnose(PKG, "cpu", NOT_INSTALLED, here=here).cause == "not-installed"
-    requirements = " ".join(f"'{r}'" for r in fallback._requirements())
+    requirements = " ".join(f"'{r}'" for r in fallback._requirements(PKG))
     assert f"pip install {requirements}" in message
     assert f"uv add {requirements}" in message
 
@@ -321,7 +321,27 @@ def test_slow_calls_warn_once_per_reason():
     assert "Cast it." in message and fallback.QUIET_ENV in message
 
 
-def test_requirements_come_from_the_package_metadata(monkeypatch):
-    metadata = ["torch", "max >=9.8 ; sys_platform == 'linux'", "mojo ==9.8.7"]
-    monkeypatch.setattr(importlib.metadata, "requires", lambda name: metadata)
-    assert fallback._requirements() == ("mojo==9.8.7", "max>=9.8")
+UTILS_METADATA = ["mojo ==9.8.7 ; sys_platform == 'linux'"]
+
+
+@pytest.mark.parametrize(
+    ("package_metadata", "expected"),
+    [
+        (["torch", "max >=9.8 ; sys_platform == 'linux'"], ("mojo==9.8.7", "max>=9.8")),
+        (["pandas", "mojo ==9.8.6"], ("mojo==9.8.6",)),
+        (None, ("mojo==9.8.7",)),
+    ],
+    ids=["gpu-package", "own-mojo-pin", "no-metadata"],
+)
+def test_requirements_come_from_the_package_metadata(
+    monkeypatch, package_metadata, expected
+):
+    def requires(name):
+        if name == "teamtomo-mojo-utils":
+            return UTILS_METADATA
+        if package_metadata is None:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return package_metadata
+
+    monkeypatch.setattr(importlib.metadata, "requires", requires)
+    assert fallback._requirements(PKG) == expected

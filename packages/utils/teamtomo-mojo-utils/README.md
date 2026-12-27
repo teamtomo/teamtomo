@@ -1,12 +1,14 @@
 # teamtomo-mojo-utils
 
 Support code shared by the TeamTomo packages with [Mojo](https://www.modular.com/mojo)
-kernels: [torch-fourier-slice](../../primitives/torch-fourier-slice) and
-[torch-image-interpolation](../../primitives/torch-image-interpolation).
+kernels: [torch-fourier-slice](../../primitives/torch-fourier-slice),
+[torch-image-interpolation](../../primitives/torch-image-interpolation),
+[eerfile](../../io/eerfile) and [starfile](../../io/starfile).
 
-It is installed with them on every platform; `mojo` / `max` only where they have
-wheels (Linux with glibc 2.34 or newer, Apple Silicon macOS 15 or newer).
-Elsewhere those packages run their torch backend, and say so. Its API is
+It is installed with them on every platform, and brings `mojo` only where it
+has wheels (Linux with glibc 2.34 or newer, Apple Silicon macOS 15 or newer);
+packages with GPU kernels depend on `max` and torch themselves. Elsewhere those
+packages run their fallback, and say so. Its API is
 internal to them and may change between their releases.
 
 ## When a package runs without its Mojo kernels

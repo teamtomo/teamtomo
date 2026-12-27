@@ -45,10 +45,10 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "torch",
     # the Mojo compiler and runtime, wherever wheels exist. The packages using
-    # this one depend on it with the same markers, and fall back to torch elsewhere.
-    "max>=26.7.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    # this one depend on it with the same markers, and fall back elsewhere.
+    # torch (GPU helpers, `testing`) and max (GPU kernels) are imported only by
+    # the packages that need them, which depend on them themselves.
     "mojo==1.2.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
 ]
 
@@ -58,7 +58,13 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 # https://peps.python.org/pep-0735/
 [dependency-groups]
-test = ["pytest", "pytest-cov"]
+test = [
+    "pytest",
+    "pytest-cov",
+    "torch",
+    # teamtomo_device_session.mojo imports max
+    "max>=26.7.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+]
 dev = [
     { include-group = "test" },
     "ipython",

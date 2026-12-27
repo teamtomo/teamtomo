@@ -19,6 +19,7 @@ def read(
     read_n_blocks: int | None = None,
     always_dict: bool = False,
     parse_as_string: list[str] = [],
+    threads: int | None = None,
 ) -> DataBlock | dict[str, DataBlock]:
     """Read data from a STAR file.
 
@@ -38,9 +39,16 @@ def read(
         Always return a dictionary, even when only a single data block is present.
     parse_as_string : list[str]
         A list of keys or column names which will not be coerced to numeric values.
+    threads : int | None
+        Threads that split loop blocks into columns, with the Mojo tokeniser.
+        By default, every CPU this process may run on. Where the tokeniser is
+        unavailable, pandas parses the blocks on one thread.
     """
     parser = StarParser(
-        filename, n_blocks_to_read=read_n_blocks, parse_as_string=parse_as_string
+        filename,
+        n_blocks_to_read=read_n_blocks,
+        parse_as_string=parse_as_string,
+        threads=threads,
     )
     if len(parser.data_blocks) == 1 and always_dict is False:
         return list(parser.data_blocks.values())[0]

@@ -4058,10 +4058,12 @@ wheels = [
 name = "starfile"
 source = { editable = "packages/io/starfile" }
 dependencies = [
+    { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "polars" },
     { name = "pyarrow" },
+    { name = "teamtomo-mojo-utils" },
     { name = "typing-extensions" },
 ]
 
@@ -4084,10 +4086,12 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = "==1.2.0" },
     { name = "numpy", specifier = ">=2.3" },
     { name = "pandas", specifier = ">=2.1.1" },
     { name = "polars", specifier = ">=1" },
     { name = "pyarrow" },
+    { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "typing-extensions" },
 ]
 
@@ -4369,44 +4373,46 @@ test = [
 name = "teamtomo-mojo-utils"
 source = { editable = "packages/utils/teamtomo-mojo-utils" }
 dependencies = [
-    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
-    { name = "torch" },
 ]
 
 [package.dev-dependencies]
 dev = [
     { name = "ipython" },
+    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "torch" },
 ]
 test = [
+    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "torch" },
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = ">=26.7.0" },
-    { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = "==1.2.0" },
-    { name = "torch" },
-]
+requires-dist = [{ name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = "==1.2.0" }]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "ipython" },
+    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = ">=26.7.0" },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "torch" },
 ]
 test = [
+    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = ">=26.7.0" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "torch" },
 ]
 
 [[package]]
