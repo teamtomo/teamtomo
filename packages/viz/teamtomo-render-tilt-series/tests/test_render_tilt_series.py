@@ -4,7 +4,10 @@ from teamtomo_render_map import marching_cubes, render_surface
 from torch_affine_utils.transforms_3d import Rx, Ry, Rz, T
 
 from teamtomo_render_tilt_series import (
+    Particles,
     align_tilt_images,
+    lay_over,
+    render_particles,
     render_tilt_images,
     render_tilt_series,
 )
@@ -55,7 +58,7 @@ def test_aligned_images_turn_about_a_vertical_axis(shape):
     others = dots(detector_pixels(points[1:], shape), shape)
     middle_pixel = torch.tensor([shape[0] // 2, shape[1] // 2]).float()
     for stack, y in ((images, 0.0), (others, 120 / PIXEL)):
-        aligned, matrices = align_tilt_images(stack, MATRICES, AXIS, PIXEL, centre)
+        aligned, matrices, _ = align_tilt_images(stack, MATRICES, AXIS, PIXEL, centre)
         for image in aligned:
             expected = middle_pixel + torch.tensor([y, 0.0])
             assert (middle(image) - expected).abs().max() < 0.05
@@ -67,28 +70,34 @@ def test_aligned_images_turn_about_a_vertical_axis(shape):
 
 def test_aligned_images_have_their_median_where_they_do_not_reach():
     images = torch.full((3, 40, 50), 7.0)
-    aligned, _ = align_tilt_images(images, MATRICES, AXIS, PIXEL)
+    aligned, _, _ = align_tilt_images(images, MATRICES, AXIS, PIXEL)
     torch.testing.assert_close(aligned, images)
 
 
+@pytest.mark.parametrize("align", [True, False])
 @pytest.mark.parametrize("shape", [(120, 150), (121, 151)])
-def test_particles_lie_over_their_images(ball, shape):
+def test_particles_lie_over_their_images(ball, shape, align):
     positions = torch.tensor([[40.0, 60.0, -50.0], [-30.0, -90.0, 20.0]])
     shifts = torch.tensor([[8.0, -12.0], [20.0, 4.0]])[:, None] * torch.tensor(
         [1.0, -0.5, 2.0]
     ).view(1, 3, 1)
-    # one particle at a time in the images, all of them for the alignment
-    pixels = detector_pixels(positions, shape, shifts)
     turned = torch.linalg.qr(torch.randn(2, 3, 3, generator=torch.manual_seed(0)))[0]
-    everything = (*ball, positions, turned, MATRICES, AXIS, PIXEL, VOXEL, shifts)
-    seen = [
-        [image for image, _ in render_tilt_series(dots(one[None], shape), *everything)]
-        for one in pixels
-    ]
-    empty = torch.zeros(3, *shape)
-    frames = render_tilt_series(empty, *everything, supersample=8, outline=0)
-    for t, (_, particles) in enumerate(frames):
-        opacity = particles[..., 3]
+    # one particle at a time in the images, all of them for the alignment
+    seen = [dots(one[None], shape) for one in detector_pixels(positions, shape, shifts)]
+    matrices = MATRICES
+    if align:
+        results = [
+            align_tilt_images(stack, MATRICES, AXIS, PIXEL, shifts=shifts)
+            for stack in seen
+        ]
+        seen = [images for images, _, _ in results]
+        _, matrices, shifts = results[0]
+    particles = Particles(*ball, VOXEL, positions, turned, shifts)
+    pictures = render_particles(
+        particles, matrices, shape, PIXEL, supersample=8, outline=0
+    )
+    for t, picture in enumerate(pictures):
+        opacity = picture[..., 3]
         for of_one in seen:
             expected = middle(of_one[t])
             around = (grid(*shape) - expected).norm(dim=-1) < 9
@@ -97,31 +106,66 @@ def test_particles_lie_over_their_images(ball, shape):
         assert opacity.sum() == pytest.approx(area, rel=0.05)
 
 
+def test_tilt_series_with_and_without_alignment_and_particles(ball):
+    shape = (60, 70)
+    images = torch.randn(3, *shape, generator=torch.manual_seed(0))
+    positions = torch.tensor([[30.0, 10.0, -20.0], [10.0, -20.0, 20.0]])
+    shifts = torch.tensor([[8.0, -12.0], [20.0, 4.0]])[:, None].expand(2, 3, 2)
+    particles = Particles(*ball, VOXEL, positions, torch.eye(3).repeat(2, 1, 1), shifts)
+
+    def frames(**options):
+        return torch.stack(list(render_tilt_series(images, MATRICES, PIXEL, **options)))
+
+    def laid_over(images, matrices, shifts):
+        drawn = Particles(*ball, VOXEL, positions, particles.rotations, shifts)
+        pictures = render_particles(drawn, matrices, shape, PIXEL)
+        pairs = zip(images, pictures, strict=True)
+        return torch.stack([lay_over(*pair) for pair in pairs])
+
+    def grey(images):
+        return torch.stack([lay_over(image) for image in images])
+
+    depth = torch.tensor([20.0, 0.0, 0.0])
+    aligned = align_tilt_images(images, MATRICES, AXIS, PIXEL, depth, shifts)
+    alone, _, _ = align_tilt_images(images, MATRICES, AXIS, PIXEL)
+    close = torch.testing.assert_close
+    close(frames(align=False), grey(images))
+    close(frames(tilt_axis_angle=AXIS), grey(alone))
+    close(frames(particles=particles, align=False), laid_over(images, MATRICES, shifts))
+    close(frames(particles=particles, tilt_axis_angle=AXIS), laid_over(*aligned))
+
+
+def test_lay_over():
+    image = torch.linspace(-3, 5, 1000).view(20, 50)
+    grey = lay_over(image)
+    assert grey.shape == (20, 50, 3) and grey[0, 0, 0] == 0 and grey[-1, -1, 0] == 1
+    red = torch.tensor([1.0, 0, 0, 0.25]).expand(20, 50, 4)
+    expected = 0.75 * grey + 0.25 * torch.tensor([1.0, 0, 0])
+    torch.testing.assert_close(lay_over(image, red), expected)
+
+
 def test_nearer_particle_is_in_front(ball):
     surface, light = ball
     first = surface.vertices[:, 0] < 8  # the near half of an unturned ball
     color = torch.where(first[:, None], 1.0, 0.0).expand(-1, 3).contiguous()
     half_turn = torch.diag(torch.tensor([-1.0, -1.0, 1.0]))
     rotations = torch.stack([torch.eye(3), half_turn])  # white and black to the viewer
-    level = torch.eye(4)[None]
     for near, value in ((0, 1.0), (1, 0.0)):
         positions = torch.tensor([[40.0, 0, 0], [40.0, 0, 0]])
         positions[near, 0] = -40
-        [(_, particles)] = render_tilt_series(
-            torch.zeros(1, 40, 40), surface, light, positions, rotations, level, 0.0,
-            PIXEL, VOXEL, color=color, outline=0,
-        )  # fmt: skip
-        assert particles[20, 20, 3] == 1
-        assert particles[20, 20, 0] == pytest.approx(value, abs=0.05)
+        particles = Particles(surface, light, VOXEL, positions, rotations)
+        [picture] = render_particles(
+            particles, torch.eye(4)[None], (40, 40), PIXEL, color=color, outline=0
+        )
+        assert picture[20, 20, 3] == 1
+        assert picture[20, 20, 0] == pytest.approx(value, abs=0.05)
 
 
 def test_particles_outside_the_image_are_left_out(ball):
     positions = torch.tensor([[0.0, 5000.0, 0.0]])
-    rotations = torch.eye(3)[None]
-    images = torch.zeros(3, 40, 50)
-    args = (images, *ball, positions, rotations, MATRICES, AXIS, PIXEL, VOXEL)
-    for _, particles in render_tilt_series(*args):
-        assert particles.shape == (40, 50, 4) and not particles.any()
+    particles = Particles(*ball, VOXEL, positions, torch.eye(3)[None])
+    for picture in render_particles(particles, MATRICES, (40, 50), PIXEL):
+        assert picture.shape == (40, 50, 4) and not picture.any()
 
 
 def test_tilt_images_are_turned_by_projection_and_particle():
@@ -143,7 +187,13 @@ def test_rejects_shapes_that_do_not_match(ball):
     with pytest.raises(ValueError, match="projection matrix for each"):
         align_tilt_images(torch.zeros(2, 8, 8), MATRICES, AXIS, PIXEL)
     with pytest.raises(ValueError, match="shifts"):
-        render_tilt_series(
-            torch.zeros(3, 8, 8), *ball, torch.zeros(2, 3), torch.zeros(2, 3, 3),
-            MATRICES, AXIS, PIXEL, VOXEL, shifts=torch.zeros(3, 2),
-        )  # fmt: skip
+        align_tilt_images(
+            torch.zeros(3, 8, 8), MATRICES, AXIS, PIXEL, shifts=torch.zeros(2, 2)
+        )
+    particles = Particles(
+        *ball, VOXEL, torch.zeros(2, 3), torch.zeros(2, 3, 3), torch.zeros(2, 1, 2)
+    )
+    with pytest.raises(ValueError, match="shifts"):
+        render_particles(particles, MATRICES, (8, 8), PIXEL)
+    with pytest.raises(ValueError, match="tilt_axis_angle"):
+        render_tilt_series(torch.zeros(3, 8, 8), MATRICES, PIXEL)

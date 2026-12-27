@@ -3,34 +3,57 @@
 Draws particles as they lie in the images of a tilt series, with
 [teamtomo-render-map](../teamtomo-render-map).
 
-## All particles over the images
+## A tilt series, with or without alignment and particles
 
 ```python
 from teamtomo_render_map import marching_cubes, soft_light
-from teamtomo_render_tilt_series import render_tilt_series
+from teamtomo_render_tilt_series import Particles, render_tilt_series
 
 surface = marching_cubes(volume, level=0.02)
-frames = render_tilt_series(
-    images,  # (t, h, w)
+particles = Particles(
     surface,
     soft_light(surface),
+    voxel_spacing,
     positions,  # (n, 3) zyx, in Angstroms from the tomogram's centre
     rotations,  # (n, 3, 3), from the map to the tomogram
-    tilt_series.projection_matrices @ tilt_series.tomo2stage,  # torch_tilt_series
-    tilt_series.tilt_axis_angle,
-    pixel_spacing=pixel_spacing,  # of the images
-    voxel_spacing=voxel_spacing,  # of the map
-    shifts=shifts,  # (n, t, 2) yx from refinement, in Angstroms, optional
-    color=(1.0, 0.78, 0.4),
+    shifts,  # (n, t, 2) yx from refinement, in Angstroms, optional
 )
-for image, particles in frames:  # (h, w) and (h, w, 4) RGB and opacity
+matrices = tilt_series.projection_matrices @ tilt_series.tomo2stage  # torch_tilt_series
+angle = tilt_series.tilt_axis_angle
+
+frames = render_tilt_series(images, matrices, pixel_spacing, angle, particles)
+frames = render_tilt_series(images, matrices, pixel_spacing, angle)  # only the images
+frames = render_tilt_series(  # as recorded
+    images, matrices, pixel_spacing, particles=particles, align=False
+)
+for frame in frames:  # (h, w, 3) RGB
     ...
 ```
 
-The sample turns smoothly from frame to frame: the shifts are taken out of the images, the
-tilt axis runs along y whatever its angle on the detector, and the middle depth of the
-particles stays in the middle. `align_tilt_images` does this for images alone, and returns
-the projection matrices that go with them.
+Aligned, the sample turns smoothly from frame to frame: the shifts are taken out of the
+images, the tilt axis runs along y whatever its angle on the detector, and the middle
+depth of the particles stays in the middle.
+
+## The parts
+
+Each step also works alone. Here the particles are half transparent:
+
+```python
+from dataclasses import replace
+
+from teamtomo_render_tilt_series import align_tilt_images, lay_over, render_particles
+
+images, matrices, shifts = align_tilt_images(
+    images, matrices, angle, pixel_spacing, shifts=particles.shifts
+)
+particles = replace(particles, shifts=shifts)
+pictures = render_particles(particles, matrices, images.shape[-2:], pixel_spacing)
+for image, picture in zip(images, pictures):  # (h, w) and (h, w, 4), with opacity
+    picture[..., 3] *= 0.5
+    frame = lay_over(image, picture)
+```
+
+Leave out `align_tilt_images` to draw over the images as recorded.
 
 ## One particle in every image
 

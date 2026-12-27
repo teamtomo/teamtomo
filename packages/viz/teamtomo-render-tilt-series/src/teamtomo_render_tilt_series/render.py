@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import torch
@@ -73,106 +74,191 @@ def render_tilt_images(
     return torch.stack(images)
 
 
+@dataclass
+class Particles:
+    """Copies of one map in a tomogram.
+
+    Attributes
+    ----------
+    surface, light
+        The map, as in `teamtomo_render_map.render_surface`.
+    voxel_spacing : float
+        Of the map, in Angstroms.
+    positions : torch.Tensor
+        `(n, 3)` zyx, in Angstroms from the centre of the tomogram.
+    rotations : torch.Tensor
+        `(n, 3, 3)` matrices from the map to the tomogram.
+    shifts : torch.Tensor, optional
+        `(n, t, 2)` yx shifts in the tilt images from refinement, in Angstroms, added to
+        the projected positions.
+    """
+
+    surface: Surface
+    light: torch.Tensor
+    voxel_spacing: float
+    positions: torch.Tensor
+    rotations: torch.Tensor
+    shifts: torch.Tensor | None = None
+
+
 def render_tilt_series(
     images: torch.Tensor,
-    surface: Surface,
-    light: torch.Tensor,
-    positions: torch.Tensor,
-    rotations: torch.Tensor,
     projection_matrices: torch.Tensor,
-    tilt_axis_angle: torch.Tensor | float,
     pixel_spacing: float,
-    voxel_spacing: float,
-    shifts: torch.Tensor | None = None,
-    supersample: int = 2,
-    outline: float = 1.0,
+    tilt_axis_angle: torch.Tensor | float | None = None,
+    particles: Particles | None = None,
+    align: bool = True,
     **style: Any,
-) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
-    """Draw all particles of a tilt series over its images.
+) -> Iterator[torch.Tensor]:
+    """Draw a tilt series, aligned or as recorded, with or without its particles.
 
-    Images and particles are drawn in one frame, in which the sample turns smoothly: the
-    shifts are taken out of the images, the tilt axis runs along y, and the middle depth
-    of the particles stays in the middle (see `align_tilt_images`).
+    This puts `align_tilt_images`, `render_particles` and `lay_over` together. Call them
+    yourself for anything else, such as particles that fade in and out.
 
     Parameters
     ----------
-    images : torch.Tensor
-        `(t, h, w)` tilt images.
-    surface, light
-        The particle, as in `teamtomo_render_map.render_surface`.
-    positions : torch.Tensor
-        `(n, 3)` zyx positions of the particles, in Angstroms from the centre of the
-        tomogram.
-    rotations : torch.Tensor
-        `(n, 3, 3)` matrices from the map to the tomogram.
-    projection_matrices, tilt_axis_angle, pixel_spacing
-        As in `align_tilt_images`.
-    voxel_spacing : float
-        Of the map that `surface` came from, in Angstroms.
-    shifts : torch.Tensor, optional
-        `(n, t, 2)` yx shifts of the particles in the tilt images from refinement, in
-        Angstroms, added to their projected positions. Their median in each tilt moves
-        the image, and the rest the particle.
+    images, projection_matrices, pixel_spacing, tilt_axis_angle
+        As in `align_tilt_images`. The angle is only needed to align.
+    particles : Particles, optional
+        Drawn over the images.
+    align : bool
+        Take the shifts and the in-plane rotation out of the images, so that the sample
+        turns smoothly about a vertical axis, with the middle depth of the particles in
+        the middle. Otherwise the images stay as they are.
+    **style
+        As in `render_particles`.
+
+    Yields
+    ------
+    frame : torch.Tensor
+        `(h, w, 3)` RGB from 0 to 1, one for every tilt.
+    """
+    if align:
+        if tilt_axis_angle is None:
+            raise ValueError("aligning the images needs the tilt_axis_angle")
+        centre = torch.zeros(3)
+        if particles is not None and len(particles.positions) > 0:
+            depth = particles.positions[:, 0]
+            centre[0] = (depth.min() + depth.max()) / 2
+        images, projection_matrices, shifts = align_tilt_images(
+            images,
+            projection_matrices,
+            tilt_axis_angle,
+            pixel_spacing,
+            centre,
+            None if particles is None else particles.shifts,
+        )
+        if particles is not None:
+            particles = replace(particles, shifts=shifts)
+    if particles is None:
+        return (lay_over(image) for image in images)
+    h, w = images.shape[-2:]
+    pictures = render_particles(
+        particles, projection_matrices, (h, w), pixel_spacing, **style
+    )
+    return (
+        lay_over(image, picture)
+        for image, picture in zip(images, pictures, strict=True)
+    )
+
+
+def render_particles(
+    particles: Particles,
+    projection_matrices: torch.Tensor,
+    shape: tuple[int, int],
+    pixel_spacing: float,
+    supersample: int = 2,
+    outline: float = 1.0,
+    **style: Any,
+) -> Iterator[torch.Tensor]:
+    """Draw all particles as they lie in every image of a tilt series.
+
+    Parameters
+    ----------
+    particles : Particles
+        What to draw. Their shifts must be in the frame of the matrices, like those that
+        `align_tilt_images` returns.
+    projection_matrices : torch.Tensor
+        `(t, 4, 4)` matrices from the tomogram to the images, original or aligned, as in
+        `align_tilt_images`.
+    shape : tuple of int
+        `(h, w)` of the images.
+    pixel_spacing : float
+        Of the images, in Angstroms.
     supersample : int
         Pixels drawn per pixel of the picture, in y and in x. Particles are placed on
         these finer pixels.
     outline : float
         Width of the black lines, in pixels of the picture.
     **style
-        `color` or `brightness` of `render_surface`.
+        `color` or `brightness` of `teamtomo_render_map.render_surface`.
 
     Yields
     ------
-    image, particles : tuple of torch.Tensor
-        For every tilt the `(h, w)` aligned image, and an `(h, w, 4)` picture to lay
-        over it: RGB from 0 to 1, and opacity.
+    picture : torch.Tensor
+        `(h, w, 4)` RGB from 0 to 1 and opacity, one for every tilt, on the device of
+        the surface.
     """
-    n, n_tilts = len(positions), len(images)
-    if shifts is None:
-        shifts = torch.zeros(n, n_tilts, 2)
-    if shifts.shape != (n, n_tilts, 2) or rotations.shape != (n, 3, 3):
+    matrices = projection_matrices.detach().cpu().float()
+    positions = particles.positions.detach().cpu().float()
+    rotations = particles.rotations.detach().cpu().float()
+    n, n_tilts = len(positions), len(matrices)
+    if matrices.shape != (n_tilts, 4, 4) or rotations.shape != (n, 3, 3):
         raise ValueError(
-            f"expected ({n}, {n_tilts}, 2) shifts and ({n}, 3, 3) rotations, got shapes"
-            f" {tuple(shifts.shape)} and {tuple(rotations.shape)}"
+            f"expected (t, 4, 4) projection matrices and ({n}, 3, 3) rotations, got"
+            f" shapes {tuple(matrices.shape)} and {tuple(rotations.shape)}"
         )
-    positions, rotations, shifts = (
-        a.detach().cpu().float() for a in (positions, rotations, shifts)
-    )
-    matrices = projection_matrices.detach().cpu().float().clone()
-    centre = torch.zeros(3)
-    if n > 0:
-        common = shifts.median(dim=0).values
-        shifts = shifts - common
-        matrices[:, 1:3, 3] += common
-        centre[0] = (positions[:, 0].min() + positions[:, 0].max()) / 2
-    aligned, new = align_tilt_images(
-        images, matrices, tilt_axis_angle, pixel_spacing, centre
-    )
-    # the shifts turn with the image
-    turn = new[:, 1:3, :3] @ torch.linalg.inv(matrices[:, :3, :3])[:, :, 1:3]
-    projected = torch.einsum("tij,nj->tni", new[:, :3, :3], positions)
-    projected = projected + new[:, None, :3, 3]
-    projected[..., 1:] += torch.einsum("tij,ntj->tni", turn, shifts)
-
-    def draw() -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
-        h, w = images.shape[-2:]
-        middle = torch.tensor([h // 2, w // 2])
-        for image, matrix, zyx in zip(aligned, new, projected, strict=True):
-            particles = _draw_particles(
-                surface,
-                light,
-                matrix[:3, :3] @ rotations,
-                zyx[:, 0],
-                zyx[:, 1:] / pixel_spacing + middle,
-                (h, w),
-                voxel_spacing / pixel_spacing,
-                supersample,
-                outline,
-                **style,
+    projected = torch.einsum("tij,nj->tni", matrices[:, :3, :3], positions)
+    projected = projected + matrices[:, None, :3, 3]
+    if particles.shifts is not None:
+        if particles.shifts.shape != (n, n_tilts, 2):
+            raise ValueError(
+                f"expected ({n}, {n_tilts}, 2) shifts, got shape"
+                f" {tuple(particles.shifts.shape)}"
             )
-            yield image, particles
+        projected[..., 1:] += particles.shifts.detach().cpu().float().transpose(0, 1)
+    middle = torch.tensor([side // 2 for side in shape])
+    return (
+        _draw_particles(
+            particles.surface,
+            particles.light,
+            matrix[:3, :3] @ rotations,
+            zyx[:, 0],
+            zyx[:, 1:] / pixel_spacing + middle,
+            shape,
+            particles.voxel_spacing / pixel_spacing,
+            supersample,
+            outline,
+            **style,
+        )
+        for matrix, zyx in zip(matrices, projected, strict=True)
+    )
 
-    return draw()
+
+def lay_over(image: torch.Tensor, picture: torch.Tensor | None = None) -> torch.Tensor:
+    """Show an image in grey, with a transparent picture over it.
+
+    Parameters
+    ----------
+    image : torch.Tensor
+        `(h, w)` image. Its lowest 0.4% are black and its highest 0.3% white.
+    picture : torch.Tensor, optional
+        `(h, w, 4)` RGB from 0 to 1 and opacity. Multiply the opacity to fade it.
+
+    Returns
+    -------
+    frame : torch.Tensor
+        `(h, w, 3)` RGB, from 0 to 1, on the device of the image.
+    """
+    ordered = image.flatten().sort().values
+    last = len(ordered) - 1
+    black, white = ordered[round(0.004 * last)], ordered[round(0.997 * last)]
+    grey = ((image - black) / (white - black).clamp(min=1e-12)).clamp(0, 1)
+    frame = grey[..., None].expand(-1, -1, 3)
+    if picture is None:
+        return frame.clone()
+    picture = picture.to(image.device)
+    return frame + (picture[..., :3] - frame) * picture[..., 3:]
 
 
 def _draw_particles(
