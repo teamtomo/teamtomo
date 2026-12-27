@@ -21,6 +21,7 @@ members = [
     "teamtomo-basemodel",
     "teamtomo-mojo-utils",
     "teamtomo-orientation-distribution",
+    "teamtomo-render-map",
     "torch-2dtm",
     "torch-affine-utils",
     "torch-calculate-electrostatic-potential",
@@ -4146,6 +4147,7 @@ dependencies = [
     { name = "teamtomo-basemodel" },
     { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "teamtomo-orientation-distribution" },
+    { name = "teamtomo-render-map" },
     { name = "torch-2dtm" },
     { name = "torch-affine-utils" },
     { name = "torch-calculate-electrostatic-potential" },
@@ -4232,6 +4234,7 @@ requires-dist = [
     { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
     { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "teamtomo-orientation-distribution", editable = "packages/viz/teamtomo-orientation-distribution" },
+    { name = "teamtomo-render-map", editable = "packages/viz/teamtomo-render-map" },
     { name = "torch-2dtm", editable = "packages/algorithms/torch-2dtm" },
     { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
@@ -4450,6 +4453,60 @@ dev = [
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+]
+
+[[package]]
+name = "teamtomo-render-map"
+source = { editable = "packages/viz/teamtomo-render-map" }
+dependencies = [
+    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
+    { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
+    { name = "teamtomo-mojo-utils" },
+    { name = "torch" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-fourier-slice" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-fourier-slice" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = ">=26.7.0" },
+    { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = "==1.2.0" },
+    { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
+    { name = "torch" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
 ]
 
 [[package]]
