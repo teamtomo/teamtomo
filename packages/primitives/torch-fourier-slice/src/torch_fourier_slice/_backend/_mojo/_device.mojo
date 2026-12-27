@@ -84,8 +84,8 @@ from _slice_3d import (
     _insert_slice_3d_sample,
 )
 from _slice_3d_grad import (
-    MAG_GRAD_WIDTH,
     POSE_GRAD_LANES,
+    _add_mag_grad,
     _insert_slice_3d_pose_grad_pixel,
     _extract_slice_3d_pose_grad_pixel,
     _insert_slice_3d_weight_grad_pixel,
@@ -730,13 +730,7 @@ def _extract_slice_3d_pose_grad_kernel[
         _grad_add(grad_shift_3d, s3base + 1, contrib[12], uniform)
         _grad_add(grad_shift_3d, s3base + 2, contrib[13], uniform)
     if p.compute_mag_grad != 0:
-        # per pose (bv, bp), like the rotation: the caller sums the poses
-        var mbase = vp * MAG_GRAD_WIDTH
-        _grad_add(grad_mag, mbase + 0, contrib[14], uniform)
-        _grad_add(grad_mag, mbase + 1, contrib[15], uniform)
-        _grad_add(grad_mag, mbase + 2, contrib[16], uniform)
-        _grad_add(grad_mag, mbase + 3, contrib[17], uniform)
-        _grad_add(grad_mag, mbase + 4, contrib[18], uniform)
+        _add_mag_grad(grad_mag, vp, contrib, uniform)
 
 
 def _insert_slice_3d_pose_grad_kernel[
@@ -750,6 +744,7 @@ def _insert_slice_3d_pose_grad_kernel[
     grad_rot: Float32Ptr,
     grad_shift: Float32Ptr,
     grad_shift_3d: Float32Ptr,
+    grad_mag: Float32Ptr,
     dp: DeviceSliceParams,
 ):
     # See the comment in _extract_slice_3d_pose_grad_kernel: same per-pose atomic-contention
@@ -791,6 +786,8 @@ def _insert_slice_3d_pose_grad_kernel[
         _grad_add(grad_shift_3d, s3base + 0, contrib[11], uniform)
         _grad_add(grad_shift_3d, s3base + 1, contrib[12], uniform)
         _grad_add(grad_shift_3d, s3base + 2, contrib[13], uniform)
+    if p.compute_mag_grad != 0:
+        _add_mag_grad(grad_mag, vp, contrib, uniform)
 
 
 def _insert_slice_3d_weight_grad_kernel[
@@ -1541,6 +1538,7 @@ def _launch_insert_slice_3d_pose_grad[
             buffers.grad_rot,
             buffers.grad_shift,
             buffers.grad_shift_3d,
+            buffers.grad_mag,
             dp,
             grid_dim=ceildiv(total, BLOCK),
             block_dim=BLOCK,
@@ -1555,6 +1553,7 @@ def _launch_insert_slice_3d_pose_grad[
         buffers.grad_rot,
         buffers.grad_shift,
         buffers.grad_shift_3d,
+        buffers.grad_mag,
         dp,
         grid_dim=ceildiv(total, BLOCK),
         block_dim=BLOCK,

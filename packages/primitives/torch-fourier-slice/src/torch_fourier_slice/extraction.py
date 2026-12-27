@@ -160,7 +160,7 @@ def _extract_slices_3d(
             ewald_flip_sign,
             ewald_px_size,
         ),
-        magnification_params(transform_matrix, differentiable=True),
+        magnification_params(transform_matrix),
     )
 
 

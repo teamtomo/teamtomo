@@ -154,7 +154,7 @@ def test_reconstruct_tomogram_batch_size(tmp_path):
     assert diff <= 1e-6 * recon_no_batch.abs().max()
 
 
-GEOMETRIES = ["scales", "levelled2tomo_scale_shear"]
+GEOMETRIES = ["scales", "stage2tomo_scale_shear"]
 
 
 def _with_geometry(tilt_series, geometry):
@@ -163,11 +163,11 @@ def _with_geometry(tilt_series, geometry):
     n_tilts = len(tilt_series.tilt_angles)
     if geometry == "scales":
         tilt_series.scales = 1 + 0.05 * torch.linspace(-1, 1, n_tilts) ** 2
-    else:  # levelled2tomo is an arbitrary transform, not only a rotation
+    else:  # stage2tomo is an arbitrary transform, not only a rotation
         shear_scale = torch.eye(4)
         shear_scale[1, 2] = 0.1  # y += 0.1 x
         shear_scale[0, 0] = 1.05  # z scaled
-        tilt_series.levelled2tomo = shear_scale @ Rz(torch.tensor(37.0))
+        tilt_series.stage2tomo = shear_scale @ Rz(torch.tensor(37.0))
     return tilt_series
 
 
@@ -177,7 +177,7 @@ def test_reconstruct_subvolume_inserts_with_projection_transpose(
 ):
     """Slices are inserted with the transpose of the tomogram -> detector
     projection (Fourier slice theorem: for d = L p, detector frequency k lies at
-    volume frequency L^T k). That includes tomo2sample, which the default
+    volume frequency L^T k). That includes tomo2stage, which the default
     identity would not exercise, and the per-tilt scales."""
     import torch_reconstruct_tomogram.reconstruct as reconstruct_module
 
@@ -195,7 +195,7 @@ def test_reconstruct_subvolume_inserts_with_projection_transpose(
     reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8)
 
     projection = (
-        tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
+        tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2stage[:3, :3]
     )
     assert torch.allclose(captured["rotation_matrices"], projection.mT, atol=1e-6)
 
@@ -476,8 +476,8 @@ def _point_peaks(tilt_series, points, size=128, sidelength=64):
 @pytest.mark.parametrize("geometry", GEOMETRIES)
 def test_reconstruction_follows_non_rotation_geometry(geometry, tmp_path):
     """Points away from the subvolume center come out as sharp as with only the
-    tilt rotation when the projection also rotates (levelled2tomo), scales
-    (per-tilt scales) or shears (levelled2tomo)."""
+    tilt rotation when the projection also rotates (stage2tomo), scales
+    (per-tilt scales) or shears (stage2tomo)."""
     g = torch.Generator().manual_seed(0)
     points = (torch.rand(30, 3, generator=g) - 0.5) * torch.tensor([16.0, 44.0, 44.0])
     points = points[points[:, 1:].norm(dim=-1) > 12]  # away from the center

@@ -46,7 +46,7 @@ def _reconstruct_subvolume(
     # insert with the transpose of the tomogram -> detector projection (Fourier
     # slice theorem); it includes the per-tilt scales
     projection = (
-        tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2sample[:3, :3]
+        tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2stage[:3, :3]
     )
     rotation_matrices = projection.mT
 

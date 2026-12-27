@@ -247,14 +247,12 @@ def run_slice_3d_pose_grad(
     bp, 2) or None, grad_shifts_3d (bv_shift_3d, bp, 3) or None, grad_mag)`` on
     the input device.
 
-    ``compute_mag_grad`` (extraction only) has the same pass accumulate each
-    pose's part of the magnification gradient, ``grad_mag (bv, bp, 5)``: the
-    gradient w.r.t. ``M`` (yy, yx, xy, xx), then ``Re[cotangent conj(value)]``
-    summed over the pose's pixels, which is ``mag_scale`` times the gradient
-    w.r.t. the ``1 / |det A|`` scale. None without ``compute_mag_grad``.
+    ``compute_mag_grad`` has the same pass accumulate each pose's part of the
+    magnification gradient, ``grad_mag (bv, bp, 5)``: the gradient w.r.t. ``M``
+    (yy, yx, xy, xx), then ``Re[cotangent conj(value)]`` summed over the pose's
+    pixels, which is ``mag_scale`` times the gradient w.r.t. the ``1 / |det A|``
+    scale. None without ``compute_mag_grad``.
     """
-    if compute_mag_grad and insert:
-        raise NotImplementedError("the insertion has no magnification gradient")
     device = pixels.device
     use_gpu = device.type != "cpu"
     tgt = device if use_gpu else torch.device("cpu")
@@ -296,7 +294,7 @@ def run_slice_3d_pose_grad(
         **magnification._asdict(),
         compute_mag_grad=int(compute_mag_grad),
     )
-    bufs: tuple[torch.Tensor, ...] = (
+    bufs = (
         vol_r,
         rot,
         shifts_2d_t,
@@ -305,9 +303,8 @@ def run_slice_3d_pose_grad(
         grad_rot,
         grad_shift,
         grad_shift_3d,
+        grad_mag,
     )
-    if not insert:  # the extraction kernels take grad_mag too
-        bufs = (*bufs, grad_mag)
     if insert:
         fn = (
             gpu_kernels().insert_central_slices_rfft_3d_pose_grad_gpu
@@ -524,7 +521,8 @@ class ExtractSlices3D(torch.autograd.Function):
 class InsertSlices3D(torch.autograd.Function):
     """Differentiable 2D->3D central-slice insertion.
 
-    Differentiable w.r.t. projections, weights, rotations and shifts.
+    Differentiable w.r.t. projections, weights, rotations, shifts and the
+    magnification ``mag_params`` (as `ExtractSlices3D`).
 
     ``weights=None`` splats unit weights, so the weight volume is the sampling
     density. An unused output's gradient arrives as ``None`` and its part of the
@@ -534,12 +532,13 @@ class InsertSlices3D(torch.autograd.Function):
     skip_redundant) scatter: symmetrise the volume gradient on the kx = 0 and
     kx = n/2 planes, extract slices from it, then scale it by each input pixel's
     weight (``input_pixel_scale``).
-    The same symmetrised volume gradient feeds the rotation/shift backward kernel.
+    The same symmetrised volume gradient feeds the pose-gradient kernel.
 
-    The weight volume depends on the rotations too (the weights are splatted at
-    the rotated sample positions), so the rotation gradient also gets the same
-    kernel run on the symmetrised weight-volume gradient, with the weights as
-    real pixel values and no shifts (the weight splat has no phase ramp).
+    The weight volume depends on the rotations and the magnification too (the
+    weights are splatted at the same positions, with the same ``1 / |det A|``),
+    so their gradients also get the same kernel run on the symmetrised
+    weight-volume gradient, with the weights as real pixel values and no shifts
+    (the weight splat has no phase ramp).
     """
 
     @staticmethod
@@ -556,8 +555,6 @@ class InsertSlices3D(torch.autograd.Function):
         ewald_curvature: float = 0.0,
         mag_params: torch.Tensor | None = None,
     ):
-        # not differentiable w.r.t. mag_params: the caller makes sure it needs
-        # no gradient (`magnification_params(..., differentiable=False)`)
         magnification = Magnification.from_params(mag_params)
         if weights is None:  # unit weights: the weight volume is the density
             weights = torch.ones(
@@ -579,7 +576,9 @@ class InsertSlices3D(torch.autograd.Function):
         ctx.proj_sidelength = int(p4.shape[2])
         # saved through autograd (see `ExtractSlices3D`); `weights` may be the
         # unit weights made above
-        ctx.save_for_backward(projections, weights, rotations, shifts_2d, shifts_3d)
+        ctx.save_for_backward(
+            projections, weights, rotations, shifts_2d, shifts_3d, mag_params
+        )
         ctx.fftfreq_max = fftfreq_max
         ctx.interpolation = interpolation
         ctx.ewald_curvature = ewald_curvature
@@ -592,11 +591,15 @@ class InsertSlices3D(torch.autograd.Function):
     @first_order_backward
     def backward(ctx, grad_data: torch.Tensor | None, grad_weight: torch.Tensor | None):
         needs = ctx.needs_input_grad
-        projections, weights, rotations, shifts_2d, shifts_3d = ctx.saved_tensors
+        projections, weights, rotations, shifts_2d, shifts_3d, mag_params = (
+            ctx.saved_tensors
+        )
         side = ctx.proj_sidelength
+        need_mag = needs[9] and mag_params is not None
+        need_pose = needs[2] or needs[3] or needs[4] or need_mag
 
         g = None
-        if grad_data is not None and (needs[0] or needs[2] or needs[3] or needs[4]):
+        if grad_data is not None and (needs[0] or need_pose):
             g = symmetrise_hermitian_planes(grad_data)
 
         grad_proj = None
@@ -641,10 +644,11 @@ class InsertSlices3D(torch.autograd.Function):
             "insert": True,
             "ewald_curvature": ctx.ewald_curvature,
             "magnification": ctx.magnification,
+            "compute_mag_grad": need_mag,
         }
-        gr = None
-        if g is not None and (needs[2] or needs[3] or needs[4]):
-            gr, gs, gs3, _ = run_slice_3d_pose_grad(
+        gr = gm = None
+        if g is not None and need_pose:
+            gr, gs, gs3, gm = run_slice_3d_pose_grad(
                 g,
                 rotations,
                 shifts_2d,
@@ -656,11 +660,11 @@ class InsertSlices3D(torch.autograd.Function):
                 grad_shift = reduce_to(gs, shifts_2d)
             if needs[4] and shifts_3d is not None and gs3 is not None:
                 grad_shift_3d = reduce_to(gs3, shifts_3d)
-        if needs[2] and grad_weight is not None:
-            # the weight volume's rotation dependence: a real field (zero
-            # imaginary part) and real pixels make the kernel's Re[a conj(b)]
-            # pairing the plain product weight * spatial gradient
-            gr_weight, _, _, _ = run_slice_3d_pose_grad(
+        if (needs[2] or need_mag) and grad_weight is not None:
+            # the weight volume's rotation and magnification dependence: a real
+            # field (zero imaginary part) and real pixels make the kernel's
+            # Re[a conj(b)] pairing the plain product weight * spatial gradient
+            gr_weight, _, _, gm_weight = run_slice_3d_pose_grad(
                 symmetrise_hermitian_planes(grad_weight),
                 rotations,
                 None,
@@ -668,8 +672,13 @@ class InsertSlices3D(torch.autograd.Function):
                 **pose_kwargs,
             )
             gr = gr_weight if gr is None else gr + gr_weight
+            if need_mag:
+                gm = gm_weight if gm is None else gm + gm_weight
         if needs[2] and gr is not None:
             grad_rot = reduce_to(gr, rotations)
+        grad_mag = None
+        if need_mag and gm is not None:
+            grad_mag = _magnification_grad(gm, ctx.magnification, mag_params)
 
         grads = (grad_proj, grad_weights, grad_rot, grad_shift, grad_shift_3d)
         inputs = (
@@ -685,5 +694,5 @@ class InsertSlices3D(torch.autograd.Function):
             None,
             None,
             None,
-            None,
+            grad_mag,
         )

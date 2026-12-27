@@ -8,6 +8,13 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict
 
 
+class _PlainTupleDumper(yaml.Dumper):  # type: ignore[misc]
+    """YAML dumper that writes tuples as lists, which ``yaml.safe_load`` can read."""
+
+
+_PlainTupleDumper.add_representer(tuple, yaml.Dumper.represent_list)
+
+
 class BaseModelTeamTomo(BaseModel):
     """Implementation of a Pydantic BaseModel with additional, useful utilities.
 
@@ -106,6 +113,9 @@ class BaseModelTeamTomo(BaseModel):
     def to_yaml(self, yaml_path: str | os.PathLike, **kwargs: Any) -> None:
         """Serialize the BaseModelTeamTomo to a YAML file.
 
+        Tuples are written as lists; `from_yaml` turns them back into tuples for
+        fields that are typed as tuples.
+
         Parameters
         ----------
         yaml_path : str | os.PathLike
@@ -118,7 +128,7 @@ class BaseModelTeamTomo(BaseModel):
         None
         """
         with open(yaml_path, "w", encoding="utf-8") as f:
-            yaml.dump(self.model_dump(**kwargs), f)
+            yaml.dump(self.model_dump(**kwargs), f, Dumper=_PlainTupleDumper)
 
     #################################
     ### Schema generation methods ###

@@ -11,13 +11,6 @@ The messages name the public argument, what was expected and what was passed.
 
 import pytest
 import torch
-from _fourier_cases import (
-    N_POSES,
-    SIDELENGTH,
-    VOLUME_SHAPE,
-    random_image_rfft,
-    random_rotations,
-)
 from _ops import BACKENDS, requires_mojo
 
 from torch_fourier_slice._backend import _validation
@@ -690,23 +683,3 @@ def test_mojo_insert_slices_real_input():
 
     with pytest.raises(ValueError, match="slices must be complex"):
         run_insert_slices_3d(_real(1, BP, N, W), _rotations(BP), (N, N, W))
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize(
-    "target", ["insert_central_slices_rfft_3d", "backproject_2d_to_3d"]
-)
-def test_transform_matrix_that_requires_grad_raises_on_insertion(target, backend):
-    """The insertion and backprojection give the matrix no gradient, so asking
-    for one raises rather than drops it."""
-    function = getattr(backend, target)
-    rotations = random_rotations(N_POSES, seed=4)
-    if target == "insert_central_slices_rfft_3d":
-        args = (random_image_rfft(N_POSES), VOLUME_SHAPE, rotations)
-    else:
-        args = (torch.randn(N_POSES, SIDELENGTH, SIDELENGTH), rotations)
-    matrix = torch.tensor([[1.1, 0.0], [0.0, 0.95]], requires_grad=True)
-    with pytest.raises(NotImplementedError, match="transform_matrix"):
-        function(*args, transform_matrix=matrix)
-    with torch.no_grad():  # no gradient asked for: fine
-        function(*args, transform_matrix=matrix)

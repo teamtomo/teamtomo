@@ -353,7 +353,7 @@ New:
 - 2D and 3D shifts (`shifts_2d`, `shifts_3d`), applied inside the kernels, and
   cubic interpolation (`interpolation="cubic"`).
 - Gradients with respect to the poses, the shifts, the insertion weights and
-  the extraction's `transform_matrix`, from dedicated backward kernels.
+  the `transform_matrix`, from dedicated backward kernels.
 - Insertion takes per-sample `weights`.
 
 Dependencies: `mojo` and `max` are installed with the package on Linux and Apple

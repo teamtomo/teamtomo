@@ -137,17 +137,17 @@ def zero_tilt_index(tilt_series: TiltSeries) -> int:
 
 
 def _projection_2x3(tilt_series: TiltSeries) -> torch.Tensor:
-    """``(n_tilts, 2, 3)`` sample-space (z, y, x) -> detector (y, x) rotation."""
+    """``(n_tilts, 2, 3)`` stage-space (z, y, x) -> detector (y, x) rotation."""
     return tilt_series.projection_matrices[:, 1:3, :3]
 
 
 def recentre(tilt_series: TiltSeries, translations_before: torch.Tensor) -> None:
     """Undo the in-plane drift of the zero tilt after a global optimisation.
 
-    MissAlignment (``optimize_global``) finds the sample-space shift with no z
+    MissAlignment (``optimize_global``) finds the stage-space shift with no z
     component whose projection in the zero tilt equals that tilt's change in
     translation, and subtracts its projection from every tilt. This leaves the
-    alignment physically unchanged (a 3D shift of the sample) while pinning
+    alignment physically unchanged (a 3D shift of the specimen) while pinning
     the zero tilt. Here the 2x2 system is solved exactly in the series' own
     projection geometry; upstream approximates the zero-tilt projection by the
     in-plane rotation alone, which differs by cos(zero-tilt angle).
@@ -155,7 +155,7 @@ def recentre(tilt_series: TiltSeries, translations_before: torch.Tensor) -> None
     z = zero_tilt_index(tilt_series)
     delta = (tilt_series.sample_translations[z] - translations_before[z]).detach()
     p = _projection_2x3(tilt_series).detach()
-    shift_yx = torch.linalg.solve(p[z, :, 1:3], delta)  # sample (y, x), z = 0
+    shift_yx = torch.linalg.solve(p[z, :, 1:3], delta)  # stage (y, x), z = 0
     tilt_series.sample_translations = (
         tilt_series.sample_translations.detach() - p[:, :, 1:3] @ shift_yx
     )

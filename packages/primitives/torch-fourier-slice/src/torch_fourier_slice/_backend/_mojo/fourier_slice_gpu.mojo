@@ -717,18 +717,18 @@ def insert_central_slices_rfft_3d_pose_grad_gpu(
     params_obj: PythonObject,
     addrs_obj: PythonObject,
 ) raises -> PythonObject:
-    """Slice-insertion rotation/shift gradients on the GPU (zero-copy).
+    """Slice-insertion rotation/shift (and magnification) gradients on the GPU.
 
-    `addrs_obj` holds device VAs for bufs = (grad_rec, rot, shifts_2d,
-    shifts_3d, proj, grad_rot, grad_shift, grad_shift_3d) then the foreign
-    stream address as the trailing element (0 for the own-stream path). The
-    three grad_* outputs are pre-zeroed on the device by the caller (atomic
-    accumulate).
+    Zero-copy: `addrs_obj` holds device VAs for bufs = (grad_rec, rot, shifts_2d,
+    shifts_3d, proj, grad_rot, grad_shift, grad_shift_3d, grad_mag) then the
+    foreign stream address as the trailing element (0 for the own-stream path).
+    The grad_* outputs are pre-zeroed on the device by the caller (atomic
+    accumulate); grad_mag is (bv, bp, 5), written only with `params_obj.compute_mag_grad`.
     """
     var p = _slice_3d_grad_params(bufs, params_obj, 0)
     var bv = Int(py=bufs[0].shape[0])
     var total = bv * p.bp * p.proj_sidelength * p.proj_sidelength_half()
-    var stream_addr = Int(py=addrs_obj[8])  # trailing element after 8 buffers
+    var stream_addr = Int(py=addrs_obj[9])  # trailing element after 9 buffers
 
     var ctx = _session_ctx(session_obj)
     var buffers = InsertSlice3DPoseGradBuffers(
@@ -740,6 +740,7 @@ def insert_central_slices_rfft_3d_pose_grad_gpu(
         grad_rot=_dptr(addrs_obj[5]),
         grad_shift=_dptr(addrs_obj[6]),
         grad_shift_3d=_dptr(addrs_obj[7]),
+        grad_mag=_dptr(addrs_obj[8]),
     )
     if (
         p.interp == CUBIC

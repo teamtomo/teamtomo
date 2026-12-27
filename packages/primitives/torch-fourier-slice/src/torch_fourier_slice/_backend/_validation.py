@@ -93,7 +93,7 @@ class KernelParams(NamedTuple):
     mag_xy: float = 0.0
     mag_xx: float = 1.0
     mag_scale: float = 1.0
-    # slice-extraction pose gradient: also accumulate the magnification gradient
+    # slice pose gradient: also accumulate the magnification gradient
     compute_mag_grad: int = 0
     # GPU insertion optimisation level (private, for benchmarks): see gpu_opt()
     gpu_opt: int = -1

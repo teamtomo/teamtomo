@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 import torch
-from torch_affine_utils.transforms_3d import Rz, T
+from torch_affine_utils.transforms_3d import Rx, Rz, T
 
 from torch_tilt_series import TiltSeries
 
@@ -61,14 +61,14 @@ def test_x_tilt_rotates_about_x_axis():
     assert torch.isclose(torch.linalg.norm(mapped), torch.tensor(1.0), atol=1e-6)
 
 
-def test_sample2scope_is_pure_rotation():
+def test_stage2scope_is_pure_rotation():
     ts = TiltSeries(
         tilt_angles=torch.tensor([-30.0, 0.0, 30.0]),
         tilt_axis_angle=torch.tensor([10.0, -5.0, 20.0]),
         sample_translations=torch.rand((3, 2)) * 10,
         x_tilts=torch.tensor([-0.4, 0.1, 0.3]),
     )
-    m = ts.sample2scope
+    m = ts.stage2scope
     assert m.shape == (3, 4, 4)
     # translation column is exactly zero
     assert torch.allclose(m[:, :3, 3], torch.zeros(3, 3), atol=1e-6)
@@ -101,99 +101,80 @@ def test_inverse_transforms():
         tilt_axis_angle=torch.tensor([10.0, -5.0, 20.0]),
         sample_translations=torch.tensor([[4.0, -3.0], [0.0, 7.0], [-6.0, 2.0]]),
         x_tilts=torch.tensor([-0.4, 0.1, 0.3]),
-        sample2levelled=Rz(torch.tensor(15.0), device="cpu"),
-        levelled2tomo=T(torch.tensor([1.0, -2.0, 3.0]), device="cpu")
+        stage2tomo=T(torch.tensor([1.0, -2.0, 3.0]), device="cpu")
         @ Rz(torch.tensor(40.0), device="cpu"),
     )
     for forward, inverse in (
-        ("sample2scope", "scope2sample"),
+        ("stage2scope", "scope2stage"),
         ("scope2detector", "detector2scope"),
-        ("sample2levelled", "levelled2sample"),
-        ("levelled2tomo", "tomo2levelled"),
-        ("sample2tomo", "tomo2sample"),
+        ("stage2tomo", "tomo2stage"),
     ):
         product = getattr(ts, forward) @ getattr(ts, inverse)
         assert not torch.allclose(getattr(ts, forward), torch.eye(4))
         assert torch.allclose(product, torch.eye(4).expand_as(product), atol=1e-5)
 
 
-def test_sample2tomo_default_is_identity_no_behavior_change():
+def test_stage2tomo_default_is_identity():
     ts = make_tilt_series()
-    assert torch.allclose(ts.sample2tomo, torch.eye(4))
-    assert torch.allclose(ts.tomo2sample, torch.eye(4))
+    assert torch.equal(ts.stage2tomo, torch.eye(4))
     points = torch.tensor([[0.0, 7.0, -4.0], [1.0, -2.0, 3.0]])
-    with_default = ts.project_points(points)
-    ts_explicit = TiltSeries(
-        tilt_angles=torch.tensor([-30.0, 0.0, 30.0]),
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros((3, 2)),
-        sample2levelled=torch.eye(4),
-        levelled2tomo=torch.eye(4),
-    )
-    assert torch.allclose(with_default, ts_explicit.project_points(points), atol=1e-6)
+    explicit = make_tilt_series()
+    explicit.stage2tomo = torch.eye(4)
+    assert torch.allclose(ts.project_points(points), explicit.project_points(points))
 
 
-def test_sample2tomo_pure_translation_shifts_projection():
-    # sample2tomo = T(shift) maps p_sample -> p_sample + shift, i.e. a point
-    # at sample-space position p has tomogram-space coordinate p + shift.
-    # So tomo2sample = T(-shift): recovering the sample-space point from a
-    # tomogram-space coordinate requires *subtracting* the shift.
+def test_stage2tomo_translation_shifts_projection():
+    # stage2tomo = T(shift): a stage-space point p has tomogram coordinate
+    # p + shift, so the tomogram point 0 is the stage point -shift.
     shift_zyx = torch.tensor([2.0, -3.0, 5.0])
-    levelled2tomo = T(shift_zyx, device="cpu")
-    ts_notomo = make_tilt_series()
-    ts_tomo = TiltSeries(
-        tilt_angles=torch.tensor([-30.0, 0.0, 30.0]),
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros((3, 2)),
-        levelled2tomo=levelled2tomo,
-    )
-    point_tomo = torch.tensor([[0.0, 0.0, 0.0]])
-    point_sample_equivalent = point_tomo - shift_zyx
+    ts = make_tilt_series()
+    ts.stage2tomo = T(shift_zyx, device="cpu")
+    origin = torch.tensor([[0.0, 0.0, 0.0]])
     assert torch.allclose(
-        ts_tomo.project_points(point_tomo),
-        ts_notomo.project_points(point_sample_equivalent),
+        ts.project_points(origin),
+        make_tilt_series().project_points(-shift_zyx[None]),
         atol=1e-5,
     )
 
 
-def test_sample2tomo_pure_rotation_matches_manual_transform():
-    # A 90 degree Rz sample2tomo: points_tomo -> tomo2sample -> points_sample
-    # should equal applying tomo2sample directly, computed independently.
-    levelled2tomo = Rz(torch.tensor(90.0), device="cpu")
-    ts_notomo = make_tilt_series()
-    ts_tomo = TiltSeries(
-        tilt_angles=torch.tensor([-30.0, 0.0, 30.0]),
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros((3, 2)),
-        levelled2tomo=levelled2tomo,
-    )
-    point_tomo = torch.tensor([[0.0, 1.0, 0.0]])  # pure +y in tomo space
-    tomo2sample = torch.linalg.inv(levelled2tomo)
-    point_tomo_w = torch.cat([point_tomo, torch.ones(1, 1)], dim=-1)
-    point_sample = (point_tomo_w @ tomo2sample.T)[:, :3]
+def test_stage2tomo_rotation_matches_manual_transform():
+    stage2tomo = Rz(torch.tensor(90.0), device="cpu")
+    ts = make_tilt_series()
+    ts.stage2tomo = stage2tomo
+    point_tomo = torch.tensor([[0.0, 1.0, 0.0, 1.0]])
+    point_stage = (point_tomo @ torch.linalg.inv(stage2tomo).T)[:, :3]
     assert torch.allclose(
-        ts_tomo.project_points(point_tomo),
-        ts_notomo.project_points(point_sample),
+        ts.project_points(point_tomo[:, :3]),
+        make_tilt_series().project_points(point_stage),
         atol=1e-5,
     )
 
 
-def test_sample2tomo_is_composition_of_sample2levelled_and_levelled2tomo():
-    sample2levelled = Rz(torch.tensor(15.0), device="cpu")
-    levelled2tomo = T(torch.tensor([1.0, -2.0, 3.0]), device="cpu") @ Rz(
-        torch.tensor(40.0), device="cpu"
-    )
+def test_tomo2stage_setter_stores_the_inverse():
+    ts = make_tilt_series()
+    tomo2stage = T(torch.tensor([1.0, 2.0, 3.0])) @ Rx(torch.tensor(20.0))
+    ts.tomo2stage = tomo2stage
+    assert torch.allclose(ts.tomo2stage, tomo2stage, atol=1e-6)
+    assert torch.allclose(ts.stage2tomo, torch.linalg.inv(tomo2stage), atol=1e-6)
+
+
+def test_x_tilts_are_per_tilt():
+    assert make_tilt_series().x_tilts.shape == (3,)
     ts = TiltSeries(
-        tilt_angles=torch.tensor([0.0]),
-        tilt_axis_angle=torch.tensor(0.0),
-        sample_translations=torch.zeros((1, 2)),
-        sample2levelled=sample2levelled,
-        levelled2tomo=levelled2tomo,
+        torch.tensor([-30.0, 0.0, 30.0]), torch.tensor(0.0), torch.zeros(3, 2), 2.0
     )
-    assert torch.allclose(ts.sample2tomo, levelled2tomo @ sample2levelled, atol=1e-6)
-    assert torch.allclose(
-        ts.tomo2sample, torch.linalg.inv(levelled2tomo @ sample2levelled), atol=1e-5
-    )
+    assert torch.equal(ts.x_tilts, torch.full((3,), 2.0))
+
+
+def test_image_shifts_are_where_the_tomogram_origin_lands():
+    ts = make_tilt_series()
+    ts.sample_translations = torch.tensor([[4.0, -3.0], [0.0, 7.0], [-6.0, 2.0]])
+    ts.scales = torch.tensor([1.02, 1.0, 0.99])
+    assert torch.allclose(ts.image_shifts, ts.sample_translations)
+    ts.stage2tomo = T(torch.tensor([30.0, -20.0, 10.0])) @ Rz(torch.tensor(25.0))
+    origin = ts.project_points(torch.zeros(1, 3))[0]
+    assert torch.allclose(ts.image_shifts, origin, atol=1e-4)
+    assert not torch.allclose(ts.image_shifts, ts.sample_translations)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -235,31 +216,31 @@ def test_project_points_tilt_directions(tilt_angle, x_tilt, expected_yx):
     assert torch.allclose(projected_yx[0, 0], torch.tensor(expected_yx), atol=1e-5)
 
 
-def test_project_points_output_zyxw_round_trips_to_sample_space():
+def test_project_points_output_zyxw_round_trips_to_stage_space():
     ts = make_tilt_series()
-    point_sample = torch.tensor([[0.0, 7.0, -4.0]])
-    zyxw = ts.project_points(point_sample, output_zyxw=True)
+    point_stage = torch.tensor([[0.0, 7.0, -4.0]])
+    zyxw = ts.project_points(point_stage, output_zyxw=True)
     assert zyxw.shape == (1, 3, 4)
 
     # dropping to yx must match the default (2D) output exactly
-    yx = ts.project_points(point_sample)
+    yx = ts.project_points(point_stage)
     assert torch.allclose(zyxw[..., [1, 2]], yx, atol=1e-6)
 
-    # round trip: detector2scope then scope2sample recovers the original point
-    recovered = ts.scope2sample @ ts.detector2scope @ zyxw[..., None]
+    # round trip: detector2scope then scope2stage recovers the original point
+    recovered = ts.scope2stage @ ts.detector2scope @ zyxw[..., None]
     recovered = recovered[..., :3, 0]  # (n_points, n_tilts, 3)
-    expected = point_sample[:, None, :].expand(-1, 3, -1)
+    expected = point_stage[:, None, :].expand(-1, 3, -1)
     assert torch.allclose(recovered, expected, atol=1e-4)
 
 
-def test_project_points_local_shifts_applied_in_sample_space():
+def test_project_points_local_shifts_applied_in_stage_space():
     ts_shifted = make_tilt_series()
     ts_unshifted = make_tilt_series()
     point = torch.tensor([[0.0, 7.0, -4.0]])
     shift = torch.tensor([1.0, -2.0, 3.0])
 
-    def shift_fn(points_sample):
-        return shift.expand_as(points_sample)
+    def shift_fn(points_stage):
+        return shift.expand_as(points_stage)
 
     ts_shifted.local_shifts = shift_fn
     shifted = ts_shifted.project_points(point)
@@ -302,8 +283,7 @@ def test_device_move():
         "sample_translations",
         "x_tilts",
         "scales",
-        "sample2levelled",
-        "levelled2tomo",
+        "stage2tomo",
     ):
         assert getattr(ts, name).device.type == "meta", name
 
@@ -355,11 +335,16 @@ def test_from_aretomo_output(tmp_path, sec, dark_frames, image_indices):
     assert ts.image_path == aln_path.with_suffix(".mrc")
     assert torch.equal(ts.image_indices, torch.tensor(image_indices))
     assert ts.pixel_spacing == pixel_spacing
+    assert ts.provenance["loader"] == "from_aretomo_output"
 
 
-def write_etomo_directory(path, xf, xtilt=(0.0, 0.0, 0.0), tilt_axis_angle=0.0):
+def write_etomo_directory(
+    path, xf, xtilt=(0.0, 0.0, 0.0), tilt_axis_angle=0.0, xaxistilt=None
+):
     """Three-view ETOMO project; `xf` rows are A11 A12 A21 A22 DX DY."""
     mrcfile = pytest.importorskip("mrcfile")
+    if xaxistilt is not None:
+        (path / "tilt.com").write_text(f"$tilt\nXAXISTILT {xaxistilt}\n")
     (path / "ts.edf").write_text(
         "Setup.DatasetName=ts\nSetup.RawImageStackExt=st\n"
         f"Setup.ImageRotationA={tilt_axis_angle}\n"
@@ -392,16 +377,28 @@ def test_from_etomo_directory(tmp_path):
     assert ts.image_indices is not None
     assert ts.image_indices.shape == (3,)
     assert ts.pixel_spacing == pixel_spacing
+    assert ts.provenance["loader"] == "from_etomo_directory"
 
 
-def test_from_etomo_directory_reads_xtilt(tmp_path):
+def test_from_etomo_directory_moves_the_mean_x_tilt_into_stage2tomo(tmp_path):
+    """Each view's x-tilt is xtilt_i - XAXISTILT (IMOD tilt's rule); the mean
+    goes in stage2tomo, and the projection is the same as with it per view."""
     pytest.importorskip("etomofiles")
+    xtilt = np.array([1.2, 1.5, 2.1])
     write_etomo_directory(
-        tmp_path, xf=[[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]] * 3, xtilt=[-0.37, -0.30, -0.25]
+        tmp_path, xf=[[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]] * 3, xtilt=xtilt, xaxistilt=0.8
     )
 
     ts = TiltSeries.from_etomo_directory(tmp_path, pixel_spacing=2.0)
-    assert torch.allclose(ts.x_tilts, torch.tensor([-0.37, -0.30, -0.25]), atol=1e-5)
+    per_view = torch.tensor(xtilt - 0.8, dtype=torch.float32)
+    assert torch.allclose(ts.x_tilts, per_view - per_view.mean(), atol=1e-5)
+    assert torch.allclose(ts.tomo2stage, Rx(per_view.mean()), atol=1e-6)
+    expected = TiltSeries(ts.tilt_angles, ts.tilt_axis_angle, ts.sample_translations)
+    expected.x_tilts = per_view
+    points = torch.tensor([[100.0, -200.0, 300.0], [-50.0, 80.0, 20.0]])
+    assert torch.allclose(
+        ts.project_points(points), expected.project_points(points), atol=1e-3
+    )
 
 
 def test_from_etomo_directory_aligns_images_like_xf(tmp_path):
@@ -462,8 +459,7 @@ def test_copy(pixel_spacing):
         "sample_translations",
         "x_tilts",
         "scales",
-        "sample2levelled",
-        "levelled2tomo",
+        "stage2tomo",
         "image_indices",
     ):
         original, new = getattr(ts, name), getattr(copied, name)
@@ -498,10 +494,10 @@ def test_scales_scale_projections_about_the_shifted_detector_center(scales):
     assert torch.allclose(scaled.project_points(points), expected, atol=1e-3)
 
 
-def test_scales_round_trip_to_sample_space():
+def test_scales_round_trip_to_stage_space():
     ts = make_tilt_series()
     ts.scales = torch.tensor([1.05, 1.0, 0.97])
-    point_sample = torch.tensor([[2.0, 7.0, -4.0]])
-    zyxw = ts.project_points(point_sample, output_zyxw=True)
-    recovered = (ts.scope2sample @ ts.detector2scope @ zyxw[..., None])[..., :3, 0]
-    assert torch.allclose(recovered, point_sample[:, None].expand(-1, 3, -1), atol=1e-4)
+    point_stage = torch.tensor([[2.0, 7.0, -4.0]])
+    zyxw = ts.project_points(point_stage, output_zyxw=True)
+    recovered = (ts.scope2stage @ ts.detector2scope @ zyxw[..., None])[..., :3, 0]
+    assert torch.allclose(recovered, point_stage[:, None].expand(-1, 3, -1), atol=1e-4)
