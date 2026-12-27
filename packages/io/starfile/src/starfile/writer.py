@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from collections.abc import Generator
 from datetime import datetime
 from importlib.metadata import version
@@ -11,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+import polars as pl
+import pyarrow as pa
 
 if TYPE_CHECKING:
     from os import PathLike
@@ -185,6 +188,176 @@ def format_cell(
     )
 
 
+_ARROW_STRING = pd.StringDtype("pyarrow")
+
+
+def _is_numpy_kind(dtype: Any, kinds: str) -> bool:
+    """Whether `dtype` is a plain (not nullable) numpy dtype of one of `kinds`."""
+    return isinstance(dtype, np.dtype) and dtype.kind in kinds
+
+
+def format_column(
+    column: pd.Series,
+    *,
+    float_format: str = "%.6f",
+    na_rep: str = "<NA>",
+    quote_character: str = '"',
+    quote_all_strings: bool = False,
+) -> pd.Series:
+    """Represent each value of a loop block column as a string.
+
+    Gives the same strings as `format_cell` applied to every value, but works on
+    whole columns for float, integer, bool and string dtypes.
+    """
+    dtype = column.dtype
+    if _is_numpy_kind(dtype, "f"):
+        values = column.to_numpy().tolist()
+        formatted = [na_rep if v != v else float_format % v for v in values]
+        return pd.Series(formatted, index=column.index, dtype=object)
+    if _is_numpy_kind(dtype, "iub"):
+        strings = column.to_numpy().astype(str)
+        return pd.Series(strings, index=column.index, dtype=object)
+    if isinstance(dtype, pd.StringDtype) or (
+        pd.api.types.is_object_dtype(dtype)
+        and all(isinstance(v, str) for v in column.dropna())
+    ):
+        return _quote_strings(
+            column.astype(_ARROW_STRING),
+            na_rep=na_rep,
+            quote_character=quote_character,
+            quote_all_strings=quote_all_strings,
+        )
+    # astype(object) keeps nullable integers as int (map would see floats)
+    formatted = [
+        format_cell(
+            x,
+            float_format=float_format,
+            na_rep=na_rep,
+            quote_character=quote_character,
+            quote_all_strings=quote_all_strings,
+        )
+        for x in column.astype(object)
+    ]
+    return pd.Series(formatted, index=column.index, dtype=object)
+
+
+def _quote_strings(
+    strings: pd.Series, *, na_rep: str, quote_character: str, quote_all_strings: bool
+) -> pd.Series:
+    """`quote` every string of an arrow-backed column at once; NA -> `na_rep`."""
+    if quote_all_strings:
+        needs_quotes = strings.notna()
+    else:
+        needs_quotes = strings.str.contains(" ", regex=False) | (strings.str.len() == 0)
+        needs_quotes = needs_quotes.fillna(False).astype(bool)
+    if needs_quotes.any():
+        quoted = quote_character + strings + quote_character
+        strings = strings.where(~needs_quotes, quoted)
+    return strings.fillna(na_rep)
+
+
+def _pandas_loop_body(
+    df: pd.DataFrame,
+    *,
+    float_format: str,
+    separator: str | None,
+    na_rep: str,
+    quote_character: str,
+    quote_all_strings: bool,
+) -> str:
+    """The rows of a loop block, formatted column by column with pandas."""
+    string_df = pd.DataFrame(
+        {
+            idx: format_column(
+                df.iloc[:, idx],
+                float_format=float_format,
+                na_rep=na_rep,
+                quote_character=quote_character,
+                quote_all_strings=quote_all_strings,
+            )
+            for idx in range(df.shape[1])
+        }
+    )
+    if separator is None:
+        return string_df.to_string(
+            header=False,
+            index=False,
+            max_rows=None,
+            max_cols=None,
+            line_width=None,
+            max_colwidth=None,
+            show_dimensions=False,
+        )
+    return string_df.to_csv(
+        header=False,
+        index=False,
+        sep=separator,
+        quoting=csv.QUOTE_NONE,
+        escapechar=None,
+        lineterminator="\n",
+    )
+
+
+def _polars_loop_body(
+    df: pd.DataFrame,
+    *,
+    float_format: str,
+    separator: str,
+    na_rep: str,
+    quote_character: str,
+    quote_all_strings: bool,
+) -> str | None:
+    """The rows of a loop block, written by polars; None when polars can't.
+
+    polars writes them when the separator is one byte and `float_format` is
+    ``"%.<n>f"``, whose output polars reproduces exactly.
+    Float columns are formatted by polars; all other columns are formatted
+    as strings first, with `format_column`.
+    """
+    precision = _fixed_precision(float_format)
+    if precision is None or len(separator.encode()) != 1:
+        return None
+
+    columns = []
+    for idx in range(df.shape[1]):
+        column = df.iloc[:, idx]
+        name = f"column_{idx}"
+        if _is_numpy_kind(column.dtype, "f"):
+            values = column.to_numpy(dtype=np.float64)
+            columns.append(pl.Series(name, values, nan_to_null=True))
+        elif _is_numpy_kind(column.dtype, "iu"):
+            columns.append(pl.Series(name, column.to_numpy()))
+        else:
+            formatted = format_column(
+                column,
+                float_format=float_format,
+                na_rep=na_rep,
+                quote_character=quote_character,
+                quote_all_strings=quote_all_strings,
+            )
+            if isinstance(formatted.dtype, pd.StringDtype):
+                strings = pa.array(formatted.array)
+            else:
+                strings = pa.array(formatted.to_numpy(), type=pa.string())
+            columns.append(pl.Series(name, strings))
+    return pl.DataFrame(columns).write_csv(
+        None,
+        include_header=False,
+        separator=separator,
+        line_terminator="\n",
+        quote_style="never",
+        null_value=na_rep,
+        float_precision=precision,
+        float_scientific=False,
+    )
+
+
+def _fixed_precision(float_format: str) -> int | None:
+    """N for a ``"%.<N>f"`` format, else None."""
+    match = re.fullmatch(r"%\.(\d+)f", float_format)
+    return int(match.group(1)) if match else None
+
+
 def simple_block(
     block_name: str,
     data: dict[str, str | int | float],
@@ -240,39 +413,30 @@ def loop_block(
         yield f"_{column_name} #{idx}"
 
     ### Data
-    string_df = df.map(
-        lambda x: format_cell(
-            x,
+    if len(df) == 0:
+        yield ""
+        yield ""
+        return
+    body = None
+    if separator is not None:
+        body = _polars_loop_body(
+            df,
             float_format=float_format,
+            separator=separator,
             na_rep=na_rep,
             quote_character=quote_character,
             quote_all_strings=quote_all_strings,
         )
-    )
-
-    # Fixed-width output
-    if separator is None:
-        string_output = string_df.to_string(
-            header=False,
-            index=False,
-            max_rows=None,
-            max_cols=None,
-            line_width=None,
-            max_colwidth=None,
-            show_dimensions=False,
+    if body is None:
+        body = _pandas_loop_body(
+            df,
+            float_format=float_format,
+            separator=separator,
+            na_rep=na_rep,
+            quote_character=quote_character,
+            quote_all_strings=quote_all_strings,
         )
-    # Delimited output
-    else:
-        string_output = string_df.to_csv(
-            header=False,
-            index=False,
-            sep=separator,
-            quoting=csv.QUOTE_NONE,
-            escapechar=None,
-            lineterminator="",
-        )
-
-    yield from string_output.splitlines()
+    yield body.removesuffix("\n")
 
     yield ""
     yield ""

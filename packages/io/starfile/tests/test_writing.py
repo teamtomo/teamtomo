@@ -8,8 +8,9 @@ import pytest
 from _starfile_constants import loop_simple, postprocess, test_df
 from _starfile_utils import generate_large_star_file
 
+import starfile.writer
 from starfile.parser import StarParser
-from starfile.writer import StarWriter
+from starfile.writer import StarWriter, format_cell
 
 
 @pytest.mark.parametrize("path", [loop_simple, postprocess], ids=lambda p: p.stem)
@@ -154,3 +155,66 @@ def test_float_format_and_na_rep(separator):
         ["1.23", "0.50", "1", "0.12"],
         ["missing", "-2.00", "2", "missing"],
     ]
+
+
+def write_rows_with_pandas(monkeypatch):
+    """Format loop blocks with pandas, as for formats polars can't reproduce."""
+    monkeypatch.setattr(starfile.writer, "_polars_loop_body", lambda *a, **k: None)
+
+
+@pytest.fixture(params=["polars", "pandas"])
+def loop_writer(request, monkeypatch):
+    """Write loop blocks with polars, or with pandas."""
+    if request.param == "pandas":
+        write_rows_with_pandas(monkeypatch)
+    return request.param
+
+
+def mixed_dataframe() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "float": [1.23456789, np.nan, -0.0, 1e20, np.inf],
+            "float32": np.array([0.5, -2.0, 0.1, 3.0, 1.0], dtype=np.float32),
+            "integer": [1, 2, -3, 4, 5],
+            "unsigned": np.array([1, 2, 3, 4, 5], dtype=np.uint8),
+            "boolean": [True, False, True, False, True],
+            "string": ["a b", "", "plain", None, "x"],
+            "pd_string": pd.array(["a b", "", "plain", None, "x"], dtype="string"),
+            "nullable_int": pd.array([1, None, 3, 4, 5], dtype="Int64"),
+            "mixed": [0.123, None, "text", 7, "two words"],
+        }
+    )
+
+
+def cell_by_cell(df: pd.DataFrame, **kwargs) -> list[list[str]]:
+    return [[format_cell(x, **kwargs) for x in row] for row in df.itertuples(False)]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"float_format": "%.2f", "na_rep": "missing"},
+        {"quote_all_strings": True, "quote_character": "'"},
+        {"float_format": "%.3e"},
+    ],
+)
+def test_loop_block_matches_format_cell(loop_writer, kwargs):
+    df = mixed_dataframe()
+    text = StarWriter(df, separator="\t", **kwargs).to_string()
+    rows = [line.split("\t") for line in text.rstrip("\n").splitlines()[-len(df) :]]
+    assert rows == cell_by_cell(df, **kwargs)
+
+
+def test_polars_and_pandas_write_the_same_file(monkeypatch):
+    df = mixed_dataframe()
+    with_polars = StarWriter(df, separator="\t").to_string()
+    write_rows_with_pandas(monkeypatch)
+    assert StarWriter(df, separator="\t").to_string() == with_polars
+
+
+def test_write_empty_loop_block(loop_writer, tmp_path):
+    df = pd.DataFrame({"a": pd.Series([], dtype=float), "b": pd.Series([], dtype=int)})
+    for separator in [None, "\t"]:
+        text = StarWriter(df, separator=separator).to_string()
+        assert text.endswith("loop_\n_a #1\n_b #2\n\n\n")
