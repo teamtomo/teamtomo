@@ -23,6 +23,10 @@ After preprocessing (and also with `preprocess=False`), the border of each image
 
 Each tilt is multiplied by the cosine of its tilt angle (`cos_tilt_weighting=True`), which down-weights the noisier high tilts, and each frequency is divided by the number of tilts that sample it, but by no less than `weight_floor=2.0`, which keeps sparsely sampled high frequencies from being amplified into noise. `cos_tilt_weighting=False, weight_floor=1.0` weights all tilts equally and only stops frequencies sampled by less than one tilt from being amplified; use it for networks trained on such reconstructions, such as MissAlignment's.
 
+![Old and new default weighting on two EMPIAR-10499 tilt series: slices, easymode sample segmentation and radial power spectra](docs/assets/weighting_before_after.jpg)
+
+*EMPIAR-10499 with `cos_tilt_weighting=False, weight_floor=1.0` ("old defaults") and with the defaults ("new defaults"). The noise no longer hides the sample from easymode's segmentation network (orange).*
+
 ## Installation
 
 ```bash
