@@ -80,6 +80,20 @@ def evaluate(
     value (it is ``~sum(p)`` times larger, and reweighted per batch); this is
     kept as upstream has it, because it changes LBFGS's strong-Wolfe line
     search.
+
+    Parameters
+    ----------
+    tilt_series: TiltSeries
+        The alignment to score; its ``pixel_spacing`` is set to the problem's.
+    problem: ScoringProblem
+        Images, patch positions and network.
+    backward: bool
+        Accumulate gradients into the alignment parameters.
+
+    Returns
+    -------
+    loss: float
+        The precision-weighted mean score over all patches.
     """
     tilt_series.pixel_spacing = problem.pixel_spacing
     positions = problem.positions
@@ -108,7 +122,22 @@ def evaluate(
 def patch_scores(
     tilt_series: TiltSeries, problem: ScoringProblem
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """``(n,)`` scores and log precisions of every patch, without gradients."""
+    """Scores and log precisions of every patch, without gradients.
+
+    Parameters
+    ----------
+    tilt_series: TiltSeries
+        The alignment to score; its ``pixel_spacing`` is set to the problem's.
+    problem: ScoringProblem
+        Images, patch positions and network.
+
+    Returns
+    -------
+    scores: torch.Tensor
+        ``(n,)`` score per patch (lower is better aligned).
+    log_precisions: torch.Tensor
+        ``(n,)`` log precision per patch.
+    """
     tilt_series.pixel_spacing = problem.pixel_spacing
     scores, log_precisions = [], []
     with torch.no_grad():

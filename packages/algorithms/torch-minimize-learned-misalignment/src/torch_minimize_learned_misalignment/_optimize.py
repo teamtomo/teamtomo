@@ -66,8 +66,22 @@ def optimize_global(
     """Optimise one 2D translation per tilt, in place.
 
     The translations are refined from their current values, then the zero tilt
-    is recentred (:func:`recentre`). On repeated NaN failure the series is left
+    is recentred (`recentre`). On repeated NaN failure the series is left
     unchanged and the losses are ``[inf]``.
+
+    Parameters
+    ----------
+    tilt_series: TiltSeries
+        The alignment to refine; modified in place.
+    problem: ScoringProblem
+        Images, patch positions and network.
+
+    Returns
+    -------
+    tilt_series: TiltSeries
+        The same series, refined.
+    losses: list[float]
+        Every loss the line search evaluated.
     """
     before = tilt_series.sample_translations.detach().clone()
     for _ in range(MAX_RETRIES):
@@ -116,9 +130,31 @@ def optimize_movement_grid(
 ) -> tuple[TiltSeries, torch.Tensor, list[float]]:
     """Optimise per-tilt movement-grid node values, in place.
 
-    ``tilt_series.local_shifts_2d`` becomes a :class:`MovementGrid` with the
+    ``tilt_series.local_shifts_2d`` becomes a `MovementGrid` with the
     refined nodes on top of ``base_local_shifts``. On repeated NaN failure the
     nodes are returned unchanged and the losses are ``[inf]``.
+
+    Parameters
+    ----------
+    tilt_series: TiltSeries
+        The alignment to refine; modified in place.
+    problem: ScoringProblem
+        Images, patch positions and network.
+    nodes: torch.Tensor
+        ``(n_tilts, 2, gh, gw)`` starting node values (x, y) in Å.
+    image_shape: tuple[float, float]
+        ``(h, w)`` image extent in Å, which the lattice spans.
+    base_local_shifts: callable or None
+        Existing ``local_shifts_2d`` to keep under the movement grid.
+
+    Returns
+    -------
+    tilt_series: TiltSeries
+        The same series, with the refined movement grid.
+    nodes: torch.Tensor
+        The refined node values.
+    losses: list[float]
+        Every loss the line search evaluated.
     """
     start = nodes.detach().clone()
     for _ in range(MAX_RETRIES):
@@ -154,6 +190,23 @@ def run_anchoring(
     optimisation runs with every tilt free. A round whose last evaluated loss
     is not below the best so far is reverted to the best translations (the
     anchoring is still applied).
+
+    Parameters
+    ----------
+    tilt_series: TiltSeries
+        The alignment to refine.
+    optimize_fn: callable
+        One global optimisation, ``optimize_fn(tilt_series) -> (tilt_series,
+        losses)``, e.g. `optimize_global` with a fixed problem.
+    initial_reliable_fraction: float
+        Fraction of tilts, nearest to zero tilt, trusted in the first round.
+
+    Returns
+    -------
+    tilt_series: TiltSeries
+        The refined series.
+    losses: list[float]
+        Losses of the rounds that were kept, in order.
     """
     n = len(tilt_series.tilt_angles)
     order = torch.argsort(tilt_series.tilt_angles).tolist()

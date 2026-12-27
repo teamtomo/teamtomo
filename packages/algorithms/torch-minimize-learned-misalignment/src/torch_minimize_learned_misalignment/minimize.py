@@ -70,7 +70,7 @@ PRETRAINED_SCHEDULE: tuple[Step, ...] = (
 
 @dataclass
 class LearnedMisalignmentResult:
-    """Result of :func:`minimize_learned_misalignment`.
+    """Result of `minimize_learned_misalignment`.
 
     Attributes
     ----------
@@ -133,7 +133,7 @@ def minimize_learned_misalignment(
         Fraction of central tilts trusted at the start of anchoring.
     models: dict[int, MisalignmentScorer] or None
         Networks by iteration; missing ones are loaded with
-        :func:`torch_estimate_tomogram_misalignment.load_pretrained_model`.
+        `torch_estimate_tomogram_misalignment.load_pretrained_model`.
     device: torch.device or str or None
         Where to compute; defaults to the images' device.
     callback: callable or None

@@ -25,6 +25,18 @@ def crop_for_downsampling(images: torch.Tensor, factor: int) -> torch.Tensor:
     At most ``2 * factor - 1`` edge pixels are dropped per axis, so the
     downsampled pixel spacing is exactly ``factor`` times the input's on both
     axes.
+
+    Parameters
+    ----------
+    images: torch.Tensor
+        ``(..., h, w)`` images.
+    factor: int
+        Downsampling factor.
+
+    Returns
+    -------
+    images: torch.Tensor
+        The cropped images, a view of the input.
     """
     h, w = images.shape[-2:]
     step = 2 * factor
@@ -36,7 +48,19 @@ def crop_for_downsampling(images: torch.Tensor, factor: int) -> torch.Tensor:
 def fourier_downsample(images: torch.Tensor, factor: int) -> torch.Tensor:
     """Downsample ``(..., h, w)`` images by an integer factor by Fourier cropping.
 
-    Call :func:`crop_for_downsampling` first so sizes divide exactly.
+    Call `crop_for_downsampling` first so sizes divide exactly.
+
+    Parameters
+    ----------
+    images: torch.Tensor
+        ``(..., h, w)`` images.
+    factor: int
+        Downsampling factor.
+
+    Returns
+    -------
+    images: torch.Tensor
+        ``(..., h // factor, w // factor)`` images.
     """
     if factor == 1:
         return images
@@ -81,6 +105,18 @@ def preprocess_images(images: torch.Tensor, patch_size: int = 96) -> torch.Tenso
        Nyquist (scales larger than ``patch_size`` px), keep everything up to
        Nyquist;
     4. crop back and normalise the whole image to mean 0, std 1.
+
+    Parameters
+    ----------
+    images: torch.Tensor
+        ``(n, h, w)`` tilt images.
+    patch_size: int
+        Patch side length in pixels, which sets the high-pass cutoff.
+
+    Returns
+    -------
+    images: torch.Tensor
+        ``(n, h, w)`` preprocessed images.
     """
     if images.ndim != 3:
         raise ValueError(f"expected (n, h, w) images, got shape {tuple(images.shape)}")

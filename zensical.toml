@@ -135,6 +135,10 @@ nav = [
       { "Overview" = "algorithms/torch-local-resolution/index.md" },
       { "API reference" = "algorithms/torch-local-resolution/api.md" },
     ] },
+    { "torch-minimize-learned-misalignment" = [
+      { "Overview" = "algorithms/torch-minimize-learned-misalignment/index.md" },
+      { "API reference" = "algorithms/torch-minimize-learned-misalignment/api.md" },
+    ] },
     { "torch-motion-correction" = [
       { "Overview" = "algorithms/torch-motion-correction/index.md" },
       { "API reference" = "algorithms/torch-motion-correction/api.md" },

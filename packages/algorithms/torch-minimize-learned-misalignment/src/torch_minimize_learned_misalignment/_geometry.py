@@ -91,7 +91,7 @@ class MovementGrid:
     the shift is linear in it, so gradients flow straight through.
 
     An instance is a ``local_shifts_2d`` callable for a
-    :class:`torch_tilt_series.TiltSeries`. It wraps any ``local_shifts_2d``
+    `torch_tilt_series.TiltSeries`. It wraps any ``local_shifts_2d``
     the series already had, so the movement is added on top of it.
 
     Parameters
@@ -171,6 +171,13 @@ def alignment_error(
     an alignment error. The difference in ``sample_translations`` is fitted
     with the projection of one 3D shift (least squares) and only the residual
     is reported.
+
+    Parameters
+    ----------
+    tilt_series: TiltSeries
+        The alignment to assess.
+    reference: TiltSeries
+        The reference alignment, with the same tilts.
 
     Returns
     -------
