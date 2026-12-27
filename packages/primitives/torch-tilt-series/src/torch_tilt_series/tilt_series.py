@@ -1,7 +1,9 @@
 """Tilt series geometry and point projection for cryo-ET."""
 
+import copy
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import einops
 import numpy as np
@@ -28,60 +30,70 @@ class TiltSeries:
 
     Holds alignment parameters, all in Angstroms, plus metadata describing
     where matching raw tilt images live (`image_path`, `image_indices`,
-    `pixel_spacing`). It never reads or holds image pixel data itself -
-    see `torch_tilt_series.io.load_tilt_series_images` and
+    `pixel_spacing`) and what the series was built with (`provenance`). It
+    never reads or holds image pixel data itself - see
+    `torch_tilt_series.io.load_tilt_series_images` and
     `torch_tilt_series.preprocessing` for that. `project_points` maps 3D
     points (Angstroms) to 2D detector positions (Angstroms); converting
     to/from pixel coordinates happens in `torch_reconstruct_tomogram`.
 
-    Coordinate spaces:
-    - sample space: canonical 3D space representing the sample before stage
-      rotation (`x_tilts` is defined here). Volume deformations (e.g. local
-      warping) are modelled relative to this space -> see `self.local_shifts`.
-    - levelled sample space: sample space plus a fixed, data-derived
-      correction (e.g. a leveling rotation), via `sample2levelled`.
-    - tomogram space: arbitrary 3D reconstruction/visualization volume; may
-      be reoriented relative to levelled sample space via `levelled2tomo`.
-      Points passed to `project_points` are given in this space.
-    - microscope space: fixed 3D system, tilt axis pinned along y.
-    - detector space: 2D, rotated xy plane aligned to the detector's
-      row/col pixel axes. Positions are scaled per tilt by `scales` about
-      the projection of the stage origin, i.e. the shifted detector center
-      (default 1).
+    Each tilt is a rigid body (a rotation and a shift, plus a scale), and one
+    per-series transform places the reconstruction relative to the specimen.
 
-    named transforms
-        sample2levelled : sample -> levelled sample   (`self.sample2levelled`,
-                                                         default identity)
-        levelled2sample : levelled sample -> sample   (`self.levelled2sample`,
-                                                         inverse of
-                                                         sample2levelled)
-        levelled2tomo   : levelled sample -> tomogram (`self.levelled2tomo`,
-                                                         default identity)
-        tomo2levelled   : tomogram -> levelled sample (`self.tomo2levelled`,
-                                                         inverse of
-                                                         levelled2tomo)
-        sample2tomo     : sample -> tomogram          (`self.sample2tomo`,
-                                                         = levelled2tomo @
-                                                         sample2levelled)
-        tomo2sample     : tomogram -> sample          (`self.tomo2sample`,
-                                                         inverse of
-                                                         sample2tomo)
-        sample2scope    : sample -> microscope        (`self.sample2scope`,
-                                                         per tilt)
-        scope2sample    : microscope -> sample        (`self.scope2sample`,
-                                                         inverse of
-                                                         sample2scope)
-        scope2detector  : microscope -> detector      (`self.scope2detector`,
-                                                         per tilt)
-        detector2scope  : detector -> microscope      (`self.detector2scope`,
-                                                         inverse of
-                                                         scope2detector; see
-                                                         caveat in its
-                                                         docstring)
-        projection_matrices = scope2detector @ sample2scope
+    Coordinate spaces (all zyx, Angstroms):
 
-    `project_points` composes `tomo2sample` with `projection_matrices` to go
-    tomogram space -> detector space (Angstroms) in one call.
+    - tomogram space: the reconstruction frame. Points passed to
+      `project_points`, particle positions and reconstructed volumes live
+      here. It is a choice (by a loader, the user, or a fit that levels the
+      reconstruction to the specimen), set by `stage2tomo`.
+    - stage space: the frame of the specimen on the stage. It equals
+      microscope space at `tilt_angle = x_tilt = 0`, its y axis is the tilt
+      axis and its origin a point on the tilt axis. The deformation model
+      `local_shifts` lives here, so it stays valid when `stage2tomo` changes.
+    - microscope space: fixed per tilt; y is the tilt axis and z the optical
+      axis. The z coordinate of a point is its height.
+    - detector space: 2D (y, x), aligned to the detector's row/col pixel axes,
+      relative to the image centre.
+
+    Transforms (zyxw, homogeneous 4x4)::
+
+        tomo2stage       = inverse of stage2tomo              (per series)
+        stage2scope_i    = Ry(tilt_angles_i) Rx(x_tilts_i)     (per tilt)
+        scope2detector_i = T(sample_translations_i) S(scales_i) Rz(tilt_axis_angle_i)
+        projection_matrices = scope2detector @ stage2scope     (stage -> detector)
+
+    `project_points` applies `tomo2stage`, then `local_shifts` (stage space),
+    then `projection_matrices`, then `local_shifts_2d` (detector space).
+
+    Gauge freedoms, and which side of each the fitting code changes. Different
+    parameter values can give exactly the same projections; each freedom is
+    fixed by convention, so that a fit changes only its own side:
+
+    - Common rotation: `R_i -> R_i @ G` with `tomo2stage -> G^-1 @ tomo2stage`
+      changes nothing. The per-tilt angles (`tilt_angles`, `x_tilts`,
+      `tilt_axis_angle`) hold what changes between exposures; the constant
+      part goes in `stage2tomo`. Loaders move constant parts there (Warp's
+      level angles, the mean IMOD x-tilt). Alignment fits
+      (torch-tsa-fit-to-tracks, torch-tsa-projection-matching,
+      torch-tsa-minimize-learned-misalignment, torch-refine-tilt-axis-angle,
+      torch-tiltxcorr) change only the per-tilt parameters, never
+      `stage2tomo`; `fit_tilt_series` pins this freedom by holding the angle
+      of the tilt closest to 0. Fits of the reconstruction frame, such as a
+      CTF fit of the specimen plane, change only `stage2tomo`, by composing a
+      stage-space rotation onto it (`ts.tomo2stage = delta @ ts.tomo2stage`),
+      and leave the per-tilt parameters, stage space and `local_shifts`
+      alone.
+    - Common translation: a translation in `stage2tomo` is the same, for
+      detector positions, as a per-tilt change of `sample_translations` (and
+      for heights, of defocus). Alignment fits shift `sample_translations`; a
+      translation in `stage2tomo` is a choice of reconstruction centre.
+      `image_shifts` gives the combined detector shift of each tilt.
+    - Common scale: scaling every tilt's `scales` is the same as scaling the
+      points. `fit_tilt_series` holds the scale of the tilt closest to 0.
+    - Handedness: a z flip in `stage2tomo` gives the same detector positions
+      as negating `tilt_angles` and `x_tilts`, with opposite heights; only
+      the defocus of each point tells the two apart. Loaders keep the flip in
+      `stage2tomo` (Warp's tomogram z points the other way).
 
     Parameters
     ----------
@@ -95,26 +107,25 @@ class TiltSeries:
         one value per tilt.
     sample_translations : torch.Tensor
         `(n_tilts, 2)` per-tilt 2D shifts in `(y, x)` order, in Angstroms,
-        applied in detector space after rotation and projection.
-    x_tilts : torch.Tensor | float
-        X-axis tilt of the specimen (IMOD XAXISTILT / XTILTFILE convention,
-        sign flipped by the etomo loader), in degrees. A scalar or
-        `(n_tilts,)`. Applied to sample points before the stage tilt.
-        Default 0.0.
+        applied in detector space after rotation, scaling and projection. The
+        name predates stage space: they are detector-plane shifts.
+    x_tilts : torch.Tensor | float | None
+        Per-tilt rotation of the specimen about the stage x axis, in degrees,
+        applied before the stage tilt (IMOD's per-view x-tilt, same sign).
+        Stored as `(n_tilts,)`; a scalar is broadcast. A constant x-tilt
+        belongs in `stage2tomo` (see the gauge freedoms above). Default
+        zeros.
     scales : torch.Tensor | float
         Scale of the projected y/x about the projection of the stage origin,
         e.g. dose-dependent specimen expansion. A scalar or `(n_tilts,)`.
         Default 1.0.
-    sample2levelled : torch.Tensor | None
-        `(4, 4)` homogeneous zyxw transform from sample space to levelled
-        sample space. Defaults to identity.
-    levelled2tomo : torch.Tensor | None
-        `(4, 4)` homogeneous zyxw transform from levelled sample space to
-        tomogram space. Defaults to identity, i.e. tomogram space equals
-        levelled sample space.
+    stage2tomo : torch.Tensor | None
+        `(4, 4)` homogeneous zyxw transform from stage space to tomogram
+        space: a rotation, possibly with a reflection (a handedness flip),
+        and a translation. Defaults to identity.
     local_shifts : Callable[[torch.Tensor], torch.Tensor] | None
-        Optional sample-space deformation model. Called in `project_points`
-        with sample-space points `(n_points, 3)` (zyx, Angstroms) and must
+        Optional stage-space deformation model. Called in `project_points`
+        with stage-space points `(n_points, 3)` (zyx, Angstroms) and must
         return an additive correction of the same shape, in Angstroms.
     local_shifts_2d : Callable[[torch.Tensor], torch.Tensor] | None
         Optional per-tilt 2D correction. Called in `project_points` with the
@@ -131,6 +142,12 @@ class TiltSeries:
     pixel_spacing : float | None
         Pixel size of the raw images at `image_path`, in Angstroms. Accessing
         the `pixel_spacing` property raises `ValueError` while it is unset.
+    provenance : dict | None
+        What the series was built with. The loaders fill it with
+        `torch_tilt_series.provenance.loader_provenance`: the loader, the
+        source file, the version of each installed teamtomo package and, when
+        running from a git checkout, the commit. Kept by `copy()` and by
+        pickling (`torch.save`). Default empty.
     device : torch.device | str
         Device on which the geometry tensors are stored. Default `"cpu"`.
     """
@@ -140,37 +157,34 @@ class TiltSeries:
         tilt_angles: torch.Tensor,
         tilt_axis_angle: torch.Tensor,
         sample_translations: torch.Tensor,
-        x_tilts: torch.Tensor | float = 0.0,
+        x_tilts: torch.Tensor | float | None = None,
         scales: torch.Tensor | float = 1.0,
-        sample2levelled: torch.Tensor | None = None,
-        levelled2tomo: torch.Tensor | None = None,
+        stage2tomo: torch.Tensor | None = None,
         local_shifts: LocalShiftFn | None = None,
         local_shifts_2d: LocalShiftFn | None = None,
         image_path: Path | str | None = None,
         image_indices: torch.Tensor | np.ndarray | None = None,
         pixel_spacing: float | None = None,
+        provenance: dict[str, Any] | None = None,
         device: torch.device | str = "cpu",
     ):
         self.tilt_angles = _as_tensor(tilt_angles, device)
         self.tilt_axis_angle = _as_tensor(tilt_axis_angle, device)
-        # Sample translations, in Angstroms, (y, x) per tilt.
+        # Per-tilt detector-plane shifts, in Angstroms, (y, x).
         self.sample_translations = _as_tensor(sample_translations, device)
-        # X-axis tilt (IMOD XAXISTILT / XTILTFILE), scalar or per-tilt, in degrees.
-        self.x_tilts = _as_tensor(x_tilts, device)
+        # Per-tilt x-tilt in degrees, always (n_tilts,).
+        self.x_tilts = torch.broadcast_to(
+            _as_tensor(x_tilts if x_tilts is not None else 0.0, device),
+            self.tilt_angles.shape,
+        ).clone()
         # Per-tilt scale of the specimen's projection about the stage origin
         # (e.g. specimen expansion); z is not scaled. Defaults to 1.
         self.scales = _as_tensor(scales, device)
-        # sample -> levelled-sample correction. Defaults
-        # to identity.
-        self.sample2levelled = _as_tensor(
-            sample2levelled if sample2levelled is not None else torch.eye(4), device
+        # stage -> tomogram: the one per-series transform. Defaults to identity.
+        self.stage2tomo = _as_tensor(
+            stage2tomo if stage2tomo is not None else torch.eye(4), device
         )
-        # Arbitrary levelled-sample -> tomogram transform.
-        # Defaults to identity, i.e. tomogram space == levelled sample space.
-        self.levelled2tomo = _as_tensor(
-            levelled2tomo if levelled2tomo is not None else torch.eye(4), device
-        )
-        # Sample-space deformation model: called with sample-space points
+        # Stage-space deformation model: called with stage-space points
         # (n_points, 3) in Angstroms, must return an Angstrom-space
         # correction of the same shape.
         self.local_shifts = local_shifts
@@ -182,7 +196,33 @@ class TiltSeries:
             else None
         )
         self._pixel_spacing = pixel_spacing
+        self.provenance: dict[str, Any] = copy.deepcopy(provenance or {})
         self.device = device
+
+    def __repr__(self) -> str:
+        """Number of tilts, tilt range, image metadata and provenance."""
+        n_tilts = len(self.tilt_angles)
+        if n_tilts:
+            low, high = float(self.tilt_angles.min()), float(self.tilt_angles.max())
+            angles = f"{low:.1f}..{high:.1f}"
+        else:
+            angles = "none"
+        built = {
+            key: self.provenance[key]
+            for key in ("loader", "source")
+            if self.provenance.get(key) is not None
+        }
+        version = self.provenance.get("packages", {}).get("torch-tilt-series")
+        if version is not None:
+            built["torch-tilt-series"] = version
+        if "git_commit" in self.provenance:
+            dirty = "+dirty" if self.provenance.get("git_dirty") else ""
+            built["git_commit"] = f"{self.provenance['git_commit'][:12]}{dirty}"
+        return (
+            f"TiltSeries(n_tilts={n_tilts}, tilt_angles={angles}, "
+            f"pixel_spacing={self._pixel_spacing}, image_path={self.image_path}, "
+            f"provenance={built})"
+        )
 
     @property
     def pixel_spacing(self) -> float:
@@ -202,8 +242,8 @@ class TiltSeries:
     def copy(self) -> "TiltSeries":
         """A new TiltSeries with detached, cloned tensors.
 
-        Geometry tensors and image_indices are cloned, so changing the copy in
-        place leaves this series untouched. The local_shifts and
+        Geometry tensors, image_indices and provenance are copied, so changing
+        the copy in place leaves this series untouched. The local_shifts and
         local_shifts_2d models are shared, not copied.
         """
         return TiltSeries(
@@ -212,8 +252,7 @@ class TiltSeries:
             sample_translations=self.sample_translations.detach().clone(),
             x_tilts=self.x_tilts.detach().clone(),
             scales=self.scales.detach().clone(),
-            sample2levelled=self.sample2levelled.detach().clone(),
-            levelled2tomo=self.levelled2tomo.detach().clone(),
+            stage2tomo=self.stage2tomo.detach().clone(),
             local_shifts=self.local_shifts,
             local_shifts_2d=self.local_shifts_2d,
             image_path=self.image_path,
@@ -221,42 +260,37 @@ class TiltSeries:
                 self.image_indices.clone() if self.image_indices is not None else None
             ),
             pixel_spacing=self._pixel_spacing,
+            provenance=self.provenance,
             device=self.device,
         )
 
     @property
-    def levelled2sample(self) -> torch.Tensor:
-        """Inverse of sample2levelled: levelled sample space -> sample space."""
-        return torch.linalg.inv(self.sample2levelled)
+    def tomo2stage(self) -> torch.Tensor:
+        """Inverse of stage2tomo: tomogram space -> stage space.
+
+        Setting it stores its inverse in `stage2tomo`.
+        """
+        return torch.linalg.inv(self.stage2tomo)
+
+    @tomo2stage.setter
+    def tomo2stage(self, value: torch.Tensor) -> None:
+        self.stage2tomo = torch.linalg.inv(_as_tensor(value, self.device))
 
     @property
-    def tomo2levelled(self) -> torch.Tensor:
-        """Inverse of levelled2tomo: tomogram space -> levelled sample space."""
-        return torch.linalg.inv(self.levelled2tomo)
+    def stage2scope(self) -> torch.Tensor:
+        """Rotation from stage space to microscope space, per tilt.
 
-    @property
-    def sample2tomo(self) -> torch.Tensor:
-        """Composition of sample2levelled and levelled2tomo: sample -> tomogram."""
-        return self.levelled2tomo @ self.sample2levelled
-
-    @property
-    def tomo2sample(self) -> torch.Tensor:
-        """Inverse of sample2tomo: tomogram space -> sample space."""
-        return torch.linalg.inv(self.sample2tomo)
-
-    @property
-    def sample2scope(self) -> torch.Tensor:
-        """Rotation from sample space to microscope space, per tilt."""
-        # X-axis tilt is an intrinsic property of the specimen, so it is applied
-        # to sample points first (innermost), before the per-view stage tilt.
+        `Ry(tilt_angles) @ Rx(x_tilts)`: the x-tilt is applied to stage points
+        first, then the stage tilt.
+        """
         rx = Rx(self.x_tilts, device=self.device)
         r0 = Ry(self.tilt_angles, device=self.device)
         return r0 @ rx
 
     @property
-    def scope2sample(self) -> torch.Tensor:
-        """Inverse of sample2scope: microscope space -> sample space, per tilt."""
-        return torch.linalg.inv(self.sample2scope)
+    def scope2stage(self) -> torch.Tensor:
+        """Inverse of stage2scope: microscope space -> stage space, per tilt."""
+        return torch.linalg.inv(self.stage2scope)
 
     @property
     def scope2detector(self) -> torch.Tensor:
@@ -268,7 +302,7 @@ class TiltSeries:
         projection of the stage origin, z untouched), then adds the per-view
         2D shift, in Angstroms.
 
-        Kept as a (n_tilts, 4, 4) matrix, matching `sample2scope`, even
+        Kept as a (n_tilts, 4, 4) matrix, matching `stage2scope`, even
         though only the y/x output rows are physically meaningful once
         applied to a scope-space point (z is an identity passthrough here).
         Callers wanting genuine 2D coordinates take rows `[..., [1, 2], :]`,
@@ -298,23 +332,36 @@ class TiltSeries:
 
     @property
     def projection_matrices(self) -> torch.Tensor:
-        """Matrices that project points from sample space to detector space.
+        """Matrices that project points from stage space to detector space.
 
-        projection_matrices = scope2detector @ sample2scope
+        projection_matrices = scope2detector @ stage2scope
         (T(shift) @ S(scale) @ Rz(tilt_axis_angle) @ Ry(tilt_angle) @ Rx(x_tilt))
 
-        Does not include the sample2tomo/tomo2sample step:project_points
-        applies that separately, first.
+        Does not include the tomo2stage step: project_points applies that
+        separately, first.
         """
-        return self.scope2detector @ self.sample2scope
+        return self.scope2detector @ self.stage2scope
+
+    @property
+    def image_shifts(self) -> torch.Tensor:
+        """Detector position of the tomogram origin in each tilt, `(n_tilts, 2)`.
+
+        In `(y, x)`, Angstroms, relative to the image centre, ignoring
+        `local_shifts` and `local_shifts_2d`. It is `sample_translations` plus
+        `t`, the translation of `tomo2stage` (the stage-space position of the
+        tomogram origin), taken through each tilt's rotation and scale:
+        `sample_translations_i + [S_i Rz_i Ry_i Rx_i t]_yx`. Equal to
+        `sample_translations` when `stage2tomo` has no translation.
+        """
+        return (self.projection_matrices @ self.tomo2stage)[:, 1:3, 3]
 
     def to(self, device: torch.device | str) -> None:
         """Move the geometry tensors of the tilt series to `device`, in place.
 
         Moves `tilt_angles`, `tilt_axis_angle`, `sample_translations`,
-        `x_tilts`, `sample2levelled` and `levelled2tomo`, and updates
-        `self.device`. `image_indices` stays on the CPU and the
-        `local_shifts`/`local_shifts_2d` callables are left untouched.
+        `x_tilts`, `scales` and `stage2tomo`, and updates `self.device`.
+        `image_indices` stays on the CPU and the `local_shifts`/
+        `local_shifts_2d` callables are left untouched.
 
         Parameters
         ----------
@@ -327,8 +374,7 @@ class TiltSeries:
         self.sample_translations = self.sample_translations.to(device)
         self.x_tilts = self.x_tilts.to(device)
         self.scales = self.scales.to(device)
-        self.sample2levelled = self.sample2levelled.to(device)
-        self.levelled2tomo = self.levelled2tomo.to(device)
+        self.stage2tomo = self.stage2tomo.to(device)
 
     def project_points(
         self,
@@ -338,13 +384,13 @@ class TiltSeries:
         """Project 3D points to 2D detector coordinates, both in Angstroms.
 
         - points are 3D zyx coordinates, in Angstroms, positions relative to
-          the center of tomogram space (see `sample2tomo`)
+          the center of tomogram space (see `stage2tomo`)
         - projected 2D points are in Angstroms, relative to the center of
           the detector
-        - if `self.local_shifts` is set, it is called with the sample-space
-          points (n_points, 3), in Angstroms, after tomo2sample:
+        - if `self.local_shifts` is set, it is called with the stage-space
+          points (n_points, 3), in Angstroms, after tomo2stage:
           tilt-independent, applied once, before projection (e.g. for local
-          sample deformation/warping)
+          specimen deformation/warping)
         - if `self.local_shifts_2d` is set, it is called with the projected
           points (n_points, n_tilts, 2 or 4), in Angstroms, after
           projection: per-tilt, applied once per tilt (e.g. for per-tilt
@@ -352,8 +398,8 @@ class TiltSeries:
         - output_zyxw, if True, skips dropping the z row: returns
           (n_points, n_tilts, 4) zyxw instead of (n_points,
           n_tilts, 2) yx. z here is scope-space depth (Rz leaves it
-          untouched), so this is enough to invert exactly back to sample
-          space via `scope2sample @ detector2scope`.
+          untouched), so this is enough to invert exactly back to stage
+          space via `scope2stage @ detector2scope`.
 
         Parameters
         ----------
@@ -375,9 +421,9 @@ class TiltSeries:
         """
         points_zyx = torch.as_tensor(_writable(points_zyx), device=self.device).float()
 
-        # tomogram space -> sample space (identity by default: no-op)
+        # tomogram space -> stage space (identity by default)
         points_zyxw = homogenise_coordinates(points_zyx)  # (n_points, 4)
-        points_zyxw = points_zyxw @ self.tomo2sample.T  # unbatched (4, 4), not per-tilt
+        points_zyxw = points_zyxw @ self.tomo2stage.T  # unbatched (4, 4), not per-tilt
         points_zyx = points_zyxw[..., :3]
 
         if self.local_shifts is not None:
