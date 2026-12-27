@@ -13,6 +13,9 @@ if TYPE_CHECKING:
 class OpticalParams(BaseModel):
     """Optical parameters: pixel spacing, voltage, Cs, amplitude contrast.
 
+    There is no fitting pixel size to set: images are downsampled so that Nyquist
+    sits at the high-resolution limit of the fit range, and never upsampled.
+
     Attributes
     ----------
     pixel_spacing_angstroms : float
@@ -23,9 +26,6 @@ class OpticalParams(BaseModel):
         Spherical aberration (Cs) in mm. Default 2.7.
     amplitude_contrast_fraction : float
         Amplitude contrast as a fraction (0-1). Default 0.07.
-
-    There is no fitting pixel size to set: images are downsampled so that Nyquist
-    sits at the high-resolution limit of the fit range, and never upsampled.
     """
 
     # a misspelt or removed field (e.g. target_pixel_spacing_angstroms) must not be

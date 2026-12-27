@@ -47,7 +47,7 @@ fitting = CTFFittingParams(
     defocus_grid_resolution=(1, 3, 3),
     frequency_fit_range_angstroms=(30.0, 5.0),
     defocus_range_microns=(0.5, 5.0),
-    patch_sidelength_angstroms=384.0,
+    patch_sidelength_angstroms=790.0,
 )
 mean_ps, result1d, result2d = estimate_ctf(image, optical, fitting)
 ```
