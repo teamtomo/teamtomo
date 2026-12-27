@@ -64,8 +64,10 @@ launch:
 - **Metal heap residency.** macOS evicts idle GPU heaps after about a second,
   and Mojo doesn't declare foreign (torch-owned) buffers to its command
   encoder, so a kernel pointing at an evicted heap silently reads zeros.
+  A Metal residency set holds the heaps of recent launches in place, and lets
+  them go a few seconds after the last launch that used them. Before macOS 15,
   `revive_heaps()` touches each tensor with a tiny torch op right before
-  dispatch to keep it resident.
+  dispatch instead, which does not cover a kernel that starts late.
 - **One `DeviceContext` per device.** A cached `DeviceSession` per GPU index
   holds that device's `DeviceContext`, and a launch uses the one of the device
   its tensors are on: the raw addresses and the stream handle are only valid in

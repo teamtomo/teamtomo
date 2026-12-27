@@ -21,8 +21,11 @@ Two backends:
   `gpu_address`). Metal also evicts idle GPU heaps after ~1-1.5s, and
   Mojo does not declare foreign (torch-owned) buffers to its compute encoder,
   so a kernel pointing at an evicted heap silently reads zeros and drops
-  writes. `revive_heaps` touches each tensor with a tiny torch op right
-  before dispatch to force residency.
+  writes. A Metal residency set holds the heaps of recent launches in place
+  (see `HeapResidency`). Before macOS 15, which has no residency sets,
+  `revive_heaps` touches each tensor with a tiny torch op right before
+  dispatch: that leaves a gap, as a kernel that starts late (its pipeline is
+  still compiling, or the GPU is busy) can find its heap evicted again.
 
 Patterned on gabrieldemarmiesse/causal-conv1d-mojo's ``_mps.py``.
 """
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import threading
 import time
 from functools import lru_cache
 
@@ -163,6 +167,110 @@ _REVIVE_WINDOW_S = 0.35
 _revive_stamp: dict[int, float] = {}
 
 
+# A heap that no launch used for this many ticks is let go. Ticks, not a time:
+# if the whole process is held up between a launch's preparation and its kernel,
+# only one tick passes.
+_RESIDENCY_TICK_S = 1.0
+_RESIDENCY_TICKS = 3
+
+
+def _send(
+    receiver: int | None,
+    selector: bytes,
+    *args: object,
+    argtypes: tuple = (),
+    restype: type | None = None,
+) -> int | None:
+    """Send an Obj-C message whose signature is not the one `_objc` pins."""
+    lib = _objc()
+    prototype = ctypes.CFUNCTYPE(restype, ctypes.c_void_p, ctypes.c_void_p, *argtypes)
+    result: int | None = prototype(("objc_msgSend", lib))(
+        receiver, lib.sel_registerName(selector), *args
+    )
+    return result
+
+
+class HeapResidency:
+    """Keeps the Metal heaps of recent launches resident, in one residency set.
+
+    Wiring a heap can take tens of milliseconds, so heaps stay in the set between
+    launches. The set also keeps them allocated, even after
+    ``torch.mps.empty_cache()``, so a thread drops the ones that launches stopped
+    using (see `_RESIDENCY_TICKS`); it ends when none are left.
+    """
+
+    def __init__(self, residency_set: int) -> None:
+        self._set = residency_set
+        self._idle_ticks: dict[int, int] = {}
+        self._lock = threading.Lock()  # a residency set is not thread-safe
+
+    @classmethod
+    def create(cls, buffer: int) -> HeapResidency | None:
+        """A set on the device of an ``MTLBuffer``, or None before macOS 15."""
+        lib = _objc()
+        lib.objc_getClass.restype = ctypes.c_void_p
+        lib.objc_getClass.argtypes = [ctypes.c_char_p]
+        descriptor_class = lib.objc_getClass(b"MTLResidencySetDescriptor")
+        if descriptor_class is None:
+            return None
+        pointer = ctypes.c_void_p
+        device = _send(buffer, b"device", restype=pointer)
+        descriptor = _send(descriptor_class, b"new", restype=pointer)
+        residency_set = _send(
+            device,
+            b"newResidencySetWithDescriptor:error:",
+            descriptor,
+            None,
+            argtypes=(pointer, pointer),
+            restype=pointer,
+        )
+        _send(descriptor, b"release")
+        return None if residency_set is None else cls(residency_set)
+
+    def hold(self, tensors: list[torch.Tensor]) -> None:
+        """Make the heaps of MPS tensors resident, until launches stop using them."""
+        buffers = {t.untyped_storage().data_ptr() for t in tensors}
+        # a buffer that is not part of a heap is an allocation of its own
+        allocations = {_send(b, b"heap", restype=ctypes.c_void_p) or b for b in buffers}
+        with self._lock:
+            new = allocations - self._idle_ticks.keys()
+            if new and not self._idle_ticks:
+                threading.Thread(target=self._drop_idle_heaps, daemon=True).start()
+            self._idle_ticks.update(dict.fromkeys(allocations, 0))
+            self._change(b"addAllocation:", new)
+            _send(self._set, b"requestResidency")
+
+    def _change(self, selector: bytes, allocations: set[int]) -> None:
+        for allocation in allocations:
+            _send(self._set, selector, allocation, argtypes=(ctypes.c_void_p,))
+        if allocations:
+            _send(self._set, b"commit")
+
+    def _drop_idle_heaps(self) -> None:
+        while True:
+            time.sleep(_RESIDENCY_TICK_S)
+            with self._lock:
+                for allocation in self._idle_ticks:
+                    self._idle_ticks[allocation] += 1
+                idle = {
+                    allocation
+                    for allocation, ticks in self._idle_ticks.items()
+                    if ticks >= _RESIDENCY_TICKS
+                }
+                for allocation in idle:
+                    del self._idle_ticks[allocation]
+                self._change(b"removeAllocation:", idle)
+                if not self._idle_ticks:
+                    return
+
+
+@lru_cache(maxsize=1)
+def _heap_residency() -> HeapResidency | None:
+    """The process's residency set (Metal has one device), None before macOS 15."""
+    buffer = torch.zeros(1, device="mps")
+    return HeapResidency.create(buffer.untyped_storage().data_ptr())
+
+
 def revive_heaps(*tensors: torch.Tensor | None) -> None:
     """Keep each MPS tensor's ``MTLHeap`` resident for the coming dispatch.
 
@@ -199,14 +307,19 @@ def revive_heaps(*tensors: torch.Tensor | None) -> None:
 def pre_launch_sync(device: torch.device, *tensors: torch.Tensor | None) -> None:
     """Make ``tensors`` safe for a Mojo kernel to read/write before the launch.
 
-    Metal: revive each tensor's heap (else Mojo may read an evicted heap as
-    zeros) and flush torch's command queue so pending torch writes land first.
+    Metal: hold each tensor's heap resident (else Mojo may read an evicted heap
+    as zeros) and flush torch's command queue so pending torch writes land first.
     CUDA: nothing to do -- the kernel is enqueued on torch's own stream (see
     ``stream_address``), so it is already ordered after prior torch ops and
     before later ones; no full device sync is needed.
     """
     if device.type == "mps":
-        revive_heaps(*tensors)
+        live = [t for t in tensors if t is not None and t.numel() > 0]
+        residency = _heap_residency()
+        if residency is None:
+            revive_heaps(*live)
+        elif live:
+            residency.hold(live)
         torch.mps.synchronize()
 
 
