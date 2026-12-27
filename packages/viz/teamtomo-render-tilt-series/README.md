@@ -16,7 +16,7 @@ frames = render_tilt_series(
     soft_light(surface),
     positions,  # (n, 3) zyx, in Angstroms from the tomogram's centre
     rotations,  # (n, 3, 3), from the map to the tomogram
-    tilt_series.projection_matrices @ tilt_series.tomo2sample,  # torch_tilt_series
+    tilt_series.projection_matrices @ tilt_series.tomo2stage,  # torch_tilt_series
     tilt_series.tilt_axis_angle,
     pixel_spacing=pixel_spacing,  # of the images
     voxel_spacing=voxel_spacing,  # of the map
@@ -43,7 +43,7 @@ from teamtomo_render_tilt_series import render_tilt_images
 pictures = render_tilt_images(
     surface,
     soft_light(surface),
-    tilt_series.projection_matrices @ tilt_series.tomo2sample,
+    tilt_series.projection_matrices @ tilt_series.tomo2stage,
     rotation=rotation,  # 3x3, from the map to the tomogram
     size=256,  # side of the crops, in pixels
     scale=voxel_spacing / pixel_spacing,

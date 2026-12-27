@@ -38,7 +38,7 @@ def render_tilt_images(
     projection_matrices : torch.Tensor
         `(t, 3, 3)` or `(t, 4, 4)` matrices from the tomogram to the detector, acting on
         zyx column vectors, such as `TiltSeries.projection_matrices @
-        TiltSeries.tomo2sample` of `torch_tilt_series`. Their translations are not used:
+        TiltSeries.tomo2stage` of `torch_tilt_series`. Their translations are not used:
         the particle is always in the middle.
     rotation : torch.Tensor, optional
         `(3, 3)` orientation of the particle: the matrix from the map to the tomogram.
