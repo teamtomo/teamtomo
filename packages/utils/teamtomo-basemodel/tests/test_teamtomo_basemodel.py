@@ -20,6 +20,7 @@ class Optics(BaseModelTeamTomo):
 class Micrograph(BaseModelTeamTomo):
     name: str
     shape: list[int]
+    pixel_size: tuple[float, float]
     optics: Optics
     image: ExcludedTensor
     mask: ExcludedNumpyArray
@@ -31,6 +32,7 @@ def micrograph():
     return Micrograph(
         name="Tomographie_é",
         shape=[4, 6],
+        pixel_size=(1.5, 1.25),
         optics=Optics(voltage_kv=300.0, beam_tilt_mrad=[0.1, -0.2]),
         image=torch.ones(4, 6),
         mask=np.ones((4, 6)),
@@ -41,6 +43,7 @@ def micrograph():
 SAVED = {
     "name": "Tomographie_é",
     "shape": [4, 6],
+    "pixel_size": (1.5, 1.25),
     "optics": {"voltage_kv": 300.0, "beam_tilt_mrad": [0.1, -0.2]},
 }
 
