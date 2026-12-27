@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -54,6 +54,7 @@ members = [
     "torch-transform-image",
     "torch-tsa-fiducial-tracking",
     "torch-tsa-fit-to-tracks",
+    "torch-tsa-minimize-learned-misalignment",
     "torch-tsa-projection-matching",
 ]
 overrides = [{ name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" }]
@@ -986,6 +987,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/50/79/66800aadf48771f6b62f7eb014e352e5d06856655206165d775e675a02c9/exceptiongroup-1.3.1.tar.gz", hash = "sha256:8b412432c6055b0b7d14c310000ae93352ed6754f70fa8f7c34141f91c4e3219", size = 30371, upload-time = "2025-11-21T23:01:54.787Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8a/0e/97c33bf5009bdbac74fd2beace167cab3f978feb69cc36f1ef79360d6c4e/exceptiongroup-1.3.1-py3-none-any.whl", hash = "sha256:a7a39a3bd276781e98394987d3a5701d0c4edffb633bb7a5144577f82c773598", size = 16740, upload-time = "2025-11-21T23:01:53.443Z" },
+]
+
+[[package]]
+name = "execnet"
+version = "2.1.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/89/780e11f9588d9e7128a3f87788354c7946a9cbb1401ad38a48c4db9a4f07/execnet-2.1.2.tar.gz", hash = "sha256:63d83bfdd9a23e35b9c6a3261412324f964c2ec8dcd8d3c6916ee9373e0befcd", size = 166622, upload-time = "2025-11-12T09:56:37.75Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ab/84/02fc1827e8cdded4aa65baef11296a9bbe595c474f0d6d758af082d849fd/execnet-2.1.2-py3-none-any.whl", hash = "sha256:67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec", size = 40708, upload-time = "2025-11-12T09:56:36.333Z" },
 ]
 
 [[package]]
@@ -3557,6 +3567,20 @@ wheels = [
 ]
 
 [[package]]
+name = "pytest-xdist"
+version = "3.9.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "execnet" },
+    { name = "pluggy" },
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c4/b3/4ffa3bf16345aa32a161d0cc68de837fb9a01824e37d855d6bedbe5ee57c/pytest_xdist-3.9.0.tar.gz", hash = "sha256:be6fc4abb8221993f209b7b10ff02a00c98c42b14cf891b917bd56910ac2d1c8", size = 95780, upload-time = "2026-12-11T10:54:03.92Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/65/9e/9993bf7c539a34201a31328348358bab41816f938a448eb59f25b31a2f73/pytest_xdist-3.9.0-py3-none-any.whl", hash = "sha256:e382b84c0dbd00d6183b03ca2e10a1f39778e0fadc9f36a50096417bbb577186", size = 48406, upload-time = "2026-12-11T10:54:02.553Z" },
+]
+
+[[package]]
 name = "python-dateutil"
 version = "2.9.0.post0"
 source = { registry = "https://pypi.org/simple" }
@@ -4124,6 +4148,7 @@ dependencies = [
     { name = "torch-transform-image" },
     { name = "torch-tsa-fiducial-tracking" },
     { name = "torch-tsa-fit-to-tracks" },
+    { name = "torch-tsa-minimize-learned-misalignment" },
     { name = "torch-tsa-projection-matching" },
 ]
 
@@ -4135,6 +4160,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "pytest-xdist" },
     { name = "rich" },
     { name = "ruff" },
     { name = "scipy" },
@@ -4154,6 +4180,7 @@ examples = [
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "pytest-xdist" },
     { name = "scipy" },
     { name = "ttsim3d" },
     { name = "urllib3" },
@@ -4206,6 +4233,7 @@ requires-dist = [
     { name = "torch-transform-image", editable = "packages/primitives/torch-transform-image" },
     { name = "torch-tsa-fiducial-tracking", editable = "packages/algorithms/torch-tsa-fiducial-tracking" },
     { name = "torch-tsa-fit-to-tracks", editable = "packages/algorithms/torch-tsa-fit-to-tracks" },
+    { name = "torch-tsa-minimize-learned-misalignment", editable = "packages/algorithms/torch-tsa-minimize-learned-misalignment" },
     { name = "torch-tsa-projection-matching", editable = "packages/algorithms/torch-tsa-projection-matching" },
 ]
 
@@ -4217,6 +4245,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "pytest-xdist" },
     { name = "rich" },
     { name = "ruff" },
     { name = "scipy" },
@@ -4236,6 +4265,7 @@ examples = [
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "pytest-xdist" },
     { name = "scipy" },
     { name = "ttsim3d", specifier = ">=0.4.2" },
     { name = "urllib3" },
@@ -5345,7 +5375,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "einops" },
     { name = "ipython" },
     { name = "matplotlib" },
     { name = "mypy" },
@@ -5359,11 +5388,9 @@ dev = [
     { name = "scipy" },
     { name = "teamtomo-mojo-utils" },
     { name = "torch-fourier-shell-correlation" },
-    { name = "torch-image-interpolation" },
     { name = "ttsim3d" },
 ]
 test = [
-    { name = "einops" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "pytest" },
@@ -5371,7 +5398,6 @@ test = [
     { name = "scipy" },
     { name = "teamtomo-mojo-utils" },
     { name = "torch-fourier-shell-correlation" },
-    { name = "torch-image-interpolation" },
     { name = "ttsim3d" },
 ]
 
@@ -5387,7 +5413,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "einops" },
     { name = "ipython" },
     { name = "matplotlib" },
     { name = "mypy" },
@@ -5401,11 +5426,9 @@ dev = [
     { name = "scipy" },
     { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
-    { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
     { name = "ttsim3d" },
 ]
 test = [
-    { name = "einops" },
     { name = "matplotlib" },
     { name = "numpy", specifier = ">=2.3" },
     { name = "pytest" },
@@ -5413,7 +5436,6 @@ test = [
     { name = "scipy" },
     { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
-    { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
     { name = "ttsim3d" },
 ]
 
@@ -5940,6 +5962,8 @@ dependencies = [
     { name = "torch-ctf" },
     { name = "torch-fourier-filter" },
     { name = "torch-grid-utils" },
+    { name = "torch-image-interpolation" },
+    { name = "torch-scattering" },
     { name = "torch-transform-image" },
 ]
 
@@ -5994,7 +6018,6 @@ test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-calculate-electrostatic-potential" },
-    { name = "torch-scattering" },
 ]
 
 [package.metadata]
@@ -6006,6 +6029,8 @@ requires-dist = [
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+    { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
+    { name = "torch-scattering", editable = "packages/primitives/torch-scattering" },
     { name = "torch-transform-image", editable = "packages/primitives/torch-transform-image" },
 ]
 
@@ -6060,7 +6085,6 @@ test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
-    { name = "torch-scattering", editable = "packages/primitives/torch-scattering" },
 ]
 
 [[package]]
@@ -6494,6 +6518,64 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "rich" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[[package]]
+name = "torch-tsa-minimize-learned-misalignment"
+source = { editable = "packages/algorithms/torch-tsa-minimize-learned-misalignment" }
+dependencies = [
+    { name = "einops" },
+    { name = "numpy" },
+    { name = "torch" },
+    { name = "torch-cubic-spline-grids" },
+    { name = "torch-estimate-tomogram-misalignment" },
+    { name = "torch-fourier-filter" },
+    { name = "torch-reconstruct-tomogram" },
+    { name = "torch-tilt-series" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "einops" },
+    { name = "numpy", specifier = ">=2.3" },
+    { name = "torch" },
+    { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
+    { name = "torch-estimate-tomogram-misalignment", editable = "packages/algorithms/torch-estimate-tomogram-misalignment" },
+    { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
+    { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
+    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
 ]
 test = [
     { name = "pytest" },

@@ -43,7 +43,51 @@ class _ConvBlock(nn.Module):
         self.norm = nn.GroupNorm(N_GROUPS, c_out)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return F.silu(self.norm(self.conv(x)))
+        if x.device.type == "mps":
+            y = conv3d_as_conv2d(
+                x, self.conv.weight, self.conv.bias, self.conv.stride[0]
+            )
+        else:
+            y = self.conv(x)
+        return F.silu(self.norm(y))
+
+
+def conv3d_as_conv2d(
+    x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor | None, stride: int
+) -> torch.Tensor:
+    """``conv3d(x, weight, bias, stride, padding=1)`` for a 3x3x3 kernel, via conv2d.
+
+    Each output slice is a 2D convolution over a stack of three input slices, so
+    the whole convolution is one conv2d with the depth axis folded into channels.
+
+    This path exists only because conv3d is slow on MPS: about 3x slower than
+    this, mostly in its backward pass (torch 2.10). A full loss evaluation at
+    10 Å goes from 13 s to 6.9 s. CPU and CUDA use ``nn.Conv3d``.
+
+    TODO: remove once conv3d on MPS is as fast as this.
+
+    Parameters
+    ----------
+    x: torch.Tensor
+        ``(n, c_in, d, h, w)`` input.
+    weight: torch.Tensor
+        ``(c_out, c_in, 3, 3, 3)`` kernel.
+    bias: torch.Tensor | None
+        ``(c_out,)`` bias.
+    stride: int
+        Stride along every axis.
+
+    Returns
+    -------
+    y: torch.Tensor
+        ``(n, c_out, d', h', w')`` output, as conv3d with padding 1 gives.
+    """
+    d = x.shape[2]
+    slices = F.pad(x, (0, 0, 0, 0, 1, 1)).transpose(1, 2)  # n, d + 2, c, h, w
+    windows = torch.cat([slices[:, k : k + d : stride] for k in range(3)], dim=2)
+    kernel = weight.transpose(1, 2).flatten(1, 2)  # c_out, 3 c_in, 3, 3
+    y = F.conv2d(windows.flatten(0, 1), kernel, bias, stride, 1)
+    return y.unflatten(0, (x.shape[0], -1)).transpose(1, 2)
 
 
 class MisalignmentScorer(nn.Module):

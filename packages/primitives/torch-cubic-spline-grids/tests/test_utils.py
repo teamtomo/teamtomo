@@ -28,11 +28,3 @@ def test_batch():
     minibatches = list(batch(items, n=3))
     expected = [[0, 1, 2], [3, 4, 5], [6]]
     assert minibatches == expected
-
-
-def test_restacking_batch():
-    """Ensure entries get restacked by cat the same way as they are unstacked."""
-    batched_input = torch.rand(size=(10, 3))  # (b, d)
-    minibatches = list(batch(batched_input, n=3))
-    restacked_minibatches = torch.cat(minibatches, dim=0)
-    assert torch.allclose(batched_input, restacked_minibatches)

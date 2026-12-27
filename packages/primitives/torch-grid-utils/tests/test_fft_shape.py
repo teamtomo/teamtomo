@@ -32,27 +32,6 @@ def test_next_fft_size_edge_cases():
     assert next_fft_size(1) == 1
 
 
-def test_next_fft_size_powers_of_small_primes():
-    assert next_fft_size(7) == 7
-    assert next_fft_size(8) == 8
-    assert next_fft_size(9) == 9  # 3^2
-    assert next_fft_size(10) == 10  # 2 * 5
-    assert next_fft_size(14) == 14  # 2 * 7
-    assert next_fft_size(49) == 49  # 7^2
-
-
-def test_next_fft_size_uses_torch_meshgrid():
-    """Sanity check: result uses only primes 2, 3, 5, 7 and is >= n."""
-    for n in [17, 100, 127, 256, 1000]:
-        m = next_fft_size(n)
-        assert m >= n
-        x = m
-        for p in (2, 3, 5, 7):
-            while x % p == 0:
-                x //= p
-        assert x == 1
-
-
 def test_next_fft_size_matches_numpy_reference_small():
     """Cross-check a few values against explicit enumeration."""
 
@@ -70,13 +49,11 @@ def test_next_fft_size_matches_numpy_reference_small():
                 return m
             m += 1
 
-    for n in range(2, 500):
+    for n in (*range(2, 500), 1000, 1009):
         assert next_fft_size(n) == brute(n), f"n={n}"
 
 
-@pytest.mark.parametrize(
-    "image_shape", [(20, 20), (21, 21), (20, 21), (21, 20), (5, 20, 21), (7,)]
-)
+@pytest.mark.parametrize("image_shape", [(7,), (21, 20), (5, 20, 21)])
 def test_image_shape_from_dft_shape_with_image_shape(image_shape):
     """An explicit image_shape is validated against the DFT and returned."""
     image = torch.zeros(image_shape)

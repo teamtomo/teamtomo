@@ -8,8 +8,9 @@
 #   * does the resulting wheel install?
 #
 # A project that 404s on PyPI has never been published, and its first upload fails
-# with a 403 unless a pending publisher was registered on PyPI beforehand.
-# `skip-existing: true` does not mask a 403. That is the failure this exists to catch.
+# with a 400 unless a pending publisher was registered on PyPI beforehand. Only one
+# can be pending at a time (pypi/warehouse#16920); see notes/release-instructions.md.
+# `skip-existing: true` does not mask that error. That is the failure this exists to catch.
 #
 # Dispatch-only by design: it builds every package, so it is too heavy for every PR.
 
@@ -22,6 +23,11 @@ on:
         description: 'Target version, without a leading v (e.g. 0.6.0rc1)'
         required: true
         type: string
+      new_packages_registered:
+        description: 'New packages are being bootstrapped through pending publishers'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,7 +40,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Same checks scripts/coordinated_release.sh runs locally, minus the ones that
       # only make sense on a maintainer's clone.
-      - run: python3 .github/scripts/release_preflight.py "${{ inputs.version }}" --no-git
+      - run: |
+          python3 .github/scripts/release_preflight.py "$VERSION" --no-git \
+            ${{ inputs.new_packages_registered && '--new-packages-registered' || '' }}
+        env:
+          VERSION: ${{ inputs.version }}
 
   discover:
     name: Discover packages

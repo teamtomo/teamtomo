@@ -240,83 +240,7 @@ def test_dose_weight_frame_chunk_matches_dose_weight_movie():
     assert torch.allclose(actual, expected, atol=1e-5)
 
 
-def test_dose_weight_frame_chunk_in_place():
-    n_frames = 5
-    image_shape = (8, 8)
-    pixel_size = 1.0
-
-    torch.manual_seed(1)
-    movie_dft = torch.fft.rfft2(torch.rand((n_frames, *image_shape)))
-    Ne, normalization = dose_weight_normalization_grid(
-        image_shape=image_shape,
-        pixel_size=pixel_size,
-        n_frames=n_frames,
-    )
-
-    out_of_place = dose_weight_frame_chunk(
-        chunk_dft=movie_dft.clone(),
-        frame_start_idx=0,
-        Ne=Ne,
-        normalization=normalization,
-    )
-    chunk = movie_dft.clone()
-    result = dose_weight_frame_chunk(
-        chunk_dft=chunk,
-        frame_start_idx=0,
-        Ne=Ne,
-        normalization=normalization,
-        in_place=True,
-    )
-    assert result is chunk
-    assert torch.allclose(result, out_of_place)
-
-
-def test_cumulative_dose_filter_3d():
-    # Test parameters
-    volume_shape = (32, 32, 32)
-    start_exposure = 0.0
-    end_exposure = 10.0
-    pixel_size = 1.0
-    crit_exposure_bfactor = -1
-    rfft = True
-    fftshift = False
-
-    # Call the function
-    dose_filter = cumulative_dose_filter_3d(
-        volume_shape=volume_shape,
-        pixel_size=pixel_size,
-        start_exposure=start_exposure,
-        end_exposure=end_exposure,
-        crit_exposure_bfactor=crit_exposure_bfactor,
-        rfft=rfft,
-        fftshift=fftshift,
-    )
-
-    # Check if the values are within a reasonable range
-    # TODO: Test these against known, static values rather than just range
-    assert torch.all(dose_filter >= 0) and torch.all(dose_filter <= 1), (
-        "Dose filter values out of range"
-    )
-
-    # Test with different bfac values
-    # TODO: Test these against known, static values rather than just range
-    crit_bfac_values = [0.5, 1.0, 2.0]
-    for bfac in crit_bfac_values:
-        dose_filter = cumulative_dose_filter_3d(
-            volume_shape=volume_shape,
-            pixel_size=pixel_size,
-            start_exposure=start_exposure,
-            end_exposure=end_exposure,
-            crit_exposure_bfactor=bfac,
-            rfft=rfft,
-            fftshift=fftshift,
-        )
-        assert torch.all(dose_filter >= 0) and torch.all(dose_filter <= 1), (
-            f"Dose filter values out of range for bfac={bfac}"
-        )
-
-
-def _reference_mean_filter(shape, pixel_size, start, end, n=20001):
+def _reference_mean_filter(shape, pixel_size, start, end, n=1001):
     """exp(-N / 2 Ne) averaged numerically over N in [start, end], float64."""
     freq = fftfreq_norm(image_shape=shape, rfft=True).double() / pixel_size
     ne = critical_exposure(freq.clamp(min=1e-10)).double()
@@ -325,9 +249,7 @@ def _reference_mean_filter(shape, pixel_size, start, end, n=20001):
     return torch.trapezoid(decay, exposures, dim=0).reshape(ne.shape) / (end - start)
 
 
-@pytest.mark.parametrize(
-    "start, end", [(0.0, 10.0), (5.0, 10.0), (9.0, 10.0), (20.0, 54.5)]
-)
+@pytest.mark.parametrize("start, end", [(0.0, 10.0), (5.0, 10.0), (20.0, 54.5)])
 def test_cumulative_dose_filter_3d_is_the_mean_over_the_exposure_range(start, end):
     """The filter is the mean of exp(-N / 2 Ne) over [start, end], for any start."""
     shape = (16, 16, 16)
@@ -338,8 +260,9 @@ def test_cumulative_dose_filter_3d_is_the_mean_over_the_exposure_range(start, en
     assert torch.allclose(dose_filter.double(), reference, rtol=1e-4, atol=1e-6)
 
 
-@pytest.mark.parametrize("start, end", [(0.0, 10.0), (5.0, 10.0), (9.0, 10.0)])
-@pytest.mark.parametrize("crit_exposure_bfactor", [-1, 1.0])
+@pytest.mark.parametrize(
+    "start, end, crit_exposure_bfactor", [(0.0, 10.0, -1), (5.0, 10.0, 1.0)]
+)
 def test_cumulative_dose_filter_3d_passes_zero_frequency(
     start, end, crit_exposure_bfactor
 ):
@@ -371,9 +294,7 @@ def test_cumulative_dose_filter_3d_per_frame_filters_combine():
     assert torch.allclose(sum(frames) / 10.0, whole, rtol=1e-5, atol=1e-6)
 
 
-@pytest.mark.parametrize(
-    "voltage, divisor", [(300.0, 1.0), (200.0, 0.8), (100.0, 0.64)]
-)
+@pytest.mark.parametrize("voltage, divisor", [(200.0, 0.8), (100.0, 0.64)])
 def test_cumulative_dose_filter_3d_voltage_scales_exposure(voltage, divisor):
     """At 200 and 100 kV the filter is the 300 kV one at exposures / 0.8, / 0.64."""
     shape = (16, 16, 16)

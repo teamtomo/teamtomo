@@ -65,7 +65,6 @@ def test_central_slab():
 def test_resample_no_op_within_tolerance():
     x = torch.randn(10, 12, 14)
     y, scale = resample_to_model_spacing(x, 10.04)
-    assert y is not x or True
     torch.testing.assert_close(y, x)
     assert scale == (1.0, 1.0, 1.0)
 

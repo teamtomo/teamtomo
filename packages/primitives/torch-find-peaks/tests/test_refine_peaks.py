@@ -40,15 +40,15 @@ def test_refine_peaks_3d_basic():
     """Test basic functionality of 3D Gaussian fitting."""
     # Create test peaks with parameters [amplitude, z, y, x, sigma_z, sigma_y, sigma_x]
     peaks = torch.tensor(
-        [[4, 47, 50, 49, 5, 5, 5], [1, 32, 30, 28, 2, 2, 2]], dtype=torch.float32
+        [[4, 35, 38, 37, 5, 5, 5], [1, 14, 12, 10, 2, 2, 2]], dtype=torch.float32
     )
-    data = create_test_volume(size=100, peaks=peaks, noise_level=0.05)
+    data = create_test_volume(size=56, peaks=peaks, noise_level=0.05)
 
     # Fit Gaussians to the peaks
     # peak_coords in [z, y, x] order
     fitted_params = refine_peaks_3d(
         data,
-        peak_coords=torch.tensor([[45, 49, 53], [28, 32, 30]], dtype=torch.float32),
+        peak_coords=torch.tensor([[33, 37, 41], [10, 14, 12]], dtype=torch.float32),
         boxsize=20,
         max_iterations=500,
         learning_rate=0.05,
@@ -62,15 +62,14 @@ def test_refine_peaks_3d_basic():
     assert torch.allclose(fitted_params[1], peaks[1], atol=1e-1)
 
 
-@pytest.mark.parametrize("boxsize", [20, 21])
-def test_refine_peaks_2d_odd_and_even_boxsize(boxsize):
+def test_refine_peaks_2d_odd_boxsize():
     """Odd boxes centre the crop at boxsize // 2 like even ones."""
     peaks = torch.tensor([[4, 49.3, 52.6, 3, 3]], dtype=torch.float32)
     data = create_test_image(size=100, peaks=peaks, noise_level=0.0)
     fitted = refine_peaks_2d(
         data,
         peak_coords=torch.tensor([[48.0, 51.0]]),
-        boxsize=boxsize,
+        boxsize=21,
         max_iterations=500,
         learning_rate=0.05,
         tolerance=1e-10,
@@ -78,15 +77,14 @@ def test_refine_peaks_2d_odd_and_even_boxsize(boxsize):
     torch.testing.assert_close(fitted[0, 1:3], peaks[0, 1:3], atol=0.05, rtol=0)
 
 
-@pytest.mark.parametrize("boxsize", [20, 21])
-def test_refine_peaks_3d_odd_and_even_boxsize(boxsize):
+def test_refine_peaks_3d_odd_boxsize():
     """3D refinement accepts odd boxes and recovers sub-voxel peak positions."""
-    peaks = torch.tensor([[4, 47.4, 50.7, 49.2, 3, 3, 3]], dtype=torch.float32)
-    data = create_test_volume(size=100, peaks=peaks, noise_level=0.0)
+    peaks = torch.tensor([[4, 23.4, 26.7, 25.2, 3, 3, 3]], dtype=torch.float32)
+    data = create_test_volume(size=48, peaks=peaks, noise_level=0.0)
     fitted = refine_peaks_3d(
         data,
-        peak_coords=torch.tensor([[46.0, 51.0, 50.0]]),
-        boxsize=boxsize,
+        peak_coords=torch.tensor([[22.0, 27.0, 26.0]]),
+        boxsize=21,
         max_iterations=500,
         learning_rate=0.05,
         tolerance=1e-10,
@@ -128,7 +126,11 @@ def test_refine_peaks_2d_sigmas_are_yx(device):
     )
     torch.testing.assert_close(fitted[0, 3:].cpu(), peaks[0, 3:], atol=0.1, rtol=0)
     df = refine_peaks_2d(
-        data.cpu(), peak_coords=peaks[:, 1:3], boxsize=24, return_as="dataframe"
+        data.cpu(),
+        peak_coords=peaks[:, 1:3],
+        boxsize=24,
+        max_iterations=1,
+        return_as="dataframe",
     )
     assert list(df.columns) == ["amplitude", "y", "x", "sigma_y", "sigma_x"]
 
@@ -136,11 +138,11 @@ def test_refine_peaks_2d_sigmas_are_yx(device):
 @pytest.mark.parametrize("device", DEVICES)
 def test_refine_peaks_3d_sigmas_are_zyx(device):
     """An anisotropic peak: the sigmas come back in the coordinates' zyx order."""
-    peaks = torch.tensor([[4, 47.0, 50.0, 49.0, 2.0, 3.0, 4.0]])  # z, y, x sigmas
-    data = create_test_volume(size=100, peaks=peaks, noise_level=0.0).to(device)
+    peaks = torch.tensor([[4, 23.0, 26.0, 25.0, 2.0, 3.0, 4.0]])  # z, y, x sigmas
+    data = create_test_volume(size=48, peaks=peaks, noise_level=0.0).to(device)
     fitted = refine_peaks_3d(
         data,
-        peak_coords=torch.tensor([[47.0, 50.0, 49.0]], device=device),
+        peak_coords=torch.tensor([[23.0, 26.0, 25.0]], device=device),
         boxsize=24,
         max_iterations=1000,
         learning_rate=0.05,
@@ -182,8 +184,9 @@ def _fit_with_autograd(boxes, params, max_iterations, learning_rate, tolerance):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("steps_per_check", [None, 1, 7])
-@pytest.mark.parametrize("tolerance", [0.0, 1e-3])
+@pytest.mark.parametrize(
+    ("tolerance", "steps_per_check"), [(0.0, None), (1e-3, None), (1e-3, 7)]
+)
 @pytest.mark.parametrize("ndim", [2, 3])
 def test_fit_gaussians_matches_autograd(ndim, tolerance, steps_per_check, device):
     """The fit and its stopping step match autograd, however often it is checked."""

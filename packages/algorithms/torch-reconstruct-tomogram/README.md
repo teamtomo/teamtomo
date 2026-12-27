@@ -37,6 +37,17 @@ pip install torch-tilt-series[io]
 
 See the [`examples/`](examples/) folder for scripts showing how to load a tilt series, reconstruct subvolumes and tomograms, and save the result.
 
+## Changed in 0.8.0
+
+- Requires `torch-fourier-slice>=0.8.0`.
+- The gridding correction is the separable trilinear one,
+  `sinc²(kz)·sinc²(ky)·sinc²(kx)`, which matches the insertion's interpolation,
+  instead of `sinc²(|k|)`. Results change by up to 3%, towards the corners of
+  each subvolume, and are the same along the axes.
+- `reconstruct_subvolume` and `reconstruct_tomogram` take a keyword-only
+  `gridding_correction` option (default `True`). Turn it off for networks
+  trained on uncorrected subvolumes, such as MissAlignment's.
+
 ## Changed in 0.7.0
 
 - Requires `torch-fourier-slice>=0.7.0`.

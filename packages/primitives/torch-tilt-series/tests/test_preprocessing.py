@@ -3,13 +3,6 @@ import torch
 from torch_tilt_series.preprocessing import preprocess_tilt_series_images
 
 
-def test_preprocess_tilt_series_images_shape_preserved():
-    torch.manual_seed(0)
-    images = torch.rand(3, 64, 64) * 10 + 5
-    result = preprocess_tilt_series_images(images, low=0.05, bandpass_padding=16)
-    assert result.shape == images.shape
-
-
 def test_preprocess_tilt_series_images_bandpass_padding_is_clamped_to_image_size():
     torch.manual_seed(0)
     images = torch.rand(2, 32, 32) * 10 + 5
@@ -23,6 +16,7 @@ def test_preprocess_tilt_series_images_normalizes_by_default():
     torch.manual_seed(0)
     images = torch.rand(2, 64, 64) * 10 + 5
     result = preprocess_tilt_series_images(images, low=0.05, bandpass_padding=16)
+    assert result.shape == images.shape
     h, w = result.shape[-2:]
     crop = result[..., int(0.375 * h) : int(0.625 * h), int(0.375 * w) : int(0.625 * w)]
     assert torch.allclose(crop.mean(dim=(-2, -1)), torch.zeros(2), atol=1e-4)

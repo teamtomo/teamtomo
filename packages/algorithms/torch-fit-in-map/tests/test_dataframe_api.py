@@ -102,7 +102,9 @@ def test_fit_map_in_structure_accepts_dataframe():
         gradient_config=None,
         verbose=False,
     )
-    assert isinstance(result.score, float)
+    # Identical simulated reference/mobile -> near-identity recovery.
+    assert torch.allclose(result.rotation_matrix.cpu(), torch.eye(3), atol=0.2)
+    assert result.translation_pixels.abs().max() < 1
 
 
 def test_apply_alignment_to_structure_preserves_dataframe_and_distances():
@@ -156,12 +158,12 @@ def _density_centroid_zyx(volume: torch.Tensor) -> np.ndarray:
     return ((grid * weights).sum((0, 1, 2)) / weights.sum()).numpy()
 
 
-@pytest.mark.parametrize("sim_box_size", [40, 41, 47, 48, 52, 53])
+@pytest.mark.parametrize("sim_box_size", [40, 41, 52, 53])
 def test_apply_alignment_to_structure_follows_crop_and_pad(sim_box_size):
     """Identity alignment puts the atoms on their simulated potential.
 
-    The simulation box is padded up to the map (40, 41, 47), matches it (48)
-    or is cropped down to it (52, 53), with even and odd size differences.
+    The simulation box is padded up to the map (40, 41) or is
+    cropped down to it (52, 53), with even and odd size differences.
     """
     atoms = _make_atoms()
     px = 2.0

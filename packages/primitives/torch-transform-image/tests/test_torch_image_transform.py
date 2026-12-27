@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 import torch
 from torch_affine_utils.transforms_2d import T as T_2d, S as S_2d
@@ -174,24 +175,14 @@ def test_shift_rotate_image_3d():
     assert result[14, 7, 14] == 0
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
-def test_rotate_then_shift_image_3d_cuda_device():
-    image = torch.zeros((28, 28, 28), dtype=torch.float32, device="cuda")
-    image[14, 7, 14] = 1
-
-    result = rotate_then_shift_image_3d(
-        image=image,
-        rotate_zyx=[0, 30, 0],
-        shift_zyx=[0, 0, 0],
-        interpolation="trilinear",
-    )
-    assert result.device.type == "cuda"
-    assert result.shape == image.shape
-    assert torch.isfinite(result).all()
-
-
 DEVICES = [
     "cpu",
+    pytest.param(
+        "cuda",
+        marks=pytest.mark.skipif(
+            not torch.cuda.is_available(), reason="no CUDA device"
+        ),
+    ),
     pytest.param(
         "mps",
         marks=pytest.mark.skipif(
@@ -227,3 +218,88 @@ def test_affine_transform_image_3d_matrices_are_zyx(device):
     assert torch.nonzero(result).tolist() == [[8, 2, 4]]
     with pytest.raises(TypeError):
         affine_transform_image_3d(image, M, interpolation="nearest", zyx_matrices=True)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_rotate_then_shift_image_3d_runs_on_the_image_device(device):
+    image = torch.zeros((28, 28, 28))
+    image[14, 7, 14] = 1
+    image[14, 14, 20] = 2
+    kwargs = {"rotate_zyx": [0, 30, 0], "shift_zyx": [0, 0, 1]}
+    result = rotate_then_shift_image_3d(image=image.to(device), **kwargs)
+    assert result.device.type == device
+    expected = rotate_then_shift_image_3d(image=image, **kwargs)
+    assert torch.allclose(result.cpu(), expected, atol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "batch_shape",
+    [(3,), (20,), (2, 3)],  # 20 is also the image width
+)
+def test_affine_transform_image_2d_batched_matrices(batch_shape):
+    """(..., 3, 3) matrices give (..., h, w) images, each as from its own matrix."""
+    generator = torch.Generator().manual_seed(0)
+    image = torch.rand((16, 20), generator=generator)
+    matrices = T_2d(4 * torch.rand((*batch_shape, 2), generator=generator))
+    result = affine_transform_image_2d(image, matrices, interpolation="bilinear")
+    assert result.shape == (*batch_shape, 16, 20)
+    for index in np.ndindex(batch_shape):
+        expected = affine_transform_image_2d(
+            image, matrices[index], interpolation="bilinear"
+        )
+        assert torch.allclose(result[index], expected, atol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "batch_shape",
+    [(3,), (8,), (2, 3)],  # 8 is also the volume width
+)
+def test_affine_transform_image_3d_batched_matrices(batch_shape):
+    """(..., 4, 4) matrices give (..., d, h, w) volumes, each as from its own."""
+    generator = torch.Generator().manual_seed(0)
+    image = torch.rand((6, 7, 8), generator=generator)
+    matrices = T_3d(2 * torch.rand((*batch_shape, 3), generator=generator))
+    result = affine_transform_image_3d(image, matrices, interpolation="trilinear")
+    assert result.shape == (*batch_shape, 6, 7, 8)
+    for index in np.ndindex(batch_shape):
+        expected = affine_transform_image_3d(
+            image, matrices[index], interpolation="trilinear"
+        )
+        assert torch.allclose(result[index], expected, atol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "transform", [rotate_then_shift_image_3d, shift_then_rotate_image_3d]
+)
+def test_rotate_zyx_order(transform):
+    """Quarter turns about z, then y, then x take +x to +y, +y and then +z.
+
+    Each of the other five orders takes it to a different axis.
+    """
+    image = torch.zeros((28, 28, 28))
+    image[14, 14, 19] = 1
+    result = transform(image=image, rotate_zyx=[90, 90, 90])
+    expected = torch.zeros((28, 28, 28))
+    expected[19, 14, 14] = 1
+    assert torch.allclose(result, expected, atol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "transform", [rotate_then_shift_image_2d, shift_then_rotate_image_2d]
+)
+@pytest.mark.parametrize("shift", [[1], [1, 2, 3]])
+def test_wrong_number_of_shifts_2d(transform, shift):
+    with pytest.raises(ValueError, match="2 shifts"):
+        transform(image=torch.zeros((8, 8)), shift_yx=shift)
+
+
+@pytest.mark.parametrize(
+    "transform", [rotate_then_shift_image_3d, shift_then_rotate_image_3d]
+)
+@pytest.mark.parametrize("values", [[1, 2], [1, 2, 3, 4]])
+def test_wrong_number_of_angles_or_shifts_3d(transform, values):
+    image = torch.zeros((8, 8, 8))
+    with pytest.raises(ValueError, match="3 angles"):
+        transform(image=image, rotate_zyx=values)
+    with pytest.raises(ValueError, match="3 shifts"):
+        transform(image=image, shift_zyx=values)

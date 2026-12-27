@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from torch_fourier_filter.bandpass import bandpass_filter, bandpass_filter_hyptan
+from torch_fourier_filter.bandpass import bandpass_filter
 
 
 def test_bandpass_filter():
@@ -38,31 +38,3 @@ def test_bandpass_filter_rejects_an_empty_band(low, high):
             rfft=False,
             fftshift=False,
         )
-
-
-def test_bandpass_filter_hyptan():
-    image_shape = (20, 1)
-    device = torch.device("cpu")
-    hyp = bandpass_filter_hyptan(
-        low=0.2,
-        high=0.4,
-        falloff=0.1,
-        image_shape=image_shape,
-        rfft=False,
-        fftshift=False,
-        device=device,
-    )
-    cos = bandpass_filter(
-        low=0.2,
-        high=0.4,
-        falloff=0.1,
-        image_shape=image_shape,
-        rfft=False,
-        fftshift=False,
-        device=device,
-    )
-    assert hyp.shape == cos.shape
-    assert torch.all(torch.isfinite(hyp))
-    assert torch.all(hyp >= 0)
-    assert torch.isclose(hyp.max(), torch.tensor(1.0))
-    assert not torch.allclose(hyp, cos)

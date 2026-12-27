@@ -2,6 +2,7 @@
 
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -63,22 +64,27 @@ def test_invalid_pdb_id_format(invalid_id):
         validate_pdb_id(invalid_id)
 
 
-def test_cache_dir_exists():
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """A temporary home directory, so that no test writes to the user's cache."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    return tmp_path
+
+
+def test_cache_dir_exists(home):
     """Test that cache directory is created."""
     cache_dir = get_cache_dir()
     assert cache_dir.exists()
     assert cache_dir.is_dir()
 
 
-def test_cache_dir_path():
+def test_cache_dir_path(home):
     """Test that cache directory has expected path structure."""
     cache_dir = get_cache_dir()
-    assert cache_dir.name == "pdb"
-    assert cache_dir.parent.name == "mmdf"
-    assert cache_dir.parent.parent.name == ".cache"
+    assert cache_dir == home / ".cache" / "mmdf" / "pdb"
 
 
-def test_cached_file_path_format():
+def test_cached_file_path_format(home):
     """Test that cached file path has correct format."""
     path = get_cached_file_path("1abc")
     assert path.name == "1abc.cif"
@@ -86,7 +92,7 @@ def test_cached_file_path_format():
     assert path.suffix == ".cif"
 
 
-def test_cached_file_path_different_ids():
+def test_cached_file_path_different_ids(home):
     """Test that different PDB IDs get different paths."""
     path1 = get_cached_file_path("1abc")
     path2 = get_cached_file_path("2xyz")
@@ -142,13 +148,9 @@ def test_download_errors(mock_pdb_cache, monkeypatch, status, expected, match):
     assert list(mock_pdb_cache.iterdir()) == []
 
 
-def test_cached_file_exists():
+def test_cached_file_exists(mock_pdb_cache):
     """Test that if a file exists in cache, it's returned immediately."""
-    # Create a fake cached file
-    from mmdf._pdb_utils import get_cache_dir
-
-    cache_dir = get_cache_dir()
-    cached_file = cache_dir / "1abc.cif"
+    cached_file = mock_pdb_cache / "1abc.cif"
     cached_file.write_text("fake cif content")
 
     # Should return the cached file without trying to download

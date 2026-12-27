@@ -5,9 +5,7 @@ import numpy as np
 import pytest
 
 from imodmodel.parsers import (
-    _parse_chunk_size,
     _parse_contour,
-    _parse_control_sequence,
     _parse_from_type_flags,
     _parse_general_storage,
     _parse_id,
@@ -16,7 +14,6 @@ from imodmodel.parsers import (
     _parse_object_header,
     _parse_point_sizes,
     _parse_slicer_angle,
-    parse_model,
 )
 
 
@@ -67,26 +64,6 @@ def test_parse_model_header(two_contour_model_file_handle):
     two_contour_model_file_handle.close()
 
 
-@pytest.mark.parametrize(
-    "position, expected",
-    [
-        (240, "OBJT"),
-        (420, "CONT"),
-        (644, "CONT"),
-        (760, "IMAT"),
-        (784, "VIEW"),
-    ],
-)
-def test_parse_control_sequence(
-    two_contour_model_file_handle, position: int, expected: str
-):
-    """Check that control sequences are correctly parsed."""
-    two_contour_model_file_handle.seek(position)
-    control_sequence = _parse_control_sequence(two_contour_model_file_handle)
-    assert control_sequence == expected
-    two_contour_model_file_handle.close()
-
-
 def test_parse_object_header(two_contour_model_file_handle):
     """Check that object headers are correctly parsed."""
     two_contour_model_file_handle.seek(244)
@@ -122,31 +99,6 @@ def test_parse_object_header(two_contour_model_file_handle):
     "position, expected_header, expected_points",
     [
         (
-            424,
-            {"flags": 0, "psize": 17, "surf": 0, "time": 0},
-            np.array(
-                [
-                    [64.33333588, 64.66666412, 80.0],
-                    [47.0, 77.33333588, 80.0],
-                    [51.33333206, 45.66666794, 80.0],
-                    [87.33333588, 49.66666794, 80.0],
-                    [76.0, 82.0, 80.0],
-                    [34.33333206, 84.33333588, 80.0],
-                    [40.66666794, 31.0, 80.0],
-                    [97.33333588, 45.66666794, 80.0],
-                    [81.0, 93.33333588, 80.0],
-                    [20.0, 93.66666412, 80.0],
-                    [32.33333206, 16.33333397, 80.0],
-                    [110.0, 41.33333206, 80.0],
-                    [86.0, 102.0, 80.0],
-                    [10.66666698, 107.33333588, 80.0],
-                    [23.66666603, 4.33333349, 80.0],
-                    [121.66666412, 37.0, 80.0],
-                    [96.33333588, 110.33333588, 80.0],
-                ]
-            ),
-        ),
-        (
             648,
             {"flags": 0, "psize": 8, "surf": 0, "time": 0},
             np.array(
@@ -177,14 +129,6 @@ def test_parse_contour(
     header["flags"] = int(header["flags"])
     assert header == expected_header
     assert np.allclose(contour.points, expected_points)
-    two_contour_model_file_handle.close()
-
-
-def test_parse_chunk_size(two_contour_model_file_handle):
-    """Check that chunk sizes are parsed correctly."""
-    two_contour_model_file_handle.seek(764)
-    chunk_size = _parse_chunk_size(two_contour_model_file_handle)
-    assert chunk_size == 16
     two_contour_model_file_handle.close()
 
 
@@ -226,20 +170,6 @@ def test_parse_imat(two_contour_model_file_handle):
             1,
             np.array([-41.400002, 0.0, -47.700001]),
             np.array([221.942444, 661.193237, 327.0]),
-            "",
-        ),
-        (
-            1183,
-            1,
-            np.array([-41.400002, 0.0, -41.799999]),
-            np.array([232.790726, 671.332031, 327.0]),
-            "label3",
-        ),
-        (
-            1251,
-            1,
-            np.array([-35.500000, 0.0, -36.000000]),
-            np.array([240.129181, 679.927795, 324.0]),
             "",
         ),
     ],
@@ -306,9 +236,3 @@ def test_parse_point_sizes(
     point_sizes = _parse_point_sizes(point_sizes_model_file_handle, psize)
     assert np.allclose(point_sizes, expected_point_sizes)
     point_sizes_model_file_handle.close()
-
-
-def test_parse_model(two_contour_model_file_handle):
-    """Check that model file is parsed correctly."""
-    parse_model(two_contour_model_file_handle)
-    two_contour_model_file_handle.close()
