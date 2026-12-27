@@ -30,6 +30,23 @@ df = mdocfile.read('my_mdoc_file.mdoc')
 For writing valid mdoc files, please see 
 [writing mdoc files](https://teamtomo.org/mdocfile/writing/).
 
+## Montages and frame sets
+
+There is one row per image (`ZValue` section). In montage and frame set files,
+images belong to a `MontSection` or `FrameSet` section with data of its own.
+Those values are repeated on the row of every image they apply to, in columns
+prefixed with the type of section:
+
+```python
+df = mdocfile.read('my_frame_set.mdoc')
+df["TiltAngle"]           # of each image
+df["FrameSet"]            # number of the frame set
+df["FrameSet_TiltAngle"]  # of the frame set
+```
+
+A `FrameSet` without images, as in the mdoc file SerialEM saves next to a single
+movie, gets a row of its own with only prefixed columns.
+
 # Installation
 
 pip:

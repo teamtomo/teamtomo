@@ -13,6 +13,15 @@ from mdocfile.utils import find_section_entries, find_title_entries
 
 log = logging.getLogger("mdocfile")
 
+# Sections describing a group of ZValue sections. In a dataframe their values are
+# in columns named '<section>_<key>', e.g. 'FrameSet_TiltAngle'.
+PARENT_SECTIONS = ("FrameSet", "MontSection")
+
+
+def _is_missing(value: Any) -> bool:
+    """Whether a dataframe cell is empty (None or NaN)."""
+    return bool(pd.api.types.is_scalar(value) and pd.isna(value))
+
 
 def _format_value(value: Any) -> str:
     """Consistent formatting of SerialEM mdoc values."""
@@ -218,15 +227,61 @@ class MdocSectionData(BaseModel):
     def from_dataframe(
         cls, series: pd.Series, section_fields: Sequence[str] = ()
     ) -> "MdocSectionData":
-        """Create section data from one row of an mdoc dataframe.
+        """Create ZValue section data from one row of an mdoc dataframe.
 
         Fields that global data also has (PixelSpacing, Voltage) are left to the
         global data, except those named in ``section_fields``.
         """
-        skip = set(MdocGlobalData.model_fields.keys()) | {"titles"}
-        data = {k: series[k] for k in series.index if k not in skip}
-        data |= {k: series[k] for k in section_fields if pd.notna(series[k])}
-        return cls(**data)
+        return cls(**cls._own_values(series, section_fields))
+
+    @staticmethod
+    def _own_values(
+        series: pd.Series, section_fields: Sequence[str] = ()
+    ) -> dict[str, Any]:
+        """Values of a dataframe row that aren't global or of a parent section.
+
+        Fields named in ``section_fields`` are kept even if global data has them.
+        """
+        skip = {*MdocGlobalData.model_fields, "titles", *PARENT_SECTIONS}
+        skip -= {k for k in section_fields if not _is_missing(series.get(k))}
+        prefixes = tuple(f"{name}_" for name in PARENT_SECTIONS)
+        return {
+            k: v
+            for k, v in series.items()
+            if k not in skip and not k.startswith(prefixes)
+        }
+
+    @classmethod
+    def parent_from_dataframe(
+        cls, series: pd.Series, parent: str, section_fields: Sequence[str] = ()
+    ) -> "MdocSectionData | None":
+        """Create the FrameSet or MontSection a dataframe row belongs to, if any.
+
+        Without a ZValue, the row's unprefixed values belong to the parent too.
+        """
+        if _is_missing(series.get(parent)):
+            return None
+        data = (
+            cls._own_values(series, section_fields)
+            if _is_missing(series.get("ZValue"))
+            else {}
+        )
+        prefix = f"{parent}_"
+        data |= {
+            k.removeprefix(prefix): v
+            for k, v in series.items()
+            if k.startswith(prefix) and not _is_missing(v)
+        }
+        data[parent] = series[parent]
+        return cls(**{k: v for k, v in data.items() if not _is_missing(v)})
+
+    @property
+    def parent_type(self) -> str | None:
+        """'FrameSet' or 'MontSection' for such a section, None for a ZValue one."""
+        for name in PARENT_SECTIONS:
+            if getattr(self, name) is not None:
+                return name
+        return None
 
     def to_string(self) -> str:
         """Generate the string representation of the section data."""
@@ -299,17 +354,59 @@ class Mdoc(BaseModel):
 
         return cls(titles=titles, global_data=global_data, section_data=section_data)
 
+    def _find_parents(self) -> dict[int, list[int]]:
+        """Map the index of each ZValue section to those of its parent sections.
+
+        A FrameSet comes before its ZValue sections, a MontSection after them.
+        """
+        parents: dict[int, list[int]] = {}
+        frame_set: list[int] = []
+        montage_pieces: list[int] = []
+        for idx, section in enumerate(self.section_data):
+            if section.parent_type == "FrameSet":
+                frame_set = [idx]
+            elif section.parent_type == "MontSection":
+                for piece in montage_pieces:
+                    parents[piece].append(idx)
+                montage_pieces = []
+            else:
+                parents[idx] = list(frame_set)
+                montage_pieces.append(idx)
+        return parents
+
     def to_dataframe(self) -> pd.DataFrame:
-        """Convert an Mdoc object to a pandas DataFrame."""
+        """Convert an Mdoc object to a pandas DataFrame.
+
+        There is one row per ZValue section. The values of the FrameSet or
+        MontSection it belongs to are repeated on each of its rows, in columns
+        prefixed with 'FrameSet_' or 'MontSection_'. A FrameSet or MontSection
+        without ZValue sections gets a row of its own.
+        """
         # Collect used aliases across all sections
         used_aliases = {}
         for section in self.section_data:
             used_aliases.update(section._used_aliases)
 
-        rows = [
-            {used_aliases.get(k, k): v for k, v in section.model_dump().items()}
-            for section in self.section_data
-        ]
+        def to_columns(section: MdocSectionData) -> dict[str, Any]:
+            parent = section.parent_type
+            columns = {}
+            for k, v in section.model_dump().items():
+                name = used_aliases.get(k, k)
+                if parent is not None and k != parent:
+                    name = f"{parent}_{name}"
+                columns[name] = v
+            return columns
+
+        parents = self._find_parents()
+        merged = {idx for parent_idxs in parents.values() for idx in parent_idxs}
+        rows = []
+        for idx, section in enumerate(self.section_data):
+            if idx in merged:
+                continue
+            row = to_columns(section)
+            for parent_idx in parents.get(idx, []):
+                row |= to_columns(self.section_data[parent_idx])
+            rows.append(row)
         df = pd.DataFrame(rows)
 
         # add duplicate copies of global data and mdoc file titles to each row of
@@ -327,17 +424,37 @@ class Mdoc(BaseModel):
 
         The dataframe can be generated by the Mdoc.to_dataframe() method.
         """
-        # a field of both models is global only if every section has the same value
+        # a field of both models is global only if every row has the same value
         section_fields = [
             k
             for k in MdocGlobalData.model_fields.keys() & MdocSectionData.model_fields
             if k in df.columns and df[k].nunique(dropna=False) > 1
         ]
         global_data = MdocGlobalData.from_dataframe(df.drop(columns=section_fields))
-        section_data = [
-            MdocSectionData.from_dataframe(row, section_fields)
-            for idx, row in df.iterrows()
-        ]
+        section_data: list[MdocSectionData] = []
+        frame_set = montage = None
+        for _, row in df.iterrows():
+            row_frame_set = MdocSectionData.parent_from_dataframe(
+                row, "FrameSet", section_fields
+            )
+            row_montage = MdocSectionData.parent_from_dataframe(
+                row, "MontSection", section_fields
+            )
+            has_parent = row_frame_set is not None or row_montage is not None
+            is_parent_only = has_parent and _is_missing(row.get("ZValue"))
+
+            # consecutive rows with the same parent share one section in the file
+            if montage is not None and (is_parent_only or row_montage != montage):
+                section_data.append(montage)
+            if row_frame_set is not None and (
+                is_parent_only or row_frame_set != frame_set
+            ):
+                section_data.append(row_frame_set)
+            if not is_parent_only:
+                section_data.append(MdocSectionData.from_dataframe(row, section_fields))
+            frame_set, montage = row_frame_set, row_montage
+        if montage is not None:
+            section_data.append(montage)
         titles = df["titles"].iloc[0]
         return cls(titles=titles, global_data=global_data, section_data=section_data)
 
