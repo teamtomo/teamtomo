@@ -15,6 +15,10 @@ from torch_tsa_projection_matching.backprojection import (
 )
 
 
+_CHUNK_VOXELS = 2_000_000  # voxels whose positions are built at once
+_PREPROCESS_BATCH = 8
+
+
 @dataclass
 class ProjectionMatchingResult:
     """Result of `align_by_projection_matching`.
@@ -129,11 +133,16 @@ def align_by_projection_matching(
     lowpass = min(0.5, spacing / lowpass_angstroms)
     if preprocess:
         highpass = min(0.25, spacing / highpass_angstroms)
-        images = preprocess_tilt_series_images(
-            images,
-            low=highpass,
-            high=lowpass,
-            falloff=min(0.02, highpass),  # wider would pass the mean and gradients
+        images = torch.cat(  # a few images at a time: the filter pads them
+            [
+                preprocess_tilt_series_images(
+                    batch,
+                    low=highpass,
+                    high=lowpass,
+                    falloff=min(0.02, highpass),  # wider would pass the mean
+                )
+                for batch in images.split(_PREPROCESS_BATCH)
+            ]
         )
     mask = _taper(h, w, device)
     weighted = _ramp_filter(images * mask, tilt_series, lowpass)
@@ -158,17 +167,23 @@ def align_by_projection_matching(
         shifts = torch.zeros(n_tilts, 2, device=device)
         volume = torch.zeros(volume_shape, device=device)
         for k, t in enumerate(order):
-            p = voxel_positions(
-                matrices[t], offsets[t], volume_shape, (h, w), spacing, z_center
-            )
+            shift_px = torch.zeros(2, device=device)
             if k > 0:  # the tilt closest to 0 is the reference
-                reprojection = splat(volume, p, (h, w))
+                reprojection = _project(
+                    volume, matrices[t], offsets[t], (h, w), spacing, z_center
+                )
                 shift_px, correlation[t] = _match(
                     images[t] * mask, reprojection * mask, lowpass, max_shift / spacing
                 )
                 shifts[t] = shift_px * spacing
-                p = p + shift_px
-            volume += backproject(weighted[t], p)
+            _backproject_into(
+                volume,
+                weighted[t],
+                matrices[t],
+                offsets[t] + shift_px * spacing,
+                spacing,
+                z_center,
+            )
         shifts = _remove_tomogram_translation(shifts, matrices)
         geometry.sample_translations = geometry.sample_translations + shifts
         updates.append(shifts)
@@ -201,19 +216,29 @@ def _fit_slab(
     """
     spacing = tilt_series.pixel_spacing
     matrices, offsets = affine_projection(tilt_series)
-    volume = torch.zeros(volume_shape, device=weighted.device)
-    for t in range(len(weighted)):
-        p = voxel_positions(matrices[t], offsets[t], volume_shape, image_shape, spacing)
-        volume += backproject(weighted[t], p)
     d, hv, wv = volume_shape
     across = min(wv, max(image_shape))
-    x0 = wv // 2 - int(0.3 * across)
-    core = volume[:, hv // 4 : 3 * hv // 4, x0 : x0 + int(0.6 * across)]
+    # only the central region is used: half the volume along the tilt axis
+    # and 60% of the image width across it, reconstructed on its own
+    y0, ny = hv // 4, 3 * hv // 4 - hv // 4
+    x0, nx = wv // 2 - int(0.3 * across), int(0.6 * across)
+    center_yx = torch.tensor(
+        [y0 + ny // 2 - hv // 2, x0 + nx // 2 - wv // 2],
+        device=weighted.device,
+        dtype=matrices.dtype,
+    )
+    core = torch.zeros(d, ny, nx, device=weighted.device)
+    for t in range(len(weighted)):
+        offset = offsets[t] + matrices[t, :, 1:] @ (center_yx * spacing)
+        _backproject_into(core, weighted[t], matrices[t], offset, spacing)
+    spectrum = torch.fft.rfftn(core)
+    del core  # only the filtered volume is needed from here
     # band-pass of 15-60 A (0.75-3 voxels at 20 A), never finer than 0.75-3
     # voxels: below 15 A the specimen barely rises above the noise
-    core = _gaussian(core, max(0.75, 15.0 / spacing)) - _gaussian(
-        core, max(3.0, 60.0 / spacing)
+    core = _difference_of_gaussians(
+        spectrum, (d, ny, nx), max(0.75, 15.0 / spacing), max(3.0, 60.0 / spacing)
     )
+    del spectrum
     smooth = 2 * max(2, round(50.0 / spacing)) + 1  # slices over >= 100 A
     edge = max(1, d // 10)
     lows, highs = [], []
@@ -235,15 +260,89 @@ def _fit_slab(
     return (low + high) / 2, high - low
 
 
-def _gaussian(volume: torch.Tensor, sigma: float) -> torch.Tensor:
-    """Gaussian blur (sigma in voxels), applied in Fourier space."""
-    shape = volume.shape
-    device = volume.device
-    fz = torch.fft.fftfreq(shape[0], device=device)[:, None, None]
-    fy = torch.fft.fftfreq(shape[1], device=device)[None, :, None]
-    fx = torch.fft.rfftfreq(shape[2], device=device)[None, None, :]
-    kernel = torch.exp(-2 * (math.pi * sigma) ** 2 * (fz**2 + fy**2 + fx**2))
-    return torch.fft.irfftn(torch.fft.rfftn(volume) * kernel, s=shape)
+def _difference_of_gaussians(
+    spectrum: torch.Tensor, shape: tuple[int, int, int], sigma_1: float, sigma_2: float
+) -> torch.Tensor:
+    """Blur at `sigma_1` minus blur at `sigma_2` (voxels) of a volume of `shape`.
+
+    Takes the volume's `rfftn` and multiplies it in place; the kernel is built
+    from separable factors, so the spectrum, the kernel and the result are the
+    only full-size arrays.
+    """
+    device = spectrum.device
+    frequencies = (
+        torch.fft.fftfreq(shape[0], device=device)[:, None, None],
+        torch.fft.fftfreq(shape[1], device=device)[None, :, None],
+        torch.fft.rfftfreq(shape[2], device=device)[None, None, :],
+    )
+    kernel = None
+    for sigma, sign in ((sigma_1, 1.0), (sigma_2, -1.0)):
+        fz, fy, fx = (torch.exp(-2 * (math.pi * sigma * f) ** 2) for f in frequencies)
+        term = fz * fy * fx
+        kernel = term if kernel is None else kernel.add_(term, alpha=sign)
+        del term
+    spectrum *= kernel
+    del kernel
+    return torch.fft.irfftn(spectrum, s=shape)
+
+
+def _z_chunks(
+    volume_shape: tuple[int, int, int],
+) -> list[tuple[int, int, float]]:
+    """`(start, stop, z offset in voxels of the chunk center)` z slabs of the volume.
+
+    Voxel positions are built one chunk at a time (`(d, h, w, 2)` floats for
+    the whole volume would be twice its size, for every tilt).
+    """
+    d, h, w = volume_shape
+    n = max(1, _CHUNK_VOXELS // (h * w))
+    return [
+        (z0, min(z0 + n, d), z0 + min(n, d - z0) // 2 - d // 2) for z0 in range(0, d, n)
+    ]
+
+
+def _backproject_into(
+    volume: torch.Tensor,
+    image: torch.Tensor,
+    matrix: torch.Tensor,
+    offset: torch.Tensor,
+    spacing: float,
+    z_center: float = 0.0,
+) -> None:
+    """Add `image` backprojected at `(matrix, offset)` to `volume`, in place."""
+    for start, stop, z in _z_chunks(volume.shape):
+        p = voxel_positions(
+            matrix,
+            offset,
+            (stop - start, *volume.shape[1:]),
+            image.shape,
+            spacing,
+            z_center + z * spacing,
+        )
+        volume[start:stop] += backproject(image, p)
+
+
+def _project(
+    volume: torch.Tensor,
+    matrix: torch.Tensor,
+    offset: torch.Tensor,
+    image_shape: tuple[int, int],
+    spacing: float,
+    z_center: float = 0.0,
+) -> torch.Tensor:
+    """Projection of `volume` at `(matrix, offset)`: the adjoint of `_backproject_into`."""
+    image = torch.zeros(image_shape, device=volume.device, dtype=volume.dtype)
+    for start, stop, z in _z_chunks(volume.shape):
+        p = voxel_positions(
+            matrix,
+            offset,
+            (stop - start, *volume.shape[1:]),
+            image_shape,
+            spacing,
+            z_center + z * spacing,
+        )
+        image += splat(volume[start:stop], p, image_shape)
+    return image
 
 
 def _volume_shape(
@@ -327,16 +426,16 @@ def _ramp_filter(
         axis = axis.expand(len(images))
     # the tilt axis points along (-sin a, cos a) in (x, y): the perpendicular
     # is (cos a, sin a)
-    perpendicular = (
-        fx[None] * torch.cos(axis)[:, None, None]
-        + fy[None] * torch.sin(axis)[:, None, None]
-    ).abs()
     radius = torch.sqrt(fy**2 + fx**2)
     envelope = torch.where(
         radius <= lowpass, 0.5 * (1 + torch.cos(math.pi * radius / lowpass)), 0.0
     )
-    weights = (perpendicular + 1.0 / max(h, w)) * envelope
-    return torch.fft.irfft2(torch.fft.rfft2(images) * weights, s=(h, w))
+    filtered = torch.empty_like(images)
+    for t in range(len(images)):  # one image at a time: the weights differ
+        perpendicular = (fx * torch.cos(axis[t]) + fy * torch.sin(axis[t])).abs()
+        weights = (perpendicular + 1.0 / max(h, w)) * envelope
+        filtered[t] = torch.fft.irfft2(torch.fft.rfft2(images[t]) * weights, s=(h, w))
+    return filtered
 
 
 def _taper(h: int, w: int, device: torch.device) -> torch.Tensor:

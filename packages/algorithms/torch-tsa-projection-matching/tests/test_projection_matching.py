@@ -115,9 +115,10 @@ def test_highpass_removes_the_mean_at_any_pixel_spacing(monkeypatch, spacing):
     geometry.pixel_spacing = spacing
     images = torch.randn(len(TILT_ANGLES), 32, 32)
     align_by_projection_matching(images, geometry, thickness=200.0, n_iterations=1)
-    [(low, _, falloff)] = filters
-    assert low == pytest.approx(spacing / 800.0)
-    assert 0 < falloff <= low
+    assert filters  # called once per batch of images, with the same filter
+    for low, _, falloff in filters:
+        assert low == pytest.approx(spacing / 800.0)
+        assert 0 < falloff <= low
 
 
 @pytest.mark.parametrize("spacing", [20.0, 10.0])
