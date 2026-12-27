@@ -22,6 +22,11 @@ also available as class methods, `TiltSeries.from_aretomo_output(...)` and
       show_root_heading: true
       heading_level: 3
 
+::: torch_tilt_series.provenance.loader_provenance
+    options:
+      show_root_heading: true
+      heading_level: 3
+
 ## Tilt series
 
 ::: torch_tilt_series.tilt_series.TiltSeries

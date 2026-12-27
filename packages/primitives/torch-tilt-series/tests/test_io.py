@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import torch
+from torch_affine_utils.transforms_3d import Rx, Ry
 
 from torch_tilt_series import TiltSeries, from_warp_xml, load_tilt_series_images
 
@@ -166,9 +167,11 @@ def test_from_warp_xml_reads_global_alignment(tmp_path):
     assert binned.pixel_spacing == 10.0
     assert torch.equal(binned.sample_translations, tilt_series.sample_translations)
     assert torch.equal(tilt_series.image_indices, torch.tensor([0, 1, 2]))
-    # Warp tomogram z is flipped relative to sample z
+    # Warp tomogram z is flipped relative to stage z
     z_flip = torch.diag(torch.tensor([-1.0, 1.0, 1.0, 1.0]))
-    assert torch.equal(tilt_series.levelled2tomo, z_flip)
+    assert torch.equal(tilt_series.stage2tomo, z_flip)
+    assert tilt_series.provenance["loader"] == "from_warp_xml"
+    assert tilt_series.provenance["source"] == str(path.resolve())
     assert tilt_series.local_shifts_2d is None
     assert TiltSeries.from_warp_xml(path).tilt_angles.shape == (3,)
 
@@ -179,9 +182,14 @@ def test_from_warp_xml_maps_level_angles(tmp_path):
     path.write_text(_warp_xml(level_x="2", level_y="-1"))
 
     tilt_series = from_warp_xml(path)
-    # Warp: tilt = Angles + LevelAngleY; Rx(LevelAngleX) -> x_tilts, sign flipped
-    assert torch.allclose(tilt_series.tilt_angles, torch.tensor([-31.0, -1.0, 29.0]))
-    assert torch.allclose(tilt_series.x_tilts, torch.tensor(-2.0))
+    # Warp projects with Ry(Angles + LevelAngleY) Rx(-LevelAngleX) on the z-flipped
+    # tomogram; the level angles are per series, so they are in tomo2stage
+    assert torch.allclose(tilt_series.tilt_angles, torch.tensor([-30.0, 0.0, 30.0]))
+    assert torch.equal(tilt_series.x_tilts, torch.zeros(3))
+    z_flip = torch.diag(torch.tensor([-1.0, 1.0, 1.0, 1.0]))
+    warp = Ry(torch.tensor([-31.0, -1.0, 29.0])) @ Rx(torch.tensor(-2.0)) @ z_flip
+    rotation = tilt_series.stage2scope @ tilt_series.tomo2stage
+    assert torch.allclose(rotation, warp, atol=1e-6)
 
 
 def test_from_warp_xml_drops_unused_tilts(tmp_path):
