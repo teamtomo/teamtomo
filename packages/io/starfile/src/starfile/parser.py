@@ -3,6 +3,7 @@ from __future__ import annotations
 import linecache
 import shlex
 from collections import deque
+from collections.abc import Collection, Iterable
 from io import StringIO
 from linecache import getline
 from pathlib import Path
@@ -82,15 +83,8 @@ class StarParser:
             if self.current_line.startswith("data"):
                 break
             elif self.current_line.startswith("_"):  # '_foo bar'
-                k, v = shlex.split(self.current_line)
-                column_name = k[1:]
-                parse_column_as_string = self.parse_as_string is not None and any(
-                    column_name == col for col in self.parse_as_string
-                )
-                if parse_column_as_string is True:
-                    block[column_name] = v
-                else:
-                    block[column_name] = numericise(v)
+                key, value = parse_simple_line(self.current_line, self.parse_as_string)
+                block[key] = value
             self.current_line_number += 1
         return block
 
@@ -117,49 +111,60 @@ class StarParser:
                 break
             loop_lines.append(self.current_line)
             self.current_line_number += 1
-        loop_data = "\n".join(loop_lines)
-        if loop_data[-2:] != "\n":
-            loop_data += "\n"
+        return loop_data_to_dataframe(
+            loop_lines, loop_column_names, self.parse_as_string
+        )
 
-        # put string data into a dataframe
-        if loop_data.startswith("\n"):
-            n_cols = len(loop_column_names)
-            df = pd.DataFrame(np.zeros(shape=(0, n_cols)))
-            df.columns = loop_column_names
-        else:
-            column_name_to_index = {
-                col: idx for idx, col in enumerate(loop_column_names)
-            }
-            df = pd.read_csv(
-                StringIO(loop_data.replace("'", '"')),
-                delimiter=r"\s+",
-                header=None,
-                comment="#",
-                dtype={
-                    column_name_to_index[k]: str
-                    for k in self.parse_as_string
-                    if k in loop_column_names
-                },
-                keep_default_na=False,
-                na_values=["nan", "NaN", "<NA>"],
-                engine="c",
-            )
-            df.columns = loop_column_names
 
-            # Numericise all columns in temporary copy
-            df_numeric = df.apply(_apply_numeric)
+def loop_data_to_dataframe(
+    lines: Iterable[str], column_names: Collection[str], parse_as_string: list[str]
+) -> pd.DataFrame:
+    """Parse the lines with the rows of a loop block."""
+    loop_data = "\n".join(lines) + "\n"
 
-            # Replace columns that are all NaN with the original columns
-            df_numeric[df_numeric.columns[df_numeric.isna().all()]] = df[
-                df_numeric.columns[df_numeric.isna().all()]
-            ]
+    # put string data into a dataframe
+    if loop_data.startswith("\n"):
+        df = pd.DataFrame(np.zeros(shape=(0, len(column_names))))
+        df.columns = column_names
+    else:
+        column_name_to_index = {col: idx for idx, col in enumerate(column_names)}
+        df = pd.read_csv(
+            StringIO(loop_data.replace("'", '"')),
+            delimiter=r"\s+",
+            header=None,
+            comment="#",
+            dtype={
+                column_name_to_index[k]: str
+                for k in parse_as_string
+                if k in column_names
+            },
+            keep_default_na=False,
+            na_values=["nan", "NaN", "<NA>"],
+            engine="c",
+        )
+        df.columns = column_names
 
-            # Replace columns that should be strings
-            for col in df.columns:
-                df[col] = (
-                    df_numeric[col] if col not in self.parse_as_string else df[col]
-                )
-        return df
+        # Numericise all columns in temporary copy
+        df_numeric = df.apply(_apply_numeric)
+
+        # Replace columns that are all NaN with the original columns
+        df_numeric[df_numeric.columns[df_numeric.isna().all()]] = df[
+            df_numeric.columns[df_numeric.isna().all()]
+        ]
+
+        # Replace columns that should be strings
+        for col in df.columns:
+            df[col] = df_numeric[col] if col not in parse_as_string else df[col]
+    return df
+
+
+def parse_simple_line(
+    line: str, parse_as_string: list[str]
+) -> tuple[str, str | int | float]:
+    """'_foo 1' -> ('foo', 1)."""
+    k, v = shlex.split(line)
+    key = k[1:]
+    return key, v if key in parse_as_string else numericise(v)
 
 
 def count_lines(file: Path) -> int:
