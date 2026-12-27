@@ -21,7 +21,7 @@ def voxel_projection_matrices(
     voxel2angstrom = torch.eye(4, device=device)
     voxel2angstrom[:3, :3] *= pixel_spacing
     voxel2angstrom[:3, 3] = -centre * pixel_spacing
-    m = tilt_series.projection_matrices @ tilt_series.tomo2sample @ voxel2angstrom
+    m = tilt_series.projection_matrices @ tilt_series.tomo2stage @ voxel2angstrom
     return m[:, 1:3, :] / pixel_spacing  # (t, 2, 4), pixels relative to centre
 
 
