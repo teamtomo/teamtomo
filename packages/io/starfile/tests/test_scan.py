@@ -6,7 +6,6 @@ from _starfile_constants import (
     loop_double_quote,
     loop_simple,
     loop_single_quote,
-    non_existent_file,
     optimiser_3d,
     pipeline,
     postprocess,
@@ -107,9 +106,9 @@ def test_scan_parse_as_string():
     assert isinstance(df["rlnCoordinateY"].iloc[0], float)
 
 
-def test_scan_invalid_arguments():
+def test_scan_invalid_arguments(tmp_path):
     with pytest.raises(FileNotFoundError):
-        starfile.scan(non_existent_file)
+        starfile.scan(tmp_path / "non_existent_file.star")
     (block,) = starfile.scan(loop_simple).values()
     with pytest.raises(ValueError):
         block.read(offset=-1)
