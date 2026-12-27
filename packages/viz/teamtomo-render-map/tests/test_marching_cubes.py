@@ -1,3 +1,5 @@
+import importlib
+
 import pytest
 import torch
 from teamtomo_mojo_utils.testing import MojoDevices
@@ -74,6 +76,15 @@ def test_nothing_above_the_level(device):
     surface = marching_cubes(torch.zeros(4, 5, 6, device=device), 1.0)
     assert surface.vertices.shape == surface.normals.shape == (0, 3)
     assert surface.faces.shape == (0, 3)
+
+
+def test_kernel_that_reads_zeros_is_an_error(monkeypatch):
+    # the package's `marching_cubes` attribute is the function, not the module
+    module = importlib.import_module("teamtomo_render_map.marching_cubes")
+    monkeypatch.setattr(module, "use_mojo", lambda device: True)
+    monkeypatch.setattr(module, "launch", lambda *args: args[-1].zero_())
+    with pytest.raises(RuntimeError, match="found no surface"):
+        marching_cubes(ball(), 0.0)
 
 
 def test_rejects_a_stack_of_maps():

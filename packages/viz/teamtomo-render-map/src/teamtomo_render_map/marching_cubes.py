@@ -74,6 +74,12 @@ def _marching_cubes_mojo(volume: torch.Tensor, level: float) -> Surface:
     vertices = torch.empty(nx + ny + nz, 3, device=device)
     normals = torch.empty_like(vertices)
     faces = torch.empty(n_faces, 3, dtype=torch.int32, device=device)
+    if n_faces == 0 and volume.amin() <= level < volume.amax():
+        raise RuntimeError(
+            "the GPU kernel found no surface in a map that crosses the level: it "
+            "could not read or write its buffers, which can happen on Metal when "
+            "memory is short"
+        )
     if n_faces > 0:
         launch(
             "emit_rows", sizes, level,
