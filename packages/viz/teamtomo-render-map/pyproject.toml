@@ -11,10 +11,10 @@ fallback-version = "0.1.0"
 [tool.hatch.version.raw-options]
 search_parent_directories = true
 # Parse tags of the form: <package-name>@v<semver>
-tag_regex = "^torch-render-map@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
+tag_regex = "^teamtomo-render-map@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
 # Constrain git-describe so it only considers this package's tags, not other workspace tags.
 # See https://github.com/ofek/hatch-vcs/issues/71
-git_describe_command = "git describe --dirty --tags --long --match 'torch-render-map@v[0-9]*.[0-9]*.[0-9]*'"
+git_describe_command = "git describe --dirty --tags --long --match 'teamtomo-render-map@v[0-9]*.[0-9]*.[0-9]*'"
 
 # read more about configuring hatch at:
 # https://hatch.pypa.io/latest/config/build/
@@ -25,7 +25,7 @@ exclude = ["**/__mojocache__"]
 
 # https://peps.python.org/pep-0621/
 [project]
-name = "torch-render-map"
+name = "teamtomo-render-map"
 dynamic = ["version"]
 description = "Fast pictures of cryo-EM maps: marching cubes, soft light and outlines, on the GPU"
 readme = "README.md"
@@ -56,7 +56,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 # https://peps.python.org/pep-0735/
 [dependency-groups]
-test = ["pytest", "pytest-cov"]
+test = ["pytest", "pytest-cov", "torch-fourier-slice"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -71,7 +71,7 @@ dev = [
 # https://peps.python.org/pep-0621/#entry-points
 # same as console_scripts entry point
 # [project.scripts]
-# torch-render-map-cli = "torch_render_map:main_cli"
+# teamtomo-render-map-cli = "teamtomo_render_map:main_cli"
 
 # https://docs.astral.sh/ruff
 [tool.ruff]
@@ -131,7 +131,7 @@ exclude_lines = [
 ]
 
 [tool.coverage.run]
-source = ["torch_render_map"] # Replace with your package's snake_case name
+source = ["teamtomo_render_map"] # Replace with your package's snake_case name
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here

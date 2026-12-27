@@ -2,8 +2,8 @@ import pytest
 import torch
 from teamtomo_mojo_utils.testing import MojoDevices
 
-from torch_render_map import Surface, marching_cubes, remove_dust
-from torch_render_map._kernels import KERNELS
+from teamtomo_render_map import Surface, marching_cubes, remove_dust
+from teamtomo_render_map._kernels import KERNELS
 
 MOJO = MojoDevices(lambda kind: None if kind == "cpu" else KERNELS.load_error(kind))
 GPUS = [MOJO.param("mps"), MOJO.param("cuda")]

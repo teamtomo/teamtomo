@@ -24,11 +24,14 @@ class Surface:
     faces : torch.Tensor
         `(f, 3)` int32 vertex indices, counter-clockwise seen from outside, with
         x, y and z right-handed.
+    shape : tuple[int, int, int]
+        Shape of the map. Its centre is voxel `n // 2` of each axis.
     """
 
     vertices: torch.Tensor
     normals: torch.Tensor
     faces: torch.Tensor
+    shape: tuple[int, int, int]
 
 
 def marching_cubes(volume: torch.Tensor, level: float) -> Surface:
@@ -76,7 +79,7 @@ def _marching_cubes_mojo(volume: torch.Tensor, level: float) -> Surface:
             "emit_rows", sizes, level,
             volume, count, edges, counts, first, vertices, normals, faces,
         )  # fmt: skip
-    return Surface(vertices, normals, faces)
+    return Surface(vertices, normals, faces, (d, h, w))
 
 
 def _marching_cubes_torch(volume: torch.Tensor, level: float) -> Surface:
@@ -119,7 +122,10 @@ def _marching_cubes_torch(volume: torch.Tensor, level: float) -> Surface:
     faces = of_edge.gather(1, edges[case].flatten(1).long()).view(-1, 5, 3)
     keep = torch.arange(5, device=device) < count[case][:, None]
     return Surface(
-        torch.cat(vertices), F.normalize(torch.cat(normals), dim=-1), faces[keep]
+        torch.cat(vertices),
+        F.normalize(torch.cat(normals), dim=-1),
+        faces[keep],
+        (volume.shape[0], volume.shape[1], volume.shape[2]),
     )
 
 
@@ -162,6 +168,7 @@ def remove_dust(surface: Surface, size: float) -> Surface:
         vertices[keep],
         surface.normals[keep],
         number[surface.faces[keep[faces[:, 0]]].long()].contiguous(),
+        surface.shape,
     )
 
 

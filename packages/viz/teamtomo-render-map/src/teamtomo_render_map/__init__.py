@@ -3,12 +3,12 @@
 from importlib.metadata import PackageNotFoundError, version
 
 try:
-    __version__ = version("torch-render-map")
+    __version__ = version("teamtomo-render-map")
 except PackageNotFoundError:
     __version__ = "uninstalled"
 
 from .marching_cubes import Surface, marching_cubes, remove_dust
-from .render import render_map, render_surface, soft_light
+from .render import render_map, render_surface, render_tilt_images, soft_light
 
 __all__ = [
     "Surface",
@@ -16,5 +16,6 @@ __all__ = [
     "remove_dust",
     "render_map",
     "render_surface",
+    "render_tilt_images",
     "soft_light",
 ]

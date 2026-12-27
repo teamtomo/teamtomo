@@ -1,9 +1,16 @@
 import pytest
 import torch
 from teamtomo_mojo_utils.testing import MojoDevices
+from torch_fourier_slice import project_3d_to_2d
 
-from torch_render_map import marching_cubes, render_map, render_surface, soft_light
-from torch_render_map._kernels import KERNELS
+from teamtomo_render_map import (
+    marching_cubes,
+    render_map,
+    render_surface,
+    render_tilt_images,
+    soft_light,
+)
+from teamtomo_render_map._kernels import KERNELS
 
 MOJO = MojoDevices(lambda kind: None if kind == "cpu" else KERNELS.load_error(kind))
 GPUS = [MOJO.param("mps"), MOJO.param("cuda")]
@@ -13,7 +20,7 @@ def balls(*spheres, n=32):
     """Union of `(centre, radius)` spheres as a signed distance, positive inside."""
     axis = torch.arange(n)
     grid = torch.stack(torch.meshgrid(axis, axis, axis, indexing="ij"), dim=-1)
-    each = [r - (grid - torch.tensor(c)).norm(dim=-1) for c, r in spheres]
+    each = [r - (grid - torch.tensor(c).float()).norm(dim=-1) for c, r in spheres]
     return torch.stack(each).amax(0)
 
 
@@ -82,6 +89,57 @@ def test_smaller_z_is_in_front(device):
     assert (image[25, 25] > 0.9).all()
 
 
+@pytest.mark.parametrize("device", ["cpu", *GPUS])
+@pytest.mark.parametrize("n", [48, 49])
+def test_tilt_images_lie_over_projections(device, n):
+    # four balls that no rotation takes to their mirror image, off the map's centre
+    centres = torch.tensor([[14.0, 20, 30], [30, 18, 22], [24, 34, 24], [20, 26, 16]])
+    radii = torch.tensor([6.0, 5, 4, 3])
+    volume = balls(*zip(centres.tolist(), radii.tolist(), strict=True), n=n)
+    tilt = torch.deg2rad(torch.tensor([-50.0, 0.0, 35.0]))
+    c, s, zero, one = tilt.cos(), tilt.sin(), 0 * tilt, 0 * tilt + 1
+    about_y = torch.stack([c, zero, -s, zero, one, zero, s, zero, c], -1).view(-1, 3, 3)
+    in_plane = torch.tensor([[1.0, 0, 0], [0, 0.8, 0.6], [0, -0.6, 0.8]])
+    matrices = torch.eye(4).repeat(3, 1, 1)
+    matrices[:, :3, :3] = in_plane @ about_y
+    matrices[:, 1:3, 3] = 500  # where the particle is does not matter
+    particle = torch.linalg.qr(torch.tensor([[2.0, 1, 0], [-1, 1, 3], [1, 4, 1]]))[0]
+    particle = particle * particle.det()
+    poses = in_plane @ about_y @ particle
+
+    def discs(size, scale):
+        """What the balls cover, from their centres' projections about `n // 2`."""
+        yx = ((centres - n // 2) @ poses.mT)[..., 1:] * scale + size // 2
+        axis = torch.arange(size).float()
+        pixels = torch.stack(torch.meshgrid(axis, axis, indexing="ij"), dim=-1)
+        distance = (pixels - yx[:, :, None, None]).norm(dim=-1)
+        return (distance < radii[:, None, None] * scale).any(1)
+
+    surface = marching_cubes(volume.to(device), 0.0)
+    light = torch.ones(len(surface.vertices), device=device)
+    for size, scale in ((n, 1.0), (101, 2.0)):
+        images = render_tilt_images(
+            surface, light, matrices, particle, size, scale, background=None, outline=0
+        )
+        drawn, expected = images[..., 3].cpu() > 0.5, discs(size, scale)
+        # they differ only on the rim, and equally on all sides
+        assert (drawn ^ expected).sum() < 0.03 * expected.sum()
+        grid = torch.stack(torch.meshgrid(*[torch.arange(size)] * 2, indexing="ij"))
+        for one, other in zip(drawn, expected, strict=True):
+            offset = grid[:, one].float().mean(1) - grid[:, other].float().mean(1)
+            assert offset.abs().max() < 0.25
+
+    projection = project_3d_to_2d((volume > 0).float(), poses) > 1.5
+    both, either = projection & discs(n, 1.0), projection | discs(n, 1.0)
+    assert both.sum() > 0.9 * either.sum()
+
+
+def test_tilt_images_need_a_matrix_for_each_tilt():
+    surface = marching_cubes(ONE, 0.0)
+    with pytest.raises(ValueError, match="projection matrices"):
+        render_tilt_images(surface, soft_light(surface), torch.eye(3))
+
+
 @pytest.mark.parametrize("device", GPUS)
 @pytest.mark.parametrize("volume", [ONE, TWO])
 def test_kernels_match_torch(device, volume):
@@ -99,6 +157,19 @@ def test_outline_and_background():
     assert (drawn.sum(-1) < 0.1).any() and not (plain.sum(-1) < 0.1).any()
 
 
+def test_transparent_background():
+    paper = torch.tensor([0.0, 1.0, 0.0])
+    image = render_map(ONE, 0.0, size=100, background=None, color=(1, 0, 0))
+    assert image.shape == (100, 100, 4)
+    assert image[0, 0, 3] == 0 and image[50, 50, 3] == 1
+    laid_over = paper + (image[..., :3] - paper) * image[..., 3:]
+    # only the fading of the far half, behind the rim of the ball, may differ
+    painted = render_map(ONE, 0.0, size=100, background=tuple(paper), color=(1, 0, 0))
+    assert (laid_over - painted).abs().max() < 0.05
+
+
 def test_empty_map():
     image = render_map(torch.zeros(8, 8, 8), 1.0, size=10)
     assert torch.equal(image, torch.ones(10, 10, 3))
+    clear = render_map(torch.zeros(8, 8, 8), 1.0, size=10, background=None)
+    assert torch.equal(clear, torch.zeros(10, 10, 4))

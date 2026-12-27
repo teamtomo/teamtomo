@@ -27,7 +27,7 @@ from _kernels import (
     light_kernel,
 )
 
-comptime DeviceSession = _DeviceSession["torch_render_map"]
+comptime DeviceSession = _DeviceSession["teamtomo_render_map"]
 
 
 def _f32(address: PythonObject) raises -> F32Ptr:

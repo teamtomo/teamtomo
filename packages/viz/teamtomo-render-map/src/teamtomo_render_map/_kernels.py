@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 KERNELS = KernelLoader(
     pathlib.Path(__file__).resolve().parent / "_mojo",
     {"gpu": "render_map_gpu"},
-    package="torch-render-map",
+    package="teamtomo-render-map",
 )
 
 
