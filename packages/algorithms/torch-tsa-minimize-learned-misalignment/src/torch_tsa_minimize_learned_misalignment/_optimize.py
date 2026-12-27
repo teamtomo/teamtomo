@@ -15,12 +15,12 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from torch_minimize_learned_misalignment._geometry import (
+from torch_tsa_minimize_learned_misalignment._geometry import (
     MovementGrid,
     _cardinal_basis,
     recentre,
 )
-from torch_minimize_learned_misalignment._objective import ScoringProblem, evaluate
+from torch_tsa_minimize_learned_misalignment._objective import ScoringProblem, evaluate
 
 if TYPE_CHECKING:
     from collections.abc import Callable

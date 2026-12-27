@@ -27,11 +27,6 @@ except ImportError:
     torch_estimate_tomogram_misalignment = None  # type: ignore[assignment]
 
 try:
-    import torch_minimize_learned_misalignment
-except ImportError:
-    torch_minimize_learned_misalignment = None  # type: ignore[assignment]
-
-try:
     import torch_refine_tilt_axis_angle
 except ImportError:
     torch_refine_tilt_axis_angle = None  # type: ignore[assignment]
@@ -72,6 +67,11 @@ except ImportError:
     torch_tsa_fiducial_tracking = None  # type: ignore[assignment]
 
 try:
+    import torch_tsa_minimize_learned_misalignment
+except ImportError:
+    torch_tsa_minimize_learned_misalignment = None  # type: ignore[assignment]
+
+try:
     import torch_tsa_projection_matching
 except ImportError:
     torch_tsa_projection_matching = None  # type: ignore[assignment]
@@ -82,7 +82,6 @@ __all__ = [
     "torch_cryoeraser",
     "torch_ctf_estimation",
     "torch_estimate_tomogram_misalignment",
-    "torch_minimize_learned_misalignment",
     "torch_refine_tilt_axis_angle",
     "torch_segment_micrograph",
     "torch_segment_tomogram",
@@ -91,5 +90,6 @@ __all__ = [
     "torch_reconstruct_tomogram",
     "torch_tsa_fit_to_tracks",
     "torch_tsa_fiducial_tracking",
+    "torch_tsa_minimize_learned_misalignment",
     "torch_tsa_projection_matching",
 ]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -11,14 +12,14 @@ from torch_estimate_tomogram_misalignment import (
     load_pretrained_model,
 )
 
-from torch_minimize_learned_misalignment._geometry import patch_positions
-from torch_minimize_learned_misalignment._images import (
+from torch_tsa_minimize_learned_misalignment._geometry import patch_positions
+from torch_tsa_minimize_learned_misalignment._images import (
     crop_for_downsampling,
     fourier_downsample,
     preprocess_images,
 )
-from torch_minimize_learned_misalignment._objective import ScoringProblem
-from torch_minimize_learned_misalignment._optimize import (
+from torch_tsa_minimize_learned_misalignment._objective import ScoringProblem
+from torch_tsa_minimize_learned_misalignment._optimize import (
     optimize_global,
     optimize_movement_grid,
     resample_movement_nodes,
@@ -194,7 +195,7 @@ def minimize_learned_misalignment(
         elif step.mode == "anchoring":
             tilt_series, losses = run_anchoring(
                 tilt_series,
-                lambda ts, problem=problem: optimize_global(ts, problem),
+                functools.partial(optimize_global, problem=problem),
                 initial_reliable_fraction,
             )
         elif isinstance(step.mode, tuple) and len(step.mode) == 2:

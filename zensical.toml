@@ -135,10 +135,6 @@ nav = [
       { "Overview" = "algorithms/torch-local-resolution/index.md" },
       { "API reference" = "algorithms/torch-local-resolution/api.md" },
     ] },
-    { "torch-minimize-learned-misalignment" = [
-      { "Overview" = "algorithms/torch-minimize-learned-misalignment/index.md" },
-      { "API reference" = "algorithms/torch-minimize-learned-misalignment/api.md" },
-    ] },
     { "torch-motion-correction" = [
       { "Overview" = "algorithms/torch-motion-correction/index.md" },
       { "API reference" = "algorithms/torch-motion-correction/api.md" },
@@ -176,6 +172,10 @@ nav = [
     { "torch-tsa-fit-to-tracks" = [
       { "Overview" = "algorithms/torch-tsa-fit-to-tracks/index.md" },
       { "API reference" = "algorithms/torch-tsa-fit-to-tracks/api.md" },
+    ] },
+    { "torch-tsa-minimize-learned-misalignment" = [
+      { "Overview" = "algorithms/torch-tsa-minimize-learned-misalignment/index.md" },
+      { "API reference" = "algorithms/torch-tsa-minimize-learned-misalignment/api.md" },
     ] },
     { "torch-tsa-projection-matching" = [
       { "Overview" = "algorithms/torch-tsa-projection-matching/index.md" },

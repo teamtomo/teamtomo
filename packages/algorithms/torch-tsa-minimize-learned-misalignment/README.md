@@ -1,4 +1,4 @@
-# torch-minimize-learned-misalignment
+# torch-tsa-minimize-learned-misalignment
 
 Refine a cryo-ET tilt-series alignment by minimising a *learned* misalignment
 score. This is a PyTorch port of the alignment loop of
@@ -17,7 +17,7 @@ back to the alignment parameters.
 import mrcfile
 import torch
 from torch_tilt_series import from_aretomo_output
-from torch_minimize_learned_misalignment import minimize_learned_misalignment
+from torch_tsa_minimize_learned_misalignment import minimize_learned_misalignment
 
 tilt_series = from_aretomo_output("TS_01.aln", pixel_spacing=10.0)
 images = torch.as_tensor(mrcfile.read("TS_01_10.00Apx.mrc"))  # (n_tilts, h, w), 10 Å/px

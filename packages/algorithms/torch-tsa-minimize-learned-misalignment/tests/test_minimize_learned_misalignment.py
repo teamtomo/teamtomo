@@ -3,8 +3,8 @@ import torch
 from torch_estimate_tomogram_misalignment import MisalignmentScorer
 from torch_tilt_series import TiltSeries
 
-import torch_minimize_learned_misalignment as tmlm
-from torch_minimize_learned_misalignment import (
+import torch_tsa_minimize_learned_misalignment as tmlm
+from torch_tsa_minimize_learned_misalignment import (
     MovementGrid,
     ScoringProblem,
     Step,
@@ -18,7 +18,7 @@ from torch_minimize_learned_misalignment import (
     preprocess_images,
     run_anchoring,
 )
-from torch_minimize_learned_misalignment._geometry import recentre
+from torch_tsa_minimize_learned_misalignment._geometry import recentre
 
 PATCH = 16
 

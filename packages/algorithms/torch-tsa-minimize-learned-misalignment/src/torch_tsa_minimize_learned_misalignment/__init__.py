@@ -9,33 +9,33 @@ scoring networks from ``torch-estimate-tomogram-misalignment``.
 from importlib.metadata import PackageNotFoundError, version
 
 try:
-    __version__ = version("torch-minimize-learned-misalignment")
+    __version__ = version("torch-tsa-minimize-learned-misalignment")
 except PackageNotFoundError:
     __version__ = "uninstalled"
 __author__ = "Alister Burt"
 __email__ = "alisterburt@gmail.com"
 
-from torch_minimize_learned_misalignment._geometry import (
+from torch_tsa_minimize_learned_misalignment._geometry import (
     MovementGrid,
     alignment_error,
     patch_positions,
 )
-from torch_minimize_learned_misalignment._images import (
+from torch_tsa_minimize_learned_misalignment._images import (
     crop_for_downsampling,
     fourier_downsample,
     preprocess_images,
 )
-from torch_minimize_learned_misalignment._objective import (
+from torch_tsa_minimize_learned_misalignment._objective import (
     ScoringProblem,
     evaluate,
     patch_scores,
 )
-from torch_minimize_learned_misalignment._optimize import (
+from torch_tsa_minimize_learned_misalignment._optimize import (
     optimize_global,
     optimize_movement_grid,
     run_anchoring,
 )
-from torch_minimize_learned_misalignment.minimize import (
+from torch_tsa_minimize_learned_misalignment.minimize import (
     PRETRAINED_SCHEDULE,
     LearnedMisalignmentResult,
     Step,

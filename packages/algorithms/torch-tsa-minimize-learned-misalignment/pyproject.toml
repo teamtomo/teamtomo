@@ -11,10 +11,10 @@ fallback-version = "0.1.0"
 [tool.hatch.version.raw-options]
 search_parent_directories = true
 # Parse tags of the form: <package-name>@v<semver>
-tag_regex = "^torch-minimize-learned-misalignment@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
+tag_regex = "^torch-tsa-minimize-learned-misalignment@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
 # Constrain git-describe so it only considers this package's tags, not other workspace tags.
 # See https://github.com/ofek/hatch-vcs/issues/71
-git_describe_command = "git describe --dirty --tags --long --match 'torch-minimize-learned-misalignment@v[0-9]*.[0-9]*.[0-9]*'"
+git_describe_command = "git describe --dirty --tags --long --match 'torch-tsa-minimize-learned-misalignment@v[0-9]*.[0-9]*.[0-9]*'"
 
 # read more about configuring hatch at:
 # https://hatch.pypa.io/latest/config/build/
@@ -24,7 +24,7 @@ sources = ["src"]
 
 # https://peps.python.org/pep-0621/
 [project]
-name = "torch-minimize-learned-misalignment"
+name = "torch-tsa-minimize-learned-misalignment"
 dynamic = ["version"]
 description = "Refine cryo-ET tilt-series alignment by minimising a learned misalignment score (MissAlignment, easymode weights), in PyTorch"
 keywords = ["cryo-ET", "tomography", "tilt-series alignment", "MissAlignment", "easymode", "deep learning"]
@@ -75,7 +75,7 @@ dev = [
 # https://peps.python.org/pep-0621/#entry-points
 # same as console_scripts entry point
 # [project.scripts]
-# torch-minimize-learned-misalignment-cli = "torch_minimize_learned_misalignment:main_cli"
+# torch-tsa-minimize-learned-misalignment-cli = "torch_tsa_minimize_learned_misalignment:main_cli"
 
 # https://docs.astral.sh/ruff
 [tool.ruff]
@@ -143,7 +143,7 @@ exclude_lines = [
 ]
 
 [tool.coverage.run]
-source = ["torch_minimize_learned_misalignment"] # Replace with your package's snake_case name
+source = ["torch_tsa_minimize_learned_misalignment"] # Replace with your package's snake_case name
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here
