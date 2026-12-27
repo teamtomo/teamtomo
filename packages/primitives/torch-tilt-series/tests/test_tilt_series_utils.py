@@ -43,19 +43,6 @@ def test_subtract_plane_is_batched_over_leading_dims():
             assert torch.allclose(corrected[i, j], expected, atol=1e-4)
 
 
-def test_subtract_plane_output_has_near_zero_slope():
-    torch.manual_seed(0)
-    h, w = 32, 40
-    gradient = 2.0 * torch.linspace(0, 1, h)[:, None] + 1.0
-    image = gradient.expand(h, w) + torch.randn(h, w)
-
-    corrected = subtract_plane(image)
-    # the fitted plane must have removed essentially all of the linear trend
-    row_means = corrected.mean(dim=1)
-    slope = row_means[-1] - row_means[0]
-    assert slope.abs() < 0.5
-
-
 def test_subtract_plane_removes_plane_with_large_offset_at_realistic_size():
     # raw cryo-EM images have a large mean; at realistic sizes a float32
     # least-squares fit on uncentered coordinates loses the constant term

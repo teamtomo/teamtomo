@@ -42,9 +42,7 @@ def extract_ctf_patches(
     if not use_whole_image and (h < patch_sidelength or w < patch_sidelength):
         raise ValueError(
             f"Rescaled image size ({h}, {w}) is smaller than patch_sidelength "
-            f"({patch_sidelength}). Use a larger image, a smaller "
-            "patch_sidelength, or less aggressive rescaling (e.g. "
-            "pixel_spacing_angstroms closer to the internal target spacing)."
+            f"({patch_sidelength}). Use a larger image or a smaller patch."
         )
 
     if use_whole_image:

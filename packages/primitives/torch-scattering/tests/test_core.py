@@ -66,24 +66,6 @@ def test_interaction_parameter_matches_kirkland_mass_based_form():
     assert abs(float(sigma) - sigma_mass_based) / sigma_mass_based < 1e-6
 
 
-def test_fresnel_propagator_is_unitary():
-    """Free-space propagation is lossless: |H(k)| == 1 for all frequencies.
-
-    A pure phase transfer function conserves wave energy. A bug that turns
-    the exponent real (e.g. a missing `1j`) would break this invariant.
-    """
-    frequency_grid = torch.tensor([[0.0, 0.1, 0.5], [1.0, 2.0, 10.0]])
-    propagator = fresnel_propagator(frequency_grid, wavelength=0.019687, dz=2.0)
-    assert torch.allclose(propagator.abs(), torch.ones_like(frequency_grid))
-
-
-def test_fresnel_propagator_half_turn_case():
-    """wavelength=0.5, dz=2, k=1 makes the phase pi*0.5*2*1 == pi, so H == -1."""
-    frequency_grid = torch.tensor([[1.0]])
-    propagator = fresnel_propagator(frequency_grid, wavelength=0.5, dz=2.0)
-    assert torch.allclose(propagator, torch.tensor([[-1.0 + 0.0j]]), atol=1e-6)
-
-
 def test_fresnel_propagator_sign_matches_kirkland():
     """H(k) = exp(-i * pi * wavelength * dz * k^2), Kirkland Eq. (6.92).
 

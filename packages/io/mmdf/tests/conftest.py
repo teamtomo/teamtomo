@@ -1,21 +1,26 @@
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
+import mmdf
 
-@pytest.fixture
+
+@pytest.fixture(scope="session")
 def test_data_directory() -> Path:
     return Path(__file__).parent.parent / "test_data"
 
 
-@pytest.fixture
-def test_pdb_file(test_data_directory) -> Path:
-    return test_data_directory / "4v6x.cif"
+@pytest.fixture(scope="session")
+def ferritin_file(test_data_directory) -> Path:
+    """PDB 1dat: one deposited ferritin chain, assembly 1 is the 24-mer."""
+    return test_data_directory / "1dat.cif.gz"
 
 
-@pytest.fixture
-def test_output_file(test_data_directory) -> Path:
-    return test_data_directory / "test_output.pdb"
+@pytest.fixture(scope="session")
+def ferritin_24mer(ferritin_file) -> pd.DataFrame:
+    """The assembly of `ferritin_file`, read once: copy it before modifying it."""
+    return mmdf.read(ferritin_file)
 
 
 @pytest.fixture

@@ -58,6 +58,10 @@ def test_patches_on_a_plane_follow_projected_points():
     assert observed.shape == tracks.shape[:2]
     assert observed[:, torch.argmin(TILT_ANGLES.abs())].all()
     assert observed.float().mean() > 0.5
+    # patches that leave the image are unobserved
+    assert (~observed).any()
+    assert torch.isnan(tracks[~observed]).all()
+    assert tracks[observed].abs().max() <= SIZE / 2 - 32 + 1e-4
 
     # the patch center in the reference tilt is a point on the plane z = 0;
     # find it, then its projection in every tilt is where the patch should be
@@ -71,18 +75,6 @@ def test_patches_on_a_plane_follow_projected_points():
     error = (tracks - expected).norm(dim=-1)[observed]
     assert error.median() < 0.2
     assert error.max() < 1.0
-
-
-def test_patches_leaving_the_image_are_unobserved():
-    geometry, points, true_shifts = plane_geometry(seed=2)
-    images = render(geometry, points)
-    tracks, observed = tiltxcorr_patches(
-        images, TILT_ANGLES, AXIS, shifts=-true_shifts, patch_size=64, preprocess=False
-    )
-    assert torch.isnan(tracks[~observed]).all()
-    assert torch.isfinite(tracks[observed]).all()
-    half = SIZE / 2 - 32
-    assert tracks[observed].abs().max() <= half + 1e-4
 
 
 @pytest.mark.parametrize("n, size", [(1, 32), (5, 32), (32, 32), (32, 48)])

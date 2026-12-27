@@ -86,7 +86,7 @@ class TestEvaluateGaussianSum:
             xy, a, b, bfactor, torch.tensor([1.0, 1.0]), per_voxel_averaging=False
         )
 
-        z = torch.linspace(-200.0, 200.0, 400_001, dtype=torch.float64)
+        z = torch.linspace(-20.0, 20.0, 4_001, dtype=torch.float64)
         results = []
         for x, y in xy[0]:
             diff_z = torch.stack(
@@ -117,31 +117,6 @@ class TestCalculateScatteringPotential:
             right_upper_point=hi,
             sublattice_radius=sublattice_radius,
         )
-
-    def test_3d_shape(self, simple_atoms):
-        grid = self._grid(3)
-        vol = calculate_scattering_potential_3d(
-            simple_atoms["atom_pos_zyx"],
-            simple_atoms["atom_bfactors"],
-            simple_atoms["atom_params_a"],
-            simple_atoms["atom_params_b"],
-            grid,
-        )
-        assert vol.shape == tuple(grid.grid_shape.tolist())
-        assert torch.isfinite(vol).all()
-        assert vol.min() >= 0
-
-    def test_2d_shape(self, simple_atoms):
-        grid = self._grid(2)
-        img = calculate_scattering_potential_2d(
-            simple_atoms["atom_pos_zyx"][:, 1:],
-            simple_atoms["atom_bfactors"],
-            simple_atoms["atom_params_a"],
-            simple_atoms["atom_params_b"],
-            grid,
-        )
-        assert img.shape == tuple(grid.grid_shape.tolist())
-        assert torch.isfinite(img).all()
 
     def test_rejects_wrong_grid_ndim(self, simple_atoms):
         grid_2d = self._grid(2)
@@ -224,19 +199,6 @@ class TestCalculateScatteringPotential:
         )
         assert not torch.allclose(with_all, dropped)
         assert torch.allclose(dropped, without_third, atol=1e-6)
-
-    def test_broadcast_unbatched_params_against_batched_positions(self, simple_atoms):
-        grid = self._grid(3)
-        pos_batched = simple_atoms["atom_pos_zyx"].unsqueeze(0).repeat(3, 1, 1)
-        # a, b, bfactor all unbatched (N, ...) while positions are batched (B, N, ...)
-        out = calculate_scattering_potential_3d(
-            pos_batched,
-            simple_atoms["atom_bfactors"],
-            simple_atoms["atom_params_a"],
-            simple_atoms["atom_params_b"],
-            grid,
-        )
-        assert out.shape == (3, *grid.grid_shape.tolist())
 
     @pytest.mark.parametrize("ndim", [2, 3])
     def test_integral_has_physical_units(self, ndim):

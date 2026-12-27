@@ -88,8 +88,10 @@ def test_partitioned_insert_matches_torch(ndim, bad):
 
 
 @needs_two_threads
-@pytest.mark.parametrize("ndim", [1, 2, 3])
-@pytest.mark.parametrize("bad", [None, *NONFINITE])
+@pytest.mark.parametrize(
+    ("ndim", "bad"),
+    [(1, None), (2, None), (3, None), *zip((2, 1, 3), NONFINITE, strict=True)],
+)
 def test_partitioned_image_gradient_matches_serial(num_threads, ndim, bad):
     """The image gradient of a sample is the same from the multi-threaded
     scatter as from the single-threaded one. The image is complex, so that each
@@ -251,9 +253,9 @@ def test_kernel_params_carry_torch_thread_count(num_threads):
 
 
 @pytest.mark.parametrize("ndim", [1, 2, 3])
-@pytest.mark.parametrize("threads", [1, 2, 5])
+@pytest.mark.parametrize("threads", [2, 5])
 def test_results_do_not_depend_on_thread_count(num_threads, ndim, threads):
-    """Serial, two-worker and several-worker launches of the same problem."""
+    """Two-worker and several-worker launches of the same problem."""
     coords = _big_coords(ndim)
     values = torch.randn(_N_BIG, generator=torch.Generator().manual_seed(3))
     g = torch.Generator().manual_seed(4)

@@ -51,6 +51,7 @@ def affine_transform_image_2d(
     # apply matrix to coordinates
     grid = homogenise_coordinates(grid)  # (h, w, yxw)
     grid = einops.rearrange(grid, "h w yxw -> h w yxw 1")
+    matrices = einops.rearrange(matrices, "... i j -> ... 1 1 i j")
     grid = matrices @ grid
     grid = grid[
         ..., :2, 0
@@ -182,12 +183,12 @@ def _build_rotate_shift_matrix_2d(
     rotate_first: bool,
 ) -> torch.Tensor:
 
-    if (num_shifts := len(shift_yx)) > 2:
-        e = f"2 shifts are required but {num_shifts} were supplied: {shift_yx}"
+    if (num_shifts := len(shift_yx)) != 2:
+        e = f"2 shifts (yx) are required but {num_shifts} were supplied: {shift_yx}"
         raise ValueError(e)
 
     device = center_tensor.device
-    rotation_matrix = R([rotate], device=device)
+    rotation_matrix = R(rotate, device=device)
     translation_matrix = T(shift_yx, device=device)
 
     if rotate_first:

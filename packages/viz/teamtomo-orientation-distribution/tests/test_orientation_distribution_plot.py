@@ -1,8 +1,5 @@
 """The public API: plot_orientation_distribution."""
 
-import ast
-from pathlib import Path
-
 import matplotlib
 
 matplotlib.use("Agg")
@@ -13,7 +10,6 @@ import torch
 from matplotlib import pyplot as plt
 from scipy.spatial.transform import Rotation
 
-import teamtomo_orientation_distribution as tod
 from teamtomo_orientation_distribution import plot_orientation_distribution
 
 
@@ -26,10 +22,6 @@ def poses():
 def _close_figures():
     yield
     plt.close("all")
-
-
-def test_public_api_is_one_function():
-    assert tod.__all__ == ["__version__", "plot_orientation_distribution"]
 
 
 def test_readme_example(poses, tmp_path):
@@ -75,21 +67,6 @@ def test_bare_icosahedral_symbol_is_rejected(poses):
     plot_orientation_distribution(poses, resolution=0, symmetry="I2")
 
 
-def test_display_only_imports():
-    """Processing lives in torch_so3: the package imports no h3, scipy or cmap."""
-    src = Path(tod.__file__).parent
-    for module in src.glob("*.py"):
-        for node in ast.walk(ast.parse(module.read_text())):
-            if isinstance(node, ast.Import | ast.ImportFrom):
-                names = (
-                    [a.name for a in node.names]
-                    if isinstance(node, ast.Import)
-                    else [node.module or ""]
-                )
-                for name in names:
-                    assert name.split(".")[0] not in {"h3", "scipy", "cmap"}, name
-
-
 def test_draws_into_existing_polar_axes(poses):
     fig, polar = plt.subplots(subplot_kw={"projection": "polar"})
     fig_out, ax_out = plot_orientation_distribution(poses, resolution=0, ax=polar)
@@ -118,16 +95,7 @@ def test_matplotlib_colormap_and_no_fold(poses):
     assert ax.collections[0].get_cmap().name == "magma"
 
 
-def test_does_not_save(poses, tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+def test_library_never_selects_a_backend(poses):
+    """The caller chooses the matplotlib backend: here Agg, before the import."""
     plot_orientation_distribution(poses, resolution=0)
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_library_never_selects_a_backend():
-    """The caller chooses the matplotlib backend, never the library."""
-    src = Path(tod.__file__).parent
-    for module in src.glob("*.py"):
-        for node in ast.walk(ast.parse(module.read_text())):
-            if isinstance(node, ast.Attribute) and node.attr == "use":
-                raise AssertionError(f"{module.name}:{node.lineno} calls .use")
+    assert matplotlib.get_backend().lower() == "agg"

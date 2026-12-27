@@ -2,6 +2,7 @@ import warnings
 
 import pytest
 import torch
+from torch_grid_utils import fftfreq_norm
 
 from torch_fourier_filter.whitening import (
     power_spectral_density,
@@ -9,40 +10,27 @@ from torch_fourier_filter.whitening import (
 )
 
 
-def test_power_spectral_density():
-    """Basic tests for outputs of power_spectral_density."""
-    img = torch.rand((64, 64))
-    img_dft = torch.fft.rfftn(img)
+def test_whitening_flattens_a_coloured_spectrum():
+    shape = (128, 128)
+    white = torch.randn(shape, generator=torch.Generator().manual_seed(0))
+    envelope = torch.exp(-3 * fftfreq_norm(shape, rfft=True))
+    coloured = torch.fft.rfftn(white) * envelope
 
-    psd_1d = power_spectral_density(
-        img_dft, rfft=True, fftshift=False, image_shape=(64, 64)
+    def spread(dft):
+        """Ratio of the largest to the smallest amplitude, up to Nyquist."""
+        spectrum = power_spectral_density(dft, image_shape=shape, num_freq_bins=30)
+        spectrum = spectrum[1:20]
+        return spectrum.max() / spectrum.min()
+
+    whitening = whitening_filter(coloured, image_shape=shape, num_freq_bins=30)
+    assert spread(coloured) > 3
+    assert spread(coloured * whitening) < 1.1
+
+    # a filter for half the size has every other frequency of this one
+    half_size = whitening_filter(
+        coloured, image_shape=shape, num_freq_bins=30, output_shape=(64, 64)
     )
-
-    assert isinstance(psd_1d, torch.Tensor), "Output should be a tensor"
-    assert psd_1d.ndim == 1, "Output should be 1D"
-
-
-def test_whitening_filter():
-    """Basic tests for outputs of whitening_filter."""
-    img = torch.rand((64, 64))
-    img_dft = torch.fft.rfftn(img)
-
-    # Test for same output shape, etc.
-    wf = whitening_filter(img_dft, rfft=False, fftshift=False)
-    assert isinstance(wf, torch.Tensor), "Output should be a tensor"
-    assert wf.shape == img_dft.shape, "Output shape should be the same as input"
-
-    # Test for different output shape
-    wf = whitening_filter(img_dft, rfft=False, fftshift=False, output_shape=(32, 32))
-    assert isinstance(wf, torch.Tensor), "Output should be a tensor"
-    assert wf.shape == (32, 32), "Output shape should be the same as input"
-
-    # Test for different output shape
-    wf = whitening_filter(
-        img_dft, rfft=True, fftshift=False, output_shape=(32, 32), image_shape=(64, 64)
-    )
-    assert isinstance(wf, torch.Tensor), "Output should be a tensor"
-    assert wf.shape == (32, 17), "Output shape should be the same as input"
+    torch.testing.assert_close(half_size, whitening[::2, ::2])
 
 
 @pytest.mark.parametrize("shape", [(12, 16), (12, 17), (6, 12, 17)])
@@ -60,10 +48,9 @@ def test_whitening_uses_input_width(shape):
         power_spectral_density(half, dim=dim, image_shape=(*shape[:-1], width + 2))
 
 
-@pytest.mark.parametrize("shape", [(12, 16), (12, 17)])
-def test_whitening_rfft_without_image_shape_raises(shape):
+def test_whitening_rfft_without_image_shape_raises():
     """An rfft width is ambiguous (16 and 17 both give 9 columns): raise."""
-    half = torch.fft.rfftn(torch.randn(shape))
+    half = torch.fft.rfftn(torch.randn(12, 17))
     with pytest.raises(ValueError, match="ambiguous"):
         power_spectral_density(half)
     with pytest.raises(ValueError, match="ambiguous"):
