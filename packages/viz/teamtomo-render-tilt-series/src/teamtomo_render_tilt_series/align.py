@@ -13,7 +13,8 @@ def align_tilt_images(
     tilt_axis_angle: torch.Tensor | float,
     pixel_spacing: float,
     centre: torch.Tensor | None = None,
-) -> tuple[torch.Tensor, torch.Tensor]:
+    shifts: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
     """Take the shifts and the in-plane rotation out of the images of a tilt series.
 
     In the aligned images the tilt axis runs along y and one point of the tomogram stays
@@ -37,12 +38,19 @@ def align_tilt_images(
     centre : torch.Tensor, optional
         `(3,)` zyx point of the tomogram that stays in the middle, at pixel
         `(h // 2, w // 2)`, in Angstroms from the tomogram's centre, the default.
+    shifts : torch.Tensor, optional
+        `(n, t, 2)` yx shifts of particles in the images from refinement, in Angstroms,
+        added to their projected positions. Their median in each tilt moves the image.
 
     Returns
     -------
-    images, projection_matrices : tuple of torch.Tensor
+    images : torch.Tensor
         `(t, h, w)` aligned images, with the median of the image where it does not
-        reach, and `(t, 4, 4)` matrices from the tomogram to them.
+        reach.
+    projection_matrices : torch.Tensor
+        `(t, 4, 4)` matrices from the tomogram to the aligned images.
+    shifts : torch.Tensor or None
+        `(n, t, 2)` what is left of the shifts, in the aligned images.
     """
     n_tilts = len(images)
     if projection_matrices.shape != (n_tilts, 4, 4):
@@ -52,6 +60,18 @@ def align_tilt_images(
         )
     matrices = projection_matrices.detach().cpu().float()
     angle = torch.as_tensor(tilt_axis_angle).detach().cpu().float().expand(n_tilts)
+    if shifts is not None:
+        if shifts.ndim != 3 or shifts.shape[1:] != (n_tilts, 2):
+            raise ValueError(
+                f"expected (n, {n_tilts}, 2) shifts, got shape {tuple(shifts.shape)}"
+            )
+        shifts = shifts.detach().cpu().float()
+        if len(shifts) > 0:
+            common = shifts.median(dim=0).values
+            shifts = shifts - common
+            matrices = matrices.clone()
+            matrices[:, 1:3, 3] += common
+        shifts = torch.einsum("tij,ntj->nti", Rz(-angle)[:, 1:3, 1:3], shifts)
     point = torch.zeros(3) if centre is None else centre.detach().cpu().float()
     middle = matrices[:, :3, :3] @ point + matrices[:, :3, 3]
     middle[:, 0] = 0  # depths stay as they are
@@ -68,4 +88,4 @@ def align_tilt_images(
         resampled.append(
             affine_transform_image_2d(image - fill, matrix, "bicubic") + fill
         )
-    return torch.stack(resampled), aligned
+    return torch.stack(resampled), aligned, shifts
