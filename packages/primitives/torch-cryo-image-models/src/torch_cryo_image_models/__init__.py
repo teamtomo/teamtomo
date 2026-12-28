@@ -28,7 +28,6 @@ from torch_cryo_image_models.io import (
 from torch_cryo_image_models.particle_images import (
     ParticleImages,
     calculate_transfer_function,
-    crop_rfft,
     extract_particle_images,
 )
 from torch_cryo_image_models.preprocessing import preprocess_tilt_series_images
@@ -63,7 +62,6 @@ __all__ = [
     "calculate_defocus_gradient",
     "calculate_transfer_function",
     "correct_defects",
-    "crop_rfft",
     "extract_particle_images",
     "find_hot_pixels",
     "find_reference_orientation",
