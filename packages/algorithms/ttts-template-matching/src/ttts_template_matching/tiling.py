@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from itertools import product
 
 import torch
+from torch_grid_utils import next_fft_size
 
 
 @dataclass(frozen=True)
@@ -107,12 +108,4 @@ def _sizes(extent: int, margin: int, max_divisions: int) -> list[int]:
 
 def fast_length(n: int) -> int:
     """Smallest even length of at least `n` with no prime factor above 5."""
-    n += n % 2
-    while True:
-        rest = n
-        for factor in (2, 3, 5):
-            while rest % factor == 0:
-                rest //= factor
-        if rest == 1:
-            return n
-        n += 2
+    return 2 * next_fft_size((n + 1) // 2, factors=(2, 3, 5))

@@ -44,9 +44,11 @@ classifiers = [
 # Add your package dependencies here
 dependencies = [
     "torch",
-    "torch-fourier-slice",
-    "torch-grid-utils",
-    "torch-image-interpolation",
+    "torch-ctf>=0.7.0",
+    "torch-fourier-rescale>=0.7.0",
+    "torch-fourier-slice>=0.8.0",
+    "torch-grid-utils>=0.7.0",
+    "torch-image-interpolation>=0.7.0",
     "torch-cryo-image-models",
 ]
 
@@ -56,7 +58,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 # https://peps.python.org/pep-0735/
 [dependency-groups]
-test = ["pytest", "pytest-cov", "torch-ctf", "torch-cryo-image-models", "torch-so3"]
+test = ["pytest", "pytest-cov", "torch-cryo-image-models", "torch-so3"]
 dev = [
     { include-group = "test" },
     "ipython",
