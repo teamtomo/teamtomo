@@ -88,8 +88,8 @@ the default, always falls back.
   through. A package builds its GPU module with this directory
   (`teamtomo_mojo_utils.MOJO_INCLUDE_DIR`) on the include path and imports it
   with `from teamtomo_device_session import DeviceSession`.
-- `mojo/teamtomo_pointer.mojo`: `pointer_at[T](address)`, the pointer to a buffer
-  handed over from Python as a raw address. A tensor without elements has address
+- `mojo/teamtomo_pointer.mojo`: `pointer_at`, the pointer to a buffer handed
+  over from Python as a raw address. A tensor without elements has address
   0, which Mojo refuses to build a pointer from.
 - `mojo/teamtomo_spline.mojo`: cubic spline grids with torch-cubic-spline-grids'
   semantics (the data are the control points, no prefilter, linear
