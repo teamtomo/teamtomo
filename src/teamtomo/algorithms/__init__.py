@@ -86,6 +86,11 @@ try:
 except ImportError:
     torch_noise2noise_denoising = None  # type: ignore[assignment]
 
+try:
+    import ttts_noise2noise_and_wedge_filling
+except ImportError:
+    ttts_noise2noise_and_wedge_filling = None  # type: ignore[assignment]
+
 __all__ = [
     "torch_2dtm",
     "torch_motion_correction",
@@ -104,4 +109,5 @@ __all__ = [
     "torch_tsa_minimize_learned_misalignment",
     "torch_tsa_projection_matching",
     "torch_noise2noise_denoising",
+    "ttts_noise2noise_and_wedge_filling",
 ]

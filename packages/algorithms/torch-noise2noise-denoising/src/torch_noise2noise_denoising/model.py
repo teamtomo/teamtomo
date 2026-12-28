@@ -2,6 +2,7 @@
 
 import os
 from dataclasses import dataclass
+from typing import ClassVar, Self
 
 import torch
 
@@ -23,7 +24,11 @@ class Noise2NoiseModel:
         Mean of the training data, subtracted before the network.
     std : float
         Standard deviation of the training data, divided out before the network.
+    config_class : type[Noise2NoiseConfig]
+        Class of `config`, for loading it. Subclasses with their own options set it.
     """
+
+    config_class: ClassVar[type[Noise2NoiseConfig]] = Noise2NoiseConfig
 
     network: UNet
     config: Noise2NoiseConfig
@@ -35,6 +40,11 @@ class Noise2NoiseModel:
         """Number of spatial dimensions the network works in."""
         return self.network.ndim
 
+    @property
+    def device(self) -> torch.device:
+        """Device the network is on."""
+        return next(self.network.parameters()).device
+
     def save(self, path: str | os.PathLike) -> None:
         """Save the network weights, configuration and normalization to a file.
 
@@ -45,6 +55,7 @@ class Noise2NoiseModel:
         """
         torch.save(
             {
+                "model_class": type(self).__name__,
                 "ndim": self.ndim,
                 "config": self.config.model_dump(mode="json"),
                 "mean": self.mean,
@@ -57,8 +68,8 @@ class Noise2NoiseModel:
     @classmethod
     def load(
         cls, path: str | os.PathLike, device: torch.device | str | None = None
-    ) -> "Noise2NoiseModel":
-        """Load a model saved with `Noise2NoiseModel.save`.
+    ) -> Self:
+        """Load a model saved with `save`.
 
         Parameters
         ----------
@@ -69,12 +80,16 @@ class Noise2NoiseModel:
 
         Returns
         -------
-        model : Noise2NoiseModel
+        model : Self
             The loaded model, with the network in evaluation mode.
         """
         device = torch.device(device) if device is not None else torch.device("cpu")
         checkpoint = torch.load(path, map_location=device, weights_only=True)
-        config = Noise2NoiseConfig(**checkpoint["config"])
+        if checkpoint["model_class"] != cls.__name__:
+            raise ValueError(
+                f"{path} holds a {checkpoint['model_class']}, not a {cls.__name__}."
+            )
+        config = cls.config_class(**checkpoint["config"])
         network = UNet(
             ndim=checkpoint["ndim"],
             depth=config.depth,

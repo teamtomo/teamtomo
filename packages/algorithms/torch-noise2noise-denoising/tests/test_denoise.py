@@ -6,6 +6,7 @@ from torch_noise2noise_denoising import (
     Noise2NoiseConfig,
     Noise2NoiseModel,
     UNet,
+    apply_network,
     denoise_image_2d,
     denoise_volume_3d,
 )
@@ -39,6 +40,20 @@ def test_denoise_volume_3d_with_identity_network_returns_input(shape):
     denoised = denoise_volume_3d(volume, _model(3, identity=True), batch_size=5)
     assert denoised.shape == volume.shape
     assert torch.allclose(denoised, volume, atol=1e-5)
+
+
+def test_apply_network_prepares_normalized_patches():
+    model = _model(2, identity=True)
+    seen = []
+
+    def prepare(patches):
+        seen.append(patches)
+        return 3 * patches
+
+    image = torch.rand((20, 30))
+    output = apply_network(image, model, ndim=2, prepare_patches=prepare)
+    assert all(patches.shape[1:] == (16, 16) for patches in seen)
+    assert torch.allclose(output, 3 * (image - model.mean) + model.mean, atol=1e-5)
 
 
 def test_denoise_with_larger_patches():

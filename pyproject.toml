@@ -62,6 +62,7 @@ dependencies = [
     "torch-estimate-tomogram-misalignment",
     "torch-tsa-minimize-learned-misalignment",
     "ttts-level-sample",
+    "ttts-noise2noise-and-wedge-filling",
 ]
 
 # Force uv to use workspace versions of packages (instead of PyPI versions)
@@ -121,6 +122,7 @@ torch-tilt-selection = { workspace = true }
 torch-estimate-tomogram-misalignment = { workspace = true }
 torch-tsa-minimize-learned-misalignment = { workspace = true }
 ttts-level-sample = { workspace = true }
+ttts-noise2noise-and-wedge-filling = { workspace = true }
 
 [tool.uv.workspace]
 members = [

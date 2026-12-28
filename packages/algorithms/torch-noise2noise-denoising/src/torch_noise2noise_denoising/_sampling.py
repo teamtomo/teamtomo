@@ -15,6 +15,25 @@ class _Region(NamedTuple):
     stop: int
 
 
+class PatchPairs(NamedTuple):
+    """A batch of patches at matching positions in both halves.
+
+    Attributes
+    ----------
+    inputs : torch.Tensor
+        `(b, 1, *patch_shape)` patches from one half.
+    targets : torch.Tensor
+        `(b, 1, *patch_shape)` patches from the other half.
+    image_indices : torch.Tensor
+        `(b,)` indices of the images the patches come from, with leading dimensions
+        flattened.
+    """
+
+    inputs: torch.Tensor
+    targets: torch.Tensor
+    image_indices: torch.Tensor
+
+
 def _as_image_list(
     images: torch.Tensor | Sequence[torch.Tensor], ndim: int
 ) -> list[torch.Tensor]:
@@ -87,7 +106,7 @@ def _sample_patch_pairs(
     generator: torch.Generator,
     augment: bool,
     device: torch.device | None = None,
-) -> tuple[torch.Tensor, torch.Tensor]:
+) -> PatchPairs:
     """Sample patches at matching positions in both halves.
 
     Patches are moved to `device` as soon as they are cut out, because flipping and
@@ -95,9 +114,9 @@ def _sample_patch_pairs(
 
     Returns
     -------
-    inputs, targets : tuple[torch.Tensor, torch.Tensor]
-        `(b, 1, *patch_shape)` patches from `images_a` and `images_b`. With `augment`,
-        inputs and targets are randomly swapped.
+    pairs : PatchPairs
+        Inputs from `images_a` and targets from `images_b`. With `augment`, inputs
+        and targets are randomly swapped.
     """
     ndim = images_a[0].ndim
     n_positions = []
@@ -131,7 +150,13 @@ def _sample_patch_pairs(
             pair = _augment(pair, generator=generator)
         inputs.append(pair[0])
         targets.append(pair[1])
-    return torch.stack(inputs)[:, None], torch.stack(targets)[:, None]
+    return PatchPairs(
+        inputs=torch.stack(inputs)[:, None],
+        targets=torch.stack(targets)[:, None],
+        image_indices=torch.tensor(
+            [regions[index].image_index for index in region_indices.tolist()]
+        ),
+    )
 
 
 def _augment(pair: torch.Tensor, generator: torch.Generator) -> torch.Tensor:

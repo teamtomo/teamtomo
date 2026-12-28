@@ -194,6 +194,11 @@ nav = [
       { "Overview" = "algorithms/ttts-level-sample/index.md" },
       { "API reference" = "algorithms/ttts-level-sample/api.md" },
     ] },
+    { "ttts-noise2noise-and-wedge-filling" = [
+      { "Overview" = "algorithms/ttts-noise2noise-and-wedge-filling/index.md" },
+      { "API reference" = "algorithms/ttts-noise2noise-and-wedge-filling/api.md" },
+      { "Examples" = [{ "Fill the missing wedge of a simulated tomogram and correct its CTF" = "algorithms/ttts-noise2noise-and-wedge-filling/examples/fill_missing_wedge.md" }] },
+    ] },
   ] },
   { "I/O" = [
     "io/index.md",

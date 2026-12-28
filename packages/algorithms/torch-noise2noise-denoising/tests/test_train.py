@@ -7,6 +7,7 @@ from torch_noise2noise_denoising import (
     Noise2NoiseConfig,
     Noise2NoiseModel,
     UNet,
+    train_network,
     train_noise2noise_2d,
     train_noise2noise_3d,
 )
@@ -48,6 +49,26 @@ def test_train_noise2noise_3d_from_sequence():
     joint = torch.cat([a, b])
     assert model.mean == pytest.approx(float(joint.mean()), rel=1e-4)
     assert model.std == pytest.approx(float(joint.std(correction=0)), rel=1e-4)
+
+
+def test_train_network_with_another_loss():
+    """The network learns what the loss asks for, here to halve its input."""
+    a, b = _noisy_halves((32, 40))
+    config = TINY_CONFIG.model_copy(update={"n_steps": 200, "learning_rate": 0.01})
+
+    def loss_function(predict, pairs, generator):
+        return torch.mean((predict(pairs.inputs) - pairs.inputs / 2) ** 2)
+
+    losses = []
+    train_network(
+        a,
+        b,
+        ndim=2,
+        loss_function=loss_function,
+        config=config,
+        callback=lambda step, training, validation: losses.append(validation),
+    )
+    assert losses[-1] < 0.1 * losses[0]
 
 
 def test_training_is_deterministic_given_seed():

@@ -2,6 +2,7 @@
 
 import itertools
 import math
+from collections.abc import Callable
 from typing import Literal
 
 import torch
@@ -46,7 +47,7 @@ def denoise_image_2d(
     denoised : torch.Tensor
         `(..., h, w)` denoised image(s), on the same device as `image`.
     """
-    return _denoise(
+    return apply_network(
         image,
         model,
         ndim=2,
@@ -93,7 +94,12 @@ def denoise_volume_3d(
     denoised : torch.Tensor
         `(..., d, h, w)` denoised volume(s), on the same device as `volume`.
     """
-    return _denoise(
+    if type(model) is not Noise2NoiseModel:
+        raise TypeError(
+            f"model is a {type(model).__name__}, whose network expects other inputs; "
+            "use the function made for it."
+        )
+    return apply_network(
         volume,
         model,
         ndim=3,
@@ -104,15 +110,49 @@ def denoise_volume_3d(
     )
 
 
-def _denoise(
+def apply_network(
     image: torch.Tensor,
     model: Noise2NoiseModel,
     ndim: Literal[2, 3],
-    patch_sidelength: int | None,
-    overlap: int | None,
-    batch_size: int,
-    device: torch.device | str | None,
+    patch_sidelength: int | None = None,
+    overlap: int | None = None,
+    batch_size: int = 16,
+    device: torch.device | str | None = None,
+    prepare_patches: Callable[[torch.Tensor], torch.Tensor] | None = None,
 ) -> torch.Tensor:
+    """Apply a network from `train_network` to image(s) in overlapping patches.
+
+    This is what `denoise_image_2d` and `denoise_volume_3d` do. Use it for a network
+    whose loss prepares its inputs, which have to be prepared the same way here.
+
+    Parameters
+    ----------
+    image : torch.Tensor
+        `(..., h, w)` image(s) or `(..., d, h, w)` volume(s).
+    model : Noise2NoiseModel
+        The network with its configuration and normalization.
+    ndim : Literal[2, 3]
+        Number of spatial dimensions.
+    patch_sidelength : int | None
+        Sidelength of the patches passed through the network. Must be divisible
+        by `2 ** model.config.depth`. Defaults to the training patch sidelength.
+    overlap : int | None
+        Overlap between neighbouring patches in pixels, at most half the patch
+        sidelength. Defaults to a quarter of the patch sidelength.
+    batch_size : int
+        Number of patches passed through the network at once.
+    device : torch.device | str | None
+        Device to run the network on. Defaults to the device the network is on.
+        Passing a device moves the network there.
+    prepare_patches : Callable[[torch.Tensor], torch.Tensor] | None
+        Applied to each `(b, *patch_shape)` batch of normalized patches, on `device`,
+        before the network. Defaults to leaving them as they are.
+
+    Returns
+    -------
+    output : torch.Tensor
+        Output of the same shape as `image`, on the same device.
+    """
     if model.ndim != ndim:
         raise ValueError(f"model works in {model.ndim}D, not {ndim}D.")
     if image.ndim < ndim:
@@ -135,11 +175,7 @@ def _denoise(
             f"overlap ({overlap}) must be between 0 and half the patch sidelength."
         )
     step = sidelength - overlap
-    network_device = (
-        torch.device(device)
-        if device is not None
-        else next(model.network.parameters()).device
-    )
+    network_device = torch.device(device) if device is not None else model.device
     network = _move_unet(model.network, network_device)
     network.eval()
 
@@ -188,6 +224,8 @@ def _denoise(
             for start in range(0, len(crops), batch_size):
                 batch = crops[start : start + batch_size]
                 inputs = torch.stack([slab_input[crop] for crop in batch])
+                if prepare_patches is not None:
+                    inputs = prepare_patches(inputs)
                 outputs = _run_unet(
                     network, inputs[:, None], model.config.mixed_precision
                 )[:, 0]

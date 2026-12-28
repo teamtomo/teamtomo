@@ -64,7 +64,7 @@ def test_sampled_pairs_share_position_and_augmentation(shape):
     a = _coordinate_image(shape)
     b = a + 1e6
     regions, _ = _split_regions([shape], patch_sidelength=8, validation_fraction=0)
-    inputs, targets = _sample_patch_pairs(
+    inputs, targets, _ = _sample_patch_pairs(
         [a],
         [b],
         regions,
@@ -82,7 +82,7 @@ def test_sampled_pairs_share_position_and_augmentation(shape):
 def test_volumes_are_only_flipped_in_ways_which_keep_the_missing_wedge_in_place():
     volume = _coordinate_image((8, 8, 8))
     regions, _ = _split_regions([volume.shape], 8, validation_fraction=0)
-    patches, _ = _sample_patch_pairs(
+    patches, _, _ = _sample_patch_pairs(
         [volume],
         [volume],
         regions,
@@ -102,7 +102,7 @@ def test_sampled_patches_stay_in_region():
     _, validation = _split_regions(
         [(16, 40)], patch_sidelength=8, validation_fraction=0.25
     )
-    inputs, _ = _sample_patch_pairs(
+    inputs, _, _ = _sample_patch_pairs(
         [a],
         [a],
         validation,
@@ -112,6 +112,24 @@ def test_sampled_patches_stay_in_region():
         augment=False,
     )
     assert inputs.min() >= 30
+
+
+def test_sampled_pairs_say_which_image_they_come_from():
+    images = [torch.full((16, 16 + 8 * i), float(i)) for i in range(3)]
+    regions, _ = _split_regions(
+        [tuple(image.shape) for image in images], 8, validation_fraction=0
+    )
+    inputs, _, image_indices = _sample_patch_pairs(
+        images,
+        images,
+        regions,
+        patch_sidelength=8,
+        n_patches=32,
+        generator=torch.Generator().manual_seed(0),
+        augment=True,
+    )
+    assert set(image_indices.tolist()) == {0, 1, 2}
+    assert torch.equal(inputs[:, 0, 0, 0], image_indices.float())
 
 
 def test_sampling_is_deterministic_given_seed():
