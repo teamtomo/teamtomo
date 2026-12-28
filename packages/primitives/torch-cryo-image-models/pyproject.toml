@@ -55,6 +55,7 @@ dependencies = [
     "torch-fourier-filter",
     "torch-cubic-spline-grids",
     "torch-ctf>=0.8.0",
+    "torch-subpixel-crop",
 ]
 
 # https://peps.python.org/pep-0621/#dependencies-optional-dependencies
@@ -99,6 +100,7 @@ torch-grid-utils = { workspace = true }
 torch-fourier-filter = { workspace = true }
 torch-cubic-spline-grids = { workspace = true }
 torch-ctf = { workspace = true }
+torch-subpixel-crop = { workspace = true }
 
 # https://docs.astral.sh/ruff
 [tool.ruff]
