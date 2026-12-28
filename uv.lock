@@ -7190,6 +7190,8 @@ source = { editable = "packages/algorithms/ttts-template-matching" }
 dependencies = [
     { name = "torch" },
     { name = "torch-cryo-image-models" },
+    { name = "torch-ctf" },
+    { name = "torch-fourier-rescale" },
     { name = "torch-fourier-slice" },
     { name = "torch-grid-utils" },
     { name = "torch-image-interpolation" },
@@ -7206,14 +7208,12 @@ dev = [
     { name = "rich" },
     { name = "ruff" },
     { name = "torch-cryo-image-models" },
-    { name = "torch-ctf" },
     { name = "torch-so3" },
 ]
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-cryo-image-models" },
-    { name = "torch-ctf" },
     { name = "torch-so3" },
 ]
 
@@ -7221,6 +7221,8 @@ test = [
 requires-dist = [
     { name = "torch" },
     { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
+    { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
     { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
     { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
@@ -7237,14 +7239,12 @@ dev = [
     { name = "rich" },
     { name = "ruff" },
     { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
-    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-so3", editable = "packages/primitives/torch-so3" },
 ]
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
-    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-so3", editable = "packages/primitives/torch-so3" },
 ]
 

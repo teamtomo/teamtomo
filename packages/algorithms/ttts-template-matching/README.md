@@ -26,6 +26,10 @@ positions, rotations, scores = matches.find_particles(min_distance=200, n=1000)
 Positions are in Angstroms from the tomogram centre, and rotations turn the template
 into the tomogram, both zyx.
 
+The tilt series needs its `ctf`, and `exposures` for the decay with dose. Erase gold beads
+from the images first, for example with `torch-cryoeraser`: the score grows with density,
+so a bead scores far higher than any particle.
+
 ## Choosing the options
 
 - `angular_error` is the largest error of the grid of rotations. The template is averaged

@@ -9,39 +9,37 @@ from typing import TYPE_CHECKING
 
 import torch
 import torch.nn.functional as F
-from torch_cryo_image_models import calculate_transfer_function
+from torch_cryo_image_models import (
+    calculate_defocus_at_points,
+    calculate_transfer_function,
+)
 from torch_fourier_slice import (
     extract_central_slices_rfft_3d,
     prepare_volume_for_slicing,
 )
 from torch_grid_utils import coordinate_grid
-from torch_image_interpolation import sample_image_3d
 
 from .filtering import (
-    average_over_rotations,
     band_pass,
     ctf_spread,
     filter_and_backproject,
     hermitian_weights,
     pad_rfft,
-    upsample,
     wait_for_gpu,
 )
 from .limits import OrientationLimit, fibonacci_sphere
 from .peaks import find_peaks
+from .template import average_over_rotations, turn_template, upsample_template
 from .tiling import tile_mask
 
 if TYPE_CHECKING:
     from torch_cryo_image_models import TiltSeries
 
-# the template is sampled this much finer before it is turned: linear interpolation
-# between its own voxels would blur it
-UPSAMPLE = 4
 # errors within this part of the largest are averaged over. A ball of about this size
 # has the volume of one cell of the grid of rotations
 TYPICAL_ERROR = 0.7
-# with less of the power available at the centre, a score is only rounding errors
-LEAST_COVERAGE = 1e-3
+# with less of the noise there is at the centre, a score is only rounding errors
+LEAST_POWER = 1e-3
 # directions that voxels are grouped by in a search with an `OrientationLimit`: more
 # leave fewer rotations to compare with each group, but smaller groups
 N_POLES = 200
@@ -132,7 +130,8 @@ def match_template(
         `(t, h, w)` tilt images with unit noise variance, from `whiten_tilt_images`.
         Bin them first: the search is in voxels of their pixel size.
     tilt_series : TiltSeries
-        Its geometry, `ctf` and `exposures`, on the device of `images`.
+        Its geometry, `ctf` and `exposures`, on the device of `images`. The `ctf` is
+        required: it also says that particles are dark in the images.
     template : torch.Tensor
         `(b, b, b)` density with the pixel spacing of the images, positive where dense
         and centred on voxel `b // 2`. The side is even. Mask it softly to its shape.
@@ -198,25 +197,32 @@ def match_template(
     # the CTF spreads a particle's signal: in a box that does not hold all of it, the
     # CTF oscillates faster than it is sampled and the norm is wrong
     spread = math.ceil(ctf_spread(tilt_series, resolution) / pixel_spacing)
-    norms, projection_power = _projection_norms(
+    norms, projection_power, footprint = _projection_norms(
         F.pad(template, (spread,) * 6), tilt_series, rotations, pixel_spacing,
         resolution, low_resolution, whitening, tilt_scale,
     )  # fmt: skip
     # half a template more on each side, for particles at the edge of the volume
     larger = tuple(n + b for n in volume_shape)
-    volume, power = filter_and_backproject(
+    volume, power, coverage = filter_and_backproject(
         images, tilt_series, larger, pixel_spacing, resolution, low_resolution,
-        projection_power, whitening, tilt_scale, needed=_reach(searched, b),
+        projection_power, footprint, whitening, tilt_scale,
+        needed=_reach(searched, b),
     )  # fmt: skip
-    power = power[(slice(b // 2, -(b // 2)),) * 3].contiguous()
+    inner = (slice(b // 2, -(b // 2)),) * 3
+    power, coverage = power[inner].contiguous(), coverage[inner].contiguous()
     wait_for_gpu(device, release=True)
     # relative to a particle at the centre: the norm there depends on the rotation, and
     # how it changes with position hardly does
-    power /= _central_power(
-        tilt_series, projection_power, pixel_spacing, resolution, low_resolution,
+    transfer = _central_transfer(
+        tilt_series, len(projection_power), pixel_spacing, resolution, low_resolution,
         whitening, tilt_scale,
     )  # fmt: skip
-    searched &= power >= max(min_coverage, LEAST_COVERAGE)
+    weights = hermitian_weights(len(projection_power), device)
+    central = (transfer.square() * projection_power * weights).sum()
+    searched &= coverage >= min_coverage * central
+    searched &= power >= LEAST_POWER * central
+    power /= central
+    del coverage
     wait_for_gpu(device, release=True)
 
     scores = torch.full(volume_shape, -torch.inf, device=device)
@@ -250,7 +256,7 @@ def _search(
     b, device = template.shape[-1], volume.device
     tiling = tile_mask(searched, b, max_voxels)
     size, fft_size = tiling.size, tiling.fft_size
-    fine = upsample(template, UPSAMPLE)
+    fine = upsample_template(template)
     order = torch.arange(len(rotations))
     together = max(1, max_voxels // math.prod(fft_size))
     for first in range(0, len(tiling.corners), together):
@@ -264,7 +270,7 @@ def _search(
         for some, norm, number in zip(
             rotations.split(8), norms.split(8), order.split(8), strict=True
         ):
-            turned = _turn_template(fine, some, b)
+            turned = turn_template(fine, some, b)
             dft = pad_rfft(turned / norm[:, None, None, None], fft_size).conj()
             for one, k in zip(dft, number.tolist(), strict=True):
                 score = torch.fft.irfftn(tiles_dft * one, s=fft_size, dim=(-3, -2, -1))
@@ -303,12 +309,16 @@ def _search_limited(
     voxels, directions = limit.voxels[inside], limit.directions[inside]
     axes = limit.template_axis @ rotations.mT  # where each rotation puts the axis
     axes_cpu = axes.cpu()
-    fine = upsample(template, UPSAMPLE)
+    fine = upsample_template(template)
     strides = torch.tensor(
         [volume.shape[1] * volume.shape[2], volume.shape[2], 1], device=device
     )
-    offsets = coordinate_grid((b,) * 3, device=device).long().flatten(0, 2) @ strides
-    first = voxels @ strides  # voxels count from half a template into the volume
+    grid = coordinate_grid((b,) * 3, device=device).long().flatten(0, 2)
+    # not `@`, which CUDA does not have for integers
+    offsets = (grid * strides).sum(dim=-1)
+    first = (voxels * strides).sum(
+        dim=-1
+    )  # voxels count from half a template into the volume
     flat = volume.reshape(-1)
 
     # Metal compiles again for every new shape, so there should be few: rotations,
@@ -320,7 +330,7 @@ def _search_limited(
     signs = (1, -1) if limit.either_way else (1,)
     for block in torch.arange(len(rotations)).split(max(1, MAX_TURNED // b**3)):
         on_device = block.to(device)
-        turned = _turn_template(fine, rotations[on_device], b)
+        turned = turn_template(fine, rotations[on_device], b)
         turned = (turned / norms[on_device][:, None, None, None]).flatten(1)
         filled = torch.cat([_brightest(some).cpu() for some in turned.split(128)])
         for (group, pole, spread), sign in product(groups, signs):
@@ -385,19 +395,6 @@ def _brightest(templates: torch.Tensor) -> torch.Tensor:
     return torch.zeros_like(faint).scatter_(1, voxel, ~faint)
 
 
-def _turn_template(
-    fine: torch.Tensor, rotations: torch.Tensor, box: int
-) -> torch.Tensor:
-    """`(r, b, b, b)` templates in some rotations, from an upsampled one."""
-    grid = coordinate_grid((box,) * 3, device=fine.device).float() - box // 2
-    turned = []
-    for some in rotations.split(8):
-        points = torch.einsum("zyxi,rij->rzyxj", grid, some) + box // 2
-        turned.append(sample_image_3d(fine, UPSAMPLE * points))
-        wait_for_gpu(fine.device)
-    return torch.cat(turned)
-
-
 def _cut(
     volume: torch.Tensor, corner: tuple[int, int, int], size: tuple[int, int, int]
 ) -> torch.Tensor:
@@ -422,19 +419,22 @@ def _projection_norms(
     low_resolution: float,
     whitening: torch.Tensor | None,
     tilt_scale: torch.Tensor | None,
-) -> tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Norm `(r,)` of the images that each rotation predicts at the centre.
 
-    Also the mean power `(b, b // 2 + 1)` of the projections before any filter.
+    Also the mean power `(b, b // 2 + 1)` of the projections before any filter, and
+    the footprint `(b, b)` for `filter_and_backproject`.
     """
     b, device = template.shape[-1], template.device
     reference = prepare_volume_for_slicing(template, pad_factor=2.0) / b
     projections = (tilt_series.projection_matrices @ tilt_series.tomo2stage)[:, :3, :3]
     projections = projections.to(device, torch.float32)
-    weights = _central_weights(
+    transfer = _central_transfer(
         tilt_series, b, pixel_spacing, resolution, low_resolution, whitening, tilt_scale
     )
+    weights = transfer.square() * hermitian_weights(b, device)
     norms, mean = [], torch.zeros(b, b // 2 + 1, device=device)
+    footprint = torch.zeros(b, b, device=device)
     for some in rotations.split(32):
         poses = (projections @ some[:, None]).mT
         slices = extract_central_slices_rfft_3d(
@@ -443,10 +443,13 @@ def _projection_norms(
         power = slices.abs().square()
         norms.append((power * weights).sum(dim=(-3, -2, -1)).sqrt())
         mean += power.mean(dim=1).sum(dim=0) / len(rotations)
-    return torch.cat(norms), mean
+        predicted = torch.fft.irfftn(slices * transfer, s=(b, b), dim=(-2, -1))
+        footprint += predicted.square().sum(dim=(0, 1))
+        wait_for_gpu(device)
+    return torch.cat(norms), mean, footprint / footprint.sum()
 
 
-def _central_weights(
+def _central_transfer(
     tilt_series: TiltSeries,
     box: int,
     pixel_spacing: float,
@@ -455,44 +458,30 @@ def _central_weights(
     whitening: torch.Tensor | None,
     tilt_scale: torch.Tensor | None,
 ) -> torch.Tensor:
-    """`(t, b, b // 2 + 1)` factors from projection power to image power."""
-    device, t = tilt_series.device, len(tilt_series.tilt_angles)
-    defocus = None
-    if tilt_series.ctf is not None:
-        defocus = torch.as_tensor(tilt_series.ctf.defocus_um).expand(1, t)
-        defocus = defocus - 1e-4 * tilt_series.scope_z(torch.zeros(1, 3))
+    """`(t, b, b // 2 + 1)` filters from a projection to its image at the centre."""
+    device = tilt_series.device
+    defocus = calculate_defocus_at_points(tilt_series, torch.zeros(1, 3, device=device))
     transfer = calculate_transfer_function(
         tilt_series, defocus, (box, box), pixel_spacing, whitening
-    ).expand(1, t, -1, -1)[0]
+    )[0]
     band = band_pass((box, box), pixel_spacing, resolution, low_resolution, device)
-    weights = (transfer * band).square() * hermitian_weights(box, device)
     if tilt_scale is not None:
-        weights = weights * tilt_scale.square()[:, None, None]
-    return weights
-
-
-def _central_power(
-    tilt_series: TiltSeries,
-    projection_power: torch.Tensor,
-    pixel_spacing: float,
-    resolution: float,
-    low_resolution: float,
-    whitening: torch.Tensor | None,
-    tilt_scale: torch.Tensor | None,
-) -> torch.Tensor:
-    weights = _central_weights(
-        tilt_series, len(projection_power), pixel_spacing, resolution, low_resolution,
-        whitening, tilt_scale,
-    )  # fmt: skip
-    return (weights * projection_power).sum()
+        band = band * tilt_scale[:, None, None]
+    return transfer * band
 
 
 def _resample_mask(mask: torch.Tensor, shape: tuple[int, int, int]) -> torch.Tensor:
     """A mask of the same region in other voxels: true where any part of it was."""
-    mask = (mask != 0).float()[None, None]
-    if mask.shape[2:] != tuple(shape):
-        mask = F.interpolate(mask, size=shape, mode="trilinear", align_corners=False)
-    return mask[0, 0] > 0
+    mask = mask != 0
+    for dim, n in enumerate(shape):
+        old = mask.shape[dim]
+        if old != n:
+            # from the first to the last old voxel that each new one overlaps
+            spans = [(i * old // n, -(-(i + 1) * old // n)) for i in range(n)]
+            mask = torch.stack(
+                [mask.narrow(dim, a, b - a).any(dim=dim) for a, b in spans], dim=dim
+            )
+    return mask
 
 
 def _reach(searched: torch.Tensor, box: int) -> torch.Tensor:

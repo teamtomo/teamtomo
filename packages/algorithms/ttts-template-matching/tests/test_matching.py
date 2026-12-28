@@ -5,10 +5,11 @@ import torch
 from torch_cryo_image_models import (
     Exposure,
     TiltSeries,
-    crop_rfft,
     extract_particle_images,
+    whiten_tilt_images,
 )
 from torch_ctf import CTF
+from torch_fourier_rescale import fourier_rescale_rfft_3d
 from torch_fourier_slice import (
     extract_central_slices_rfft_3d,
     prepare_volume_for_slicing,
@@ -41,7 +42,8 @@ else:
 class Simulation:
     """Particles at known poses in tilt images, each with the CTF of its own height."""
 
-    def __init__(self, n_tilts=11):
+    def __init__(self, n_tilts=11, size=(SIZE, SIZE), shape=SHAPE):
+        self.shape = shape
         torch.manual_seed(0)
         doses = torch.linspace(0, 1, n_tilts).tolist()
         self.tilt_series = TiltSeries(
@@ -59,10 +61,11 @@ class Simulation:
         self.template = blobs(BOX)
         self.positions = VOXELS * PIXEL
         patch = 64
-        images = torch.zeros(n_tilts, SIZE, SIZE)
+        images = torch.zeros(n_tilts, *size)
         empty = self.cut(images, self.positions, patch, 2 * PIXEL)
         big = torch.nn.functional.pad(self.template, [(patch - BOX) // 2] * 6)
-        yx = self.tilt_series.project_points(self.positions) / PIXEL + SIZE // 2
+        yx = self.tilt_series.project_points(self.positions) / PIXEL
+        yx = yx + torch.tensor(size) // 2
         padded = torch.nn.functional.pad(images, [patch] * 4)
         for i, r in enumerate(self.rotations[self.chosen]):
             projections = project_3d_to_2d(
@@ -86,7 +89,7 @@ class Simulation:
         try:
             return match_template(
                 images.to(device), self.tilt_series, self.template, rotations,
-                SHAPE, PIXEL, RESOLUTION, 1e9, **options,
+                self.shape, PIXEL, RESOLUTION, 1e9, **options,
             )  # fmt: skip
         finally:
             self.tilt_series.to("cpu")
@@ -109,8 +112,15 @@ def matches(simulation):
     return simulation.match(simulation.images)
 
 
+@pytest.fixture(scope="module")
+def odd_simulation():
+    return Simulation(size=(191, 193), shape=(109, 71, 73))
+
+
 @pytest.mark.parametrize("device", DEVICES)
-def test_finds_particles_at_every_height(simulation, device):
+@pytest.mark.parametrize("sizes", ["simulation", "odd_simulation"])
+def test_finds_particles_at_every_height(request, sizes, device):
+    simulation = request.getfixturevalue(sizes)
     found = simulation.match(simulation.images, device)
     positions, rotations, _ = found.find_particles(min_distance=15 * PIXEL, n=4)
     distance = torch.cdist(simulation.positions, positions.cpu())
@@ -128,7 +138,12 @@ def test_scores_are_those_of_the_2d_images(simulation, matches):
     poses = images.projections @ simulation.rotations[simulation.chosen][:, None]
     b = images.box
     slices = extract_central_slices_rfft_3d(
-        crop_rfft(prepare_volume_for_slicing(template) / box, 2 * b, ndim=3),
+        fourier_rescale_rfft_3d(
+            prepare_volume_for_slicing(template) / box,
+            (2 * box,) * 3,
+            (2 * b,) * 3,
+            fftshift=False,
+        ),
         poses.reshape(-1, 3, 3).mT,
         output_shape=(b, b),
     )
@@ -167,6 +182,64 @@ def test_noise_has_unit_variance(simulation):
     values = found.scores[found.scores.isfinite()]
     assert values.std() == pytest.approx(1, abs=0.05)
     assert values.mean() == pytest.approx(0, abs=0.1)
+
+
+def test_noise_has_unit_variance_at_the_edges_of_images(simulation):
+    """The images are faded there, over 24 pixels."""
+    torch.manual_seed(1)
+    square = searched = 0
+    for rotation in simulation.rotations[:6]:
+        found = match_template(
+            torch.randn_like(simulation.images), simulation.tilt_series,
+            simulation.template, rotation[None], (8, SIZE, SIZE), PIXEL, RESOLUTION,
+            1e9,
+        )  # fmt: skip
+        seen = found.scores.isfinite()
+        square = square + torch.where(seen, found.scores, 0).square()
+        searched = searched + seen
+    for dims in ((0, 2), (0, 1)):  # distance to the edges in y, and in x
+        deviation = (square.sum(dims) / searched.sum(dims)).sqrt()
+        strips = torch.stack([deviation, deviation.flip(0)])[:, :24].unflatten(
+            1, (3, 8)
+        )
+        assert torch.allclose(strips.mean(dim=(0, 2)), torch.ones(3), atol=0.12)
+
+
+def test_a_blank_tilt_gets_no_weight(simulation):
+    images = simulation.images.clone()
+    images[3] = 0
+    images[7] = 5
+    torch.manual_seed(1)
+    seen = torch.ones(len(images), dtype=torch.bool)
+    seen[[3, 7]] = False
+    images[seen] += 0.05 * torch.randn_like(images[seen])
+    whitened, filters = whiten_tilt_images(images)
+    found = simulation.match(whitened, whitening=filters)
+    only_seen = simulation.match(
+        whitened, whitening=torch.where(seen[:, None], filters, 0)
+    )
+    assert not filters[~seen].any()
+    assert torch.allclose(found.scores, only_seen.scores)
+    positions, _, _ = found.find_particles(min_distance=15 * PIXEL, n=4)
+    nearest = torch.cdist(simulation.positions, positions).amin(dim=1)
+    assert nearest.max() <= PIXEL
+
+
+def test_a_tilt_series_without_ctf_is_an_error(simulation):
+    bare = TiltSeries(simulation.tilt_series.tilt_angles, 5.0, torch.zeros(11, 2))
+    with pytest.raises(ValueError, match="ctf is not set"):
+        match_template(
+            simulation.images, bare, simulation.template, simulation.rotations, SHAPE,
+            PIXEL, RESOLUTION,
+        )  # fmt: skip
+
+
+def test_an_empty_range_of_detail_is_an_error(simulation):
+    with pytest.raises(ValueError, match="no detail between them"):
+        match_template(
+            simulation.images, simulation.tilt_series, simulation.template,
+            simulation.rotations, SHAPE, PIXEL, 30.0, 20.0,
+        )  # fmt: skip
 
 
 def test_uneven_images_leave_no_artifacts_at_their_edges(simulation):
@@ -276,6 +349,19 @@ def test_orientation_limit_finds_particles(simulation):
     assert nearest.values.max() <= PIXEL
     expected = simulation.rotations[simulation.chosen]
     assert torch.allclose(rotations[nearest.indices], expected)
+
+
+@pytest.mark.parametrize("ratio", [(1, 3), (1, 4), (1, 8), (2, 3), (4, 3), (2, 1)])
+def test_resampled_mask_keeps_all_that_it_overlaps(ratio):
+    """One voxel at a time, against the extents of the voxels."""
+    new, old = 12 * ratio[0], 12 * ratio[1]
+    i, j = torch.arange(new)[:, None], torch.arange(old)
+    overlaps = (i * old < (j + 1) * new) & (j * new < (i + 1) * old)
+    for k in range(old):
+        mask = torch.zeros(old, 2, 2)
+        mask[k] = 1
+        found = matching._resample_mask(mask, (new, 2, 2))
+        assert (found == overlaps[:, k, None, None]).all()
 
 
 def test_an_empty_mask_is_not_searched(simulation):
