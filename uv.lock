@@ -6851,6 +6851,7 @@ name = "torch-tsa-projection-matching"
 source = { editable = "packages/algorithms/torch-tsa-projection-matching" }
 dependencies = [
     { name = "torch" },
+    { name = "torch-grid-utils" },
     { name = "torch-tilt-series" },
 ]
 
@@ -6872,6 +6873,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "torch" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
     { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
 ]
 

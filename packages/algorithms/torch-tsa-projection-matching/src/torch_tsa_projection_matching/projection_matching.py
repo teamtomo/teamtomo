@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F
+from torch_grid_utils import edge_taper_mask
 from torch_tilt_series import TiltSeries, preprocess_tilt_series_images
 
 from torch_tsa_projection_matching.backprojection import (
@@ -144,7 +145,7 @@ def align_by_projection_matching(
                 for batch in images.split(_PREPROCESS_BATCH)
             ]
         )
-    mask = _taper(h, w, device)
+    mask = edge_taper_mask((h, w), width=(0.1 * h, 0.1 * w), device=device)
     weighted = _ramp_filter(images * mask, tilt_series, lowpass)
     search_shape = _volume_shape(tilt_series, thickness, (h, w), cover_all_tilts)
     z_center, volume_shape = 0.0, search_shape
@@ -436,18 +437,6 @@ def _ramp_filter(
         weights = (perpendicular + 1.0 / max(h, w)) * envelope
         filtered[t] = torch.fft.irfft2(torch.fft.rfft2(images[t]) * weights, s=(h, w))
     return filtered
-
-
-def _taper(h: int, w: int, device: torch.device) -> torch.Tensor:
-    """Cosine taper over the outer 10% of each image dimension."""
-
-    def window(n: int) -> torch.Tensor:
-        edge = max(1, round(0.1 * n))
-        ramp = 0.5 * (1 - torch.cos(torch.linspace(0, math.pi, edge, device=device)))
-        core = torch.ones(n - 2 * edge, device=device)
-        return torch.cat([ramp, core, ramp.flip(0)])
-
-    return window(h)[:, None] * window(w)[None, :]
 
 
 def _remove_tomogram_translation(
