@@ -134,9 +134,41 @@ def calculate_ctf_at_points(
         w)` CTF values, in torch-ctf's sign convention (`-amplitude_contrast`
         at zero frequency).
     """
-    ctf = _require_ctf(tilt_series)
     defocus = calculate_defocus_at_points(tilt_series, points_zyx)
-    shape = defocus.shape  # (n_points, n_tilts)
+    return calculate_ctf_at_defocus(
+        tilt_series, defocus, image_shape, pixel_spacing, rfft, fftshift
+    )
+
+
+def calculate_ctf_at_defocus(
+    tilt_series: "TiltSeries",
+    defocus: torch.Tensor,
+    image_shape: tuple[int, int],
+    pixel_spacing: float | torch.Tensor,
+    rfft: bool = True,
+    fftshift: bool = False,
+) -> torch.Tensor:
+    """2D CTFs of every tilt at given defocus values.
+
+    `calculate_ctf_at_points` for a caller that already has the defocus, such as one
+    that samples the range of a whole tomogram.
+
+    Parameters
+    ----------
+    tilt_series : TiltSeries
+        Tilt series with `ctf` set, for everything but the defocus.
+    defocus : torch.Tensor
+        `(n, n_tilts)` defocus in micrometres, underfocus positive.
+    image_shape, pixel_spacing, rfft, fftshift
+        As in `calculate_ctf_at_points`.
+
+    Returns
+    -------
+    ctf : torch.Tensor
+        `(n, n_tilts, h, w // 2 + 1)` (rfft) or `(n, n_tilts, h, w)` CTF values.
+    """
+    ctf = _require_ctf(tilt_series)
+    shape = defocus.shape
 
     def per_point_tilt(value: torch.Tensor) -> torch.Tensor:
         return torch.broadcast_to(value.to(defocus), shape)
