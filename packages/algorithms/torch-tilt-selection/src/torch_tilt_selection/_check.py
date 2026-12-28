@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 MAX_DARKNESS = 0.25  # log intensity
 MAX_OCCLUDED_FRACTION = 0.05
 MAX_CONTAMINATED_FRACTION = 0.10
+MAX_ICY_FRACTION = 0.12
 MAX_DISPLACEMENT = 0.10  # fraction of the shorter image side
 MAX_SIGNAL_LOSS = 1.5  # log signal-to-noise ratio
 MAX_SIGNAL_LOSS_IN_SERIES = 1.0
@@ -68,7 +69,9 @@ class TiltChecks:
     occluded: torch.Tensor
         Something dense that is not part of the specimen covers part of the image.
     contaminated: torch.Tensor
-        Part of the image has the high contrast of e.g. crystalline ice.
+        Part of the image has a much higher contrast than the rest.
+    icy: torch.Tensor
+        Part of the image has the contrast of crystalline ice.
     moved: torch.Tensor
         The image is shifted from all those at neighbouring tilt angles.
     weak: torch.Tensor
@@ -84,6 +87,7 @@ class TiltChecks:
     dark: torch.Tensor
     occluded: torch.Tensor
     contaminated: torch.Tensor
+    icy: torch.Tensor
     moved: torch.Tensor
     weak: torch.Tensor
     blurred: torch.Tensor
@@ -178,6 +182,7 @@ def check_tilts(
         "dark": m.darkness / MAX_DARKNESS,
         "occluded": m.occluded_fraction / MAX_OCCLUDED_FRACTION,
         "contaminated": m.contaminated_fraction / MAX_CONTAMINATED_FRACTION,
+        "icy": m.icy_fraction / MAX_ICY_FRACTION,
         "moved": m.displacement / MAX_DISPLACEMENT,
         "weak": weak,
         "blurred": blurred,

@@ -16,6 +16,7 @@ from torch_tilt_selection import (
 )
 from torch_tilt_selection._ctf import CTFFit, fit_ctf
 from torch_tilt_selection._half_correlation import correlate_half_images
+from torch_tilt_selection._ice import ice_fraction
 from torch_tilt_selection._robust import fit_robust_line, rolling_median
 from torch_tilt_selection._transmission import fit_beer_lambert
 
@@ -69,6 +70,13 @@ def add_ice(halves):
     halves[:, BAD, :, -200:] *= 1 + 0.5 * ice
 
 
+def add_ice_everywhere(halves):
+    """Ice that has no clean region next to it, so its contrast does not stand out."""
+    generator = torch.Generator().manual_seed(1)
+    ice = smooth_noise(halves.shape[-2:], 2, generator)
+    halves[:, BAD] *= torch.exp(0.4 * ice * (ice.abs() > 1.5))
+
+
 def shift(halves):
     halves[:, BAD] = halves[:, BAD].roll((100, 100), dims=(-2, -1))
 
@@ -119,6 +127,7 @@ def good_measurements(n=21, **changes) -> TiltMeasurements:
         darkness=torch.zeros(n),
         occluded_fraction=torch.zeros(n),
         contaminated_fraction=torch.zeros(n),
+        icy_fraction=torch.zeros(n),
         displacement=torch.zeros(n),
         half_correlation=snr / (2 + snr),
         half_correlation_harmonic=torch.zeros(n, dtype=torch.complex64),
@@ -153,6 +162,8 @@ def test_good_tilt_series_passes(perfect_ctf, shape, tilt_axis_angle):
         (darken, "dark"),
         (block, "occluded"),
         (add_ice, "contaminated"),
+        (add_ice, "icy"),
+        (add_ice_everywhere, "icy"),
         (shift, "moved"),
         (lose_signal, "weak"),
         (smear, "blurred"),
@@ -243,6 +254,31 @@ def test_verdict(n_bad, n_borderline, expected):
     darkness[:n_bad] = 1.0
     darkness[n_bad : n_bad + n_borderline] = 0.2
     assert check_tilts(good_measurements(darkness=darkness)).verdict == expected
+
+
+def test_ice_has_bright_and_dark_speckles():
+    """Unlike gold beads, which are only dark."""
+    generator = torch.Generator().manual_seed(0)
+    images = 1 + 0.1 * torch.randn(3, 256, 301, generator=generator)
+    images[1, 64:128, 100:204] *= 1 + 0.4 * smooth_noise((64, 104), 2, generator)
+    beads = (torch.arange(256)[:, None] % 16 < 2) & (torch.arange(301) % 16 < 2)
+    images[2][beads] *= 0.7
+    fraction = ice_fraction(images.clamp(min=0.1))
+    assert fraction[0] < 0.02 and fraction[2] < 0.02
+    assert fraction[1] > 0.05
+
+
+def test_ice_in_an_image_with_a_high_exposure():
+    """Texture that the noise usually hides is not ice at 20 times the exposure."""
+    generator = torch.Generator().manual_seed(0)
+    texture = smooth_noise((256, 256), 2, generator)
+    texture = 0.06 * texture * (texture.abs() > 1.5)
+    noise = torch.randn(5, 256, 256, generator=generator)
+    exposure = torch.tensor([1.0, 1, 20, 1, 1])[:, None, None]
+    images = exposure * (1 + texture) + 0.3 * exposure.sqrt() * noise
+    images = images.clamp(min=0.1)
+    assert ice_fraction(images[2:3]) > 0.1
+    assert ice_fraction(images).max() < 0.02
 
 
 @pytest.mark.parametrize("pretilt", [-12.0, 0.0, 9.0])

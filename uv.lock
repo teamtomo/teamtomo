@@ -6457,12 +6457,8 @@ test = [
 name = "torch-tilt-selection"
 source = { editable = "packages/algorithms/torch-tilt-selection" }
 dependencies = [
-    { name = "h5py" },
-    { name = "numpy" },
-    { name = "pooch" },
     { name = "torch" },
     { name = "torch-ctf-estimation" },
-    { name = "torch-fourier-rescale" },
     { name = "torch-fourier-shift" },
     { name = "torch-grid-utils" },
     { name = "torch-tilt-series" },
@@ -6487,12 +6483,8 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "h5py" },
-    { name = "numpy", specifier = ">=2.3" },
-    { name = "pooch" },
     { name = "torch" },
     { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
-    { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
     { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
     { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },

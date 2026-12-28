@@ -19,6 +19,7 @@ from torch_tilt_selection._half_correlation import (
     FREQUENCY_BAND_ANGSTROMS,
     correlate_half_images,
 )
+from torch_tilt_selection._ice import ice_fraction
 from torch_tilt_selection._robust import nanmedian
 from torch_tilt_selection._transmission import (
     DARK_DEPTH,
@@ -52,8 +53,11 @@ class TiltMeasurements:
         `(tilt, )` fraction of the image covered by something dense that is not part of
         the specimen, such as a grid bar.
     contaminated_fraction: torch.Tensor
-        `(tilt, )` fraction of the image with a very high local contrast, such as that
-        of crystalline ice, beyond the median of the tilt series.
+        `(tilt, )` fraction of the image with a much higher contrast than the rest of
+        it, beyond the median of the tilt series.
+    icy_fraction: torch.Tensor
+        `(tilt, )` fraction of the image with the contrast of crystalline ice, beyond
+        the usual level of the tilt series.
     displacement: torch.Tensor
         `(tilt, )` smallest shift to an image at a neighbouring tilt angle, as a
         fraction of the shorter image side.
@@ -76,6 +80,7 @@ class TiltMeasurements:
     darkness: torch.Tensor
     occluded_fraction: torch.Tensor
     contaminated_fraction: torch.Tensor
+    icy_fraction: torch.Tensor
     displacement: torch.Tensor
     half_correlation: torch.Tensor
     half_correlation_harmonic: torch.Tensor
@@ -152,7 +157,7 @@ def measure_tilts(
                 even, odd, pixel_spacing
             )
 
-    pretilt, darkness, occluded, contaminated, displacement = _measure_binned(
+    pretilt, per_tilt = _measure_binned(
         torch.stack(binned), tilt_angles.to(device), tilt_axis_angle
     )
     ctf = [
@@ -161,23 +166,20 @@ def measure_tilts(
     return TiltMeasurements(
         tilt_angles=tilt_angles.to(images.device),
         pretilt_deg=pretilt,
-        darkness=darkness.to(images.device),
-        occluded_fraction=occluded.to(images.device),
-        contaminated_fraction=contaminated.to(images.device),
-        displacement=displacement.to(images.device),
         half_correlation=correlation.to(images.device),
         half_correlation_harmonic=harmonic.to(images.device),
         ctf_correlation=ctf[0],
         defocus_um=ctf[1],
         ctf_tilt_deg=ctf[2],
         astigmatism=ctf[3],
+        **{name: values.to(images.device) for name, values in per_tilt.items()},
     )
 
 
 def _measure_binned(
     images: torch.Tensor, tilt_angles: torch.Tensor, tilt_axis_angle: float
-) -> tuple[float, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Pre-tilt, darkness, occlusion, contamination and displacement."""
+) -> tuple[float, dict[str, torch.Tensor]]:
+    """Pre-tilt, and the measurements that only need binned images, by name."""
     order = tilt_angles.argsort(stable=True)
     images, tilt_angles = images[order], tilt_angles[order]
     medians = images.flatten(1).quantile(0.5, dim=-1)
@@ -200,19 +202,21 @@ def _measure_binned(
     occluded = torch.minimum(
         (dark_fraction - dark_fraction.quantile(0.2)).clamp(min=0), foreign
     )
-    # so is the contrast of gold fiducials
+    # as is the contrast of gold fiducials
     contaminated = contaminated_fraction(images, depth)
     contaminated = (contaminated - nanmedian(contaminated)).clamp(min=0)
-    displacement = neighbour_displacement(aligned, specimen_tilts, tilt_axis_angle)
-
+    icy = ice_fraction(images)
+    per_tilt = {
+        "darkness": expected - log_intensity,
+        "occluded_fraction": occluded,
+        "contaminated_fraction": contaminated,
+        "icy_fraction": (icy - icy.quantile(0.2)).clamp(min=0),
+        "displacement": neighbour_displacement(
+            aligned, specimen_tilts, tilt_axis_angle
+        ),
+    }
     unsort = order.argsort()
-    return (
-        pretilt,
-        (expected - log_intensity)[unsort],
-        occluded[unsort],
-        contaminated[unsort],
-        displacement[unsort],
-    )
+    return pretilt, {name: values[unsort] for name, values in per_tilt.items()}
 
 
 def _bin(image: torch.Tensor) -> torch.Tensor:
