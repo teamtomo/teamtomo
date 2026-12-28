@@ -62,9 +62,16 @@ class ParticleImages:
         return replace(self, dft=self.dft[index], transfer=self.transfer[index])
 
     def band_pass(self, resolution: float, low_resolution: float) -> ParticleImages:
-        """Leave out detail finer than `resolution` or coarser than `low_resolution`.
+        """Leave out detail finer than one resolution or coarser than another.
 
-        Both in Angstroms. The result is sampled no finer than it needs.
+        The result is sampled no finer than it needs.
+
+        Parameters
+        ----------
+        resolution : float
+            Finest detail to keep, in Angstroms.
+        low_resolution : float
+            Coarsest detail to keep, in Angstroms.
         """
         box_length = self.box * self.pixel_spacing
         box = min(self.box, 2 * int(-(-box_length // resolution)) + 2)
@@ -191,7 +198,18 @@ def calculate_transfer_function(
 
 
 def crop_rfft(dft: torch.Tensor, size: int, ndim: int = 2) -> torch.Tensor:
-    """Low frequencies of an rfft of `ndim` equal sides, as an rfft of side `size`."""
+    """Low frequencies of an rfft of equal sides, as a smaller rfft.
+
+    Parameters
+    ----------
+    dft : torch.Tensor
+        `(..., n, n // 2 + 1)` in 2D, `(..., n, n, n // 2 + 1)` in 3D, with the zero
+        frequency first.
+    size : int
+        Side of the result.
+    ndim : int
+        Number of transformed dimensions.
+    """
     n = dft.shape[-2]
     if size == n:
         return dft
