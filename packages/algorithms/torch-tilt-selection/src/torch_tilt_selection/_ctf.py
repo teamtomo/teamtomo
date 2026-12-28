@@ -58,8 +58,13 @@ def fit_ctf(image: torch.Tensor, optical_params: OpticalParams) -> CTFFit:
         torch.deg2rad(2 * torch.as_tensor(fit_2d.astigmatism_angle).float().cpu()),
     )
     return CTFFit(
-        correlation=float(fit_1d.cross_correlation_final),
+        correlation=_or_nan(fit_1d.cross_correlation_final),
         defocus_um=float(fit_1d.ctf_model.defocus_um),
-        tilt_deg=float(fit_2d.tilt_magnitude_deg),
+        tilt_deg=_or_nan(fit_2d.tilt_magnitude_deg),
         astigmatism=complex(astigmatism),
     )
+
+
+def _or_nan(value: float | None) -> float:
+    """NaN for a value that the fit did not give."""
+    return float("nan") if value is None else float(value)
