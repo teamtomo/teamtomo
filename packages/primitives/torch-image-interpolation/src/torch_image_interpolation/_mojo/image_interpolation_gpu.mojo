@@ -64,8 +64,8 @@ from _device import (
 
 
 def _dispatch_sample_forward(
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     p: InterpParams,
     img: F32Ptr,
     coords: F32Ptr,
@@ -95,8 +95,8 @@ def _dispatch_sample_forward(
 
 
 def _dispatch_sample_backward(
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     p: InterpParams,
     img: F32Ptr,
     coords: F32Ptr,
@@ -150,8 +150,8 @@ def _dispatch_sample_backward(
 
 
 def _dispatch_insert_forward(
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     p: InterpParams,
     values: F32Ptr,
     coords: F32Ptr,
@@ -200,8 +200,8 @@ def _dispatch_insert_forward(
 
 
 def _dispatch_insert_backward(
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     p: InterpParams,
     values: F32Ptr,
     coords: F32Ptr,
@@ -396,8 +396,8 @@ def insert_backward_gpu(
 def _launch_deform[
     kind: Int, interp: Int, write: Bool, sum: Bool
 ](
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     frames: F32Ptr,
     shifts: F32Ptr,
     dst: F32Ptr,
@@ -436,8 +436,8 @@ def _launch_deform[
 def _dispatch_deform_output[
     kind: Int, interp: Int
 ](
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     frames: F32Ptr,
     shifts: F32Ptr,
     dst: F32Ptr,
@@ -461,8 +461,8 @@ def _dispatch_deform_output[
 
 
 def _dispatch_deform(
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     frames: F32Ptr,
     shifts: F32Ptr,
     dst: F32Ptr,
@@ -546,8 +546,8 @@ def apply_deformation_field_gpu(
 def _launch_deform_backward[
     kind: Int, interp: Int, grad_frames: Bool, grad_shifts: Bool
 ](
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     frames: F32Ptr,
     shifts: F32Ptr,
     grad_out: F32Ptr,
@@ -591,8 +591,8 @@ def _launch_deform_backward[
 def _dispatch_deform_backward[
     kind: Int, interp: Int
 ](
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     addrs: PythonObject,
     p: DeformParams,
     need_frames: Bool,
@@ -636,7 +636,7 @@ def apply_deformation_field_backward_gpu(
     var sess = session_obj.downcast_value_ptr[DeviceSession]()
     var ctx = sess[].ctx
     var sa = Int(py=addrs_obj[6])
-    var stream: Optional[DeviceStream] = None
+    var stream: Optional[DeviceStream[]] = None
     if sa != 0:
         sess[].ensure_stream(sa)
         stream = sess[].stream

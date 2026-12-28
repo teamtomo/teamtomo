@@ -32,6 +32,7 @@ The CPU runs both passes on several bitstreams at once (`eer_lanes.mojo`).
 
 from std.atomic import Atomic, Ordering
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
+from std.memory import MutOpaquePointer
 from std.python import PythonObject
 from std.sys.info import is_gpu
 
@@ -347,7 +348,7 @@ def _add[
     """`dst[i] += ev` (0 or 1): plainly, or atomically (skipping a 0)."""
     comptime if atomic:
         if ev != 0:
-            _ = Atomic.fetch_add[ordering=Ordering.RELAXED](
+            _ = Atomic.fetch_add[ordering=Ordering.relaxed](
                 dst.unsafe_offset(i), Scalar[dtype](1)
             )
     else:

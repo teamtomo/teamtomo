@@ -11,6 +11,7 @@
 from std.atomic import Atomic, Ordering
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.math import ceil, floor, max, min, sqrt
+from std.memory import MutOpaquePointer
 
 from max.gpu import global_idx
 
@@ -331,7 +332,7 @@ def _raster[
                             + wc * colors[unsafe_offset=3 * i2 + k]
                         )
             else:
-                Atomic.min[ordering=Ordering.RELAXED](
+                Atomic.min[ordering=Ordering.relaxed](
                     depth.unsafe_offset(pixel), stored
                 )
 

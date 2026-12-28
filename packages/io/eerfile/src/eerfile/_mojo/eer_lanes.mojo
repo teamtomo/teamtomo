@@ -108,7 +108,7 @@ def index_frames(
     var events = Array[Int, LANES](fill=0)
     var fast_end = Array[Int, LANES](fill=-1)  # every lane starts by a refill
     var k = Array[Int, LANES](fill=1)
-    var boundary = Array[Int, LANES](fill=Int.MAX)
+    var boundary = Array[Int, LANES](fill=Int.max)
     var next_frame = j0
     var active = 0
 
@@ -135,7 +135,7 @@ def index_frames(
                     frame[a] = IDLE
                     addr[a] = ones_addr
                     fast_end[a] = idle_end
-                    boundary[a] = Int.MAX
+                    boundary[a] = Int.max
                     break
                 var st = Stream(data, frames, next_frame, p)
                 var cp = checkpoints.unsafe_offset(

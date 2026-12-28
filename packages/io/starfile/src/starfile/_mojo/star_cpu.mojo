@@ -42,7 +42,7 @@ comptime HAS_NA: UInt8 = 4  # nan, NaN, <NA> or a quoted empty string
 comptime HAS_EMPTY: UInt8 = 8  # a quoted empty string
 comptime UNUSUAL: UInt8 = 16  # leave the whole block to pandas
 
-comptime NAN = Float64.MAX * 0.0 / 0.0
+comptime NAN = Float64.max * 0.0 / 0.0
 
 
 @always_inline
@@ -386,7 +386,7 @@ def _parse_float(base: BytePtr, p: Int, n: Int) -> Float64:
 def _slow_float(base: BytePtr, p: Int, n: Int) -> Float64:
     if _is_na(base, p, n):
         return NAN
-    var token = StringSlice(
+    var token = StringSpan(
         unsafe_from_utf8=Span[UInt8, MutUntrackedOrigin](
             unsafe_ptr=base.unsafe_offset(p), length=n
         )

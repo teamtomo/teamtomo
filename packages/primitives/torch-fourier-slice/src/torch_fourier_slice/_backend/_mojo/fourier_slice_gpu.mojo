@@ -155,7 +155,7 @@ def PyInit_fourier_slice_gpu() abi("C") -> PythonObject:
 
 
 @always_inline
-def _session_ctx(session_obj: PythonObject) raises -> DeviceContext:
+def _session_ctx(session_obj: PythonObject) raises -> DeviceContext[]:
     """Borrow the shared ``DeviceContext`` from a Python ``DeviceSession``."""
     return session_obj.downcast_value_ptr[DeviceSession]()[].ctx
 

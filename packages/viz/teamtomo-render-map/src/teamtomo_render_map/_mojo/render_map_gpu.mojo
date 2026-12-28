@@ -14,6 +14,7 @@ from std.python.bindings import PythonModuleBuilder
 from max.gpu.host import DeviceContext
 
 from teamtomo_device_session import DeviceSession as _DeviceSession
+from teamtomo_pointer import pointer_at
 
 from _kernels import (
     BLOCK,
@@ -31,11 +32,11 @@ comptime DeviceSession = _DeviceSession["teamtomo_render_map"]
 
 
 def _f32(address: PythonObject) raises -> F32Ptr:
-    return F32Ptr(unsafe_from_address=Int(py=address))
+    return pointer_at[Scalar[DType.float32]](Int(py=address))
 
 
 def _i32(address: PythonObject) raises -> I32Ptr:
-    return I32Ptr(unsafe_from_address=Int(py=address))
+    return pointer_at[Scalar[DType.int32]](Int(py=address))
 
 
 def _sizes(sizes: PythonObject) raises -> Sizes:
@@ -54,7 +55,7 @@ def count_rows_gpu(
     var p = _sizes(sizes)
     var blocks = ceildiv(Int(p.a * p.b), BLOCK)
     var sess = session.downcast_value_ptr[DeviceSession]()
-    var ctx: DeviceContext = sess[].ctx
+    var ctx: DeviceContext[] = sess[].ctx
     var compiled = ctx.compile_function[count_rows_kernel]()
     var stream = Int(py=a[3])
     if stream != 0:
@@ -88,7 +89,7 @@ def emit_rows_gpu(
     var p = _sizes(sizes)
     var blocks = ceildiv(Int(p.a * p.b), BLOCK)
     var sess = session.downcast_value_ptr[DeviceSession]()
-    var ctx: DeviceContext = sess[].ctx
+    var ctx: DeviceContext[] = sess[].ctx
     var compiled = ctx.compile_function[emit_rows_kernel]()
     var stream = Int(py=a[8])
     if stream != 0:
@@ -132,7 +133,7 @@ def depth_gpu(
     var p = _sizes(sizes)
     var blocks = ceildiv(Int(p.a * p.b), BLOCK)
     var sess = session.downcast_value_ptr[DeviceSession]()
-    var ctx: DeviceContext = sess[].ctx
+    var ctx: DeviceContext[] = sess[].ctx
     var compiled = ctx.compile_function[depth_kernel]()
     var stream = Int(py=a[4])
     if stream != 0:
@@ -168,7 +169,7 @@ def color_gpu(
     var p = _sizes(sizes)
     var blocks = ceildiv(Int(p.a * p.b), BLOCK)
     var sess = session.downcast_value_ptr[DeviceSession]()
-    var ctx: DeviceContext = sess[].ctx
+    var ctx: DeviceContext[] = sess[].ctx
     var compiled = ctx.compile_function[color_kernel]()
     var stream = Int(py=a[6])
     if stream != 0:
@@ -208,7 +209,7 @@ def light_gpu(
     var p = _sizes(sizes)
     var blocks = ceildiv(Int(p.b), BLOCK)
     var sess = session.downcast_value_ptr[DeviceSession]()
-    var ctx: DeviceContext = sess[].ctx
+    var ctx: DeviceContext[] = sess[].ctx
     var compiled = ctx.compile_function[light_kernel]()
     var stream = Int(py=a[6])
     if stream != 0:

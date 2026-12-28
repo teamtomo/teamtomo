@@ -225,8 +225,10 @@ def cpu_worker_count(
 
 
 @always_inline
-def _run_cpu[func: def(Int) capturing[_] -> None](units: Int, workers: Int):
-    """Call `func(0) ... func(units - 1)`, shared between `workers` threads.
+def _run_cpu[
+    interp: Int, F: def[interp: Int](Int) -> None
+](func: F, units: Int, workers: Int):
+    """Call `func[interp](0) ... func[interp](units - 1)`, shared between `workers` threads.
 
     With one worker the loop runs here, on the calling thread, and no other
     thread is woken. `parallelize` wakes one thread of the runtime's pool per
@@ -241,12 +243,12 @@ def _run_cpu[func: def(Int) capturing[_] -> None](units: Int, workers: Int):
     """
     if workers <= 1:
         for unit in range(units):
-            func(unit)
+            func[interp](unit)
         return
     var chunks = min(units, workers * CPU_CHUNKS_PER_WORKER)
     var next_chunk = Atomic[Int64](0)
 
-    def take_chunks(worker: Int) {mut next_chunk, imm chunks, imm units}:
+    def take_chunks(worker: Int) {mut next_chunk, imm func, imm chunks, imm units}:
         while True:
             var chunk = Int(next_chunk.fetch_add(1))
             if chunk >= chunks:
@@ -254,7 +256,7 @@ def _run_cpu[func: def(Int) capturing[_] -> None](units: Int, workers: Int):
             for unit in range(
                 chunk * units // chunks, (chunk + 1) * units // chunks
             ):
-                func(unit)
+                func[interp](unit)
 
     parallelize(take_chunks, workers, workers)
 
@@ -289,8 +291,7 @@ def extract_central_slices_rfft_3d(
     # A unit of work is one output row, not one pose: every pixel is its own
     # gather and store, so the rows of a pose can go to different workers (one
     # large slice then uses them all) without changing a bit of the result.
-    @__parameter
-    def worker[interp: Int](row: Int):
+    def worker[interp: Int](row: Int) {imm}:
         var vp = row // p.proj_sidelength
         var y = row % p.proj_sidelength
         var i_bv = vp // p.bp
@@ -306,9 +307,9 @@ def extract_central_slices_rfft_3d(
     )
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](rows, workers)
+        _run_cpu[CUBIC](worker, rows, workers)
     else:
-        _run_cpu[worker[LINEAR]](rows, workers)
+        _run_cpu[LINEAR](worker, rows, workers)
     return PythonObject(0)
 
 
@@ -332,8 +333,7 @@ def insert_central_slices_rfft_3d(
     var p = _insert_slice_3d_params(bufs, params_obj)
     var bv = Int(py=bufs[0].shape[0])
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         for y in range(p.proj_sidelength):
@@ -362,9 +362,9 @@ def insert_central_slices_rfft_3d(
     )
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -388,8 +388,7 @@ def extract_central_lines_rfft_3d(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         for x in range(lsh):
@@ -401,9 +400,9 @@ def extract_central_lines_rfft_3d(
     var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -424,8 +423,7 @@ def insert_central_lines_rfft_3d(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         for x in range(lsh):
@@ -437,9 +435,9 @@ def insert_central_lines_rfft_3d(
     var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -463,8 +461,7 @@ def extract_central_lines_rfft_2d(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         for x in range(lsh):
@@ -476,9 +473,9 @@ def extract_central_lines_rfft_2d(
     var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -499,8 +496,7 @@ def insert_central_lines_rfft_2d(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         for x in range(lsh):
@@ -512,9 +508,9 @@ def insert_central_lines_rfft_2d(
     var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -541,8 +537,7 @@ def extract_central_lines_rfft_2d_pose_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         var dbase, sbase = _line_2d_pose_grad_offsets(i_bv, i_bp, p)
@@ -562,9 +557,9 @@ def extract_central_lines_rfft_2d_pose_grad(
     var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -586,8 +581,7 @@ def insert_central_lines_rfft_2d_pose_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         var dbase, sbase = _line_2d_pose_grad_offsets(i_bv, i_bp, p)
@@ -607,9 +601,9 @@ def insert_central_lines_rfft_2d_pose_grad(
     var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -627,8 +621,7 @@ def insert_central_lines_rfft_2d_weight_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         for x in range(lsh):
@@ -640,9 +633,9 @@ def insert_central_lines_rfft_2d_weight_grad(
     var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -669,8 +662,7 @@ def extract_central_lines_rfft_3d_pose_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         var dbase, s3base = _line_3d_pose_grad_offsets(i_bv, i_bp, p)
@@ -692,9 +684,9 @@ def extract_central_lines_rfft_3d_pose_grad(
     var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -716,8 +708,7 @@ def insert_central_lines_rfft_3d_pose_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         var dbase, s3base = _line_3d_pose_grad_offsets(i_bv, i_bp, p)
@@ -739,9 +730,9 @@ def insert_central_lines_rfft_3d_pose_grad(
     var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -759,8 +750,7 @@ def insert_central_lines_rfft_3d_weight_grad(
     var bv = Int(py=bufs[0].shape[0])
     var lsh = p.proj_sidelength_half()
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         for x in range(lsh):
@@ -772,9 +762,9 @@ def insert_central_lines_rfft_3d_weight_grad(
     var workers = _cpu_workers(params_obj, poses, lsh, p.interp)
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -834,8 +824,7 @@ def extract_central_slices_rfft_3d_pose_grad(
     var p = _slice_3d_grad_params(bufs, params_obj, 0)
     var bv = Int(py=bufs[0].shape[0])
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         # the pose's sum, added once (see `_grad_add`)
@@ -869,9 +858,9 @@ def extract_central_slices_rfft_3d_pose_grad(
     )
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -896,8 +885,7 @@ def insert_central_slices_rfft_3d_pose_grad(
     var p = _slice_3d_grad_params(bufs, params_obj, 0)
     var bv = Int(py=bufs[0].shape[0])
 
-    @__parameter
-    def worker[interp: Int](vp: Int):
+    def worker[interp: Int](vp: Int) {imm}:
         var i_bv = vp // p.bp
         var i_bp = vp % p.bp
         # the pose's sum, added once (see `_grad_add`)
@@ -931,9 +919,9 @@ def insert_central_slices_rfft_3d_pose_grad(
     )
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](poses, workers)
+        _run_cpu[CUBIC](worker, poses, workers)
     else:
-        _run_cpu[worker[LINEAR]](poses, workers)
+        _run_cpu[LINEAR](worker, poses, workers)
     return PythonObject(0)
 
 
@@ -951,8 +939,7 @@ def insert_central_slices_rfft_3d_weight_grad(
     var bv = Int(py=bufs[0].shape[0])
 
     # one unit of work per output row (see `extract_central_slices_rfft_3d`)
-    @__parameter
-    def worker[interp: Int](row: Int):
+    def worker[interp: Int](row: Int) {imm}:
         var vp = row // p.proj_sidelength
         var y = row % p.proj_sidelength
         var i_bv = vp // p.bp
@@ -968,7 +955,7 @@ def insert_central_slices_rfft_3d_weight_grad(
     )
     # runtime interp code -> pick the comptime specialisation once
     if p.interp == CUBIC:
-        _run_cpu[worker[CUBIC]](rows, workers)
+        _run_cpu[CUBIC](worker, rows, workers)
     else:
-        _run_cpu[worker[LINEAR]](rows, workers)
+        _run_cpu[LINEAR](worker, rows, workers)
     return PythonObject(0)

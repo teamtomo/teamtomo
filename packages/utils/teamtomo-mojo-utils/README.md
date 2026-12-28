@@ -27,7 +27,7 @@ platform, for example:
 | Intel macOS | none natively; a Linux x86_64 container gives the CPU kernels only |
 | x86_64 Python under Rosetta on Apple silicon | a native arm64 Python |
 | macOS older than 15 | update macOS |
-| supported platform, `mojo` / `max` missing | `pip install 'mojo==1.2.0' 'max>=26.7.0'` |
+| supported platform, `mojo` / `max` missing | `pip install 'mojo==1.3.0' 'max>=26.8.0'` |
 | no Metal Toolchain (Xcode 26+) | `xcodebuild -downloadComponent MetalToolchain` |
 | `ptxas` failed (NVIDIA driver older than 580) | update the driver, or `MODULAR_NVPTX_COMPILER_PATH` |
 | the compiler failed | check the versions, clear the build cache (the warning prints it), retry, then open an issue |
@@ -88,6 +88,9 @@ the default, always falls back.
   through. A package builds its GPU module with this directory
   (`teamtomo_mojo_utils.MOJO_INCLUDE_DIR`) on the include path and imports it
   with `from teamtomo_device_session import DeviceSession`.
+- `mojo/teamtomo_pointer.mojo`: `pointer_at[T](address)`, the pointer to a buffer
+  handed over from Python as a raw address. A tensor without elements has address
+  0, which Mojo refuses to build a pointer from.
 - `mojo/teamtomo_spline.mojo`: cubic spline grids with torch-cubic-spline-grids'
   semantics (the data are the control points, no prefilter, linear
   extrapolation past the ends), point by point. The B-spline and Catmull-Rom
