@@ -144,7 +144,12 @@ def test_public_mask_matches_reference():
     tomogram = torch.from_numpy(np.load(directory / f"input_{info['crop']}.npy"))
     expected = np.load(directory / "nucleus_sv2-2.5d.npy") > 0.5
     mask = tst.predict_mask(
-        tomogram, info["pixel_spacing"], "nucleus", tta=info["tta"], device=DEVICE
+        tomogram,
+        info["pixel_spacing"],
+        "nucleus",
+        tta=info["tta"],
+        device=DEVICE,
+        z_spacing=None,  # easymode leaves z as it is
     )
     assert mask.shape == tomogram.shape and mask.dtype == torch.bool
     assert expected.any()
