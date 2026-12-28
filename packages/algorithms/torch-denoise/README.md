@@ -1,10 +1,10 @@
 # torch-denoise
 
-Denoising of cryo-EM images and cryo-ET tomograms in PyTorch, with optional filling of the missing wedge.
+Denoising of cryo-EM images and cryo-ET tomograms in PyTorch, with optional filling of the missing wedge and CTF correction.
 
 A U-Net is trained to predict one noisy half of your data from the other: for example, a tomogram reconstructed from the odd frames of each tilt movie from one reconstructed from the even frames. Noise is independent between the halves and can't be predicted, so the network learns to output the signal. This is the approach of [cryoCARE](https://github.com/juglab/cryoCARE_pip) and Warp's Noise2Map. Training is self-supervised and per dataset; there are no pretrained weights.
 
-Training and denoising work in 2D (micrographs) and 3D (tomograms), on `torch.Tensor`s. For tomograms, the network can also learn to fill the missing wedge, as in [IsoNet2](https://github.com/IsoNet-cryoET/IsoNet2).
+Training and denoising work in 2D (micrographs) and 3D (tomograms), on `torch.Tensor`s. For tomograms, the network can also learn to fill the missing wedge and to correct the CTF, as in [IsoNet2](https://github.com/IsoNet-cryoET/IsoNet2).
 
 ## Installation
 
@@ -46,7 +46,24 @@ This denoises as above and fills the wedge in one go. During training the networ
 
 - **What is filled in is a prediction.** It comes from what similar structures look like in other orientations, not from data. Use it to look at tomograms, segment them or pick particles, not to measure or average structures.
 - **Tilt range.** Pass one `(lowest, highest)` pair for all tomograms or one per tomogram. For tomograms from `torch-reconstruct-tomogram` these are the lowest and highest of `tilt_series.tilt_angles`. In general, a tilt of `angle` measures the frequencies with `kz / kx = tan(angle)`. If a tomogram is flipped along z compared with its tilt angles, so is the sign of its range. With an asymmetric range a wrong sign puts the wedge in the wrong place: check that the power spectrum of the tomogram is empty where you say it is.
-- **CTF.** The CTF is not corrected. Correct it before or during reconstruction.
+
+### Correcting the CTF
+
+Pass the CTF of the tomograms and the same network also corrects it:
+
+```python
+from torch_denoise import TomogramCTF
+
+ctf = TomogramCTF(pixel_spacing=6.5, defocus_um=4.4, phase_flipped=False)
+model = train_missing_wedge_3d(half_a, half_b, tilt_range, ctf=ctf, device="cuda")
+filled = fill_missing_wedge_3d(half_a, model, tilt_range, ctf=ctf)  # and half_b
+```
+
+The network then predicts the tomogram without its CTF. In training, its predictions are multiplied by the CTF before they are compared with the other half, as in the `network` mode of IsoNet2. Around the zeros of the CTF there is no data, so what appears there is a prediction, as in the wedge.
+
+- **Phases.** `phase_flipped` says whether the phases of the tomogram were flipped before or during reconstruction, as Warp does. If not, `torch-denoise` flips them. A wrong value isn't detected and gives wrong structure beyond the first zero.
+- **One defocus per tomogram.** Use the mean defocus of the tilt series, or pass one `TomogramCTF` per tomogram to `train_missing_wedge_3d`. Astigmatism and the change of defocus through the sample are ignored.
+- **Large features.** The CTF damps low frequencies, the more the lower they are, which is why large features have so little contrast in a tomogram. This is corrected too, so expect much stronger contrast. `MissingWedgeConfig(correct_ctf_below_first_peak=False)` only corrects frequencies beyond the first peak of the CTF, as IsoNet2 does by default, and leaves large features as they are.
 
 ### Things to know
 

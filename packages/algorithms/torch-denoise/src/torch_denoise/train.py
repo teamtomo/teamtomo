@@ -19,7 +19,7 @@ from torch_denoise._sampling import (
     _sample_patch_pairs,
     _split_regions,
 )
-from torch_denoise.config import MissingWedgeConfig, Noise2NoiseConfig
+from torch_denoise.config import MissingWedgeConfig, Noise2NoiseConfig, TomogramCTF
 from torch_denoise.model import Noise2NoiseModel
 from torch_denoise.unet import UNet
 
@@ -127,6 +127,7 @@ def train_missing_wedge_3d(
     config: MissingWedgeConfig | None = None,
     device: torch.device | str | None = None,
     callback: TrainingCallback | None = None,
+    ctf: TomogramCTF | Sequence[TomogramCTF] | None = None,
 ) -> Noise2NoiseModel:
     """Train a 3D network to denoise tomograms and fill their missing wedge.
 
@@ -134,6 +135,8 @@ def train_missing_wedge_3d(
     `train_noise2noise_3d`. As in IsoNet2, it does so on patches it has filled itself
     and which are then rotated, so that measured frequencies end up in the wedge,
     where they are removed from the input but known in the target.
+
+    Given the CTF of the tomograms, the network also learns to correct it.
 
     Parameters
     ----------
@@ -156,6 +159,9 @@ def train_missing_wedge_3d(
         Called every `config.validation_interval` steps with the step, the mean
         training loss since the last call and the validation loss (`None` without
         validation).
+    ctf : TomogramCTF | Sequence[TomogramCTF] | None
+        CTF to correct: one for all tomograms or one per tomogram. Defaults to leaving
+        the CTF in place.
 
     Returns
     -------
@@ -166,18 +172,21 @@ def train_missing_wedge_3d(
     config = config if config is not None else MissingWedgeConfig()
     halves_a, halves_b = _as_paired_images(volumes_a, volumes_b, ndim=3)
     training_device = _training_device(device, halves_a)
-    return _train(
+    model = _train(
         halves_a,
         halves_b,
         loss_function=_MissingWedgeLoss(
             _tilt_range_per_volume(tilt_range, n_volumes=len(halves_a)),
             config=config,
             device=training_device,
+            ctfs=_ctf_per_volume(ctf, n_volumes=len(halves_a)),
         ),
         config=config,
         device=training_device,
         callback=callback,
     )
+    model.corrects_ctf = ctf is not None
+    return model
 
 
 def _tilt_range_per_volume(
@@ -196,6 +205,20 @@ def _tilt_range_per_volume(
             f"tilt ranges must be increasing and within +-90 degrees, got {tilt_range}."
         )
     return [(low, high) for low, high in limits.tolist()]
+
+
+def _ctf_per_volume(
+    ctf: TomogramCTF | Sequence[TomogramCTF] | None, n_volumes: int
+) -> list[TomogramCTF] | None:
+    if ctf is None:
+        return None
+    ctfs = [ctf] * n_volumes if isinstance(ctf, TomogramCTF) else list(ctf)
+    if len(ctfs) != n_volumes:
+        raise ValueError(
+            f"expected one CTF or one for each of the {n_volumes} volumes, got "
+            f"{len(ctfs)}."
+        )
+    return ctfs
 
 
 def _as_paired_images(

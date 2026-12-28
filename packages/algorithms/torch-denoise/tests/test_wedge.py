@@ -6,7 +6,7 @@ from torch_denoise import MissingWedgeConfig, UNet
 from torch_denoise._losses import _fourier_weighted_mse, _MissingWedgeLoss
 from torch_denoise._sampling import _PatchPairs, _sample_patch_pairs, _split_regions
 from torch_denoise._wedge import (
-    _apply_fourier_mask,
+    _apply_fourier_filter,
     _measured_mask,
     _rotate_cube,
     _wedge_filling_rotations,
@@ -37,25 +37,25 @@ def test_masking_is_a_projection(n, tilt_range):
     """Masking twice changes nothing, also at the Nyquist frequency."""
     volume = torch.rand((n, n, n), dtype=torch.float64)
     mask = _measured_mask((n, n, n), tilt_range)
-    masked = _apply_fourier_mask(volume, mask)
+    masked = _apply_fourier_filter(volume, mask)
     assert not torch.allclose(masked, volume)
-    assert torch.allclose(_apply_fourier_mask(masked, mask), masked, atol=1e-12)
+    assert torch.allclose(_apply_fourier_filter(masked, mask), masked, atol=1e-12)
 
 
 @pytest.mark.parametrize("n", [15, 16])
 @pytest.mark.parametrize("tilt_range", TILT_RANGES)
 def test_rotated_mask_matches_rotated_volume(n, tilt_range):
     volume = torch.rand((2, n, n, n), dtype=torch.float64)
-    masked = _apply_fourier_mask(volume, _measured_mask((n, n, n), tilt_range))
+    masked = _apply_fourier_filter(volume, _measured_mask((n, n, n), tilt_range))
     for rotation in _wedge_filling_rotations():
         rotated_mask = _measured_mask((n, n, n), tilt_range, rotation)
-        expected = _apply_fourier_mask(_rotate_cube(volume, rotation), rotated_mask)
+        expected = _apply_fourier_filter(_rotate_cube(volume, rotation), rotated_mask)
         assert torch.allclose(_rotate_cube(masked, rotation), expected, atol=1e-12)
 
 
 def test_augmentation_keeps_the_wedge_in_place():
     mask = _measured_mask((16, 16, 16), (-69, 45))
-    volume = _apply_fourier_mask(torch.rand((16, 16, 16)), mask)
+    volume = _apply_fourier_filter(torch.rand((16, 16, 16)), mask)
     regions, _ = _split_regions([volume.shape], 16, validation_fraction=0)
     patches = _sample_patch_pairs(
         [volume],
@@ -67,7 +67,7 @@ def test_augmentation_keeps_the_wedge_in_place():
         augment=True,
     ).inputs
     assert len(torch.unique(patches, dim=0)) == 4
-    assert torch.allclose(_apply_fourier_mask(patches, mask), patches, atol=1e-5)
+    assert torch.allclose(_apply_fourier_filter(patches, mask), patches, atol=1e-5)
 
 
 def test_rotate_cube_is_an_active_rotation():
@@ -116,7 +116,7 @@ def test_missing_wedge_loss_ignores_the_wedge_of_the_target():
         generator = torch.Generator().manual_seed(0)
         return float(loss_function(network, pairs, generator).detach())
 
-    in_wedge = _apply_fourier_mask(wedge_content, ~measured)
+    in_wedge = _apply_fourier_filter(wedge_content, ~measured)
     assert loss(targets + in_wedge) == pytest.approx(loss(targets), rel=1e-5)
-    outside_wedge = _apply_fourier_mask(wedge_content, measured)
+    outside_wedge = _apply_fourier_filter(wedge_content, measured)
     assert loss(targets + outside_wedge) != pytest.approx(loss(targets), rel=1e-3)

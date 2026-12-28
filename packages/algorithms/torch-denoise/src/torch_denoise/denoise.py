@@ -6,7 +6,9 @@ from typing import Literal
 
 import torch
 
-from torch_denoise._wedge import _apply_fourier_mask, _measured_mask
+from torch_denoise._ctf import _phase_flip, _transfer_function
+from torch_denoise._wedge import _apply_fourier_filter, _measured_mask
+from torch_denoise.config import TomogramCTF
 from torch_denoise.model import Noise2NoiseModel
 
 
@@ -116,6 +118,7 @@ def fill_missing_wedge_3d(
     overlap: int | None = None,
     batch_size: int = 16,
     device: torch.device | str | None = None,
+    ctf: TomogramCTF | None = None,
 ) -> torch.Tensor:
     """Denoise volume(s) and fill their missing wedge with a trained 3D network.
 
@@ -143,6 +146,9 @@ def fill_missing_wedge_3d(
     device : torch.device | str | None
         Device to run the network on. Defaults to the device the network is on.
         Passing a device moves the network there.
+    ctf : TomogramCTF | None
+        CTF of the volume(s), needed if and only if the model was trained to correct
+        it.
 
     Returns
     -------
@@ -155,6 +161,13 @@ def fill_missing_wedge_3d(
             "model wasn't trained to fill the missing wedge; use denoise_volume_3d, "
             "or train one with train_missing_wedge_3d."
         )
+    if model.corrects_ctf != (ctf is not None):
+        raise ValueError(
+            "model was trained to correct the CTF; pass the ctf of the volume."
+            if model.corrects_ctf
+            else "model wasn't trained to correct the CTF; pass ctf to "
+            "train_missing_wedge_3d first."
+        )
     if overlap is None:
         overlap = (patch_sidelength or model.config.patch_sidelength) // 2
     return _denoise(
@@ -166,6 +179,7 @@ def fill_missing_wedge_3d(
         batch_size=batch_size,
         device=device,
         tilt_range=tilt_range,
+        ctf=ctf,
     )
 
 
@@ -178,6 +192,7 @@ def _denoise(
     batch_size: int,
     device: torch.device | str | None,
     tilt_range: tuple[float, float] | None = None,
+    ctf: TomogramCTF | None = None,
 ) -> torch.Tensor:
     if model.ndim != ndim:
         raise ValueError(f"model works in {model.ndim}D, not {ndim}D.")
@@ -207,8 +222,8 @@ def _denoise(
     network_device = next(network.parameters()).device
     network.eval()
 
-    measured = (
-        _measured_mask((sidelength,) * 3, tilt_range, device=network_device)
+    input_filter = (
+        _input_filter((sidelength,) * 3, tilt_range, ctf, device=network_device)
         if tilt_range is not None
         else None
     )
@@ -250,8 +265,8 @@ def _denoise(
             batch = crops[start : start + batch_size]
             inputs = torch.stack([padded[crop] for crop in batch]).to(network_device)
             inputs = (inputs - model.mean) / model.std
-            if measured is not None:
-                inputs = _apply_fourier_mask(inputs, measured)
+            if input_filter is not None:
+                inputs = _apply_fourier_filter(inputs, input_filter)
             outputs = network(inputs[:, None])[:, 0].float()
             outputs = window * (outputs * model.std + model.mean)
             for crop, output in zip(batch, outputs.to(merged.device), strict=True):
@@ -271,6 +286,23 @@ def _denoise(
     )
     denoised = merged[(..., *crop)].reshape(*batch_shape, *image_shape)
     return denoised.to(image.dtype) if image.is_floating_point() else denoised
+
+
+def _input_filter(
+    patch_shape: tuple[int, int, int],
+    tilt_range: tuple[float, float],
+    ctf: TomogramCTF | None,
+    device: torch.device,
+) -> torch.Tensor:
+    """Filter which removes the missing wedge and flips the phases of the CTF."""
+    measured = _measured_mask(patch_shape, tilt_range, device=device)
+    if ctf is None:
+        return measured
+    # the first peak only changes the size of the transfer function, not its sign
+    transfer = _transfer_function(
+        patch_shape, ctf, correct_below_first_peak=True, device=device
+    )
+    return measured * _phase_flip(transfer)
 
 
 def _pad_widths(

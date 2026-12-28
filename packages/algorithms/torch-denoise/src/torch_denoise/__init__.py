@@ -2,7 +2,7 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-from torch_denoise.config import MissingWedgeConfig, Noise2NoiseConfig
+from torch_denoise.config import MissingWedgeConfig, Noise2NoiseConfig, TomogramCTF
 from torch_denoise.denoise import (
     denoise_image_2d,
     denoise_volume_3d,
@@ -25,6 +25,7 @@ __all__ = [
     "MissingWedgeConfig",
     "Noise2NoiseConfig",
     "Noise2NoiseModel",
+    "TomogramCTF",
     "UNet",
     "denoise_image_2d",
     "denoise_volume_3d",

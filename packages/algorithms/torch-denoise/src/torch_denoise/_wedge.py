@@ -54,9 +54,11 @@ def _measured_mask(
     return (measured & opposite)[..., : image_shape[-1] // 2 + 1]
 
 
-def _apply_fourier_mask(volumes: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-    """Multiply the rfft of `(..., d, h, w)` volumes by a mask."""
-    dft = torch.fft.rfftn(volumes, dim=(-3, -2, -1)) * mask
+def _apply_fourier_filter(
+    volumes: torch.Tensor, fourier_filter: torch.Tensor
+) -> torch.Tensor:
+    """Multiply the rfft of `(..., d, h, w)` volumes by a real filter or a mask."""
+    dft = torch.fft.rfftn(volumes, dim=(-3, -2, -1)) * fourier_filter
     return torch.fft.irfftn(dft, s=volumes.shape[-3:], dim=(-3, -2, -1))
 
 

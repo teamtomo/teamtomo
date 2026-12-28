@@ -5151,6 +5151,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "teamtomo-basemodel" },
     { name = "torch" },
+    { name = "torch-ctf" },
     { name = "torch-grid-utils" },
 ]
 
@@ -5175,6 +5176,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0,<3" },
     { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
     { name = "torch" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
 ]
 

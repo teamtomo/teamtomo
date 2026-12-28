@@ -24,12 +24,15 @@ class Noise2NoiseModel:
         Mean of the training data, subtracted before the network.
     std : float
         Standard deviation of the training data, divided out before the network.
+    corrects_ctf : bool
+        Whether the network was trained to correct the CTF.
     """
 
     network: UNet
     config: Noise2NoiseConfig
     mean: float
     std: float
+    corrects_ctf: bool = False
 
     @property
     def ndim(self) -> int:
@@ -56,6 +59,7 @@ class Noise2NoiseModel:
                 "config": self.config.model_dump(mode="json"),
                 "mean": self.mean,
                 "std": self.std,
+                "corrects_ctf": self.corrects_ctf,
                 "state_dict": self.network.state_dict(),
             },
             path,
@@ -100,4 +104,5 @@ class Noise2NoiseModel:
             config=config,
             mean=checkpoint["mean"],
             std=checkpoint["std"],
+            corrects_ctf=checkpoint["corrects_ctf"],
         )
