@@ -1,14 +1,13 @@
 """Tiled denoising of images and volumes with a trained network."""
 
+import itertools
 import math
-from typing import Literal, cast
+from typing import Literal
 
 import torch
-from torch_grid_utils import merge_patch_grid, patch_grid
 
+from torch_denoise._wedge import _apply_fourier_mask, _measured_mask
 from torch_denoise.model import Noise2NoiseModel
-
-_Shape = tuple[int, int] | tuple[int, int, int]
 
 
 def denoise_image_2d(
@@ -94,6 +93,10 @@ def denoise_volume_3d(
     denoised : torch.Tensor
         `(..., d, h, w)` denoised volume(s), on the same device as `volume`.
     """
+    if model.fills_missing_wedge:
+        raise ValueError(
+            "model was trained to fill the missing wedge; use fill_missing_wedge_3d."
+        )
     return _denoise(
         volume,
         model,
@@ -105,6 +108,67 @@ def denoise_volume_3d(
     )
 
 
+def fill_missing_wedge_3d(
+    volume: torch.Tensor,
+    model: Noise2NoiseModel,
+    tilt_range: tuple[float, float],
+    patch_sidelength: int | None = None,
+    overlap: int | None = None,
+    batch_size: int = 16,
+    device: torch.device | str | None = None,
+) -> torch.Tensor:
+    """Denoise volume(s) and fill their missing wedge with a trained 3D network.
+
+    The volume is split into overlapping patches, which are passed through the
+    network in batches and blended back together.
+
+    Parameters
+    ----------
+    volume : torch.Tensor
+        `(..., d, h, w)` volume(s) from tilts around their y axis.
+    model : Noise2NoiseModel
+        Model from `train_missing_wedge_3d`.
+    tilt_range : tuple[float, float]
+        Lowest and highest tilt angle of the volume(s) in degrees, as passed to
+        `train_missing_wedge_3d`.
+    patch_sidelength : int | None
+        Sidelength of the patches passed through the network. Must be divisible
+        by `2 ** model.config.depth`. Defaults to the training patch sidelength.
+    overlap : int | None
+        Overlap between neighbouring patches in voxels, at most half the patch
+        sidelength. Defaults to half the patch sidelength: the wedge is filled from
+        the whole patch, so predictions near its edges are worse.
+    batch_size : int
+        Number of patches passed through the network at once.
+    device : torch.device | str | None
+        Device to run the network on. Defaults to the device the network is on.
+        Passing a device moves the network there.
+
+    Returns
+    -------
+    filled : torch.Tensor
+        `(..., d, h, w)` denoised and filled volume(s), on the same device as
+        `volume`.
+    """
+    if not model.fills_missing_wedge:
+        raise ValueError(
+            "model wasn't trained to fill the missing wedge; use denoise_volume_3d, "
+            "or train one with train_missing_wedge_3d."
+        )
+    if overlap is None:
+        overlap = (patch_sidelength or model.config.patch_sidelength) // 2
+    return _denoise(
+        volume,
+        model,
+        ndim=3,
+        patch_sidelength=patch_sidelength,
+        overlap=overlap,
+        batch_size=batch_size,
+        device=device,
+        tilt_range=tilt_range,
+    )
+
+
 def _denoise(
     image: torch.Tensor,
     model: Noise2NoiseModel,
@@ -113,6 +177,7 @@ def _denoise(
     overlap: int | None,
     batch_size: int,
     device: torch.device | str | None,
+    tilt_range: tuple[float, float] | None = None,
 ) -> torch.Tensor:
     if model.ndim != ndim:
         raise ValueError(f"model works in {model.ndim}D, not {ndim}D.")
@@ -142,24 +207,37 @@ def _denoise(
     network_device = next(network.parameters()).device
     network.eval()
 
+    measured = (
+        _measured_mask((sidelength,) * 3, tilt_range, device=network_device)
+        if tilt_range is not None
+        else None
+    )
+
     image_shape = tuple(image.shape[-ndim:])
     batch_shape = image.shape[:-ndim]
     images = image.reshape(-1, *image_shape).float()
 
-    # pad so the patch grid tiles the image exactly, with context at the edges
+    # pad so that patches tile the image exactly, with context at the edges
     pad_widths = [
         _pad_widths(length, sidelength, step, margin=overlap // 2)
         for length in image_shape
     ]
     padded = _reflect_pad(images, pad_widths)
-    padded_shape = cast("_Shape", tuple(padded.shape[-ndim:]))
-    patch_step = cast("_Shape", (step,) * ndim)
-    patches, _ = patch_grid(
-        padded,
-        patch_shape=cast("_Shape", (sidelength,) * ndim),
-        patch_step=patch_step,
+    starts = [
+        range(0, length - sidelength + 1, step) for length in padded.shape[-ndim:]
+    ]
+    crops = [
+        (index, *(slice(start, start + sidelength) for start in corner))
+        for index, *corner in itertools.product(range(len(padded)), *starts)
+    ]
+    window_1d = _taper_window(sidelength, overlap, device=network_device)
+    window = math.prod(
+        window_1d.reshape(-1, *(1,) * trailing_dims) for trailing_dims in range(ndim)
     )
-    patch_batches = patches.reshape(-1, *patches.shape[-ndim:])
+
+    # add up patches as they come out of the network: a tomogram is too large to hold
+    # all of its overlapping patches at once
+    merged = torch.zeros_like(padded)
     with (
         torch.no_grad(),
         torch.autocast(
@@ -168,20 +246,25 @@ def _denoise(
             enabled=model.config.mixed_precision,
         ),
     ):
-        for start in range(0, len(patch_batches), batch_size):
-            batch = slice(start, start + batch_size)
-            inputs = (patch_batches[batch].to(network_device) - model.mean) / model.std
+        for start in range(0, len(crops), batch_size):
+            batch = crops[start : start + batch_size]
+            inputs = torch.stack([padded[crop] for crop in batch]).to(network_device)
+            inputs = (inputs - model.mean) / model.std
+            if measured is not None:
+                inputs = _apply_fourier_mask(inputs, measured)
             outputs = network(inputs[:, None])[:, 0].float()
-            patch_batches[batch] = (outputs * model.std + model.mean).to(
-                patch_batches.device
-            )
+            outputs = window * (outputs * model.std + model.mean)
+            for crop, output in zip(batch, outputs.to(merged.device), strict=True):
+                merged[crop] += output
 
-    merged = merge_patch_grid(
-        patch_batches.reshape(patches.shape),
-        image_shape=padded_shape,
-        patch_step=patch_step,
-        taper_margin=overlap,
-    )
+    # the window is separable, so the total weight of the patches is too
+    window_1d = window_1d.to(merged.device)
+    for dim, dim_starts in enumerate(starts, start=1):
+        weight = torch.zeros(merged.shape[dim], device=merged.device)
+        for start in dim_starts:
+            weight[start : start + sidelength] += window_1d
+        merged /= weight.reshape(-1, *(1,) * (ndim - dim))
+
     crop = tuple(
         slice(before, before + length)
         for (before, _), length in zip(pad_widths, image_shape, strict=True)
@@ -193,16 +276,29 @@ def _denoise(
 def _pad_widths(
     length: int, patch_length: int, patch_step: int, margin: int
 ) -> tuple[int, int]:
-    """Padding which a `patch_grid` with this patch length and step tiles exactly.
+    """Padding which patches of this length and step tile exactly.
 
     At least `margin` pixels are added on either side, so pixels at the edge of
-    the image are not at the edge of a patch. For even patch lengths `patch_grid`
-    never covers the last pixel, so one more pixel of padding is added.
+    the image are not at the edge of a patch.
     """
-    uncovered = 1 if patch_length % 2 == 0 else 0
     n_steps = max(0, math.ceil((length + 2 * margin - patch_length) / patch_step))
-    padded_length = patch_length + uncovered + n_steps * patch_step
+    padded_length = patch_length + n_steps * patch_step
     return margin, padded_length - length - margin
+
+
+def _taper_window(length: int, margin: int, device: torch.device) -> torch.Tensor:
+    """1D window with cosine ramps, which add up to 1 where patches overlap by `margin`.
+
+    The ramps never reach 0, so a pixel covered by a single patch keeps its value once
+    divided by the total weight.
+    """
+    window = torch.ones(length, device=device)
+    if margin > 0:
+        positions = torch.arange(1, margin + 1, device=device)
+        ramp = 0.5 * (1 - torch.cos(torch.pi * positions / (margin + 1)))
+        window[:margin] = ramp
+        window[-margin:] = ramp.flip(0)
+    return window
 
 
 def _reflect_pad(

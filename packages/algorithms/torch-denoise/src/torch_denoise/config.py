@@ -1,4 +1,4 @@
-"""Configuration for Noise2Noise training."""
+"""Configuration for training."""
 
 from typing import Self
 
@@ -9,8 +9,8 @@ from teamtomo_basemodel import BaseModelTeamTomo
 class Noise2NoiseConfig(BaseModelTeamTomo):
     """Network and training options for Noise2Noise denoising.
 
-    The defaults follow cryoCARE: 20,000 steps of batches of 16 patches, a U-Net of
-    depth 3 and a learning rate of 4e-4.
+    The defaults follow cryoCARE: 20,000 steps of batches of 16 patches and a U-Net of
+    depth 3. The learning rate is half of cryoCARE's, at which training can blow up.
 
     Parameters
     ----------
@@ -45,7 +45,7 @@ class Noise2NoiseConfig(BaseModelTeamTomo):
     patch_sidelength: int = Field(default=64, ge=1)
     batch_size: int = Field(default=16, ge=1)
     n_steps: int = Field(default=20_000, ge=1)
-    learning_rate: float = Field(default=4e-4, gt=0)
+    learning_rate: float = Field(default=2e-4, gt=0)
     depth: int = Field(default=3, ge=1)
     base_channels: int = Field(default=32, ge=1)
     residual: bool = False
@@ -64,3 +64,22 @@ class Noise2NoiseConfig(BaseModelTeamTomo):
                 f"2 ** depth ({factor})."
             )
         return self
+
+
+class MissingWedgeConfig(Noise2NoiseConfig):
+    """Network and training options for denoising and filling the missing wedge.
+
+    Takes every option of `Noise2NoiseConfig`, with fewer but larger patches per step
+    by default because the wedge is filled from the context a patch gives, and:
+
+    Parameters
+    ----------
+    wedge_loss_weight : float
+        Weight in the loss of the frequencies the network has to fill in, relative to
+        those it only has to denoise. Too low and little is filled in real tomograms;
+        too high and denoising suffers.
+    """
+
+    patch_sidelength: int = Field(default=96, ge=1)
+    batch_size: int = Field(default=4, ge=1)
+    wedge_loss_weight: float = Field(default=10.0, gt=0)

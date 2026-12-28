@@ -3,17 +3,20 @@ import torch
 import torch.nn.functional as F
 
 from torch_denoise import (
+    MissingWedgeConfig,
     Noise2NoiseConfig,
     Noise2NoiseModel,
     UNet,
     denoise_image_2d,
     denoise_volume_3d,
+    fill_missing_wedge_3d,
 )
+from torch_denoise._wedge import _apply_fourier_mask, _measured_mask
 from torch_denoise.denoise import _reflect_pad
 
 
-def _model(ndim, identity=False):
-    config = Noise2NoiseConfig(
+def _model(ndim, identity=False, config_class=Noise2NoiseConfig):
+    config = config_class(
         patch_sidelength=16, depth=2, base_channels=4, residual=identity
     )
     network = UNet(ndim=ndim, depth=2, base_channels=4, residual=identity)
@@ -39,6 +42,30 @@ def test_denoise_volume_3d_with_identity_network_returns_input(shape):
     denoised = denoise_volume_3d(volume, _model(3, identity=True), batch_size=5)
     assert denoised.shape == volume.shape
     assert torch.allclose(denoised, volume, atol=1e-5)
+
+
+def test_fill_missing_wedge_3d_masks_the_wedge_of_the_input():
+    """The network never sees what a volume holds in its missing wedge."""
+    model = _model(3, identity=True, config_class=MissingWedgeConfig)
+    seen = []
+    model.network.register_forward_pre_hook(lambda _, args: seen.append(args[0]))
+    volume = torch.rand((2, 20, 24, 40))
+    filled = fill_missing_wedge_3d(volume, model, tilt_range=(-69, 45))
+    assert filled.shape == volume.shape
+    wedge = ~_measured_mask((16, 16, 16), (-69, 45))
+    inputs = torch.cat(seen)
+    assert inputs.std() > 0.1
+    assert torch.allclose(
+        _apply_fourier_mask(inputs, wedge), torch.zeros_like(inputs), atol=1e-5
+    )
+
+
+def test_denoise_rejects_model_trained_for_the_other_task():
+    volume = torch.rand((16, 16, 16))
+    with pytest.raises(ValueError, match="fill_missing_wedge_3d"):
+        denoise_volume_3d(volume, _model(3, config_class=MissingWedgeConfig))
+    with pytest.raises(ValueError, match="train_missing_wedge_3d"):
+        fill_missing_wedge_3d(volume, _model(3), tilt_range=(-60, 60))
 
 
 def test_denoise_with_larger_patches():

@@ -1,20 +1,25 @@
-"""Noise2Noise training on pairs of independently noisy images or volumes."""
+"""Training on pairs of independently noisy images or volumes."""
 
 import math
 from collections.abc import Callable, Sequence
-from typing import Literal
+from typing import Literal, cast
 
 import torch
-import torch.nn.functional as F
 
+from torch_denoise._losses import (
+    _LossFunction,
+    _MissingWedgeLoss,
+    _noise2noise_loss,
+)
 from torch_denoise._sampling import (
     _as_image_list,
     _joint_mean_std,
+    _PatchPairs,
     _Region,
     _sample_patch_pairs,
     _split_regions,
 )
-from torch_denoise.config import Noise2NoiseConfig
+from torch_denoise.config import MissingWedgeConfig, Noise2NoiseConfig
 from torch_denoise.model import Noise2NoiseModel
 from torch_denoise.unet import UNet
 
@@ -56,8 +61,15 @@ def train_noise2noise_2d(
         The network with the lowest validation loss, or the final network if
         `config.validation_fraction` is 0.
     """
-    return _train_noise2noise(
-        images_a, images_b, ndim=2, config=config, device=device, callback=callback
+    config = config if config is not None else Noise2NoiseConfig()
+    halves_a, halves_b = _as_paired_images(images_a, images_b, ndim=2)
+    return _train(
+        halves_a,
+        halves_b,
+        loss_function=_noise2noise_loss(config.mixed_precision),
+        config=config,
+        device=_training_device(device, halves_a),
+        callback=callback,
     )
 
 
@@ -96,20 +108,102 @@ def train_noise2noise_3d(
         The network with the lowest validation loss, or the final network if
         `config.validation_fraction` is 0.
     """
-    return _train_noise2noise(
-        volumes_a, volumes_b, ndim=3, config=config, device=device, callback=callback
+    config = config if config is not None else Noise2NoiseConfig()
+    halves_a, halves_b = _as_paired_images(volumes_a, volumes_b, ndim=3)
+    return _train(
+        halves_a,
+        halves_b,
+        loss_function=_noise2noise_loss(config.mixed_precision),
+        config=config,
+        device=_training_device(device, halves_a),
+        callback=callback,
     )
 
 
-def _train_noise2noise(
+def train_missing_wedge_3d(
+    volumes_a: torch.Tensor | Sequence[torch.Tensor],
+    volumes_b: torch.Tensor | Sequence[torch.Tensor],
+    tilt_range: tuple[float, float] | Sequence[tuple[float, float]],
+    config: MissingWedgeConfig | None = None,
+    device: torch.device | str | None = None,
+    callback: TrainingCallback | None = None,
+) -> Noise2NoiseModel:
+    """Train a 3D network to denoise tomograms and fill their missing wedge.
+
+    The network learns to predict one half from the other as in
+    `train_noise2noise_3d`. As in IsoNet2, it does so on patches it has filled itself
+    and which are then rotated, so that measured frequencies end up in the wedge,
+    where they are removed from the input but known in the target.
+
+    Parameters
+    ----------
+    volumes_a : torch.Tensor | Sequence[torch.Tensor]
+        `(..., d, h, w)` tomogram(s) from the first half, or a sequence of them, from
+        tilts around their y axis.
+    volumes_b : torch.Tensor | Sequence[torch.Tensor]
+        Matching tomogram(s) from the second half.
+    tilt_range : tuple[float, float] | Sequence[tuple[float, float]]
+        Lowest and highest tilt angle in degrees: one pair for all tomograms or one
+        per tomogram. A tilt of `angle` measures the frequencies with
+        `kz / kx = tan(angle)` in the frame of the tomogram, so a tomogram which is
+        flipped along z has a range of the opposite sign.
+    config : MissingWedgeConfig | None
+        Network and training options. Defaults to `MissingWedgeConfig()`.
+    device : torch.device | str | None
+        Device to train on. Defaults to the device of the first volume. The
+        volumes can stay on the CPU while training on a GPU.
+    callback : Callable[[int, float, float | None], None] | None
+        Called every `config.validation_interval` steps with the step, the mean
+        training loss since the last call and the validation loss (`None` without
+        validation).
+
+    Returns
+    -------
+    model : Noise2NoiseModel
+        The network with the lowest validation loss, or the final network if
+        `config.validation_fraction` is 0. Apply it with `fill_missing_wedge_3d`.
+    """
+    config = config if config is not None else MissingWedgeConfig()
+    halves_a, halves_b = _as_paired_images(volumes_a, volumes_b, ndim=3)
+    training_device = _training_device(device, halves_a)
+    return _train(
+        halves_a,
+        halves_b,
+        loss_function=_MissingWedgeLoss(
+            _tilt_range_per_volume(tilt_range, n_volumes=len(halves_a)),
+            config=config,
+            device=training_device,
+        ),
+        config=config,
+        device=training_device,
+        callback=callback,
+    )
+
+
+def _tilt_range_per_volume(
+    tilt_range: tuple[float, float] | Sequence[tuple[float, float]], n_volumes: int
+) -> list[tuple[float, float]]:
+    limits = torch.as_tensor(tilt_range, dtype=torch.float64)
+    if limits.ndim == 1:
+        limits = limits.expand(n_volumes, -1)
+    if limits.shape != (n_volumes, 2):
+        raise ValueError(
+            f"expected one (lowest, highest) tilt range or one for each of the "
+            f"{n_volumes} volumes, got {tilt_range}."
+        )
+    if torch.any(limits[:, 0] >= limits[:, 1]) or torch.any(limits.abs() > 90):
+        raise ValueError(
+            f"tilt ranges must be increasing and within +-90 degrees, got {tilt_range}."
+        )
+    return [(low, high) for low, high in limits.tolist()]
+
+
+def _as_paired_images(
     images_a: torch.Tensor | Sequence[torch.Tensor],
     images_b: torch.Tensor | Sequence[torch.Tensor],
     ndim: Literal[2, 3],
-    config: Noise2NoiseConfig | None,
-    device: torch.device | str | None,
-    callback: TrainingCallback | None,
-) -> Noise2NoiseModel:
-    config = config if config is not None else Noise2NoiseConfig()
+) -> tuple[list[torch.Tensor], list[torch.Tensor]]:
+    """Flatten both halves into lists of images and check that they match."""
     halves_a = _as_image_list(images_a, ndim=ndim)
     halves_b = _as_image_list(images_b, ndim=ndim)
     if len(halves_a) != len(halves_b):
@@ -123,8 +217,23 @@ def _train_noise2noise(
                 f"paired images must have the same shape, got {tuple(a.shape)} "
                 f"and {tuple(b.shape)}."
             )
-    training_device = torch.device(device) if device is not None else halves_a[0].device
+    return halves_a, halves_b
 
+
+def _training_device(
+    device: torch.device | str | None, images: list[torch.Tensor]
+) -> torch.device:
+    return torch.device(device) if device is not None else images[0].device
+
+
+def _train(
+    halves_a: list[torch.Tensor],
+    halves_b: list[torch.Tensor],
+    loss_function: _LossFunction,
+    config: Noise2NoiseConfig,
+    device: torch.device,
+    callback: TrainingCallback | None,
+) -> Noise2NoiseModel:
     mean, std = _joint_mean_std(halves_a + halves_b)
     training_regions, validation_regions = _split_regions(
         [tuple(a.shape) for a in halves_a],
@@ -135,8 +244,8 @@ def _train_noise2noise(
 
     def sample(
         regions: Sequence[_Region], n_patches: int, augment: bool
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        inputs, targets = _sample_patch_pairs(
+    ) -> _PatchPairs:
+        pairs = _sample_patch_pairs(
             halves_a,
             halves_b,
             regions,
@@ -145,19 +254,20 @@ def _train_noise2noise(
             generator=generator,
             augment=augment,
         )
-        inputs = (inputs.to(training_device, torch.float32) - mean) / std
-        targets = (targets.to(training_device, torch.float32) - mean) / std
-        return inputs, targets
+        return pairs._replace(
+            inputs=(pairs.inputs.to(device, torch.float32) - mean) / std,
+            targets=(pairs.targets.to(device, torch.float32) - mean) / std,
+        )
 
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(config.seed)
         network = UNet(
-            ndim=ndim,
+            ndim=cast("Literal[2, 3]", halves_a[0].ndim),
             depth=config.depth,
             base_channels=config.base_channels,
             residual=config.residual,
         )
-    network.to(training_device)
+    network.to(device)
     optimizer = torch.optim.Adam(network.parameters(), lr=config.learning_rate)
     validation_set = (
         sample(validation_regions, config.n_validation_patches, augment=False)
@@ -167,16 +277,12 @@ def _train_noise2noise(
 
     best_validation_loss = math.inf
     best_state = None
-    running_loss = torch.zeros((), device=training_device)
+    running_loss = torch.zeros((), device=device)
     n_running = 0
     for step in range(1, config.n_steps + 1):
         network.train()
-        inputs, targets = sample(training_regions, config.batch_size, augment=True)
-        with torch.autocast(
-            training_device.type, dtype=torch.bfloat16, enabled=config.mixed_precision
-        ):
-            predictions = network(inputs)
-        loss = F.mse_loss(predictions.float(), targets)
+        pairs = sample(training_regions, config.batch_size, augment=True)
+        loss = loss_function(network, pairs, generator)
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         optimizer.step()
@@ -190,7 +296,7 @@ def _train_noise2noise(
             validation_loss = None
             if validation_set is not None:
                 validation_loss = _evaluate(
-                    network, *validation_set, config=config, device=training_device
+                    network, validation_set, loss_function, config=config
                 )
                 if validation_loss < best_validation_loss:
                     best_validation_loss = validation_loss
@@ -209,22 +315,20 @@ def _train_noise2noise(
 
 def _evaluate(
     network: UNet,
-    inputs: torch.Tensor,
-    targets: torch.Tensor,
+    validation_set: _PatchPairs,
+    loss_function: _LossFunction,
     config: Noise2NoiseConfig,
-    device: torch.device,
 ) -> float:
-    """Mean squared error of the network over a fixed set of patch pairs."""
+    """Mean loss over a fixed set of patch pairs, with the same random choices."""
     network.eval()
+    generator = torch.Generator().manual_seed(config.seed)
+    n_patches = len(validation_set.inputs)
     total = 0.0
-    with (
-        torch.no_grad(),
-        torch.autocast(
-            device.type, dtype=torch.bfloat16, enabled=config.mixed_precision
-        ),
-    ):
-        for start in range(0, len(inputs), config.batch_size):
-            batch = slice(start, start + config.batch_size)
-            predictions = network(inputs[batch]).float()
-            total += float(F.mse_loss(predictions, targets[batch], reduction="sum"))
-    return total / targets.numel()
+    with torch.no_grad():
+        for start in range(0, n_patches, config.batch_size):
+            batch = _PatchPairs(
+                *(field[start : start + config.batch_size] for field in validation_set)
+            )
+            loss = loss_function(network, batch, generator)
+            total += float(loss) * len(batch.inputs)
+    return total / n_patches

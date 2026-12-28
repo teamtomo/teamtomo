@@ -15,6 +15,18 @@ class _Region(NamedTuple):
     stop: int
 
 
+class _PatchPairs(NamedTuple):
+    """Patches at matching positions in both halves.
+
+    `inputs` and `targets` are `(b, 1, *patch_shape)`; `image_indices` `(b,)` says
+    which image each pair comes from.
+    """
+
+    inputs: torch.Tensor
+    targets: torch.Tensor
+    image_indices: torch.Tensor
+
+
 def _as_image_list(
     images: torch.Tensor | Sequence[torch.Tensor], ndim: int
 ) -> list[torch.Tensor]:
@@ -86,14 +98,14 @@ def _sample_patch_pairs(
     n_patches: int,
     generator: torch.Generator,
     augment: bool,
-) -> tuple[torch.Tensor, torch.Tensor]:
+) -> _PatchPairs:
     """Sample patches at matching positions in both halves.
 
     Returns
     -------
-    inputs, targets : tuple[torch.Tensor, torch.Tensor]
-        `(n_patches, 1, *patch_shape)` patches from `images_a` and `images_b`.
-        With `augment`, inputs and targets are randomly swapped.
+    pairs : _PatchPairs
+        Inputs from `images_a` and targets from `images_b`. With `augment`, inputs
+        and targets are randomly swapped.
     """
     ndim = images_a[0].ndim
     n_positions = []
@@ -127,22 +139,33 @@ def _sample_patch_pairs(
             pair = _augment(pair, generator=generator)
         inputs.append(pair[0])
         targets.append(pair[1])
-    return torch.stack(inputs)[:, None], torch.stack(targets)[:, None]
+    return _PatchPairs(
+        inputs=torch.stack(inputs)[:, None],
+        targets=torch.stack(targets)[:, None],
+        image_indices=torch.tensor(
+            [regions[index].image_index for index in region_indices.tolist()]
+        ),
+    )
 
 
 def _augment(pair: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
     """Apply the same random flips (and 2D rotation) to both patches of a pair.
 
-    In 3D only flips are used: they keep the missing wedge of a tomogram in place,
-    whereas 90 degree rotations would move it. The pair is also randomly swapped.
+    In 3D only the flips are used which keep the missing wedge of a tomogram in
+    place, for any range of tilts around y: along y, and along z and x together. A
+    flip along z or x alone would mirror the tilt range. The pair is also randomly
+    swapped.
     """
-    ndim = pair.ndim - 1
-    flip_dims = [dim for dim in range(1, ndim + 1) if _coin_flip(generator)]
-    if flip_dims:
-        pair = torch.flip(pair, dims=flip_dims)
-    if ndim == 2:
+    if pair.ndim == 3:
         k = int(torch.randint(4, (1,), generator=generator))
         pair = torch.rot90(pair, k=k, dims=(1, 2))
+        if _coin_flip(generator):
+            pair = pair.flip(1)
+    else:
+        if _coin_flip(generator):
+            pair = pair.flip(2)
+        if _coin_flip(generator):
+            pair = pair.flip((1, 3))
     if _coin_flip(generator):
         pair = pair.flip(0)
     return pair

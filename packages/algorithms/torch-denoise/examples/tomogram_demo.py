@@ -1,4 +1,4 @@
-"""Denoise a simulated tomogram with Noise2Noise, the way cryoCARE does.
+"""Denoise a simulated tomogram and fill its missing wedge.
 
 1. **Simulate** a phantom: a slab of randomly placed Gaussian blobs.
 2. **Project** it into a tilt series from -60 to +60 degrees with
@@ -8,10 +8,12 @@
 4. **Reconstruct** a half-tomogram from each copy with
    :func:`reconstruct_tomogram`, both through the same alignment.
 5. **Train** a 3D U-Net to predict one half-tomogram from the other with
-   :func:`train_noise2noise_3d`, then denoise both halves and average them.
-6. **Score** the plain average of the halves and the denoised average by Fourier
-   shell correlation against a tomogram reconstructed from the noise-free tilt
-   series. Both share the missing wedge, so the comparison isolates denoising.
+   :func:`train_noise2noise_3d`, as in cryoCARE, and another which also fills the
+   missing wedge with :func:`train_missing_wedge_3d`, as in IsoNet2. Apply each to
+   both halves and average.
+6. **Score** the results against the phantom, separately at the frequencies which the
+   tilt series measured and at those in its missing wedge, where the reconstruction
+   holds nothing.
 
 Prerequisites::
 
@@ -20,13 +22,13 @@ Prerequisites::
 Run::
 
     uv run --no-sync python \
-        packages/algorithms/torch-denoise/examples/noise2noise_tomogram_demo.py
+        packages/algorithms/torch-denoise/examples/tomogram_demo.py
 
 Environment:
     ``DEMO_DEVICE``   ``cuda`` if available, else ``cpu`` (default), or any torch
                       device.
-    ``DEMO_N_STEPS``  number of training steps (default 1000). A few hundred are
-                      enough to see the effect on a CPU.
+    ``DEMO_N_STEPS``  number of training steps per network (default 1000). A few
+                      hundred are enough to see the effect on a CPU.
     ``DEMO_NO_SHOW``  set to skip the interactive window (the PNG is still written).
 """
 
@@ -35,12 +37,19 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import torch
-from torch_fourier_shell_correlation import fourier_shell_correlation
 from torch_fourier_slice import project_3d_to_2d
+from torch_grid_utils import fftfreq_grid
 from torch_reconstruct_tomogram import reconstruct_tomogram
 from torch_tilt_series import TiltSeries
 
-from torch_denoise import Noise2NoiseConfig, denoise_volume_3d, train_noise2noise_3d
+from torch_denoise import (
+    MissingWedgeConfig,
+    Noise2NoiseConfig,
+    denoise_volume_3d,
+    fill_missing_wedge_3d,
+    train_missing_wedge_3d,
+    train_noise2noise_3d,
+)
 
 DEVICE = torch.device(
     os.environ.get("DEMO_DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
@@ -74,6 +83,21 @@ def simulate_phantom(generator: torch.Generator) -> torch.Tensor:
     return phantom
 
 
+def correlations(volume: torch.Tensor, truth: torch.Tensor) -> tuple[float, float]:
+    """Correlation with the truth at measured frequencies and in the missing wedge."""
+    kz, ky, kx = fftfreq_grid(volume.shape, rfft=True, device=volume.device).unbind(-1)
+    measured = kz.abs() <= kx.abs() * torch.tan(torch.deg2rad(TILT_ANGLES.max()))
+    norm = torch.sqrt(kz**2 + ky**2 + kx**2)
+    band = (norm > 0.02) & (norm < 0.15)
+    a, b = torch.fft.rfftn(volume), torch.fft.rfftn(truth)
+
+    def correlation(mask: torch.Tensor) -> float:
+        x, y = a[mask & band], b[mask & band]
+        return float((x * y.conj()).real.sum() / (x.norm() * y.norm()))
+
+    return correlation(measured), correlation(~measured)
+
+
 def main() -> None:
     """Simulate, reconstruct, train, denoise and plot."""
     generator = torch.Generator().manual_seed(0)
@@ -99,71 +123,77 @@ def main() -> None:
         for _ in range(2)
     )
 
-    # 4. one tomogram per half, plus a noise-free reference
-    def reconstruct(images: torch.Tensor) -> torch.Tensor:
-        return reconstruct_tomogram(
+    # 4. one tomogram per half
+    half_a, half_b = (
+        reconstruct_tomogram(
             tilt_series,
             volume_shape=VOLUME_SHAPE,
             sidelength=32,
             images=images,
             preprocess=False,
         ).to(DEVICE)
-
-    reference, half_a, half_b = (reconstruct(images) for images in (clean, odd, even))
-    average = (half_a + half_b) / 2
-
-    # 5. train on the halves, denoise each and average
-    config = Noise2NoiseConfig(
-        patch_sidelength=32,
-        batch_size=8,
-        n_steps=N_STEPS,
-        depth=2,
-        base_channels=16,
-        validation_fraction=0.25,
-        validation_interval=max(N_STEPS // 10, 1),
+        for images in (odd, even)
     )
+
+    # 5. train on the halves, apply to each and average
+    options = {
+        "patch_sidelength": 32,
+        "batch_size": 8,
+        "n_steps": N_STEPS,
+        "depth": 2,
+        "base_channels": 16,
+        "validation_fraction": 0.25,
+        "validation_interval": max(N_STEPS // 5, 1),
+    }
+
+    def report(step: int, training_loss: float, validation_loss: float | None) -> None:
+        print(
+            f"step {step:5d}  training {training_loss:.4f}  val {validation_loss:.4f}"
+        )
+
+    print("Noise2Noise")
     model = train_noise2noise_3d(
-        half_a,
-        half_b,
-        config=config,
-        device=DEVICE,
-        callback=lambda step, training, validation: print(
-            f"step {step:5d}  training loss {training:.4f}  "
-            f"validation loss {validation:.4f}"
-        ),
+        half_a, half_b, config=Noise2NoiseConfig(**options), callback=report
     )
     denoised = (denoise_volume_3d(half_a, model) + denoise_volume_3d(half_b, model)) / 2
 
-    # 6. score against the noise-free reconstruction
-    fsc_average = fourier_shell_correlation(reference, average).cpu()
-    fsc_denoised = fourier_shell_correlation(reference, denoised).cpu()
-    frequencies = torch.linspace(0, 0.5, len(fsc_average))
-    print(
-        f"mean FSC to 0.25 cycles/voxel: average of halves "
-        f"{fsc_average[frequencies <= 0.25].mean():.3f}, denoised "
-        f"{fsc_denoised[frequencies <= 0.25].mean():.3f}"
+    print("Noise2Noise and missing wedge")
+    tilt_range = (float(TILT_ANGLES.min()), float(TILT_ANGLES.max()))
+    model = train_missing_wedge_3d(
+        half_a,
+        half_b,
+        tilt_range,
+        config=MissingWedgeConfig(**options),
+        callback=report,
     )
+    filled = (
+        fill_missing_wedge_3d(half_a, model, tilt_range)
+        + fill_missing_wedge_3d(half_b, model, tilt_range)
+    ) / 2
 
-    fig, axes = plt.subplots(1, 4, figsize=(15, 4))
-    z = VOLUME_SHAPE[0] // 2
-    for ax, (title, volume) in zip(
-        axes[:3],
-        [
-            ("noise-free reconstruction", reference),
-            ("average of halves", average),
-            ("Noise2Noise denoised", denoised),
-        ],
-        strict=True,
+    # 6. score against the part of the phantom which was reconstructed
+    margin = (SIDELENGTH - VOLUME_SHAPE[0]) // 2
+    truth = phantom[margin:-margin]
+    volumes = {
+        "average of halves": (half_a + half_b) / 2,
+        "Noise2Noise": denoised,
+        "with missing wedge filled": filled,
+    }
+    for name, volume in volumes.items():
+        measured, wedge = correlations(volume, truth)
+        print(f"{name:26s} measured {measured:.3f}  missing wedge {wedge:.3f}")
+
+    fig, axes = plt.subplots(2, 4, figsize=(14, 5.5), height_ratios=(8, 3))
+    for column, (name, volume) in zip(
+        axes.T, {"phantom": truth, **volumes}.items(), strict=True
     ):
-        ax.imshow(volume[z].cpu(), cmap="gray")
-        ax.set_title(title)
-        ax.axis("off")
-    axes[3].plot(frequencies, fsc_average, label="average of halves")
-    axes[3].plot(frequencies, fsc_denoised, label="denoised")
-    axes[3].set_xlabel("spatial frequency (cycles/voxel)")
-    axes[3].set_ylabel("FSC to noise-free reconstruction")
-    axes[3].set_ylim(-0.05, 1.05)
-    axes[3].legend()
+        column[0].imshow(volume[VOLUME_SHAPE[0] // 2].cpu(), cmap="gray")
+        column[0].set_title(name)
+        column[1].imshow(volume[:, SIDELENGTH // 2].cpu(), cmap="gray")
+    for ax, label in zip(axes[:, 0], ("xy slice", "xz slice"), strict=True):
+        ax.set_ylabel(label)
+    for ax in axes.flat:
+        ax.set(xticks=[], yticks=[])
     fig.tight_layout()
     out = Path(__file__).with_suffix(".png")
     fig.savefig(out, dpi=130)

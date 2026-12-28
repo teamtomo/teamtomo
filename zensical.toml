@@ -126,7 +126,7 @@ nav = [
     { "torch-denoise" = [
       { "Overview" = "algorithms/torch-denoise/index.md" },
       { "API reference" = "algorithms/torch-denoise/api.md" },
-      { "Examples" = [{ "Denoise a simulated tomogram with Noise2Noise, the way cryoCARE does" = "algorithms/torch-denoise/examples/noise2noise_tomogram_demo.md" }] },
+      { "Examples" = [{ "Denoise a simulated tomogram and fill its missing wedge" = "algorithms/torch-denoise/examples/tomogram_demo.md" }] },
     ] },
     { "torch-estimate-tomogram-misalignment" = [
       { "Overview" = "algorithms/torch-estimate-tomogram-misalignment/index.md" },

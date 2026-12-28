@@ -5,20 +5,21 @@ from dataclasses import dataclass
 
 import torch
 
-from torch_denoise.config import Noise2NoiseConfig
+from torch_denoise.config import MissingWedgeConfig, Noise2NoiseConfig
 from torch_denoise.unet import UNet
 
 
 @dataclass
 class Noise2NoiseModel:
-    """A trained Noise2Noise network.
+    """A trained Noise2Noise network, which may also fill the missing wedge.
 
     Attributes
     ----------
     network : UNet
         The trained network.
     config : Noise2NoiseConfig
-        The configuration the network was trained with.
+        The configuration the network was trained with: a `MissingWedgeConfig` if it
+        was trained to fill the missing wedge.
     mean : float
         Mean of the training data, subtracted before the network.
     std : float
@@ -35,6 +36,11 @@ class Noise2NoiseModel:
         """Number of spatial dimensions the network works in."""
         return self.network.ndim
 
+    @property
+    def fills_missing_wedge(self) -> bool:
+        """Whether the network was trained to fill the missing wedge."""
+        return isinstance(self.config, MissingWedgeConfig)
+
     def save(self, path: str | os.PathLike) -> None:
         """Save the network weights, configuration and normalization to a file.
 
@@ -46,6 +52,7 @@ class Noise2NoiseModel:
         torch.save(
             {
                 "ndim": self.ndim,
+                "fills_missing_wedge": self.fills_missing_wedge,
                 "config": self.config.model_dump(mode="json"),
                 "mean": self.mean,
                 "std": self.std,
@@ -74,7 +81,12 @@ class Noise2NoiseModel:
         """
         device = torch.device(device) if device is not None else torch.device("cpu")
         checkpoint = torch.load(path, map_location=device, weights_only=True)
-        config = Noise2NoiseConfig(**checkpoint["config"])
+        config_class = (
+            MissingWedgeConfig
+            if checkpoint["fills_missing_wedge"]
+            else Noise2NoiseConfig
+        )
+        config = config_class(**checkpoint["config"])
         network = UNet(
             ndim=checkpoint["ndim"],
             depth=config.depth,

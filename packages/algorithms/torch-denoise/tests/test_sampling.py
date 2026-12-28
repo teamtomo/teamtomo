@@ -64,7 +64,7 @@ def test_sampled_pairs_share_position_and_augmentation(shape):
     a = _coordinate_image(shape)
     b = a + 1e6
     regions, _ = _split_regions([shape], patch_sidelength=8, validation_fraction=0)
-    inputs, targets = _sample_patch_pairs(
+    inputs, targets, _ = _sample_patch_pairs(
         [a],
         [b],
         regions,
@@ -84,7 +84,7 @@ def test_sampled_patches_stay_in_region():
     _, validation = _split_regions(
         [(16, 40)], patch_sidelength=8, validation_fraction=0.25
     )
-    inputs, _ = _sample_patch_pairs(
+    inputs, _, _ = _sample_patch_pairs(
         [a],
         [a],
         validation,

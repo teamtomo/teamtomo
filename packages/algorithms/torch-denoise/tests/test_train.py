@@ -3,8 +3,10 @@ import pytest
 import torch
 
 from torch_denoise import (
+    MissingWedgeConfig,
     Noise2NoiseConfig,
     Noise2NoiseModel,
+    train_missing_wedge_3d,
     train_noise2noise_2d,
     train_noise2noise_3d,
 )
@@ -19,6 +21,7 @@ TINY_CONFIG = Noise2NoiseConfig(
     validation_interval=3,
     n_validation_patches=8,
 )
+TINY_WEDGE_CONFIG = MissingWedgeConfig(**TINY_CONFIG.model_dump())
 
 
 def _noisy_halves(shape, n=1):
@@ -48,9 +51,39 @@ def test_train_noise2noise_3d_from_sequence():
     assert model.std == pytest.approx(float(joint.std(correction=0)), rel=1e-4)
 
 
-def test_training_is_deterministic_given_seed():
-    a, b = _noisy_halves((32, 40))
-    models = [train_noise2noise_2d(a, b, config=TINY_CONFIG) for _ in range(2)]
+def test_train_missing_wedge_3d_reports_progress():
+    a, b = _noisy_halves((16, 16, 40), n=2)
+    calls = []
+    model = train_missing_wedge_3d(
+        a,
+        b,
+        tilt_range=[(-60, 60), (-69, 45)],
+        config=TINY_WEDGE_CONFIG,
+        callback=lambda *args: calls.append(args),
+    )
+    assert model.fills_missing_wedge
+    assert [step for step, _, _ in calls] == [3, 6]
+
+
+@pytest.mark.parametrize(
+    "tilt_range", [(60, -60), (-60, 100), [(-60, 60)] * 3, (-60, 0, 60)]
+)
+def test_train_missing_wedge_3d_rejects_invalid_tilt_range(tilt_range):
+    a, b = _noisy_halves((16, 16, 40), n=2)
+    with pytest.raises(ValueError, match="tilt range"):
+        train_missing_wedge_3d(a, b, tilt_range, config=TINY_WEDGE_CONFIG)
+
+
+@pytest.mark.parametrize("fill_wedge", [False, True])
+def test_training_is_deterministic_given_seed(fill_wedge):
+    a, b = _noisy_halves((16, 16, 40))
+
+    def train():
+        if fill_wedge:
+            return train_missing_wedge_3d(a, b, (-60, 60), config=TINY_WEDGE_CONFIG)
+        return train_noise2noise_3d(a, b, config=TINY_CONFIG)
+
+    models = [train() for _ in range(2)]
     states = [model.network.state_dict() for model in models]
     assert all(torch.equal(states[0][name], states[1][name]) for name in states[0])
 

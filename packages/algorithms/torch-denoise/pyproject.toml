@@ -27,7 +27,7 @@ sources = ["src"]
 [project]
 name = "torch-denoise"
 dynamic = ["version"]
-description = "Noise2Noise denoising of cryo-EM images and cryo-ET tomograms in PyTorch"
+description = "Denoising of cryo-EM images and cryo-ET tomograms, with missing wedge filling, in PyTorch"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
