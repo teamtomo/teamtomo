@@ -1,7 +1,83 @@
 # torch-tilt-selection
 
 Find bad images in cryo-ET tilt series, so they can be left out of alignment
-and reconstruction.
+and reconstruction. There are two independent ways to do it:
+
+- **Physical checks** (`measure_tilts`, `check_tilts`) compare each image with
+  what its tilt angle and the rest of the data predict, and say what is wrong
+  with it. Nothing is trained.
+- **A neural network** (`select_tilts`), from
+  [easymode](https://github.com/mgflast/easymode), scores each image against a
+  reference image.
+
+## Physical checks
+
+```python
+import torch
+from torch_tilt_selection import check_tilts, fit_reference, measure_tilts
+
+images = torch.randn(41, 4092, 5760)  # (tilt, h, w), motion corrected, unaligned
+even, odd = torch.randn(2, 41, 4092, 5760)  # averages of the even and odd frames
+tilt_angles = torch.arange(-60, 61, 3)
+
+measurements = measure_tilts(
+    images,
+    tilt_angles,
+    tilt_axis_angle=85.0,
+    pixel_spacing=1.7,
+    half_images=(even, odd),
+)
+checks = check_tilts(measurements)
+good_images = images[checks.keep]
+checks.failed  # e.g. [[], [], ["occluded"], ["weak", "blurred"], ...]
+checks.verdict  # "use", "check" or "exclude" the whole tilt series
+```
+
+Each check gives a severity per image: 0 is as expected, and an image fails at 1.
+
+| check | an image fails if |
+|---|---|
+| `dark` | it is darker than the path length through the tilted specimen explains |
+| `occluded` | something dense, not seen in the low tilts, covers over 5% of it |
+| `contaminated` | over 10% of it has a very high contrast, such as crystalline ice |
+| `moved` | it is shifted by over 10% of its size from all neighbouring tilts |
+| `weak` | its half images correlate less at 100-40 Å than its tilt explains |
+| `blurred` | they correlate less along one direction than the other images' do |
+| `ctf` | its CTF fit is poor, or its defocus or defocus gradient is unlikely |
+| `astigmatic` | its astigmatism is unlike that of the rest of the tilt series |
+
+- **Images** must have intensities proportional to electron counts, so don't
+  normalize or filter them. They can be in any order.
+- **Half images** are optional. Without them, `weak` and `blurred` are not
+  checked, and a single unlikely result of the CTF fit is enough to fail `ctf`.
+- **Whole sessions.** How much signal to expect is taken from the tilt series
+  itself, so one that is bad throughout looks normal. To find those, take it
+  from all tilt series collected in the same way:
+
+  ```python
+  reference = fit_reference(all_measurements)  # one per tilt series
+  all_checks = [check_tilts(m, reference) for m in all_measurements]
+  ```
+
+- **Speed.** Most of the time goes to the CTF fit: about 1 s per 4096 x 4096
+  image on an RTX A6000.
+
+### What they find
+
+On 262 tilt series of cells from seven sessions (9904 images, of which 1243 are
+bad), compared with a visual review by one person:
+
+| expected signal from | precision | recall |
+|---|---|---|
+| all tilt series of the session | 0.90 | 0.69 |
+| each tilt series itself | 0.84 | 0.59 |
+
+The review started from the results of these checks, and some of the sessions were
+used to choose the limits, so expect somewhat less on other data. Most of the bad
+images that are missed are near the limits. Known gaps are patchy ice, and objects at
+the edge of the image if the specimen itself has a strong contrast.
+
+## Neural network
 
 Each image is compared with a reference image of the same tilt series by a
 small neural network, which scores it from 0 (exclude) to 1 (keep). The network
@@ -35,7 +111,7 @@ scores = score_tilts(images, pixel_spacing=1.7)  # only the scores
 - `device=None` runs on CUDA, then MPS, then the CPU. Full-size images are moved
   there one at a time.
 
-## What it finds
+### What it finds
 
 easymode calls this network experimental, and it was trained without a
 validation set. Look at what it drops before relying on it. In our tests:
@@ -50,7 +126,7 @@ validation set. Look at what it drops before relying on it. In our tests:
 So use it to find blank and obstructed images, not blurred ones or ones that
 have moved off target.
 
-## Agreement with easymode
+### Agreement with easymode
 
 On EMPIAR-10499, scores match those of `easymode select_tilts` 1.2.10 to the 4
 decimals it writes, with the same images dropped, once the images are trimmed
@@ -66,7 +142,7 @@ itself, so it is not affected.
 
 The network, its training data, its training and its weights are the work of
 Mart G. F. So-Last. This package reimplements the network and its inference
-scheme in PyTorch, with his permission.
+scheme in PyTorch, with his permission. The physical checks do not use it.
 
 - easymode: <https://github.com/mgflast/easymode>
 - weights: `tilt.h5` (21 MB) in
@@ -77,7 +153,7 @@ scheme in PyTorch, with his permission.
   `$TORCH_TILT_SELECTION_CACHE` if that is set. They are read with `h5py`;
   TensorFlow is not needed.
 
-**If you use this package, please cite:**
+**If you use the network, please cite:**
 
 - So-Last, Hale, Burt & Allegretti (2026). *easymode: general pretrained
   networks for cellular cryo-ET.* bioRxiv.

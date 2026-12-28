@@ -10,6 +10,7 @@ from __future__ import annotations
 import torch
 from torch_fourier_rescale import fourier_rescale_rfft_2d
 
+from torch_tilt_selection._device import default_device
 from torch_tilt_selection._model import load_model
 
 # The network takes images binned 16x from the detector pixel size, whatever that is
@@ -71,7 +72,7 @@ def score_tilts(
             f"images at {pixel_spacing} Å/px are binned more than {NETWORK_BINNING}x "
             f"from the detector pixel spacing of {detector_pixel_spacing} Å/px"
         )
-    device = _default_device() if device is None else torch.device(device)
+    device = default_device() if device is None else torch.device(device)
     model = load_model(str(device))
 
     with torch.no_grad():
@@ -164,11 +165,3 @@ def _augment(image: torch.Tensor, index: int) -> torch.Tensor:
     """Return the `index`-th of the 8 rotations and mirrors of an image."""
     image = torch.rot90(image, k=index % 4, dims=(-2, -1))
     return image.flip(-2) if index >= 4 else image
-
-
-def _default_device() -> torch.device:
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-    return torch.device("cpu")

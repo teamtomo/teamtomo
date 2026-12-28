@@ -6461,7 +6461,12 @@ dependencies = [
     { name = "numpy" },
     { name = "pooch" },
     { name = "torch" },
+    { name = "torch-ctf-estimation" },
     { name = "torch-fourier-rescale" },
+    { name = "torch-fourier-shift" },
+    { name = "torch-grid-utils" },
+    { name = "torch-tilt-series" },
+    { name = "torch-tiltxcorr" },
 ]
 
 [package.dev-dependencies]
@@ -6486,7 +6491,12 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.3" },
     { name = "pooch" },
     { name = "torch" },
+    { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
     { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
+    { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
+    { name = "torch-tiltxcorr", editable = "packages/algorithms/torch-tiltxcorr" },
 ]
 
 [package.metadata.requires-dev]

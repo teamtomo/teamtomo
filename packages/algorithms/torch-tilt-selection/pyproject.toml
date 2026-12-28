@@ -26,7 +26,7 @@ sources = ["src"]
 [project]
 name = "torch-tilt-selection"
 dynamic = ["version"]
-description = "Find bad images in cryo-ET tilt series with the easymode tilt selection network"
+description = "Find bad images in cryo-ET tilt series, by physical checks or with the easymode network"
 keywords = ["cryo-ET", "tilt series", "quality control", "easymode", "deep learning"]
 readme = "README.md"
 requires-python = ">=3.12"
@@ -48,7 +48,12 @@ dependencies = [
     "numpy>=2.3",
     "h5py",
     "pooch",
+    "torch-ctf-estimation",
     "torch-fourier-rescale>=0.1.1",
+    "torch-fourier-shift",
+    "torch-grid-utils",
+    "torch-tilt-series",
+    "torch-tiltxcorr",
 ]
 
 [project.urls]
