@@ -2,6 +2,7 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
+from torch_cryo_image_models.cropping import crop_at_points
 from torch_cryo_image_models.ctf import (
     calculate_ctf_at_defocus,
     calculate_ctf_at_points,
@@ -62,6 +63,7 @@ __all__ = [
     "calculate_defocus_gradient",
     "calculate_transfer_function",
     "correct_defects",
+    "crop_at_points",
     "extract_particle_images",
     "find_hot_pixels",
     "find_reference_orientation",

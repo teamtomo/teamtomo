@@ -11,12 +11,15 @@ Takes already-loaded, already-preprocessed images.
 
 import einops
 import torch
-from torch_cryo_image_models import TiltSeries, calculate_ctf_at_points
+from torch_cryo_image_models import (
+    TiltSeries,
+    calculate_ctf_at_points,
+    crop_at_points,
+)
 from torch_fourier_rescale import fourier_rescale_rfft_2d
 from torch_fourier_slice import gridding_correction as _gridding_correction
 from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
 
-from torch_reconstruct_tomogram.projection import _extract_particle_tilt_series
 from torch_reconstruct_tomogram.reconstruct import (
     _clipped_placement,
     _cosine_taper_window,
@@ -103,12 +106,12 @@ def _reconstruct_subvolume(
         round(sidelength_padded_output * output_pixel_spacing / input_pixel_spacing),
     )
 
-    particle_tilt_series_rfft = _extract_particle_tilt_series(
-        tilt_series,
+    particle_tilt_series_rfft, _ = crop_at_points(
         images,
+        tilt_series,
         points_zyx,
-        sidelength=sidelength_padded_native,
-        return_rfft=True,
+        sidelength_padded_native,
+        input_pixel_spacing,
     )
 
     # the insertion takes the rfft with DC at the origin, as rfftn returns it

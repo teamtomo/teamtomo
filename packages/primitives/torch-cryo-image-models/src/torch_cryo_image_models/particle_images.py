@@ -10,8 +10,8 @@ from torch_fourier_filter.dose_weight import critical_exposure
 from torch_fourier_filter.utils import curve_1dim_to_ndim
 from torch_fourier_rescale import fourier_rescale_rfft_2d
 from torch_grid_utils import fftfreq_norm
-from torch_subpixel_crop import subpixel_crop_2d
 
+from torch_cryo_image_models.cropping import crop_at_points
 from torch_cryo_image_models.ctf import (
     calculate_ctf_at_defocus,
     calculate_defocus_at_points,
@@ -142,9 +142,7 @@ def extract_particle_images(
         The images and the transfer function of every particle in every tilt.
     """
     h, w = images.shape[-2:]
-    centre = torch.tensor([h // 2, w // 2], device=images.device)
-    yx = tilt_series.project_points(positions) / pixel_spacing + centre
-    dft = subpixel_crop_2d(images, yx, box, return_rfft=True, decenter=True) / box
+    dft, yx = crop_at_points(images, tilt_series, positions, box, pixel_spacing)
     inside = (yx >= box // 2) & (yx < torch.tensor([h, w], device=yx.device) - box // 2)
     defocus = calculate_defocus_at_points(tilt_series, positions)
     transfer = inside.all(dim=-1)[..., None, None] * calculate_transfer_function(
@@ -153,7 +151,7 @@ def extract_particle_images(
 
     projections = tilt_series.projection_matrices @ tilt_series.tomo2stage
     return ParticleImages(
-        dft=dft,
+        dft=dft / box,
         transfer=transfer,
         projections=projections[:, :3, :3].float(),
         pixel_spacing=pixel_spacing,

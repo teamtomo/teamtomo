@@ -53,7 +53,6 @@ dependencies = [
     "torch-fourier-shift",
     "torch-ctf>=0.8.0",
     "torch-grid-utils>=0.8.0",
-    "torch-subpixel-crop",
     "torch-cryo-image-models[io]",
 ]
 

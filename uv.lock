@@ -5923,7 +5923,6 @@ dependencies = [
     { name = "torch-fourier-shift" },
     { name = "torch-fourier-slice" },
     { name = "torch-grid-utils" },
-    { name = "torch-subpixel-crop" },
 ]
 
 [package.dev-dependencies]
@@ -5952,7 +5951,6 @@ requires-dist = [
     { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
     { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
-    { name = "torch-subpixel-crop", editable = "packages/primitives/torch-subpixel-crop" },
 ]
 
 [package.metadata.requires-dev]

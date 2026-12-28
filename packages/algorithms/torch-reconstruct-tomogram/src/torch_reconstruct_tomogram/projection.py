@@ -5,11 +5,10 @@ from typing import Any
 import torch
 from torch_cryo_image_models import (
     TiltSeries,
+    crop_at_points,
     load_tilt_series_images,
     preprocess_tilt_series_images,
 )
-from torch_grid_utils import dft_center
-from torch_subpixel_crop import subpixel_crop_2d
 
 
 def project_points(tilt_series: TiltSeries, points_zyx: torch.Tensor) -> torch.Tensor:
@@ -32,27 +31,6 @@ def project_points(tilt_series: TiltSeries, points_zyx: torch.Tensor) -> torch.T
         each image.
     """
     return tilt_series.project_points(points_zyx) / tilt_series.pixel_spacing
-
-
-def _extract_particle_tilt_series(
-    tilt_series: TiltSeries,
-    images: torch.Tensor,
-    points_zyx: torch.Tensor,
-    sidelength: int,
-    return_rfft: bool = True,
-) -> torch.Tensor:
-    """Extract a subtilt-series given already-loaded images."""
-    projected_yx = project_points(tilt_series, points_zyx)
-    projected_yx = projected_yx + dft_center(
-        images.shape[-2:], rfft=False, fftshift=True, device=images.device
-    )
-    return subpixel_crop_2d(
-        image=images,
-        positions=projected_yx,
-        sidelength=sidelength,
-        return_rfft=return_rfft,
-        decenter=return_rfft,
-    )
 
 
 def extract_particle_tilt_series(
@@ -101,10 +79,12 @@ def extract_particle_tilt_series(
     images = load_tilt_series_images(tilt_series)
     if preprocess:
         images = preprocess_tilt_series_images(images, **preprocessing_kwargs)
-    return _extract_particle_tilt_series(
-        tilt_series,
+    patches, _ = crop_at_points(
         images,
+        tilt_series,
         points_zyx,
         sidelength,
+        tilt_series.pixel_spacing,
         return_rfft=return_rfft,
     )
+    return patches
