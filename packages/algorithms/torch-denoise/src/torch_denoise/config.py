@@ -23,6 +23,11 @@ class Noise2NoiseConfig(BaseModelTeamTomo):
         Number of training steps.
     learning_rate : float
         Learning rate of the Adam optimizer.
+    averaging_decay : float
+        Decay per step of the running average of the weights, which is what training
+        returns. `0.999` averages over the last tenth of the steps so far, but at most
+        about 1000, because single steps differ a lot in how well they fill the missing
+        wedge. `0` disables averaging.
     depth : int
         Number of downsampling steps in the U-Net.
     base_channels : int
@@ -47,6 +52,7 @@ class Noise2NoiseConfig(BaseModelTeamTomo):
     batch_size: int = Field(default=16, ge=1)
     n_steps: int = Field(default=20_000, ge=1)
     learning_rate: float = Field(default=2e-4, gt=0)
+    averaging_decay: float = Field(default=0.999, ge=0, lt=1)
     depth: int = Field(default=3, ge=1)
     base_channels: int = Field(default=32, ge=1)
     residual: bool = False
@@ -70,8 +76,10 @@ class Noise2NoiseConfig(BaseModelTeamTomo):
 class MissingWedgeConfig(Noise2NoiseConfig):
     """Network and training options for denoising and filling the missing wedge.
 
-    Takes every option of `Noise2NoiseConfig`, with fewer but larger patches per step
-    by default because the wedge is filled from the context a patch gives, and:
+    Takes every option of `Noise2NoiseConfig`. By default it uses fewer but larger
+    patches per step, because the wedge is filled from the context a patch gives, and
+    10,000 steps, after which filling no longer improved for up to eight tomograms. It
+    also takes:
 
     Attributes
     ----------
@@ -89,6 +97,7 @@ class MissingWedgeConfig(Noise2NoiseConfig):
 
     patch_sidelength: int = Field(default=96, ge=1)
     batch_size: int = Field(default=4, ge=1)
+    n_steps: int = Field(default=10_000, ge=1)
     wedge_loss_weight: float = Field(default=10.0, gt=0)
     correct_ctf_below_first_peak: bool = True
 

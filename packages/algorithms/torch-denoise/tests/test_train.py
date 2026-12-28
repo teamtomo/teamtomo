@@ -1,12 +1,14 @@
 import pydantic
 import pytest
 import torch
+from torch.nn.utils import parameters_to_vector
 
 from torch_denoise import (
     MissingWedgeConfig,
     Noise2NoiseConfig,
     Noise2NoiseModel,
     TomogramCTF,
+    UNet,
     train_missing_wedge_3d,
     train_noise2noise_2d,
     train_noise2noise_3d,
@@ -105,6 +107,33 @@ def test_training_without_validation():
     calls = []
     train_noise2noise_2d(a, b, config=config, callback=lambda *args: calls.append(args))
     assert [validation for _, _, validation in calls] == [None, None]
+
+
+def test_training_returns_the_running_average_of_the_weights():
+    a, b = _noisy_halves((16, 16))
+
+    def train(n_steps, averaging_decay):
+        config = TINY_CONFIG.model_copy(
+            update={
+                "n_steps": n_steps,
+                "averaging_decay": averaging_decay,
+                "learning_rate": 0.01,
+                "validation_fraction": 0,
+            }
+        )
+        model = train_noise2noise_2d(a, b, config=config)
+        return parameters_to_vector(model.network.parameters())
+
+    with torch.random.fork_rng():
+        torch.manual_seed(TINY_CONFIG.seed)
+        network = UNet(ndim=2, depth=2, base_channels=4)
+    expected = parameters_to_vector(network.parameters())
+    for step in (1, 2, 3):
+        weights = train(n_steps=step, averaging_decay=0)
+        decay = min(0.2, step / (step + 10))
+        expected = decay * expected + (1 - decay) * weights
+    assert torch.allclose(train(n_steps=3, averaging_decay=0.2), expected, atol=1e-6)
+    assert not torch.allclose(weights, expected, atol=1e-3)
 
 
 def test_training_rejects_mismatched_halves():

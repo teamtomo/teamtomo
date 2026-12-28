@@ -1,5 +1,6 @@
 """Training on pairs of independently noisy images or volumes."""
 
+import copy
 import math
 from collections.abc import Callable, Sequence
 from typing import Literal, cast
@@ -59,7 +60,8 @@ def train_noise2noise_2d(
     -------
     model : Noise2NoiseModel
         The network with the lowest validation loss, or the final network if
-        `config.validation_fraction` is 0.
+        `config.validation_fraction` is 0. Its weights are averaged over recent steps,
+        see `config.averaging_decay`.
     """
     config = config if config is not None else Noise2NoiseConfig()
     halves_a, halves_b = _as_paired_images(images_a, images_b, ndim=2)
@@ -106,7 +108,8 @@ def train_noise2noise_3d(
     -------
     model : Noise2NoiseModel
         The network with the lowest validation loss, or the final network if
-        `config.validation_fraction` is 0.
+        `config.validation_fraction` is 0. Its weights are averaged over recent steps,
+        see `config.averaging_decay`.
     """
     config = config if config is not None else Noise2NoiseConfig()
     halves_a, halves_b = _as_paired_images(volumes_a, volumes_b, ndim=3)
@@ -167,7 +170,8 @@ def train_missing_wedge_3d(
     -------
     model : Noise2NoiseModel
         The network with the lowest validation loss, or the final network if
-        `config.validation_fraction` is 0. Apply it with `fill_missing_wedge_3d`.
+        `config.validation_fraction` is 0. Its weights are averaged over recent steps,
+        see `config.averaging_decay`. Apply it with `fill_missing_wedge_3d`.
     """
     config = config if config is not None else MissingWedgeConfig()
     halves_a, halves_b = _as_paired_images(volumes_a, volumes_b, ndim=3)
@@ -292,6 +296,7 @@ def _train(
             residual=config.residual,
         )
     _move_unet(network, device)
+    averaged = copy.deepcopy(network).eval()
     optimizer = torch.optim.Adam(network.parameters(), lr=config.learning_rate)
     validation_set = (
         sample(validation_regions, config.n_validation_patches, augment=False)
@@ -304,12 +309,12 @@ def _train(
     running_loss = torch.zeros((), device=device)
     n_running = 0
     for step in range(1, config.n_steps + 1):
-        network.train()
         pairs = sample(training_regions, config.batch_size, augment=True)
         loss = loss_function(network, pairs, generator)
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         optimizer.step()
+        _update_average(averaged, network, step, decay=config.averaging_decay)
         running_loss += loss.detach()
         n_running += 1
 
@@ -320,21 +325,34 @@ def _train(
             validation_loss = None
             if validation_set is not None:
                 validation_loss = _evaluate(
-                    network, validation_set, loss_function, config=config
+                    averaged, validation_set, loss_function, config=config
                 )
                 if validation_loss < best_validation_loss:
                     best_validation_loss = validation_loss
                     best_state = {
                         name: value.detach().clone()
-                        for name, value in network.state_dict().items()
+                        for name, value in averaged.state_dict().items()
                     }
             if callback is not None:
                 callback(step, training_loss, validation_loss)
 
     if best_state is not None:
-        network.load_state_dict(best_state)
-    network.eval()
-    return Noise2NoiseModel(network=network, config=config, mean=mean, std=std)
+        averaged.load_state_dict(best_state)
+    return Noise2NoiseModel(network=averaged, config=config, mean=mean, std=std)
+
+
+@torch.no_grad()
+def _update_average(averaged: UNet, network: UNet, step: int, decay: float) -> None:
+    """Update a running average of the weights after a training step, counted from 1.
+
+    The decay builds up over the first steps, so that the average forgets the random
+    weights training starts from.
+    """
+    decay = min(decay, step / (step + 10))
+    for average, current in zip(
+        averaged.parameters(), network.parameters(), strict=True
+    ):
+        average.lerp_(current, 1 - decay)
 
 
 def _evaluate(
