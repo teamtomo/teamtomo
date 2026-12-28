@@ -29,7 +29,7 @@ UPSTREAM_REPO = "https://github.com/teamtomo/teamtomo.git"
 CANONICAL_REPO = "https://github.com/teamtomo/teamtomo"
 GITHUB_REPO = "teamtomo/teamtomo"
 CI_JOB_PREFIX = "Test All Packages"
-EXPECTED_CI_LEGS = 3
+EXPECTED_CI_LEGS = 2  # the Python versions in ci.yml's test matrix
 PYPI_JSON = "https://pypi.org/pypi/{package}/json"
 PUBLISHING_URL = "https://pypi.org/manage/account/publishing/"
 PRE_RELEASE = re.compile(r"(a|b|rc)\d+$")
@@ -112,7 +112,7 @@ def check_repository_state() -> Check:
 
 
 def check_ci_status(commit: str) -> Check:
-    """All three CI legs must be green on the exact commit being released."""
+    """Every CI leg must be green on the exact commit being released."""
     check = Check("Continuous integration")
 
     result = subprocess.run(
@@ -132,7 +132,7 @@ def check_ci_status(commit: str) -> Check:
         check.problems.append(f"could not query CI status ({result.stderr.strip()})")
         return check
 
-    legs = sorted(set(result.stdout.split()))
+    legs = sorted(set(result.stdout.splitlines()))
     green = [leg for leg in legs if leg.endswith("=success")]
 
     if len(green) == EXPECTED_CI_LEGS:
@@ -223,11 +223,9 @@ def check_pypi(
     """Every project must exist on PyPI, and the target version must be free.
 
     A project with a pending publisher still 404s until its first upload, and the
-    pending publisher cannot be seen from outside PyPI. PyPI also allows only one
-    pending publisher per repository and workflow (pypi/warehouse#16920), so with
-    several new packages all but one are bootstrapped by rerunning their publish
-    jobs. With ``new_packages_registered`` the maintainer takes that on, and projects
-    missing from PyPI are reported as warnings instead of problems.
+    pending publisher cannot be seen from outside PyPI. With
+    ``new_packages_registered`` the maintainer vouches for them, and projects missing
+    from PyPI are reported as warnings instead of problems.
     """
     check = Check("PyPI")
 
@@ -256,13 +254,15 @@ def check_pypi(
         check.problems.extend(f"    {package}" for package in unpublished)
         check.problems.append(f"    register at {PUBLISHING_URL}")
         check.problems.append(
-            "    owner=teamtomo repo=teamtomo workflow=deploy.yml environment=(blank)"
+            "    owner=teamtomo repo=teamtomo workflow=deploy.yml "
+            "environment=pypi-<package>"
         )
         check.problems.append(
-            "    only one can be pending at a time; see notes/release-instructions.md"
+            "    at most 3 can be pending per PyPI account; "
+            "see notes/release-instructions.md"
         )
         check.problems.append(
-            "    once one is registered, rerun with --new-packages-registered"
+            "    once they are registered, rerun with --new-packages-registered"
         )
     else:
         check.notes.append("every package already exists on PyPI")

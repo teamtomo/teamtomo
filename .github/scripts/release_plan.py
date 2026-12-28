@@ -70,7 +70,8 @@ def select_packages(
     if package not in publishable:
         sys.exit(
             f"ERROR: '{package}' is not a publishable workspace member. "
-            "It is either missing, or sets [tool.teamtomo] publish = false."
+            "It is either missing, in packages/wip, or sets "
+            "[tool.teamtomo] publish = false."
         )
 
     return [package], [package]

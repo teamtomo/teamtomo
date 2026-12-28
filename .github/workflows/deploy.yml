@@ -5,9 +5,10 @@
 #
 # Nothing is published unless every package builds, tests and verifies first.
 #
-# Do not rename this file, make it a reusable workflow, or add `environment:` to the
-# publishing jobs -- see notes/release-instructions.md for why each of those breaks
-# publishing for every already-released package.
+# Do not rename this file or make it a reusable workflow: PyPI matches the workflow
+# filename, so either would break publishing for every already-released package.
+# Do not rename the publish job's environments either: packages first published through
+# a pending publisher are tied to theirs (see notes/release-instructions.md).
 
 name: Deploy
 
@@ -102,7 +103,9 @@ jobs:
       # With the root pytest configuration, as ci.yml runs them: it holds the one
       # warning policy for every package.
       - name: Test
-        run: uv run pytest -c pyproject.toml "${{ steps.package.outputs.dir }}"
+        # packages/wip is not published, so the meta-package, whose directory is the whole
+        # repository, does not install it and cannot run its tests.
+        run: uv run pytest -c pyproject.toml --ignore=packages/wip "${{ steps.package.outputs.dir }}"
 
       # The version comes from the tag. Pinning it keeps the build independent of the
       # working tree: otherwise hatch-vcs emits a dev version that PyPI rejects.
@@ -146,6 +149,11 @@ jobs:
     needs: [plan, gate]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
+    # One environment per package, so that several new packages can have a pending
+    # publisher at once: PyPI allows one per repository, workflow and environment.
+    # Publishers registered without an environment accept any, so older packages
+    # are unaffected. GitHub creates the environments on first use.
+    environment: pypi-${{ matrix.package }}
     permissions:
       id-token: write # PyPI trusted publishing
     strategy:

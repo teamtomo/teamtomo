@@ -4,7 +4,7 @@
 
 A release is driven by one tag. Pushing `teamtomo@vX.Y.Z` starts the `Deploy` workflow, which:
 
-1. Resolves the tag, checks it is on `main`, and waits for all three CI legs to pass.
+1. Resolves the tag, checks it is on `main`, and checks that every CI leg passed.
 2. Builds and tests **every** publishable package, verifying each artifact's version and metadata.
 3. Stops at a gate. If any package failed, **nothing is published**.
 4. Publishes every component package to PyPI, then the `teamtomo` meta-package.
@@ -26,7 +26,7 @@ The script refuses to tag unless the following conditions are met:
 
 - Current working tree is clean,
 - `HEAD` matches `upstream/main` (with remote `upstream` referencing teamtomo/teamtomo),
-- All three CI legs are green,
+- Every CI leg is green,
 - No tags for the desired version already exist,
 - No package declares a direct URL dependency, and
 - Every package exists on PyPI with the target version still free
@@ -69,29 +69,37 @@ At <https://pypi.org/manage/account/publishing/>:
 | Owner | `teamtomo` |
 | Repository | `teamtomo` |
 | Workflow | `deploy.yml` |
-| Environment | *(leave blank)* |
+| Environment | `pypi-<package>`, e.g. `pypi-torch-so3` |
 
 The preflight lists every package that still needs this.
 
-**Only one new package can be pending at a time.**
-PyPI allows a single pending publisher per owner, repository, workflow and environment
-([pypi/warehouse#16920](https://github.com/pypi/warehouse/issues/16920)), and every
-TeamTomo package shares all four.
-PyPI refuses a second registration until the first one has been used by an upload, which
-turns it into a normal publisher and frees the slot.
-With several new packages, bootstrap them during the release candidate:
+Copy the project name from the package's `pyproject.toml`.
+A pending publisher with a misspelled name is still used by the next upload, creates an
+empty project under the wrong name, and fails the upload with the same 400.
+Delete that project to undo it.
 
-1. Register a pending publisher for one new package.
-   Copy the project name from its `pyproject.toml`: a pending publisher with a misspelled
-   name is still used by the next upload, creates an empty project under the wrong name,
-   and fails the upload with the same 400. Delete that project to undo it.
-2. Cut the release candidate with `--new-packages-registered` (see below).
-   That package publishes. The other new packages fail with the 400 above, so the
-   `teamtomo` meta-package and the Record job are skipped.
-3. For each remaining new package, register its pending publisher, then rerun its failed
-   `Publish <package>` job (`gh run rerun --job <job-id>`).
-   GitHub reruns the dependent jobs too, so once the last package publishes, the
-   meta-package and Record run.
+**An account can have at most three pending publishers.**
+Each one becomes a normal publisher on its first upload, which frees its place.
+With more than three new packages, either share them between maintainers, or:
+
+1. Register the first three, and cut the release candidate with
+   `--new-packages-registered` (see below).
+   Those publish. The other new packages fail with the 400 above, so the `teamtomo`
+   meta-package and the Record job are skipped.
+2. Register the next three, then choose "Re-run failed jobs" on the Deploy run.
+   Once the last package publishes, the meta-package and Record run.
+
+Whoever registers a pending publisher becomes the project's only owner on PyPI.
+Add the other maintainers after the first upload.
+
+The environment is what lets several packages be pending at once: PyPI allows one pending
+publisher per owner, repository, workflow and environment
+([pypi/warehouse#16920](https://github.com/pypi/warehouse/issues/16920)).
+Packages released before this was added have publishers with a blank environment, which
+accept any environment. Leave those as they are.
+
+To move a package that is already on PyPI into the monorepo, one of its owners adds the
+same values, with the environment left blank, under the project's Settings > Publishing.
 
 A pending publisher does not create the project, so a new package keeps returning 404
 on PyPI until its first upload, and the preflight fails on it.
@@ -101,7 +109,8 @@ instead of failures.
 
 ### Holding a package back
 
-Set the following in that package's `pyproject.toml`.
+Packages in `packages/wip` are never published.
+To hold back any other package, set the following in its `pyproject.toml`.
 It will still be tested, but will not be tagged or published:
 
 ```toml
