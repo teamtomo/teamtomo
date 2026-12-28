@@ -45,6 +45,7 @@ classifiers = [
 # add your package dependencies here
 dependencies = [
     "pandas>=2.2.3",
+    "scipy",
     "torch>=2.6.0",
     "torch-grid-utils>=0.0.1",
     "torch-subpixel-crop>=0.0.3",
