@@ -97,6 +97,7 @@ from .insertion import (
     insert_central_slices_rfft_3d_multichannel,
 )
 from .project import (
+    prepare_volume_for_slicing,
     project_2d_to_1d,
     project_2d_to_1d_multichannel,
     project_3d_to_2d,
@@ -128,6 +129,7 @@ __all__ = [
     "insert_central_slices_rfft_3d",
     "insert_central_slices_rfft_3d_multichannel",
     "mojo_kernels_available",
+    "prepare_volume_for_slicing",
     "project_2d_to_1d",
     "project_2d_to_1d_multichannel",
     "project_3d_to_2d",
