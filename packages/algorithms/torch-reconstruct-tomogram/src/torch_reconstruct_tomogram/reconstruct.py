@@ -8,6 +8,7 @@ import torch
 from torch_fourier_rescale import fourier_rescale_rfft_2d
 from torch_fourier_slice import gridding_correction as _gridding_correction
 from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
+from torch_grid_utils import edge_taper_mask
 from torch_tilt_series import (
     TiltSeries,
     load_tilt_series_images,
@@ -178,15 +179,7 @@ def _taper_field_of_view(
     width = edge_taper * output_pixel_spacing / input_pixel_spacing
     if width <= 0:
         return images
-
-    def ramp(n: int) -> torch.Tensor:
-        # cosine from 0 at the image edge to 1 at `width` pixels inside it
-        x = torch.arange(n, device=images.device, dtype=images.dtype) + 0.5
-        distance = torch.minimum(x, n - x) / min(width, n / 2)
-        return 0.5 - 0.5 * torch.cos(torch.pi * distance.clamp(max=1.0))
-
-    h, w = images.shape[-2:]
-    mask = ramp(h)[:, None] * ramp(w)[None, :]
+    mask = edge_taper_mask(images.shape[-2:], width, device=images.device)
     mean = images.mean(dim=(-2, -1), keepdim=True)
     return mean + (images - mean) * mask
 

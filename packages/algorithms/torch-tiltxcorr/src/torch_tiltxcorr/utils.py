@@ -3,7 +3,7 @@
 import torch
 from torch_affine_utils.transforms_2d import R, S, T
 from torch_affine_utils import homogenise_coordinates
-from torch_grid_utils.shapes_2d import rectangle
+from torch_grid_utils import edge_taper_mask
 from torch_transform_image import affine_transform_image_2d
 from torch_fourier_rescale import fourier_rescale_2d
 
@@ -11,21 +11,14 @@ from torch_fourier_rescale import fourier_rescale_2d
 def taper_image_edges(images: torch.Tensor, fraction: float = 0.1) -> torch.Tensor:
     """Apply a soft rectangular taper to each image's outer edge border.
 
-    `fraction` (IMOD's recommended default: 0.1) sets the taper width as a
-    fraction of the shorter spatial dimension, used to suppress edge
-    artifacts before zero-padding an image for FFT-based cross-correlation.
-    The mask is flat (1.0) over the central `1 - fraction` of each spatial
-    dimension and cosine-tapers to 0 over the outer `fraction`.
+    `fraction` (IMOD's recommended default: 0.1) is the part of the shorter
+    spatial dimension that is tapered, half of it at each edge. It is used to
+    suppress edge artifacts before zero-padding an image for FFT-based
+    cross-correlation. The mask is 1 in the middle and falls to 0 at the edges
+    as a raised cosine.
     """
     h, w = images.shape[-2:]
-    taper_width = min(h, w) * fraction
-    taper_mask_shape = (int(h - taper_width), int(w - taper_width))
-    mask = rectangle(
-        dimensions=taper_mask_shape,
-        image_shape=(h, w),
-        smoothing_radius=taper_width / 2,
-        device=images.device,
-    )
+    mask = edge_taper_mask((h, w), width=min(h, w) * fraction / 2, device=images.device)
     return images * mask
 
 

@@ -45,6 +45,7 @@ classifiers = [
 # add your package dependencies here
 dependencies = [
     "torch",
+    "torch-grid-utils>=0.8.0",
     "torch-tilt-series>=0.7.0",
 ]
 
