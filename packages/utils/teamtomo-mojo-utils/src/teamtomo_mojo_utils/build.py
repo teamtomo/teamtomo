@@ -148,7 +148,15 @@ def _toolchain_root() -> str:
 
 
 def _hash_sources(hasher: hashlib._Hash, directory: pathlib.Path, tag: str) -> None:
-    for path in sorted(directory.rglob("*.mojo")):
+    # os.walk, as rglob doesn't enter linked directories: a shared Mojo package is
+    # a link to its own directory in a source checkout
+    paths = [
+        pathlib.Path(root, name)
+        for root, _, names in os.walk(directory, followlinks=True)
+        for name in names
+        if name.endswith(".mojo")
+    ]
+    for path in sorted(paths):
         hasher.update(f"{tag}{path.relative_to(directory)}".encode())
         hasher.update(b"\0")
         hasher.update(path.read_bytes())

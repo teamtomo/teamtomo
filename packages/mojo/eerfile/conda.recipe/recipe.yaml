@@ -1,0 +1,71 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
+#
+#   rattler-build build --recipe packages/mojo/eerfile/conda.recipe \
+#     -c https://conda.modular.com/max -c conda-forge
+schema_version: 1
+
+context:
+  version: "0.1.0"
+
+package:
+  name: eerfile
+  version: ${{ version }}
+
+source:
+  - path: ../src
+    target_directory: src
+  - path: ../tests
+    target_directory: tests
+  - path: ../examples
+    target_directory: examples
+  - path: ../LICENSE
+  - path: ../README.md
+
+build:
+  number: 0
+  # source, not .mojoc: a precompiled module only loads in the compiler build
+  # that made it, and needs one package per platform
+  noarch: generic
+  script:
+    - mkdir -p $PREFIX/lib/mojo
+    - cp -R src/eerfile $PREFIX/lib/mojo/
+
+requirements:
+  run:
+    # Mojo source can break between minor versions. 1.4 nightlies sort below
+    # 1.4, hence the .dev0
+    - mojo >=1.3.0,<1.4.0.dev0
+    # the `max` Mojo package: parallelize, and the GPU kernels
+    - max-core
+
+tests:
+  - package_contents:
+      strict: true
+      files:
+        - lib/mojo/eerfile/__init__.mojo
+        - lib/mojo/eerfile/cpu.mojo
+        - lib/mojo/eerfile/decode.mojo
+        - lib/mojo/eerfile/files.mojo
+        - lib/mojo/eerfile/gpu.mojo
+        - lib/mojo/eerfile/header.mojo
+        - lib/mojo/eerfile/images.mojo
+        - lib/mojo/eerfile/lanes.mojo
+        - lib/mojo/eerfile/movie.mojo
+        - lib/mojo/eerfile/tiff.mojo
+  - files:
+      source:
+        - tests/
+        - examples/
+    script:
+      # rattler-build sets macOS 11, for which Metal can't link Mojo's kernels
+      - unset MACOSX_DEPLOYMENT_TARGET
+      - mojo run tests/test_movie.mojo
+      - mojo run tests/test_gpu.mojo
+      - mojo run examples/render_movie.mojo examples/tiny.eer 5
+
+about:
+  homepage: https://github.com/teamtomo/teamtomo
+  repository: https://github.com/teamtomo/teamtomo
+  license: BSD-3-Clause
+  license_file: LICENSE
+  summary: Read EER (electron event representation) movies, and render them at super-resolution, on CPU and GPU.
