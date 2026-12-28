@@ -25,7 +25,6 @@ from torch_grid_utils.fftfreq_grid import (
     transform_fftfreq_grid,
 )
 from torch_grid_utils.patch_grid import (
-    merge_patch_grid,
     patch_grid,
     patch_grid_centers,
     patch_grid_indices,
@@ -70,7 +69,6 @@ __all__ = [
     "ifftshift_3d",
     "image_center",
     "image_shape_from_dft_shape",
-    "merge_patch_grid",
     "next_fft_size",
     "normalize_polar_grid",
     "patch_grid",
