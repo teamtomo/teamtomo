@@ -30,8 +30,11 @@ starfile.write(particles_to_star(*particles, name="TS_01"), "particles.star")
 
 - `template_from_structure` simulates the potential of a PDB or mmCIF model.
   `find_membrane_in_structure` estimates where its membrane is from the transmembrane
-  helices; give `normal` and `centre` yourself if you know them, or for a beta barrel.
+  helices. Check it: it was within 13 degrees for six of seven proteins tried, and 36
+  degrees off for one. Give `normal` and `centre` yourself if you know them, or for a
+  beta barrel.
 - `template_from_map` does the same for a map, with a `normal` and `centre` you give.
+- A map that includes the membrane finds more than a bare structure does.
 - Particle positions are the middle of the membrane in each particle.
   `template.source_poses` turns them into poses of the structure or map.
 - Images must have the contrast of the template: dense is positive before the CTF.

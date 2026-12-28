@@ -59,9 +59,8 @@ def membrane_orientation_limit(
     labels = _membranes(probabilities > threshold, min_area, pixel_spacing)
     log_p = _blur(probabilities.float(), sigma).clamp_min(1e-6).log()
     # beyond this from the ridge there is nothing to keep
-    reach = 2 * math.ceil(max_offset / pixel_spacing + 1.5) + 1
-    near = F.max_pool3d(labels[None].float(), reach, stride=1, padding=reach // 2)[0]
-    near[[0, -1]] = near[:, [0, -1]] = near[:, :, [0, -1]] = 0
+    near = _dilate(labels, math.ceil(max_offset / pixel_spacing))
+    near[[0, -1]] = near[:, [0, -1]] = near[:, :, [0, -1]] = False
     voxels = near.nonzero()
 
     gradient, hessian = _derivatives(log_p, voxels)
@@ -112,6 +111,16 @@ def _blur(volume: torch.Tensor, sigma: float) -> torch.Tensor:
         rows = F.conv1d(F.pad(rows, (radius, radius), mode="replicate"), kernel)
         volume = rows.view(moved.shape).movedim(-1, dim)
     return volume.contiguous()
+
+
+def _dilate(mask: torch.Tensor, reach: int) -> torch.Tensor:
+    """True within a cube of `reach` voxels to each side, one axis at a time."""
+    out = mask.float()[None, None]
+    for dim in range(3):
+        kernel, padding = [1, 1, 1], [0, 0, 0]
+        kernel[dim], padding[dim] = 2 * reach + 1, reach
+        out = F.max_pool3d(out, kernel, stride=1, padding=padding)
+    return out[0, 0] > 0
 
 
 def _derivatives(

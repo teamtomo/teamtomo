@@ -84,9 +84,9 @@ def find_membrane_in_structure(
     Stretches of 19 hydrophobic residues are taken for transmembrane helices. The normal
     is their mean direction, and the middle is their median position along it.
 
-    Against the OPM database this is within about 3 degrees for complexes with many
-    helices, and 10 to 15 degrees for some small or bent ones. It is not meant for beta
-    barrels. Check the result, or give the normal and centre yourself.
+    Of seven proteins tried against the OPM database, four were within 4 degrees, two
+    were 10 to 13 degrees off and one was 36 degrees off (PDB 1okc). It is not meant for
+    beta barrels. Check the result, or give the normal and centre yourself.
 
     Parameters
     ----------
@@ -174,7 +174,7 @@ def template_from_structure(
         sublattice_radius=default_sublattice_radius(spacing),
     )
     potential = potential_from_structure_3d(structure.with_positions(positions), grid)
-    density = _fourier_crop(potential.float(), box)
+    density = _fourier_crop(potential.float(), box) * _soft_mask(potential, box)
     return MembraneTemplate(density, pixel_spacing, rotation, centre.float())
 
 
@@ -214,6 +214,20 @@ def template_from_map(
     return MembraneTemplate(
         _fourier_crop(turned, box), pixel_spacing, rotation.cpu(), centre.cpu()
     )
+
+
+def _soft_mask(potential: torch.Tensor, box: int) -> torch.Tensor:
+    """One within two voxels of the atoms, and falling to zero over the next one.
+
+    The template has no detail beyond its voxels, so its density ripples far outside the
+    protein. That is little signal in many voxels, which cost time.
+    """
+    occupied = potential[None, None] > 0.1 * potential.std()
+    occupied = F.max_pool3d(occupied.float(), 2 * FINER + 1, FINER, padding=FINER)
+    grid = coordinate_grid((3,) * 3).float() - 1
+    ball = (grid.norm(dim=-1) < 1.5).float()[None, None]
+    near = (F.conv3d(occupied, ball, padding=1) > 0).float()
+    return F.conv3d(near, ball / ball.sum(), padding=1)[0, 0]
 
 
 def _check_even(box: int) -> None:
