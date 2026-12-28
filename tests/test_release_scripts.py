@@ -2,6 +2,7 @@
 
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -34,3 +35,17 @@ def test_wip_packages_are_not_publishable() -> None:
     publishable = get_all_packages(publishable_only=True)
     assert "torch-so3" in publishable
     assert not [n for n, path in publishable.items() if WIP_DIRECTORY in path.parents]
+
+
+def test_packages_never_published_are_not_dependencies() -> None:
+    """``pip install teamtomo`` must resolve without the packages held back."""
+    from get_all_packages import get_all_packages
+
+    # On PyPI from before it was held back.
+    already_on_pypi = {"emfile"}
+    root = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    dependencies = {
+        re.split(r"[^\w-]", dep)[0] for dep in root["project"]["dependencies"]
+    }
+    held_back = set(get_all_packages()) - set(get_all_packages(publishable_only=True))
+    assert not dependencies & held_back - already_on_pypi

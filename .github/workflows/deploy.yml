@@ -103,9 +103,11 @@ jobs:
       # With the root pytest configuration, as ci.yml runs them: it holds the one
       # warning policy for every package.
       - name: Test
-        # packages/wip is not published, so the meta-package, whose directory is the whole
-        # repository, does not install it and cannot run its tests.
-        run: uv run pytest -c pyproject.toml --ignore=packages/wip "${{ steps.package.outputs.dir }}"
+        # The meta-package's directory is the whole repository, but it does not install
+        # the packages that are held back, so it cannot run their tests.
+        run: |
+          mapfile -t ignore < <(python3 .github/scripts/get_all_packages.py --held-back | sed 's/^/--ignore=/')
+          uv run pytest -c pyproject.toml "${ignore[@]}" "${{ steps.package.outputs.dir }}"
 
       # The version comes from the tag. Pinning it keeps the build independent of the
       # working tree: otherwise hatch-vcs emits a dev version that PyPI rejects.

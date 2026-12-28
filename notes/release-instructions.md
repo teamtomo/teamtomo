@@ -120,10 +120,9 @@ publish = false
 
 Keep a held-back package in the root `dependencies` if an earlier version is on PyPI:
 `pip install teamtomo` then resolves to that version.
-Deploy tests the `teamtomo` meta-package by running every package's tests with only the
-root dependencies installed, so removing it from there fails that step.
-A package that has never been published cannot be in the root `dependencies` while held
-back, because `pip install teamtomo` would not resolve.
+Remove one that has never been published, because `pip install teamtomo` would not resolve.
+Deploy skips the tests of held-back packages, since the `teamtomo` meta-package may not
+install them; CI still runs them.
 
 ## CITATION.cff
 

@@ -54,12 +54,8 @@ dependencies = [
     "mdocfile",
     "starfile",
     "teamtomo-orientation-distribution",
-    "teamtomo-render-map",
-    "teamtomo-render-tilt-series",
     "torch-segment-tomogram",
-    "torch-tilt-selection",
     "torch-estimate-tomogram-misalignment",
-    "torch-tsa-minimize-learned-misalignment",
     "ttts-level-sample",
 ]
 

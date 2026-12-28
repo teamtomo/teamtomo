@@ -54,6 +54,10 @@ dependencies = [
     "torch-tilt-series",
 ]
 
+[tool.teamtomo]
+# Held back until it is renamed to ttts-tsa-minimize-learned-misalignment: PyPI projects cannot be renamed.
+publish = false
+
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
