@@ -33,7 +33,7 @@ pixels at a time.
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from max.gpu import block_idx, thread_idx
 from std.math import floor
-from std.memory import AddressSpace, stack_allocation
+from std.memory import AddressSpace, MutOpaquePointer, stack_allocation
 from std.python import PythonObject
 from std.sys import simd_width_of
 
@@ -459,7 +459,7 @@ def deform_kernel[
     _x_interval(x, p, i, t)
     var total: Float32 = 0.0
     var table = stack_allocation[
-        GPU_TABLE, Float32, address_space=AddressSpace.SHARED
+        GPU_TABLE, Float32, address_space=AddressSpace.shared
     ]()
     # the table entry this thread fills (2 * n_int <= BLOCK, see
     # MAX_GPU_INTERVALS): shift component c, x knot interval ii

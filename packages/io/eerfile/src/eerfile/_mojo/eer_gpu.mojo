@@ -35,6 +35,7 @@ from std.python.bindings import PythonModuleBuilder
 from max.gpu.host import DeviceContext, DeviceStream
 
 from teamtomo_device_session import DeviceSession as _DeviceSession
+from teamtomo_pointer import pointer_at
 
 # this package's own specialisation: see teamtomo_device_session.mojo
 comptime DeviceSession = _DeviceSession["eerfile"]
@@ -79,8 +80,8 @@ def _render_kernel[
 def _launch[
     superres: Bool, dtype: DType
 ](
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     data: BytePtr,
     frames: I64Ptr,
     frame_group: I64Ptr,
@@ -122,8 +123,8 @@ def _launch[
 
 
 def _dispatch(
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     data: BytePtr,
     frames: I64Ptr,
     frame_group: I64Ptr,
@@ -163,10 +164,10 @@ def render_gpu(
         return PythonObject(0)
     var sess = session_obj.downcast_value_ptr[DeviceSession]()
     var ctx = sess[].ctx
-    var data = BytePtr(unsafe_from_address=Int(py=addrs[0]))
-    var frames = I64Ptr(unsafe_from_address=Int(py=addrs[1]))
-    var frame_group = I64Ptr(unsafe_from_address=Int(py=addrs[2]))
-    var cp = U32Ptr(unsafe_from_address=Int(py=addrs[3]))
+    var data = pointer_at[UInt8](Int(py=addrs[0]))
+    var frames = pointer_at[Int64](Int(py=addrs[1]))
+    var frame_group = pointer_at[Int64](Int(py=addrs[2]))
+    var cp = pointer_at[UInt32](Int(py=addrs[3]))
     var out_addr = Int(py=addrs[4])
     var sa = Int(py=addrs[5])
     if sa != 0:

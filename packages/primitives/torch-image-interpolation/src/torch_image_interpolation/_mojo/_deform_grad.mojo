@@ -469,7 +469,7 @@ def deform_backward_kernel[
     var t: Float32 = 0.0
     _x_interval(x, p, i, t)
     var table = stack_allocation[
-        GPU_TABLE, Float32, address_space=AddressSpace.SHARED
+        GPU_TABLE, Float32, address_space=AddressSpace.shared
     ]()
     var fills = tid < 2 * n_int
     var c = 1 if tid >= n_int else 0
@@ -480,7 +480,7 @@ def deform_backward_kernel[
     var partial = stack_allocation[
         (2 * SUMS * GROUPS) if grad_shifts else 1,
         Float32,
-        address_space=AddressSpace.SHARED,
+        address_space=AddressSpace.shared,
     ]()
     # spline weights of the pixel's 4 taps in x, the same in every frame
     var wt = W4(0)

@@ -837,7 +837,7 @@ def _insert_slice_3d_weight_grad_kernel[
 def _launch_extract_slice_3d[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: ExtractSlice3DBuffers,
     total: Int,
     p: SliceParams,
@@ -882,7 +882,7 @@ def _launch_extract_slice_3d[
 def _launch_insert_slice_3d_opt[
     interp: Int, opt: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertSlice3DBuffers,
     total: Int,
     p: SliceParams,
@@ -946,7 +946,7 @@ def _launch_insert_slice_3d_opt[
 def _launch_insert_slice_3d[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertSlice3DBuffers,
     total: Int,
     p: SliceParams,
@@ -967,7 +967,7 @@ def _launch_insert_slice_3d[
 def _launch_extract_line_3d[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: ExtractLine3DBuffers,
     total: Int,
     p: LineParams,
@@ -1009,7 +1009,7 @@ def _launch_extract_line_3d[
 def _launch_insert_line_3d_opt[
     interp: Int, opt: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertLine3DBuffers,
     total: Int,
     p: LineParams,
@@ -1059,7 +1059,7 @@ def _launch_insert_line_3d_opt[
 def _launch_insert_line_3d[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertLine3DBuffers,
     total: Int,
     p: LineParams,
@@ -1080,7 +1080,7 @@ def _launch_insert_line_3d[
 def _launch_extract_line_2d[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: ExtractLine2DBuffers,
     total: Int,
     p: LineParams,
@@ -1122,7 +1122,7 @@ def _launch_extract_line_2d[
 def _launch_insert_line_2d_opt[
     interp: Int, opt: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertLine2DBuffers,
     total: Int,
     p: LineParams,
@@ -1175,7 +1175,7 @@ def _launch_insert_line_2d_opt[
 def _launch_insert_line_2d[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertLine2DBuffers,
     total: Int,
     p: LineParams,
@@ -1196,7 +1196,7 @@ def _launch_insert_line_2d[
 def _launch_extract_line_2d_pose_grad[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: ExtractLine2DPoseGradBuffers,
     total: Int,
     p: LineParams,
@@ -1242,7 +1242,7 @@ def _launch_extract_line_2d_pose_grad[
 def _launch_insert_line_2d_pose_grad[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertLine2DPoseGradBuffers,
     total: Int,
     p: LineParams,
@@ -1288,7 +1288,7 @@ def _launch_insert_line_2d_pose_grad[
 def _launch_insert_line_2d_weight_grad[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertLine2DWeightGradBuffers,
     total: Int,
     p: LineParams,
@@ -1328,7 +1328,7 @@ def _launch_insert_line_2d_weight_grad[
 def _launch_extract_line_3d_pose_grad[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: ExtractLine3DPoseGradBuffers,
     total: Int,
     p: LineParams,
@@ -1374,7 +1374,7 @@ def _launch_extract_line_3d_pose_grad[
 def _launch_insert_line_3d_pose_grad[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertLine3DPoseGradBuffers,
     total: Int,
     p: LineParams,
@@ -1420,7 +1420,7 @@ def _launch_insert_line_3d_pose_grad[
 def _launch_insert_line_3d_weight_grad[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertLine3DWeightGradBuffers,
     total: Int,
     p: LineParams,
@@ -1460,7 +1460,7 @@ def _launch_insert_line_3d_weight_grad[
 def _launch_extract_slice_3d_pose_grad[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: ExtractSlice3DPoseGradBuffers,
     total: Int,
     p: SliceParams,
@@ -1512,7 +1512,7 @@ def _launch_extract_slice_3d_pose_grad[
 def _launch_insert_slice_3d_pose_grad[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertSlice3DPoseGradBuffers,
     total: Int,
     p: SliceParams,
@@ -1564,7 +1564,7 @@ def _launch_insert_slice_3d_pose_grad[
 def _launch_insert_slice_3d_weight_grad[
     interp: Int
 ](
-    ctx: DeviceContext,
+    ctx: DeviceContext[],
     buffers: InsertSlice3DWeightGradBuffers,
     total: Int,
     p: SliceParams,

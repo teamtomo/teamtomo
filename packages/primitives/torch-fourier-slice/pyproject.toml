@@ -51,8 +51,8 @@ dependencies = [
     "torch-ctf",
     # the Mojo kernels, wherever wheels exist; elsewhere (Windows, Intel macOS)
     # the package falls back to the torch reference
-    "max>=26.7.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
-    "mojo==1.2.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    "max>=26.8.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    "mojo==1.3.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     # builds, loads and launches the Mojo kernels, and says why when they cannot
     # be used; installed everywhere, so that a missing Mojo is reported too
     "teamtomo-mojo-utils",

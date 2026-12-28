@@ -118,8 +118,8 @@ def _insert_backward_kernel[
 
 @always_inline
 def _launch_fill_zero(
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     dst: F32Ptr,
     count: Int,
     p: InterpParams,
@@ -142,8 +142,8 @@ def _launch_fill_zero(
 def _launch_sample_forward[
     ndim: Int, interp: Int
 ](
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     img: F32Ptr,
     coords: F32Ptr,
     dst: F32Ptr,
@@ -177,8 +177,8 @@ def _launch_sample_forward[
 def _enqueue_sample_backward[
     ndim: Int, interp: Int, grad_image: Bool, grad_coords: Bool
 ](
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     img: F32Ptr,
     coords: F32Ptr,
     gout: F32Ptr,
@@ -219,8 +219,8 @@ def _enqueue_sample_backward[
 def _launch_sample_backward[
     ndim: Int, interp: Int
 ](
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     img: F32Ptr,
     coords: F32Ptr,
     gout: F32Ptr,
@@ -248,8 +248,8 @@ def _launch_sample_backward[
 def _launch_insert_forward[
     ndim: Int, interp: Int
 ](
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     values: F32Ptr,
     coords: F32Ptr,
     img: F32Ptr,
@@ -286,8 +286,8 @@ def _launch_insert_forward[
 def _enqueue_insert_backward[
     ndim: Int, interp: Int, grad_values: Bool, grad_coords: Bool
 ](
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     values: F32Ptr,
     coords: F32Ptr,
     gimg: F32Ptr,
@@ -331,8 +331,8 @@ def _enqueue_insert_backward[
 def _launch_insert_backward[
     ndim: Int, interp: Int
 ](
-    ctx: DeviceContext,
-    stream: Optional[DeviceStream],
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
     values: F32Ptr,
     coords: F32Ptr,
     gimg: F32Ptr,

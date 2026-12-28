@@ -176,7 +176,7 @@ def scatter[
         var vk = v * w[a][k]
         comptime if a == ndim - 1:
             comptime if atomic:
-                _ = Atomic.fetch_add[ordering=Ordering.RELAXED](
+                _ = Atomic.fetch_add[ordering=Ordering.relaxed](
                     data.unsafe_offset(o), vk
                 )
             else:

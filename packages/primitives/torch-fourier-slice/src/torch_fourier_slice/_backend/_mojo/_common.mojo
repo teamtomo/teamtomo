@@ -7,6 +7,7 @@ width. `bv` is the batch of volumes, `bp` the batch of projections.
 
 from std.atomic import Atomic, Ordering
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
+from std.memory import MutOpaquePointer
 from max.gpu import WARP_SIZE, lane_id
 from max.gpu.primitives.warp import shuffle_idx, sum as _warp_sum
 from std.python import PythonObject
@@ -14,6 +15,7 @@ from std.sys import is_amd_gpu, is_apple_gpu, is_nvidia_gpu
 
 from layout import Coord, TensorLayout, TileTensor
 from teamtomo_cubic import keys_weight, keys_weight_derivative
+from teamtomo_pointer import pointer_at
 
 comptime C2 = SIMD[DType.float32, 2]  # a complex value as (re, im)
 comptime C6 = SIMD[
@@ -631,7 +633,7 @@ struct InsertSlice3DWeightGradBuffers(Copyable, Movable):
 @always_inline
 def _ptr(t: PythonObject) raises -> Float32Ptr:
     """Typed float32 pointer to a contiguous CPU tensor's buffer."""
-    return Float32Ptr(unsafe_from_address=Int(py=t.data_ptr()))
+    return pointer_at[Scalar[DType.float32]](Int(py=t.data_ptr()))
 
 
 @always_inline
@@ -644,7 +646,7 @@ def _dptr(addr: PythonObject) raises -> Float32Ptr:
     since torch's MPS ``data_ptr()`` is an ``MTLBuffer`` object pointer, not a
     VA) -- and this rebuilds a device pointer the kernels can dereference.
     """
-    return Float32Ptr(unsafe_from_address=Int(py=addr))
+    return pointer_at[Scalar[DType.float32]](Int(py=addr))
 
 
 @always_inline
@@ -724,7 +726,7 @@ def _atomic_add_at[
     kernel) has no such sequential-consistency guarantee, so this matches
     that behaviour rather than requiring it.
     """
-    _ = Atomic.fetch_add[ordering=Ordering.RELAXED](t.ptr_at_offset(coord), v)
+    _ = Atomic.fetch_add[ordering=Ordering.relaxed](t.ptr_at_offset(coord), v)
 
 
 # ---------------------------------------------------------------------------
@@ -818,15 +820,15 @@ def _grad_add(ptr: Float32Ptr, offset: Int, v: Float32, warp_uniform: Bool):
         if warp_uniform:
             var total = _warp_sum(v)
             if lane_id() == 0:
-                _ = Atomic.fetch_add[ordering=Ordering.RELAXED](
+                _ = Atomic.fetch_add[ordering=Ordering.relaxed](
                     ptr.unsafe_offset(offset), total
                 )
         else:
-            _ = Atomic.fetch_add[ordering=Ordering.RELAXED](
+            _ = Atomic.fetch_add[ordering=Ordering.relaxed](
                 ptr.unsafe_offset(offset), v
             )
     else:
-        _ = Atomic.fetch_add[ordering=Ordering.RELAXED](ptr.unsafe_offset(offset), v)
+        _ = Atomic.fetch_add[ordering=Ordering.relaxed](ptr.unsafe_offset(offset), v)
 
 
 @always_inline
