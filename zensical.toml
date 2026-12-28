@@ -123,6 +123,11 @@ nav = [
       { "Overview" = "algorithms/torch-ctf-estimation/index.md" },
       { "API reference" = "algorithms/torch-ctf-estimation/api.md" },
     ] },
+    { "torch-denoise" = [
+      { "Overview" = "algorithms/torch-denoise/index.md" },
+      { "API reference" = "algorithms/torch-denoise/api.md" },
+      { "Examples" = [{ "Denoise a simulated tomogram with Noise2Noise, the way cryoCARE does" = "algorithms/torch-denoise/examples/noise2noise_tomogram_demo.md" }] },
+    ] },
     { "torch-estimate-tomogram-misalignment" = [
       { "Overview" = "algorithms/torch-estimate-tomogram-misalignment/index.md" },
       { "API reference" = "algorithms/torch-estimate-tomogram-misalignment/api.md" },

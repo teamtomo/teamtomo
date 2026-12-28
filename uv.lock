@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -30,6 +30,7 @@ members = [
     "torch-ctf",
     "torch-ctf-estimation",
     "torch-cubic-spline-grids",
+    "torch-denoise",
     "torch-estimate-tomogram-misalignment",
     "torch-find-peaks",
     "torch-fit-in-map",
@@ -412,7 +413,7 @@ name = "cffi"
 version = "2.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/eb/56/b1ba7935a17738ae8453301356628e8147c79dbb825bcbc73dc7401f9846/cffi-2.0.0.tar.gz", hash = "sha256:44d1b5909021139fe36001ae048dbdde8214afa20200eda0f64c068cac5d5529", size = 523588, upload-time = "2025-09-08T23:24:04.541Z" }
 wheels = [
@@ -4166,6 +4167,7 @@ dependencies = [
     { name = "torch-ctf" },
     { name = "torch-ctf-estimation" },
     { name = "torch-cubic-spline-grids" },
+    { name = "torch-denoise" },
     { name = "torch-estimate-tomogram-misalignment" },
     { name = "torch-find-peaks" },
     { name = "torch-fit-in-map" },
@@ -4255,6 +4257,7 @@ requires-dist = [
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
+    { name = "torch-denoise", editable = "packages/algorithms/torch-denoise" },
     { name = "torch-estimate-tomogram-misalignment", editable = "packages/algorithms/torch-estimate-tomogram-misalignment" },
     { name = "torch-find-peaks", editable = "packages/primitives/torch-find-peaks" },
     { name = "torch-fit-in-map", editable = "packages/algorithms/torch-fit-in-map" },
@@ -5138,6 +5141,56 @@ dev = [
 ]
 test = [
     { name = "pytest", specifier = ">=6.0" },
+    { name = "pytest-cov" },
+]
+
+[[package]]
+name = "torch-denoise"
+source = { editable = "packages/algorithms/torch-denoise" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "teamtomo-basemodel" },
+    { name = "torch" },
+    { name = "torch-grid-utils" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.0,<3" },
+    { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
+    { name = "torch" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
     { name = "pytest-cov" },
 ]
 
