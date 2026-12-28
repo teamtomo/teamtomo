@@ -80,7 +80,7 @@ def test_sphere_peaks_match_a_direct_search(min_distance):
 
     reach = int(min_distance / 3**0.5)
     candidates, values = find_peaks_3d(volume, reach, threshold_abs=-torch.inf)
-    candidates = candidates[values.argsort(descending=True)].double()
+    candidates = candidates[values.argsort(descending=True, stable=True)].double()
     expected = candidates[:1]
     for point in candidates[1:]:
         if (expected - point).norm(dim=-1).min() >= min_distance:
