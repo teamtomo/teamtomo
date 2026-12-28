@@ -37,7 +37,13 @@ class OrientationLimit:
     either_way: bool = True
 
     def to(self, device: torch.device | str) -> OrientationLimit:
-        """The same limit with its tensors on a device."""
+        """The same limit with its tensors on a device.
+
+        Parameters
+        ----------
+        device : torch.device | str
+            Where to put them.
+        """
         return OrientationLimit(
             self.voxels.to(device),
             self.directions.to(device, torch.float32),
@@ -47,13 +53,27 @@ class OrientationLimit:
         )
 
     def mask(self, shape: tuple[int, int, int]) -> torch.Tensor:
-        """`(d, h, w)` boolean, true at the voxels."""
+        """`(d, h, w)` boolean, true at the voxels.
+
+        Parameters
+        ----------
+        shape : tuple[int, int, int]
+            `(d, h, w)` of the volume.
+        """
         out = torch.zeros(shape, dtype=torch.bool, device=self.voxels.device)
         out[tuple(self.voxels.T)] = True
         return out
 
     def accepts(self, directions: torch.Tensor, axes: torch.Tensor) -> torch.Tensor:
-        """`(n, r)` boolean for `(n, 3)` directions and `(r, 3)` turned axes."""
+        """Which rotations are accepted for which directions, `(n, r)` boolean.
+
+        Parameters
+        ----------
+        directions : torch.Tensor
+            `(n, 3)` zyx unit vectors.
+        axes : torch.Tensor
+            `(r, 3)` axis of the template after each rotation.
+        """
         cosine = directions @ axes.T
         if self.either_way:
             cosine = cosine.abs()
