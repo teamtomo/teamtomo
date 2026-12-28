@@ -82,9 +82,9 @@ except ImportError:
     torch_tsa_projection_matching = None  # type: ignore[assignment]
 
 try:
-    import torch_denoise
+    import torch_noise2noise_denoising
 except ImportError:
-    torch_denoise = None  # type: ignore[assignment]
+    torch_noise2noise_denoising = None  # type: ignore[assignment]
 
 __all__ = [
     "torch_2dtm",
@@ -103,5 +103,5 @@ __all__ = [
     "torch_tsa_fiducial_tracking",
     "torch_tsa_minimize_learned_misalignment",
     "torch_tsa_projection_matching",
-    "torch_denoise",
+    "torch_noise2noise_denoising",
 ]

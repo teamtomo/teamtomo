@@ -1,4 +1,4 @@
-"""Denoise a simulated tomogram and fill its missing wedge.
+"""Denoise a simulated tomogram with Noise2Noise.
 
 1. **Simulate** a phantom: a slab of randomly placed Gaussian blobs.
 2. **Project** it into a tilt series from -60 to +60 degrees with
@@ -8,12 +8,9 @@
 4. **Reconstruct** a half-tomogram from each copy with
    :func:`reconstruct_tomogram`, both through the same alignment.
 5. **Train** a 3D U-Net to predict one half-tomogram from the other with
-   :func:`train_noise2noise_3d`, as in cryoCARE, and another which also fills the
-   missing wedge with :func:`train_missing_wedge_3d`, as in IsoNet2. Apply each to
-   both halves and average.
-6. **Score** the results against the phantom, separately at the frequencies which the
-   tilt series measured and at those in its missing wedge, where the reconstruction
-   holds nothing.
+   :func:`train_noise2noise_3d`, as in cryoCARE. Apply it to both halves and average.
+6. **Score** the result against the phantom, at the frequencies which the tilt series
+   measured.
 
 Prerequisites::
 
@@ -22,12 +19,12 @@ Prerequisites::
 Run::
 
     uv run --no-sync python \
-        packages/algorithms/torch-denoise/examples/tomogram_demo.py
+        packages/algorithms/torch-noise2noise-denoising/examples/tomogram_demo.py
 
 Environment:
     ``DEMO_DEVICE``   ``cuda`` if available, else ``cpu`` (default), or any torch
                       device.
-    ``DEMO_N_STEPS``  number of training steps per network (default 1000). A few
+    ``DEMO_N_STEPS``  number of training steps (default 1000). A few
                       hundred are enough to see the effect on a CPU.
     ``DEMO_NO_SHOW``  set to skip the interactive window (the PNG is still written).
 """
@@ -42,12 +39,9 @@ from torch_grid_utils import fftfreq_grid
 from torch_reconstruct_tomogram import reconstruct_tomogram
 from torch_tilt_series import TiltSeries
 
-from torch_denoise import (
-    MissingWedgeConfig,
+from torch_noise2noise_denoising import (
     Noise2NoiseConfig,
     denoise_volume_3d,
-    fill_missing_wedge_3d,
-    train_missing_wedge_3d,
     train_noise2noise_3d,
 )
 
@@ -83,19 +77,14 @@ def simulate_phantom(generator: torch.Generator) -> torch.Tensor:
     return phantom
 
 
-def correlations(volume: torch.Tensor, truth: torch.Tensor) -> tuple[float, float]:
-    """Correlation with the truth at measured frequencies and in the missing wedge."""
+def correlation(volume: torch.Tensor, truth: torch.Tensor) -> float:
+    """Correlation with the truth at the measured frequencies."""
     kz, ky, kx = fftfreq_grid(volume.shape, rfft=True, device=volume.device).unbind(-1)
     measured = kz.abs() <= kx.abs() * torch.tan(torch.deg2rad(TILT_ANGLES.max()))
     norm = torch.sqrt(kz**2 + ky**2 + kx**2)
-    band = (norm > 0.02) & (norm < 0.15)
-    a, b = torch.fft.rfftn(volume), torch.fft.rfftn(truth)
-
-    def correlation(mask: torch.Tensor) -> float:
-        x, y = a[mask & band], b[mask & band]
-        return float((x * y.conj()).real.sum() / (x.norm() * y.norm()))
-
-    return correlation(measured), correlation(~measured)
+    scored = measured & (norm > 0.02) & (norm < 0.15)
+    a, b = (torch.fft.rfftn(v)[scored] for v in (volume, truth))
+    return float((a * b.conj()).real.sum() / (a.norm() * b.norm()))
 
 
 def main() -> None:
@@ -136,40 +125,23 @@ def main() -> None:
     )
 
     # 5. train on the halves, apply to each and average
-    options = {
-        "patch_sidelength": 32,
-        "batch_size": 8,
-        "n_steps": N_STEPS,
-        "depth": 2,
-        "base_channels": 16,
-        "validation_fraction": 0.25,
-        "validation_interval": max(N_STEPS // 5, 1),
-    }
+    config = Noise2NoiseConfig(
+        patch_sidelength=32,
+        batch_size=8,
+        n_steps=N_STEPS,
+        depth=2,
+        base_channels=16,
+        validation_fraction=0.25,
+        validation_interval=max(N_STEPS // 5, 1),
+    )
 
     def report(step: int, training_loss: float, validation_loss: float | None) -> None:
         print(
             f"step {step:5d}  training {training_loss:.4f}  val {validation_loss:.4f}"
         )
 
-    print("Noise2Noise")
-    model = train_noise2noise_3d(
-        half_a, half_b, config=Noise2NoiseConfig(**options), callback=report
-    )
+    model = train_noise2noise_3d(half_a, half_b, config=config, callback=report)
     denoised = (denoise_volume_3d(half_a, model) + denoise_volume_3d(half_b, model)) / 2
-
-    print("Noise2Noise and missing wedge")
-    tilt_range = (float(TILT_ANGLES.min()), float(TILT_ANGLES.max()))
-    model = train_missing_wedge_3d(
-        half_a,
-        half_b,
-        tilt_range,
-        config=MissingWedgeConfig(**options),
-        callback=report,
-    )
-    filled = (
-        fill_missing_wedge_3d(half_a, model, tilt_range)
-        + fill_missing_wedge_3d(half_b, model, tilt_range)
-    ) / 2
 
     # 6. score against the part of the phantom which was reconstructed
     margin = (SIDELENGTH - VOLUME_SHAPE[0]) // 2
@@ -177,13 +149,11 @@ def main() -> None:
     volumes = {
         "average of halves": (half_a + half_b) / 2,
         "Noise2Noise": denoised,
-        "with missing wedge filled": filled,
     }
     for name, volume in volumes.items():
-        measured, wedge = correlations(volume, truth)
-        print(f"{name:26s} measured {measured:.3f}  missing wedge {wedge:.3f}")
+        print(f"{name:18s} correlation {correlation(volume, truth):.3f}")
 
-    fig, axes = plt.subplots(2, 4, figsize=(14, 5.5), height_ratios=(8, 3))
+    fig, axes = plt.subplots(2, 3, figsize=(10.5, 5.5), height_ratios=(8, 3))
     for column, (name, volume) in zip(
         axes.T, {"phantom": truth, **volumes}.items(), strict=True
     ):

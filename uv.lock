@@ -30,7 +30,6 @@ members = [
     "torch-ctf",
     "torch-ctf-estimation",
     "torch-cubic-spline-grids",
-    "torch-denoise",
     "torch-estimate-tomogram-misalignment",
     "torch-find-peaks",
     "torch-fit-in-map",
@@ -43,6 +42,7 @@ members = [
     "torch-image-interpolation",
     "torch-local-resolution",
     "torch-motion-correction",
+    "torch-noise2noise-denoising",
     "torch-reconstruct-tomogram",
     "torch-refine-tilt-axis-angle",
     "torch-scattering",
@@ -4167,7 +4167,6 @@ dependencies = [
     { name = "torch-ctf" },
     { name = "torch-ctf-estimation" },
     { name = "torch-cubic-spline-grids" },
-    { name = "torch-denoise" },
     { name = "torch-estimate-tomogram-misalignment" },
     { name = "torch-find-peaks" },
     { name = "torch-fit-in-map" },
@@ -4180,6 +4179,7 @@ dependencies = [
     { name = "torch-image-interpolation" },
     { name = "torch-local-resolution" },
     { name = "torch-motion-correction" },
+    { name = "torch-noise2noise-denoising" },
     { name = "torch-reconstruct-tomogram" },
     { name = "torch-refine-tilt-axis-angle" },
     { name = "torch-scattering" },
@@ -4257,7 +4257,6 @@ requires-dist = [
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
-    { name = "torch-denoise", editable = "packages/algorithms/torch-denoise" },
     { name = "torch-estimate-tomogram-misalignment", editable = "packages/algorithms/torch-estimate-tomogram-misalignment" },
     { name = "torch-find-peaks", editable = "packages/primitives/torch-find-peaks" },
     { name = "torch-fit-in-map", editable = "packages/algorithms/torch-fit-in-map" },
@@ -4270,6 +4269,7 @@ requires-dist = [
     { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
     { name = "torch-local-resolution", editable = "packages/algorithms/torch-local-resolution" },
     { name = "torch-motion-correction", editable = "packages/algorithms/torch-motion-correction" },
+    { name = "torch-noise2noise-denoising", editable = "packages/algorithms/torch-noise2noise-denoising" },
     { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
     { name = "torch-refine-tilt-axis-angle", editable = "packages/algorithms/torch-refine-tilt-axis-angle" },
     { name = "torch-scattering", editable = "packages/primitives/torch-scattering" },
@@ -5145,58 +5145,6 @@ test = [
 ]
 
 [[package]]
-name = "torch-denoise"
-source = { editable = "packages/algorithms/torch-denoise" }
-dependencies = [
-    { name = "pydantic" },
-    { name = "teamtomo-basemodel" },
-    { name = "torch" },
-    { name = "torch-ctf" },
-    { name = "torch-grid-utils" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "ipython" },
-    { name = "mypy" },
-    { name = "pdbpp" },
-    { name = "pre-commit" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "rich" },
-    { name = "ruff" },
-]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "pydantic", specifier = ">=2.0,<3" },
-    { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
-    { name = "torch" },
-    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
-    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "ipython" },
-    { name = "mypy" },
-    { name = "pdbpp" },
-    { name = "pre-commit" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "rich" },
-    { name = "ruff" },
-]
-test = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
-
-[[package]]
 name = "torch-estimate-tomogram-misalignment"
 source = { editable = "packages/algorithms/torch-estimate-tomogram-misalignment" }
 dependencies = [
@@ -5872,6 +5820,58 @@ dev = [
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+]
+
+[[package]]
+name = "torch-noise2noise-denoising"
+source = { editable = "packages/algorithms/torch-noise2noise-denoising" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "teamtomo-basemodel" },
+    { name = "torch" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-grid-utils" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-grid-utils" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.0,<3" },
+    { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
+    { name = "torch" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
 ]
 
 [[package]]

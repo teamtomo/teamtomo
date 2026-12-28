@@ -15,18 +15,6 @@ class _Region(NamedTuple):
     stop: int
 
 
-class _PatchPairs(NamedTuple):
-    """Patches at matching positions in both halves.
-
-    `inputs` and `targets` are `(b, 1, *patch_shape)`; `image_indices` `(b,)` says
-    which image each pair comes from.
-    """
-
-    inputs: torch.Tensor
-    targets: torch.Tensor
-    image_indices: torch.Tensor
-
-
 def _as_image_list(
     images: torch.Tensor | Sequence[torch.Tensor], ndim: int
 ) -> list[torch.Tensor]:
@@ -99,7 +87,7 @@ def _sample_patch_pairs(
     generator: torch.Generator,
     augment: bool,
     device: torch.device | None = None,
-) -> _PatchPairs:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Sample patches at matching positions in both halves.
 
     Patches are moved to `device` as soon as they are cut out, because flipping and
@@ -107,9 +95,9 @@ def _sample_patch_pairs(
 
     Returns
     -------
-    pairs : _PatchPairs
-        Inputs from `images_a` and targets from `images_b`. With `augment`, inputs
-        and targets are randomly swapped.
+    inputs, targets : tuple[torch.Tensor, torch.Tensor]
+        `(b, 1, *patch_shape)` patches from `images_a` and `images_b`. With `augment`,
+        inputs and targets are randomly swapped.
     """
     ndim = images_a[0].ndim
     n_positions = []
@@ -143,13 +131,7 @@ def _sample_patch_pairs(
             pair = _augment(pair, generator=generator)
         inputs.append(pair[0])
         targets.append(pair[1])
-    return _PatchPairs(
-        inputs=torch.stack(inputs)[:, None],
-        targets=torch.stack(targets)[:, None],
-        image_indices=torch.tensor(
-            [regions[index].image_index for index in region_indices.tolist()]
-        ),
-    )
+    return torch.stack(inputs)[:, None], torch.stack(targets)[:, None]
 
 
 def _augment(pair: torch.Tensor, generator: torch.Generator) -> torch.Tensor:

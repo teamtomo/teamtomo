@@ -1,4 +1,4 @@
-"""Configuration for training and parameters of the CTF."""
+"""Configuration for training."""
 
 from typing import Self
 
@@ -25,9 +25,9 @@ class Noise2NoiseConfig(BaseModelTeamTomo):
         Learning rate of the Adam optimizer.
     averaging_decay : float
         Decay per step of the running average of the weights, which is what training
-        returns. `0.999` averages over the last tenth of the steps so far, but at most
-        about 1000, because single steps differ a lot in how well they fill the missing
-        wedge. `0` disables averaging.
+        returns, because the weights keep jumping around from step to step. `0.999`
+        averages over the last tenth of the steps so far, but at most about 1000. `0`
+        disables averaging.
     depth : int
         Number of downsampling steps in the U-Net.
     base_channels : int
@@ -71,63 +71,3 @@ class Noise2NoiseConfig(BaseModelTeamTomo):
                 f"2 ** depth ({factor})."
             )
         return self
-
-
-class MissingWedgeConfig(Noise2NoiseConfig):
-    """Network and training options for denoising and filling the missing wedge.
-
-    Takes every option of `Noise2NoiseConfig`. By default it uses fewer but larger
-    patches per step, because the wedge is filled from the context a patch gives, and
-    10,000 steps, after which filling no longer improved for up to eight tomograms. It
-    also takes:
-
-    Attributes
-    ----------
-    wedge_loss_weight : float
-        Weight in the loss of the frequencies the network has to fill in, relative to
-        those it only has to denoise. Too low and little is filled in real tomograms;
-        too high and denoising suffers.
-    correct_ctf_below_first_peak : bool
-        Whether correcting the CTF includes the frequencies below its first peak, which
-        it damps the more the lower they are. This gives large features their full
-        contrast. `False` leaves these frequencies as they are in the tomogram, as
-        IsoNet2 does by default. Only used when a CTF is passed to
-        `train_missing_wedge_3d`.
-    """
-
-    patch_sidelength: int = Field(default=96, ge=1)
-    batch_size: int = Field(default=4, ge=1)
-    n_steps: int = Field(default=10_000, ge=1)
-    wedge_loss_weight: float = Field(default=10.0, gt=0)
-    correct_ctf_below_first_peak: bool = True
-
-
-class TomogramCTF(BaseModelTeamTomo):
-    """Contrast transfer function of a tomogram.
-
-    Attributes
-    ----------
-    pixel_spacing : float
-        Voxel size of the tomogram in Å.
-    defocus_um : float
-        Mean defocus of the tilt series in µm; positive is underfocus.
-    phase_flipped : bool
-        Whether the phases were flipped before or during reconstruction, as Warp does.
-        `torch-reconstruct-tomogram` doesn't flip them.
-    voltage_kv : float
-        Acceleration voltage in kV.
-    spherical_aberration_mm : float
-        Spherical aberration in mm.
-    amplitude_contrast : float
-        Fraction of amplitude contrast.
-    phase_shift_deg : float
-        Phase shift of a phase plate in degrees.
-    """
-
-    pixel_spacing: float = Field(gt=0)
-    defocus_um: float = Field(gt=0)
-    phase_flipped: bool
-    voltage_kv: float = Field(default=300.0, gt=0)
-    spherical_aberration_mm: float = Field(default=2.7, ge=0)
-    amplitude_contrast: float = Field(default=0.07, ge=0, lt=1)
-    phase_shift_deg: float = 0.0

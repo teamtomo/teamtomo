@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from torch_denoise._sampling import (
+from torch_noise2noise_denoising._sampling import (
     _as_image_list,
     _joint_mean_std,
     _sample_patch_pairs,
@@ -64,7 +64,7 @@ def test_sampled_pairs_share_position_and_augmentation(shape):
     a = _coordinate_image(shape)
     b = a + 1e6
     regions, _ = _split_regions([shape], patch_sidelength=8, validation_fraction=0)
-    inputs, targets, _ = _sample_patch_pairs(
+    inputs, targets = _sample_patch_pairs(
         [a],
         [b],
         regions,
@@ -79,12 +79,30 @@ def test_sampled_pairs_share_position_and_augmentation(shape):
     assert swapped.any() and not swapped.all()
 
 
+def test_volumes_are_only_flipped_in_ways_which_keep_the_missing_wedge_in_place():
+    volume = _coordinate_image((8, 8, 8))
+    regions, _ = _split_regions([volume.shape], 8, validation_fraction=0)
+    patches, _ = _sample_patch_pairs(
+        [volume],
+        [volume],
+        regions,
+        patch_sidelength=8,
+        n_patches=32,
+        generator=torch.Generator().manual_seed(0),
+        augment=True,
+    )
+    allowed = [volume.flip(dims) for dims in ((), (1,), (0, 2), (0, 1, 2))]
+    assert torch.equal(
+        torch.unique(patches[:, 0], dim=0), torch.unique(torch.stack(allowed), dim=0)
+    )
+
+
 def test_sampled_patches_stay_in_region():
     a = _coordinate_image((16, 40)) % 40  # value is the column index
     _, validation = _split_regions(
         [(16, 40)], patch_sidelength=8, validation_fraction=0.25
     )
-    inputs, _, _ = _sample_patch_pairs(
+    inputs, _ = _sample_patch_pairs(
         [a],
         [a],
         validation,

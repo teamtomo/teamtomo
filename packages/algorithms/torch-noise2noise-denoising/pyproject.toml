@@ -6,16 +6,16 @@ build-backend = "hatchling.build"
 # https://hatch.pypa.io/latest/config/metadata/
 [tool.hatch.version]
 source = "vcs"
-tag-pattern = "^torch-denoise@v(?P<version>.+)$"
+tag-pattern = "^torch-noise2noise-denoising@v(?P<version>.+)$"
 fallback-version = "0.5.0"
 
 [tool.hatch.version.raw-options]
 search_parent_directories = true
 # Parse tags of the form: <package-name>@v<semver>
-tag_regex = "^torch-denoise@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
+tag_regex = "^torch-noise2noise-denoising@v(?P<version>\\d+\\.\\d+\\.\\d+.*)$"
 # Constrain git-describe so it only considers this package's tags, not other workspace tags.
 # See https://github.com/ofek/hatch-vcs/issues/71
-git_describe_command = "git describe --dirty --tags --long --match 'torch-denoise@v[0-9]*.[0-9]*.[0-9]*'"
+git_describe_command = "git describe --dirty --tags --long --match 'torch-noise2noise-denoising@v[0-9]*.[0-9]*.[0-9]*'"
 
 # read more about configuring hatch at:
 # https://hatch.pypa.io/latest/config/build/
@@ -25,9 +25,9 @@ sources = ["src"]
 
 # https://peps.python.org/pep-0621/
 [project]
-name = "torch-denoise"
+name = "torch-noise2noise-denoising"
 dynamic = ["version"]
-description = "Denoising of cryo-EM images and cryo-ET tomograms, with missing wedge filling, in PyTorch"
+description = "Noise2Noise denoising of cryo-EM images and cryo-ET tomograms in PyTorch"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
@@ -45,8 +45,6 @@ classifiers = [
 dependencies = [
     "torch",
     "pydantic>=2.0,<3",
-    "torch-ctf>=0.7.0",
-    "torch-grid-utils",
     "teamtomo-basemodel",
 ]
 
@@ -56,7 +54,7 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 # https://peps.python.org/pep-0735/
 [dependency-groups]
-test = ["pytest", "pytest-cov"]
+test = ["pytest", "pytest-cov", "torch-grid-utils"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -125,7 +123,7 @@ exclude_lines = [
 ]
 
 [tool.coverage.run]
-source = ["torch_denoise"]
+source = ["torch_noise2noise_denoising"]
 
 # https://github.com/mgedmin/check-manifest#configuration
 # add files that you want check-manifest to explicitly ignore here

@@ -123,11 +123,6 @@ nav = [
       { "Overview" = "algorithms/torch-ctf-estimation/index.md" },
       { "API reference" = "algorithms/torch-ctf-estimation/api.md" },
     ] },
-    { "torch-denoise" = [
-      { "Overview" = "algorithms/torch-denoise/index.md" },
-      { "API reference" = "algorithms/torch-denoise/api.md" },
-      { "Examples" = [{ "Denoise a simulated tomogram and fill its missing wedge" = "algorithms/torch-denoise/examples/tomogram_demo.md" }] },
-    ] },
     { "torch-estimate-tomogram-misalignment" = [
       { "Overview" = "algorithms/torch-estimate-tomogram-misalignment/index.md" },
       { "API reference" = "algorithms/torch-estimate-tomogram-misalignment/api.md" },
@@ -143,6 +138,11 @@ nav = [
     { "torch-motion-correction" = [
       { "Overview" = "algorithms/torch-motion-correction/index.md" },
       { "API reference" = "algorithms/torch-motion-correction/api.md" },
+    ] },
+    { "torch-noise2noise-denoising" = [
+      { "Overview" = "algorithms/torch-noise2noise-denoising/index.md" },
+      { "API reference" = "algorithms/torch-noise2noise-denoising/api.md" },
+      { "Examples" = [{ "Denoise a simulated tomogram with Noise2Noise" = "algorithms/torch-noise2noise-denoising/examples/denoise_tomogram.md" }] },
     ] },
     { "torch-reconstruct-tomogram" = [
       { "Overview" = "algorithms/torch-reconstruct-tomogram/index.md" },

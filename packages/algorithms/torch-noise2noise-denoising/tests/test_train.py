@@ -3,13 +3,10 @@ import pytest
 import torch
 from torch.nn.utils import parameters_to_vector
 
-from torch_denoise import (
-    MissingWedgeConfig,
+from torch_noise2noise_denoising import (
     Noise2NoiseConfig,
     Noise2NoiseModel,
-    TomogramCTF,
     UNet,
-    train_missing_wedge_3d,
     train_noise2noise_2d,
     train_noise2noise_3d,
 )
@@ -24,8 +21,6 @@ TINY_CONFIG = Noise2NoiseConfig(
     validation_interval=3,
     n_validation_patches=8,
 )
-TINY_WEDGE_CONFIG = MissingWedgeConfig(**TINY_CONFIG.model_dump())
-CTF = TomogramCTF(pixel_spacing=6.5, defocus_um=4.5, phase_flipped=False)
 
 
 def _noisy_halves(shape, n=1):
@@ -55,48 +50,9 @@ def test_train_noise2noise_3d_from_sequence():
     assert model.std == pytest.approx(float(joint.std(correction=0)), rel=1e-4)
 
 
-@pytest.mark.parametrize("ctf", [None, CTF, [CTF, CTF]])
-def test_train_missing_wedge_3d_reports_progress(ctf):
-    a, b = _noisy_halves((16, 16, 40), n=2)
-    calls = []
-    model = train_missing_wedge_3d(
-        a,
-        b,
-        tilt_range=[(-60, 60), (-69, 45)],
-        config=TINY_WEDGE_CONFIG,
-        callback=lambda *args: calls.append(args),
-        ctf=ctf,
-    )
-    assert model.fills_missing_wedge
-    assert model.corrects_ctf == (ctf is not None)
-    assert [step for step, _, _ in calls] == [3, 6]
-
-
-@pytest.mark.parametrize(
-    "tilt_range", [(60, -60), (-60, 100), [(-60, 60)] * 3, (-60, 0, 60)]
-)
-def test_train_missing_wedge_3d_rejects_invalid_tilt_range(tilt_range):
-    a, b = _noisy_halves((16, 16, 40), n=2)
-    with pytest.raises(ValueError, match="tilt range"):
-        train_missing_wedge_3d(a, b, tilt_range, config=TINY_WEDGE_CONFIG)
-
-
-def test_train_missing_wedge_3d_rejects_wrong_number_of_ctfs():
-    a, b = _noisy_halves((16, 16, 40), n=2)
-    with pytest.raises(ValueError, match="CTF"):
-        train_missing_wedge_3d(a, b, (-60, 60), config=TINY_WEDGE_CONFIG, ctf=[CTF] * 3)
-
-
-@pytest.mark.parametrize("fill_wedge", [False, True])
-def test_training_is_deterministic_given_seed(fill_wedge):
+def test_training_is_deterministic_given_seed():
     a, b = _noisy_halves((16, 16, 40))
-
-    def train():
-        if fill_wedge:
-            return train_missing_wedge_3d(a, b, (-60, 60), config=TINY_WEDGE_CONFIG)
-        return train_noise2noise_3d(a, b, config=TINY_CONFIG)
-
-    models = [train() for _ in range(2)]
+    models = [train_noise2noise_3d(a, b, config=TINY_CONFIG) for _ in range(2)]
     states = [model.network.state_dict() for model in models]
     assert all(torch.equal(states[0][name], states[1][name]) for name in states[0])
 
@@ -124,7 +80,7 @@ def test_training_returns_the_running_average_of_the_weights():
         model = train_noise2noise_2d(a, b, config=config)
         return parameters_to_vector(model.network.parameters())
 
-    with torch.random.fork_rng():
+    with torch.random.fork_rng(devices=[]):
         torch.manual_seed(TINY_CONFIG.seed)
         network = UNet(ndim=2, depth=2, base_channels=4)
     expected = parameters_to_vector(network.parameters())
