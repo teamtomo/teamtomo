@@ -21,6 +21,10 @@ def test_critical_exposure():
     assert torch.allclose(output, expected_output, atol=1e-3), (
         "critical_exposure output mismatch"
     )
+    # damage is faster at lower voltages
+    for voltage, factor in ((200.0, 0.8), (100.0, 0.64)):
+        lower = critical_exposure(fft_freq, voltage=voltage)
+        assert torch.allclose(lower, factor * output)
 
 
 def test_critical_exposure_bfactor():
