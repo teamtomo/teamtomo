@@ -37,8 +37,10 @@ KERNELS = KernelLoader(_MOJO_DIR, {"cpu": "star_cpu"}, package="starfile")
 #: (microseconds) is negligible, small enough to balance threads.
 _BYTES_PER_CHUNK = 1 << 20
 _ROWS_PER_CHUNK = 16384
-# NOT_INT, NOT_FLOAT, HAS_NA, HAS_EMPTY, UNUSUAL in star_cpu.mojo
-_NOT_INT, _NOT_FLOAT, _HAS_NA, _HAS_EMPTY, _UNUSUAL = 1, 2, 4, 8, 16
+# NOT_INT, NOT_FLOAT, HAS_NA, HAS_EMPTY in _mojo/starfile/tokens.mojo
+_NOT_INT, _NOT_FLOAT, _HAS_NA, _HAS_EMPTY = 1, 2, 4, 8
+# its LONG_INT, INFINITE, COMMENT_IN_TOKEN, QUOTE_IN_TOKEN: a block for pandas
+_UNUSUAL = 16 | 32 | 64 | 128
 _INT64, _FLOAT64, _STRING = 0, 1, 2
 _NA_TOKENS = pa.array(["nan", "NaN", "<NA>"])
 # pandas reads these as booleans: leave such columns to it
