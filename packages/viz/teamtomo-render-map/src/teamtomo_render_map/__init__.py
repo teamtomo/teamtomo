@@ -8,12 +8,13 @@ except PackageNotFoundError:
     __version__ = "uninstalled"
 
 from .marching_cubes import Surface, marching_cubes, remove_dust
-from .render import render_map, render_surface, soft_light
+from .render import render_copies, render_map, render_surface, soft_light
 
 __all__ = [
     "Surface",
     "marching_cubes",
     "remove_dust",
+    "render_copies",
     "render_map",
     "render_surface",
     "soft_light",

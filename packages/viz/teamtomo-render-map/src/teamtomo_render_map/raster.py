@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 
 DEPTH_SCALE = 2**30  # depths in [0, 1] are stored as integers, for atomic minima
 EMPTY = 2**31 - 1
+# more would keep the GPU from drawing the screen, and Metal stops very long launches
+TRIANGLES_PER_LAUNCH = 2**25
 
 
 def raster_depth(
@@ -20,45 +22,56 @@ def raster_depth(
     faces: torch.Tensor,
     views: torch.Tensor,
     shape: tuple[int, int],
+    together: bool = False,
 ) -> torch.Tensor:
     """Nearest depth `(n, h, w)` of a mesh in every pixel of every view.
+
+    With `together` all views are drawn into one image, `(1, h, w)`: each view then
+    places a copy of the mesh in the same scene.
 
     `views` `(n, 3, 4)` take a zyx1 vertex to its depth, from 0 (near) to 1, row and
     column. Depths are int32, multiplied by `DEPTH_SCALE`; pixels without a triangle
     are `EMPTY`.
     """
-    n, (h, w) = len(views), shape
+    n, (h, w) = 1 if together else len(views), shape
     depth = torch.full((n, h, w), EMPTY, dtype=torch.int32, device=vertices.device)
     if len(faces) and use_mojo(vertices.device):
-        launch("depth", (n, len(faces), h, w), 0.0, vertices, faces, views, depth)
+        for some, out in _launches(views, depth, len(faces), together):
+            sizes = (len(some), len(faces), h, w)
+            launch("depth", sizes, float(together), vertices, faces, some, out)
         return depth
-    for view, out in zip(views, depth, strict=True):
+    for view, out in zip(views, depth.expand(len(views), h, w), strict=True):
         for pixel, _, _, value in _fragments(vertices, faces, view, shape):
-            out.view(-1).scatter_reduce_(0, pixel, value, "amin")
+            out.reshape(-1).scatter_reduce_(0, pixel, value, "amin")
     return depth
 
 
 def raster_colors(
     vertices: torch.Tensor,
     faces: torch.Tensor,
-    view: torch.Tensor,
+    views: torch.Tensor,
     depth: torch.Tensor,
     colors: torch.Tensor,
     background: torch.Tensor,
 ) -> torch.Tensor:
-    """Image `(h, w, 3)` of the vertex colours `(v, 3)`, given its `raster_depth`."""
+    """Image `(h, w, 3)` of the vertex colours `(v, 3)`, all views in one scene.
+
+    `depth` `(h, w)` is the `raster_depth` of the same views, drawn together.
+    """
     h, w = depth.shape
     image = background.expand(h, w, 3).contiguous()
     if len(faces) and use_mojo(vertices.device):
-        launch(
-            "color", (1, len(faces), h, w), 0.0,
-            vertices, faces, view[None].contiguous(), depth, colors, image,
-        )  # fmt: skip
+        for some, out in _launches(views, image, len(faces), together=True):
+            launch(
+                "color", (len(some), len(faces), h, w), 1.0,
+                vertices, faces, some, depth, colors, out,
+            )  # fmt: skip
         return image
-    for pixel, face, weights, value in _fragments(vertices, faces, view, (h, w)):
-        front = depth.view(-1)[pixel] == value
-        color = (weights[front, :, None] * colors[faces[face[front]].long()]).sum(1)
-        image.view(-1, 3)[pixel[front]] = color
+    for view in views:
+        for pixel, face, weights, value in _fragments(vertices, faces, view, (h, w)):
+            front = depth.view(-1)[pixel] == value
+            corners = colors[faces[face[front]].long()]
+            image.view(-1, 3)[pixel[front]] = (weights[front, :, None] * corners).sum(1)
     return image
 
 
@@ -96,6 +109,15 @@ def light_from_depth(
             column = (x0.long() + ox).clamp(0, w - 1)
             total += facing * weight * (nearest[row, column] >= limit)
     return total / (0.25 * n)
+
+
+def _launches(
+    views: torch.Tensor, out: torch.Tensor, n_faces: int, together: bool
+) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
+    """Yield the views of each launch and the images that they are drawn into."""
+    n = max(1, TRIANGLES_PER_LAUNCH // n_faces)
+    for i in range(0, len(views), n):
+        yield views[i : i + n], out if together else out[i : i + n]
 
 
 def _fragments(

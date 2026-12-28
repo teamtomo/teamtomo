@@ -3,7 +3,8 @@
 - `count_rows_kernel` and `emit_rows_kernel`, one thread per row of voxels: marching
   cubes in two passes, after the flying edges algorithm (Schroeder et al., 2015).
 - `depth_kernel` and `color_kernel`, one thread per view and triangle: rasterise the
-  nearest depth, then the colours of the triangles that have it.
+  nearest depth, then the colours of the triangles that have it. Views that share an
+  image are copies of the mesh in one scene.
 - `light_kernel`, one thread per vertex: how much light reaches it, from depth maps.
 """
 
@@ -287,6 +288,7 @@ def _raster[
     if i >= Int(p.a) * n_faces:
         return
     var view = i // n_faces
+    var first_row = 0 if p.value != 0 else view * h
     var f = 3 * (i % n_faces)
     var i0 = Int(faces[unsafe_offset=f])
     var i1 = Int(faces[unsafe_offset=f + 1])
@@ -319,7 +321,7 @@ def _raster[
                 continue
             var value = min(max(wa * a[0] + wb * b[0] + wc * c[0], near), far)
             var stored = Int32(min(max(value, 0), 1) * DEPTH_SCALE)
-            var pixel = (view * h + row) * w + column
+            var pixel = (first_row + row) * w + column
             comptime if color:
                 if depth[unsafe_offset=pixel] == stored:
                     comptime for k in range(3):
@@ -338,8 +340,8 @@ def depth_kernel(
     vertices: F32Ptr,  # (v, 3) zyx
     faces: I32Ptr,  # (f, 3)
     views: F32Ptr,  # (n, 3, 4) zyx1 to depth, row, column
-    depth: I32Ptr,  # in and out (n, h, w), nearest depth times 2^30
-    p: Sizes,  # n, f, h, w
+    depth: I32Ptr,  # in and out (n or 1, h, w), nearest depth times 2^30
+    p: Sizes,  # n, f, h, w, whether all views share one image
 ):
     _raster[False](vertices, faces, views, depth, vertices, vertices, p)
 
@@ -348,10 +350,10 @@ def color_kernel(
     vertices: F32Ptr,  # (v, 3) zyx
     faces: I32Ptr,  # (f, 3)
     views: F32Ptr,  # (n, 3, 4) zyx1 to depth, row, column
-    depth: I32Ptr,  # (n, h, w) from `depth_kernel`
+    depth: I32Ptr,  # (n or 1, h, w) from `depth_kernel`
     colors: F32Ptr,  # (v, 3)
-    image: F32Ptr,  # in and out (n, h, w, 3)
-    p: Sizes,  # n, f, h, w
+    image: F32Ptr,  # in and out (n or 1, h, w, 3)
+    p: Sizes,  # n, f, h, w, whether all views share one image
 ):
     _raster[True](vertices, faces, views, depth, colors, image, p)
 

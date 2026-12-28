@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import torch
-import torch.nn.functional as F
-from teamtomo_render_map import render_surface
+from teamtomo_render_map import render_copies, render_surface
 
 from .align import align_tilt_images
 
@@ -186,12 +184,11 @@ def render_particles(
     pixel_spacing : float
         Of the images, in Angstroms.
     supersample : int
-        Pixels drawn per pixel of the picture, in y and in x. Particles are placed on
-        these finer pixels.
+        Pixels drawn per pixel of the picture, in y and in x.
     outline : float
         Width of the black lines, in pixels of the picture.
     **style
-        `color` or `brightness` of `teamtomo_render_map.render_surface`.
+        `color` or `brightness` of `teamtomo_render_map.render_copies`.
 
     Yields
     ------
@@ -217,18 +214,17 @@ def render_particles(
                 f" {tuple(particles.shifts.shape)}"
             )
         projected[..., 1:] += particles.shifts.detach().cpu().float().transpose(0, 1)
-    middle = torch.tensor([side // 2 for side in shape])
+    middle = torch.tensor([0, shape[0] // 2, shape[1] // 2])
     return (
-        _draw_particles(
+        render_copies(
             particles.surface,
             particles.light,
             matrix[:3, :3] @ rotations,
-            zyx[:, 0],
-            zyx[:, 1:] / pixel_spacing + middle,
+            zyx / pixel_spacing + middle,
             shape,
             particles.voxel_spacing / pixel_spacing,
-            supersample,
-            outline,
+            supersample=supersample,
+            outline=outline,
             **style,
         )
         for matrix, zyx in zip(matrices, projected, strict=True)
@@ -259,56 +255,3 @@ def lay_over(image: torch.Tensor, picture: torch.Tensor | None = None) -> torch.
         return frame.clone()
     picture = picture.to(image.device)
     return frame + (picture[..., :3] - frame) * picture[..., 3:]
-
-
-def _draw_particles(
-    surface: Surface,
-    light: torch.Tensor,
-    poses: torch.Tensor,
-    depth: torch.Tensor,
-    yx: torch.Tensor,
-    shape: tuple[int, int],
-    scale: float,
-    supersample: int,
-    outline: float,
-    **style: Any,
-) -> torch.Tensor:
-    """Particles at pixels `yx`, the ones with the smallest depth in front."""
-    h, w = (side * supersample for side in shape)
-    if len(surface.faces) == 0:
-        return torch.zeros(*shape, 4, device=surface.vertices.device)
-    centre = torch.tensor([side // 2 for side in surface.shape]).to(surface.vertices)
-    radius = float((surface.vertices - centre).norm(dim=-1).max()) * scale + outline
-    half = math.ceil(radius * supersample) + 1
-    # a margin of a whole picture, so that ones that stick out need no clipping
-    margin = 2 * half
-    canvas = torch.zeros(
-        h + 2 * margin, w + 2 * margin, 4, device=surface.vertices.device
-    )
-    # the middle of the group of drawn pixels that make up one pixel of the picture
-    fine = (yx * supersample + (supersample - 1) / 2).round().long()
-    seen = ((fine > -half) & (fine < torch.tensor([h, w]) + half)).all(dim=-1)
-    for i in depth.argsort(descending=True).tolist():
-        if not seen[i]:
-            continue
-        picture = render_surface(
-            surface,
-            light,
-            poses[i],
-            2 * half,
-            background=None,
-            outline=outline * supersample,
-            supersample=1,
-            scale=scale * supersample,
-            **style,
-        )
-        top, left = (fine[i] - half + margin).tolist()
-        behind = canvas[top : top + 2 * half, left : left + 2 * half]
-        opacity = picture[..., 3:]
-        front = torch.cat([picture[..., :3] * opacity, opacity], dim=-1)
-        behind.copy_(front + behind * (1 - opacity))
-    canvas = canvas[margin : margin + h, margin : margin + w]
-    small = F.avg_pool2d(canvas.permute(2, 0, 1), supersample).permute(1, 2, 0)
-    return torch.cat(
-        [small[..., :3] / small[..., 3:].clamp(min=1e-6), small[..., 3:]], dim=-1
-    )
