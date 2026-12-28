@@ -1,4 +1,4 @@
-"""Draw particles over the images of a tilt series."""
+"""Draw a tilt series, its particles and its tomogram in the same frame."""
 
 from importlib.metadata import PackageNotFoundError, version
 
@@ -15,12 +15,15 @@ from .render import (
     render_tilt_images,
     render_tilt_series,
 )
+from .tomogram import project_tomogram, smooth_tomogram
 
 __all__ = [
     "Particles",
     "align_tilt_images",
     "lay_over",
+    "project_tomogram",
     "render_particles",
     "render_tilt_images",
     "render_tilt_series",
+    "smooth_tomogram",
 ]

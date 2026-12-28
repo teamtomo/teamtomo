@@ -55,6 +55,25 @@ for image, picture in zip(images, pictures):  # (h, w) and (h, w, 4), with opaci
 
 Leave out `align_tilt_images` to draw over the images as recorded.
 
+## The tomogram
+
+`project_tomogram` looks through the tomogram along the views of the tilt series and
+draws the darkest density on every line of sight, a minimum intensity projection. With
+the matrices of the images, its pictures lie exactly over them:
+
+```python
+from teamtomo_render_tilt_series import project_tomogram, smooth_tomogram
+
+smooth = smooth_tomogram(tomogram, sigma=20, voxel_spacing=voxel_spacing)
+pictures = project_tomogram(
+    smooth, matrices, images.shape[-2:], voxel_spacing, pixel_spacing, average=300
+)
+```
+
+The minimum of many noisy voxels is mostly noise. A blur helps, and so does `average`, a
+running average along the line of sight before the minimum is taken: 300 Å brings out
+membranes that are seen edge-on. Use `mode="max"` if density is light on dark.
+
 ## One particle in every image
 
 `render_tilt_images` draws one particle in each tilt, at the scale of the images and

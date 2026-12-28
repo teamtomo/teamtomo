@@ -4526,6 +4526,7 @@ dependencies = [
     { name = "teamtomo-render-map" },
     { name = "torch" },
     { name = "torch-affine-utils" },
+    { name = "torch-image-interpolation" },
     { name = "torch-transform-image" },
 ]
 
@@ -4550,6 +4551,7 @@ requires-dist = [
     { name = "teamtomo-render-map", editable = "packages/viz/teamtomo-render-map" },
     { name = "torch" },
     { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
+    { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
     { name = "torch-transform-image", editable = "packages/primitives/torch-transform-image" },
 ]
 
