@@ -7,14 +7,17 @@ from typing import TYPE_CHECKING
 
 import torch
 from torch_fourier_filter.dose_weight import critical_exposure
+from torch_fourier_filter.utils import curve_1dim_to_ndim
+from torch_fourier_rescale import fourier_rescale_rfft_2d
 from torch_grid_utils import fftfreq_norm
 from torch_subpixel_crop import subpixel_crop_2d
 
 from torch_cryo_image_models.ctf import (
     calculate_ctf_at_defocus,
     calculate_defocus_at_points,
+    require_ctf,
 )
-from torch_cryo_image_models.whitening import evaluate_radial
+from torch_cryo_image_models.whitening import whitening_frequencies
 
 if TYPE_CHECKING:
     from torch_cryo_image_models.tilt_series import TiltSeries
@@ -73,6 +76,11 @@ class ParticleImages:
         low_resolution : float
             Coarsest detail to keep, in Angstroms.
         """
+        if resolution >= low_resolution:
+            raise ValueError(
+                f"resolution ({resolution}) must be finer than low_resolution "
+                f"({low_resolution}): there is no detail between them"
+            )
         box_length = self.box * self.pixel_spacing
         box = min(self.box, 2 * int(-(-box_length // resolution)) + 2)
         frequency = fftfreq_norm((box, box), rfft=True, device=self.dft.device)
@@ -81,10 +89,12 @@ class ParticleImages:
         # the Nyquist row and column stand for two frequencies at once
         band[box // 2] = False
         band[:, box // 2] = False
+        shapes = (self.box, self.box), (box, box)
         return replace(
             self,
-            dft=crop_rfft(self.dft, box) * band,
-            transfer=crop_rfft(self.transfer, box) * band,
+            dft=fourier_rescale_rfft_2d(self.dft, *shapes, fftshift=False) * band,
+            transfer=fourier_rescale_rfft_2d(self.transfer, *shapes, fftshift=False)
+            * band,
             pixel_spacing=box_length / box,
         )
 
@@ -110,8 +120,8 @@ def extract_particle_images(
     images : torch.Tensor
         `(t, h, w)` tilt images, whitened if `whitening` is given.
     tilt_series : TiltSeries
-        Its geometry, `ctf` and `exposures`, on the device of `images`. The parts of
-        the CTF or dose that it does not have are left out of the transfer function.
+        Its geometry, `ctf` and `exposures`, on the device of `images`. Without
+        exposures the dose is left out of the transfer function.
     positions : torch.Tensor
         `(n, 3)` zyx positions in Angstroms relative to the tomogram centre.
     box : int
@@ -136,9 +146,7 @@ def extract_particle_images(
     yx = tilt_series.project_points(positions) / pixel_spacing + centre
     dft = subpixel_crop_2d(images, yx, box, return_rfft=True, decenter=True) / box
     inside = (yx >= box // 2) & (yx < torch.tensor([h, w], device=yx.device) - box // 2)
-    defocus = None
-    if tilt_series.ctf is not None:
-        defocus = calculate_defocus_at_points(tilt_series, positions)
+    defocus = calculate_defocus_at_points(tilt_series, positions)
     transfer = inside.all(dim=-1)[..., None, None] * calculate_transfer_function(
         tilt_series, defocus, (box, box), pixel_spacing, whitening
     )
@@ -154,22 +162,23 @@ def extract_particle_images(
 
 def calculate_transfer_function(
     tilt_series: TiltSeries,
-    defocus: torch.Tensor | None,
+    defocus: torch.Tensor,
     image_shape: tuple[int, int],
     pixel_spacing: float,
     whitening: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """What a projection of the sample is multiplied by to become its tilt image.
 
-    The product of the CTF, the decay with dose and the whitening filter. The parts that
-    the tilt series does not have are left out.
+    The product of the CTF, the decay with dose and the whitening filter. The CTF is
+    needed for the sign of the contrast: particles are dark in most images. The dose is
+    left out if the tilt series has no exposures.
 
     Parameters
     ----------
     tilt_series : TiltSeries
-        Its `ctf` and `exposures`.
-    defocus : torch.Tensor | None
-        `(n, t)` defocus in micrometres. Not used without a `ctf`.
+        Its `ctf`, whose voltage also sets how fast dose does damage, and `exposures`.
+    defocus : torch.Tensor
+        `(n, t)` defocus in micrometres.
     image_shape : tuple[int, int]
         `(h, w)` of the images in pixels.
     pixel_spacing : float
@@ -182,38 +191,17 @@ def calculate_transfer_function(
     torch.Tensor
         Real filters that broadcast to `(n, t, h, w // 2 + 1)`.
     """
+    out = calculate_ctf_at_defocus(tilt_series, defocus, image_shape, pixel_spacing)
     frequency = fftfreq_norm(image_shape, rfft=True, device=tilt_series.device)
-    out = frequency.new_ones(1, 1, *frequency.shape)
-    if tilt_series.ctf is not None and defocus is not None:
-        out = calculate_ctf_at_defocus(tilt_series, defocus, image_shape, pixel_spacing)
     if tilt_series.exposures is not None:
         # the dose at the middle of each exposure stands for all of it
         dose = [(e.pre_exposure + e.total_dose) / 2 for e in tilt_series.exposures]
-        critical = critical_exposure(frequency / pixel_spacing)
+        voltage = float(require_ctf(tilt_series).voltage_kev)
+        critical = critical_exposure(frequency / pixel_spacing, voltage=voltage)
         dose = torch.tensor(dose, dtype=torch.float32, device=frequency.device)
         out = out * torch.exp(-dose[:, None, None] / (2 * critical))
     if whitening is not None:
-        out = out * evaluate_radial(whitening, frequency)
+        out = out * curve_1dim_to_ndim(
+            whitening, whitening_frequencies(whitening), frequency
+        )
     return out
-
-
-def crop_rfft(dft: torch.Tensor, size: int, ndim: int = 2) -> torch.Tensor:
-    """Low frequencies of an rfft of equal sides, as a smaller rfft.
-
-    Parameters
-    ----------
-    dft : torch.Tensor
-        `(..., n, n // 2 + 1)` in 2D, `(..., n, n, n // 2 + 1)` in 3D, with the zero
-        frequency first.
-    size : int
-        Side of the result.
-    ndim : int
-        Number of transformed dimensions.
-    """
-    n = dft.shape[-2]
-    if size == n:
-        return dft
-    index = torch.fft.fftfreq(size, 1 / size).round().long() % n
-    for dim in range(-ndim, -1):
-        dft = dft.index_select(dim, index.to(dft.device))
-    return dft[..., : size // 2 + 1]

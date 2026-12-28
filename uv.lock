@@ -4910,6 +4910,7 @@ dependencies = [
     { name = "torch-ctf" },
     { name = "torch-cubic-spline-grids" },
     { name = "torch-fourier-filter" },
+    { name = "torch-fourier-rescale" },
     { name = "torch-grid-utils" },
     { name = "torch-subpixel-crop" },
 ]
@@ -4958,6 +4959,7 @@ requires-dist = [
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
     { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
+    { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
     { name = "torch-subpixel-crop", editable = "packages/primitives/torch-subpixel-crop" },
     { name = "warpxmlfile", marker = "extra == 'io'" },

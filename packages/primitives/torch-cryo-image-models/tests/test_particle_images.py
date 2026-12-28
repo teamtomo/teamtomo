@@ -1,6 +1,8 @@
 import pytest
 import torch
 from torch_ctf import CTF, calculate_ctf_2d
+from torch_fourier_filter.dose_weight import critical_exposure
+from torch_grid_utils import fftfreq_norm
 
 from torch_cryo_image_models import (
     Exposure,
@@ -13,8 +15,8 @@ ANGLES, PIXEL, SIZE, BOX = [-40.0, 0.0, 40.0], 4.0, 256, 128
 POINTS = torch.tensor([[250.0, 60.0, -50.0], [-250.0, -70.0, 30.0]])
 
 
-def tilt_series(**kwargs):
-    ctf = CTF(torch.tensor([1.5, 2.0, 2.5]), 300.0, 2.7, 0.07, 0.0)
+def tilt_series(voltage=300.0, **kwargs):
+    ctf = CTF(torch.tensor([1.5, 2.0, 2.5]), voltage, 2.7, 0.07, 0.0)
     shifts = torch.tensor([[7.0, -3.0], [0.0, 0.0], [-5.0, 9.0]])
     return TiltSeries(ANGLES, 5.0, shifts, ctf=ctf, **kwargs)
 
@@ -59,7 +61,8 @@ def test_points_near_the_edge_have_no_weight():
     assert (found.transfer != 0).flatten(1).any(1).tolist() == [True, False]
 
 
-def test_dose_at_the_middle_of_each_exposure():
+@pytest.mark.parametrize("voltage, damage", [(300.0, 1.0), (200.0, 1.25)])
+def test_dose_at_the_middle_of_each_exposure(voltage, damage):
     exposures = [
         Exposure(pixel_spacing=1.0, n_frames=2, dose_per_frame=1.5, pre_exposure=d)
         for d in (60.0, 0.0, 30.0)
@@ -67,7 +70,7 @@ def test_dose_at_the_middle_of_each_exposure():
     images = torch.randn(3, SIZE, SIZE)
     with_dose, without = (
         extract_particle_images(
-            images, tilt_series(exposures=e), POINTS, BOX, 16.0, PIXEL
+            images, tilt_series(voltage, exposures=e), POINTS, BOX, 16.0, PIXEL
         ).transfer
         for e in (exposures, None)
     )
@@ -76,6 +79,21 @@ def test_dose_at_the_middle_of_each_exposure():
     log = torch.where(used, with_dose / without, 1.0).log()
     ratio = (log[:, 0] / log[:, 1])[used[:, 0] & used[:, 1]]
     assert torch.allclose(ratio, torch.tensor(61.5 / 1.5), rtol=1e-3)
+    box = with_dose.shape[-2]
+    frequency = fftfreq_norm((box, box), rfft=True) * box / (PIXEL * BOX)
+    expected = -61.5 * damage / (2 * critical_exposure(frequency))
+    assert torch.allclose(log[0, 0][used[0, 0]], expected[used[0, 0]], rtol=1e-3)
+
+
+def test_what_would_leave_nothing_is_an_error():
+    images = torch.randn(3, SIZE, SIZE)
+    with pytest.raises(ValueError, match="no detail between them"):
+        extract_particle_images(
+            images, tilt_series(), POINTS, BOX, 30.0, PIXEL, low_resolution=20.0
+        )
+    bare = TiltSeries(ANGLES, 5.0, torch.zeros(3, 2))
+    with pytest.raises(ValueError, match="ctf is not set"):
+        extract_particle_images(images, bare, POINTS, BOX, 16.0, PIXEL)
 
 
 def test_whitened_images_have_flat_spectra():

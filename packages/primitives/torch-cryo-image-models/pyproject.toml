@@ -52,7 +52,8 @@ dependencies = [
     "torch",
     "torch-affine-utils>=0.7.0",
     "torch-grid-utils",
-    "torch-fourier-filter",
+    "torch-fourier-filter>=0.8.0",
+    "torch-fourier-rescale>=0.7.0",
     "torch-cubic-spline-grids",
     "torch-ctf>=0.8.0",
     "torch-subpixel-crop",
@@ -98,6 +99,7 @@ dev = [
 torch-affine-utils = { workspace = true }
 torch-grid-utils = { workspace = true }
 torch-fourier-filter = { workspace = true }
+torch-fourier-rescale = { workspace = true }
 torch-cubic-spline-grids = { workspace = true }
 torch-ctf = { workspace = true }
 torch-subpixel-crop = { workspace = true }

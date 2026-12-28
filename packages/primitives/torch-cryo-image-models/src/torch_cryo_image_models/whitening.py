@@ -1,9 +1,9 @@
 """Whitening of tilt images."""
 
 import torch
+from torch_fourier_filter.utils import curve_1dim_to_ndim
+from torch_fourier_filter.whitening import power_spectral_density
 from torch_grid_utils import fftfreq_norm
-
-_FREQUENCY_MAX = 0.5 * 2**0.5  # corner of the transform, cycles per pixel
 
 
 def whiten_tilt_images(images: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -19,32 +19,31 @@ def whiten_tilt_images(images: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor
     images, filters : tuple[torch.Tensor, torch.Tensor]
         `(t, h, w)` images whose noise is white with unit variance, and the
         `(t, k)` filters that did it, linearly spaced from 0 to `0.5 * sqrt(2)`
-        cycles per pixel. `extract_particle_images` takes both.
+        cycles per pixel. `extract_particle_images` takes both. A blank image stays
+        zero and so is its filter, which gives that tilt no weight.
     """
     h, w = images.shape[-2:]
     n_bins = min(200, min(h, w) // 2)  # wider than a frequency step: none is empty
     images = images - images.mean(dim=(-2, -1), keepdim=True)
     frequency = fftfreq_norm((h, w), rfft=True, device=images.device)
-    shell = (frequency / _FREQUENCY_MAX * (n_bins - 1)).round().long().flatten()
-    counts = torch.bincount(shell, minlength=n_bins).clamp(min=1)
     filters, whitened = [], []
     for image in images:
         dft = torch.fft.rfftn(image, norm="ortho")
-        power = torch.zeros(n_bins, device=image.device).index_add_(
-            0, shell, dft.abs().square().flatten()
+        amplitude = power_spectral_density(
+            dft, num_freq_bins=n_bins, image_shape=(h, w)
         )
-        power = power / counts
-        power[0] = power[1]
-        profile = power.clamp(min=power.median() * 1e-3).rsqrt()
-        dft = dft * evaluate_radial(profile[None], frequency)[0]
+        amplitude[0] = amplitude[1]
+        least = amplitude.median() * 1e-3**0.5
+        profile = torch.where(least > 0, 1 / amplitude.clamp(min=least), 0.0)
+        dft = dft * curve_1dim_to_ndim(
+            profile, whitening_frequencies(profile), frequency
+        )
         whitened.append(torch.fft.irfftn(dft, s=(h, w), norm="ortho"))
         filters.append(profile)
     return torch.stack(whitened), torch.stack(filters)
 
 
-def evaluate_radial(profiles: torch.Tensor, frequency: torch.Tensor) -> torch.Tensor:
-    """Evaluate `(t, k)` radial profiles on a frequency grid by linear interpolation."""
-    x = frequency / _FREQUENCY_MAX * (profiles.shape[-1] - 1)
-    i = x.floor().long().clamp(max=profiles.shape[-1] - 2)
-    f = x - i
-    return profiles[:, i] * (1 - f) + profiles[:, i + 1] * f
+def whitening_frequencies(filters: torch.Tensor) -> torch.Tensor:
+    """Cycles per pixel of the `k` values of `(..., k)` whitening filters."""
+    corner = 0.5 * 2**0.5
+    return torch.linspace(0, corner, filters.shape[-1], device=filters.device)
