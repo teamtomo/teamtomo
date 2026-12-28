@@ -21,7 +21,7 @@ from torch_denoise._sampling import (
 )
 from torch_denoise.config import MissingWedgeConfig, Noise2NoiseConfig, TomogramCTF
 from torch_denoise.model import Noise2NoiseModel
-from torch_denoise.unet import UNet
+from torch_denoise.unet import UNet, _move_unet
 
 TrainingCallback = Callable[[int, float, float | None], None]
 
@@ -276,10 +276,11 @@ def _train(
             n_patches=n_patches,
             generator=generator,
             augment=augment,
+            device=device,
         )
         return pairs._replace(
-            inputs=(pairs.inputs.to(device, torch.float32) - mean) / std,
-            targets=(pairs.targets.to(device, torch.float32) - mean) / std,
+            inputs=(pairs.inputs.float() - mean) / std,
+            targets=(pairs.targets.float() - mean) / std,
         )
 
     with torch.random.fork_rng(devices=[]):
@@ -290,7 +291,7 @@ def _train(
             base_channels=config.base_channels,
             residual=config.residual,
         )
-    network.to(device)
+    _move_unet(network, device)
     optimizer = torch.optim.Adam(network.parameters(), lr=config.learning_rate)
     validation_set = (
         sample(validation_regions, config.n_validation_patches, augment=False)

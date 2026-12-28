@@ -2,6 +2,7 @@ import pytest
 import torch
 
 from torch_denoise import UNet
+from torch_denoise.unet import _move_unet, _run_unet
 
 
 @pytest.mark.parametrize("depth", [1, 2, 3])
@@ -37,3 +38,19 @@ def test_unet_residual_with_zero_output_is_identity():
     torch.nn.init.zeros_(network.output.bias)
     x = torch.rand((1, 1, 16, 16))
     assert torch.equal(network(x), x)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
+@pytest.mark.parametrize("ndim", [2, 3])
+@pytest.mark.parametrize("mixed_precision", [False, True])
+def test_unet_gives_the_same_output_on_a_gpu(ndim, mixed_precision):
+    """Neither the memory layout nor bfloat16 changes what the network computes."""
+    network = UNet(ndim=ndim, depth=2, base_channels=4)
+    x = torch.rand((2, 1) + (16,) * ndim)
+    expected = _run_unet(network, x, mixed_precision)
+    on_gpu = _run_unet(
+        _move_unet(network, torch.device("cuda")), x.cuda(), mixed_precision
+    )
+    assert expected.dtype == on_gpu.dtype == torch.float32
+    tolerance = 0.02 if mixed_precision else 1e-5
+    assert torch.allclose(on_gpu.cpu(), expected, atol=tolerance)

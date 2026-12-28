@@ -1,6 +1,6 @@
 """U-Net for denoising 2D images and 3D volumes."""
 
-from typing import Literal
+from typing import Literal, cast
 
 import torch
 from torch import nn
@@ -98,6 +98,33 @@ class UNet(nn.Module):
         if self.residual:
             y = y + x
         return y
+
+
+def _move_unet(network: UNet, device: torch.device) -> UNet:
+    """Move a network to a device, with its weights in the fastest layout there.
+
+    cuDNN convolves with the channels last. Weights in that layout keep the feature maps
+    in it too, instead of having them transposed before and after every convolution.
+    """
+    if device.type != "cuda":
+        return network.to(device)
+    layout = torch.channels_last if network.ndim == 2 else torch.channels_last_3d
+    return network.to(device, memory_format=layout)  # type: ignore[call-overload,no-any-return]
+
+
+def _run_unet(
+    network: UNet, inputs: torch.Tensor, mixed_precision: bool
+) -> torch.Tensor:
+    """Apply a network, in bfloat16 if asked for and the GPU has it. Returns float32."""
+    device_type = inputs.device.type
+    enabled = (
+        mixed_precision
+        and device_type == "cuda"
+        and torch.cuda.is_bf16_supported(including_emulation=False)
+    )
+    with torch.autocast(device_type, dtype=torch.bfloat16, enabled=enabled):
+        outputs = network(inputs)
+    return cast("torch.Tensor", outputs.float())
 
 
 def _conv_block(

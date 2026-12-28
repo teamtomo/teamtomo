@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import torch
 
 from torch_denoise.config import MissingWedgeConfig, Noise2NoiseConfig
-from torch_denoise.unet import UNet
+from torch_denoise.unet import UNet, _move_unet
 
 
 @dataclass
@@ -98,7 +98,7 @@ class Noise2NoiseModel:
             residual=config.residual,
         )
         network.load_state_dict(checkpoint["state_dict"])
-        network.to(device).eval()
+        _move_unet(network, device).eval()
         return cls(
             network=network,
             config=config,

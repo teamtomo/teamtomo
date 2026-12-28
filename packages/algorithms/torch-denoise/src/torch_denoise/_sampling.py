@@ -98,8 +98,12 @@ def _sample_patch_pairs(
     n_patches: int,
     generator: torch.Generator,
     augment: bool,
+    device: torch.device | None = None,
 ) -> _PatchPairs:
     """Sample patches at matching positions in both halves.
+
+    Patches are moved to `device` as soon as they are cut out, because flipping and
+    stacking them is slow on the CPU.
 
     Returns
     -------
@@ -134,7 +138,7 @@ def _sample_patch_pairs(
             for low, high in zip(lows, highs, strict=True)
         ]
         crop = tuple(slice(start, start + patch_sidelength) for start in starts)
-        pair = torch.stack([a[crop], b[crop]])
+        pair = torch.stack([image[crop].to(device=device) for image in (a, b)])
         if augment:
             pair = _augment(pair, generator=generator)
         inputs.append(pair[0])

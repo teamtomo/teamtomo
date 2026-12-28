@@ -10,6 +10,7 @@ from torch_denoise._ctf import _phase_flip, _transfer_function
 from torch_denoise._wedge import _apply_fourier_filter, _measured_mask
 from torch_denoise.config import TomogramCTF
 from torch_denoise.model import Noise2NoiseModel
+from torch_denoise.unet import _move_unet, _run_unet
 
 
 def denoise_image_2d(
@@ -140,7 +141,8 @@ def fill_missing_wedge_3d(
     overlap : int | None
         Overlap between neighbouring patches in voxels, at most half the patch
         sidelength. Defaults to half the patch sidelength: the wedge is filled from
-        the whole patch, so predictions near its edges are worse.
+        the whole patch, so predictions near its edges are worse. A third is 2 to 3
+        times faster and fills in slightly less.
     batch_size : int
         Number of patches passed through the network at once.
     device : torch.device | str | None
@@ -216,10 +218,12 @@ def _denoise(
             f"overlap ({overlap}) must be between 0 and half the patch sidelength."
         )
     step = sidelength - overlap
-    network = model.network
-    if device is not None:
-        network.to(device)
-    network_device = next(network.parameters()).device
+    network_device = (
+        torch.device(device)
+        if device is not None
+        else next(model.network.parameters()).device
+    )
+    network = _move_unet(model.network, network_device)
     network.eval()
 
     input_filter = (
@@ -241,36 +245,47 @@ def _denoise(
     starts = [
         range(0, length - sidelength + 1, step) for length in padded.shape[-ndim:]
     ]
-    crops = [
-        (index, *(slice(start, start + sidelength) for start in corner))
-        for index, *corner in itertools.product(range(len(padded)), *starts)
+    # patches at the same position along the first axis
+    row = [
+        tuple(slice(start, start + sidelength) for start in corner)
+        for corner in itertools.product(*starts[1:])
     ]
     window_1d = _taper_window(sidelength, overlap, device=network_device)
     window = math.prod(
         window_1d.reshape(-1, *(1,) * trailing_dims) for trailing_dims in range(ndim)
     )
 
-    # add up patches as they come out of the network: a tomogram is too large to hold
-    # all of its overlapping patches at once
+    # work on one slab at a time: adding up overlapping patches is slow on the CPU, and
+    # a whole tomogram may not fit on the GPU. Small images share a slab so that batches
+    # are full
+    images_per_slab = max(1, batch_size // len(row))
     merged = torch.zeros_like(padded)
-    with (
-        torch.no_grad(),
-        torch.autocast(
-            network_device.type,
-            dtype=torch.bfloat16,
-            enabled=model.config.mixed_precision,
-        ),
-    ):
-        for start in range(0, len(crops), batch_size):
-            batch = crops[start : start + batch_size]
-            inputs = torch.stack([padded[crop] for crop in batch]).to(network_device)
-            inputs = (inputs - model.mean) / model.std
-            if input_filter is not None:
-                inputs = _apply_fourier_filter(inputs, input_filter)
-            outputs = network(inputs[:, None])[:, 0].float()
-            outputs = window * (outputs * model.std + model.mean)
-            for crop, output in zip(batch, outputs.to(merged.device), strict=True):
-                merged[crop] += output
+    with torch.no_grad():
+        for image_start, slab_start in itertools.product(
+            range(0, len(padded), images_per_slab), starts[0]
+        ):
+            slab = (
+                slice(image_start, image_start + images_per_slab),
+                slice(slab_start, slab_start + sidelength),
+            )
+            slab_input = (padded[slab].to(network_device) - model.mean) / model.std
+            slab_output = torch.zeros_like(slab_input)
+            crops = [
+                (index, slice(None), *corner)
+                for index, corner in itertools.product(range(len(slab_input)), row)
+            ]
+            for start in range(0, len(crops), batch_size):
+                batch = crops[start : start + batch_size]
+                inputs = torch.stack([slab_input[crop] for crop in batch])
+                if input_filter is not None:
+                    inputs = _apply_fourier_filter(inputs, input_filter)
+                outputs = _run_unet(
+                    network, inputs[:, None], model.config.mixed_precision
+                )[:, 0]
+                outputs = window * (outputs * model.std + model.mean)
+                for crop, output in zip(batch, outputs, strict=True):
+                    slab_output[crop] += output
+            merged[slab] += slab_output.to(merged.device)
 
     # the window is separable, so the total weight of the patches is too
     window_1d = window_1d.to(merged.device)

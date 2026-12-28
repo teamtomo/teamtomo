@@ -39,7 +39,8 @@ class Noise2NoiseConfig(BaseModelTeamTomo):
     seed : int
         Seed for network initialization and patch sampling.
     mixed_precision : bool
-        Whether to run the network in bfloat16 with `torch.autocast`.
+        Whether to run the network in bfloat16, which is about twice as fast and takes
+        half the memory. Only has an effect on CUDA GPUs which support it.
     """
 
     patch_sidelength: int = Field(default=64, ge=1)
@@ -53,7 +54,7 @@ class Noise2NoiseConfig(BaseModelTeamTomo):
     validation_interval: int = Field(default=200, ge=1)
     n_validation_patches: int = Field(default=64, ge=1)
     seed: int = 0
-    mixed_precision: bool = False
+    mixed_precision: bool = True
 
     @model_validator(mode="after")
     def _patch_fits_unet(self) -> Self:

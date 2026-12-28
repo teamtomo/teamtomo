@@ -1,7 +1,6 @@
 """Training losses for denoising and for filling the missing wedge."""
 
 from collections.abc import Callable, Sequence
-from typing import cast
 
 import torch
 import torch.nn.functional as F
@@ -15,20 +14,10 @@ from torch_denoise._wedge import (
     _wedge_filling_rotations,
 )
 from torch_denoise.config import MissingWedgeConfig, TomogramCTF
-from torch_denoise.unet import UNet
+from torch_denoise.unet import UNet, _run_unet
 
 # (network, patch pairs, generator for random choices) -> scalar loss
 _LossFunction = Callable[[UNet, _PatchPairs, torch.Generator], torch.Tensor]
-
-
-def _predict(
-    network: UNet, inputs: torch.Tensor, mixed_precision: bool
-) -> torch.Tensor:
-    with torch.autocast(
-        inputs.device.type, dtype=torch.bfloat16, enabled=mixed_precision
-    ):
-        predictions = network(inputs)
-    return cast("torch.Tensor", predictions.float())
 
 
 def _noise2noise_loss(mixed_precision: bool) -> _LossFunction:
@@ -37,7 +26,7 @@ def _noise2noise_loss(mixed_precision: bool) -> _LossFunction:
     def loss_function(
         network: UNet, pairs: _PatchPairs, generator: torch.Generator
     ) -> torch.Tensor:
-        predictions = _predict(network, pairs.inputs, mixed_precision)
+        predictions = _run_unet(network, pairs.inputs, mixed_precision)
         return F.mse_loss(predictions, pairs.targets)
 
     return loss_function
@@ -123,7 +112,7 @@ class _MissingWedgeLoss:
                 pairs.inputs, measured * _phase_flip(transfer)
             )
         with torch.no_grad():
-            filling = _predict(network, inputs, self.mixed_precision)
+            filling = _run_unet(network, inputs, self.mixed_precision)
         if transfer is not None:
             filling = _apply_fourier_filter(filling, transfer.abs())
         filling = filling + self._wedge_noise(pairs)
@@ -133,7 +122,7 @@ class _MissingWedgeLoss:
             _rotate_each(filled, rotations), measured
         )
         rotated_targets = _rotate_each(pairs.targets, rotations)
-        predictions = _predict(network, rotated_inputs, self.mixed_precision)
+        predictions = _run_unet(network, rotated_inputs, self.mixed_precision)
         weights = rotated_measured * torch.where(measured, 1.0, self.wedge_loss_weight)
         return _fourier_weighted_mse(
             predictions, rotated_targets, weights, transfer_function=transfer
