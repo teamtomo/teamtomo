@@ -7,6 +7,7 @@ import torch
 import torch.nn.functional as F
 from scipy.spatial.transform import Rotation
 from torch_cryo_image_models import TiltSeries
+from torch_ctf import CTF
 from torch_fourier_slice import project_3d_to_2d
 from torch_grid_utils import coordinate_grid
 from torch_so3 import uniform_grid_with_max_error
@@ -156,7 +157,10 @@ def test_finds_particles_on_a_membrane_but_not_beside_it(device):
     voxels = torch.tensor([[2, -20, -20], [2, 15, 15], [-14, -15, 18]])
 
     n = 13
-    tilt_series = TiltSeries(torch.linspace(-60, 60, n), 0.0, torch.zeros(n, 2))
+    in_focus = CTF(torch.zeros(n), 300.0, 0.0, 1.0, 0.0)  # -1 at every frequency
+    tilt_series = TiltSeries(
+        torch.linspace(-60, 60, n), 0.0, torch.zeros(n, 2), ctf=in_focus
+    )
     volume_to_image = (tilt_series.projection_matrices @ tilt_series.tomo2stage)[
         :, :3, :3
     ]
@@ -168,7 +172,7 @@ def test_finds_particles_on_a_membrane_but_not_beside_it(device):
             big, volume_to_image @ pose, shifts_2d=yx[i] - yx[i].round()
         )
         for t, (y, x) in enumerate((yx[i].round().long() - 16).tolist()):
-            images[t, y : y + 32, x : x + 32] += patches[t]
+            images[t, y : y + 32, x : x + 32] -= patches[t]
     images += 0.2 * torch.randn_like(images)
 
     membrane = torch.zeros(shape)

@@ -130,7 +130,7 @@ def _derivatives(
     _, h, w = volume.shape
     strides = (h * w, w, 1)
     flat = volume.flatten()
-    base = voxels @ torch.tensor(strides, device=voxels.device)
+    base = (voxels * torch.tensor(strides, device=voxels.device)).sum(dim=-1)
     gradient = torch.stack([(flat[base + s] - flat[base - s]) / 2 for s in strides], -1)
     hessian = flat.new_empty(len(voxels), 3, 3)
     for i, a in enumerate(strides):

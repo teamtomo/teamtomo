@@ -37,7 +37,7 @@ starfile.write(particles_to_star(*particles, name="TS_01"), "particles.star")
 - A map that includes the membrane finds more than a bare structure does.
 - Particle positions are the middle of the membrane in each particle.
   `template.source_poses` turns them into poses of the structure or map.
-- Images must have the contrast of the template: dense is positive before the CTF.
+- The tilt series needs its `ctf`, and particles must be dark in the images.
 
 ## How it works
 

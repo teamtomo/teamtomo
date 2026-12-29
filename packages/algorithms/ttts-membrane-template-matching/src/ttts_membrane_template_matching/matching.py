@@ -42,7 +42,8 @@ def match_membrane_template(
     images : torch.Tensor
         `(t, h, w)` whitened tilt images with the pixel spacing of the template.
     tilt_series : TiltSeries
-        Its geometry, `ctf` and `exposures`, on the device of `images`.
+        Its geometry, `ctf` and `exposures`, on the device of `images`. The `ctf` is
+        required: it also says that particles are dark in the images.
     template : MembraneTemplate
         From `template_from_structure` or `template_from_map`.
     membrane : torch.Tensor
