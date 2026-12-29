@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import torch
-from torch_reconstruct_tomogram.reconstruct import _reconstruct_subvolume
+from torch_reconstruct_tomogram import reconstruct_subvolume
 
 if TYPE_CHECKING:
     from torch_estimate_tomogram_misalignment import MisalignmentScorer
@@ -60,11 +60,13 @@ def normalise_patches(patches: torch.Tensor) -> torch.Tensor:
 def reconstruct_patches(
     tilt_series: TiltSeries, problem: ScoringProblem, positions: torch.Tensor
 ) -> torch.Tensor:
-    return _reconstruct_subvolume(
+    return reconstruct_subvolume(
         tilt_series,
-        problem.images,
         positions,
         problem.patch_size,
+        images=problem.images,
+        preprocess=False,
+        edge_taper=0,
         **RECONSTRUCTION_KWARGS,
     )
 
