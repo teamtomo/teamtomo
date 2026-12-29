@@ -2,10 +2,10 @@ from dataclasses import fields, replace
 
 import pytest
 import torch
-from torch_cryo_image_models import Exposure
 from torch_ctf import CTF, calculate_ctf_2d
 
-from torch_tilt_series import (
+from torch_cryo_image_models import (
+    Exposure,
     TiltSeries,
     calculate_ctf_at_points,
     calculate_defocus_at_points,

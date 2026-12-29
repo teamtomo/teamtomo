@@ -6,15 +6,15 @@ from typing import Any
 import einops
 import numpy as np
 import torch
-from torch_fourier_rescale import fourier_rescale_rfft_2d
-from torch_fourier_slice import gridding_correction as _gridding_correction
-from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
-from torch_tilt_series import (
+from torch_cryo_image_models import (
     TiltSeries,
     calculate_ctf_at_points,
     load_tilt_series_images,
     preprocess_tilt_series_images,
 )
+from torch_fourier_rescale import fourier_rescale_rfft_2d
+from torch_fourier_slice import gridding_correction as _gridding_correction
+from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
 
 from torch_reconstruct_tomogram.projection import _extract_particle_tilt_series
 
@@ -251,7 +251,7 @@ def reconstruct_subvolume(
         `images.device`.
     preprocess : bool
         Preprocess the images with
-        `torch_tilt_series.preprocess_tilt_series_images`: plane subtraction,
+        `torch_cryo_image_models.preprocess_tilt_series_images`: plane subtraction,
         removal of the mean (no high- or low-pass by default) and central-crop
         normalization.
     edge_taper : float
@@ -267,7 +267,7 @@ def reconstruct_subvolume(
         Weight the reconstruction by the CTF of the tilts, as Warp does, using
         the CTF parameters in `tilt_series.ctf`. Each subvolume's crops are
         multiplied by their CTF at the subvolume center
-        (`torch_tilt_series.calculate_ctf_at_points`), inserted with `|CTF|`
+        (`torch_cryo_image_models.calculate_ctf_at_points`), inserted with `|CTF|`
         as weights and divided by the summed `|CTF|`: every frequency is the
         `|CTF|`-weighted average of the phase-flipped tilts. The contrast is
         inverted relative to the images (dark particles come back bright), which
@@ -395,7 +395,7 @@ def reconstruct_tomogram(
         alignment. The computation runs on `images.device`.
     preprocess : bool
         Preprocess the images with
-        `torch_tilt_series.preprocess_tilt_series_images`: plane subtraction,
+        `torch_cryo_image_models.preprocess_tilt_series_images`: plane subtraction,
         removal of the mean (no high- or low-pass by default) and central-crop
         normalization.
     edge_taper : float

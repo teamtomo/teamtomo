@@ -33,7 +33,7 @@ def tilted_multislice(
     The stage tilts the specimen about y, then an in-plane rotation carries it
     into the detector frame: ``Rz(detector_rotation) @ Ry(tilt)`` about the
     volume centre, acting on zyx vectors. The tilt axis is y, as in
-    ``torch_tilt_series.TiltSeries``, so a reconstruction of the simulated
+    ``torch_cryo_image_models.TiltSeries``, so a reconstruction of the simulated
     tilt series shares a frame with `potential`.
 
     The tilted volume is never built: each slice is a plane perpendicular to

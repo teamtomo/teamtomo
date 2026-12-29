@@ -3,13 +3,13 @@
 from typing import Any
 
 import torch
-from torch_grid_utils import dft_center
-from torch_subpixel_crop import subpixel_crop_2d
-from torch_tilt_series import (
+from torch_cryo_image_models import (
     TiltSeries,
     load_tilt_series_images,
     preprocess_tilt_series_images,
 )
+from torch_grid_utils import dft_center
+from torch_subpixel_crop import subpixel_crop_2d
 
 
 def project_points(tilt_series: TiltSeries, points_zyx: torch.Tensor) -> torch.Tensor:
@@ -84,7 +84,7 @@ def extract_particle_tilt_series(
         center and DC at the array origin, instead of the patch.
     preprocess : bool
         Preprocess the images with
-        `torch_tilt_series.preprocess_tilt_series_images` before cropping:
+        `torch_cryo_image_models.preprocess_tilt_series_images` before cropping:
         plane subtraction, a bandpass that by default only removes the mean,
         and central-crop normalization.
     **preprocessing_kwargs : Any

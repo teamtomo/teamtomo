@@ -1,7 +1,7 @@
 """Tell the tilt axis from its opposite by the defocus gradient of the tilts."""
 
 import torch
-from torch_tilt_series import TiltSeries, calculate_defocus_gradient
+from torch_cryo_image_models import TiltSeries, calculate_defocus_gradient
 
 
 def resolve_tilt_axis_direction(
@@ -15,7 +15,7 @@ def resolve_tilt_axis_direction(
     of each tilted image is further from focus. This compares the defocus
     gradients measured in the tilt images (e.g. from linear defocus fits,
     `torch_ctf_estimation.models.linear_defocus_gradient_yx`) with those the
-    geometry predicts (`torch_tilt_series.calculate_defocus_gradient`), which
+    geometry predicts (`torch_cryo_image_models.calculate_defocus_gradient`), which
     `a - 180` negates.
 
     Parameters

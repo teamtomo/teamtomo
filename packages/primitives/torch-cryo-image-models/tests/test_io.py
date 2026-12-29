@@ -3,7 +3,7 @@ import pytest
 import torch
 from torch_ctf import CTF
 
-from torch_tilt_series import (
+from torch_cryo_image_models import (
     TiltSeries,
     calculate_defocus_at_points,
     from_warp_xml,

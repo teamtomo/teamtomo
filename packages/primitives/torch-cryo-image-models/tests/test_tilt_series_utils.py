@@ -1,6 +1,6 @@
 import torch
 
-from torch_tilt_series.utils import normalize_on_central_crop, subtract_plane
+from torch_cryo_image_models.utils import normalize_on_central_crop, subtract_plane
 
 
 def test_normalize_on_central_crop():

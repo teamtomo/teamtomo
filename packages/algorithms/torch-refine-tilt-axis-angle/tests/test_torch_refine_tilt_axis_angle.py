@@ -2,7 +2,7 @@ import math
 
 import pytest
 import torch
-from torch_tilt_series import TiltSeries, calculate_defocus_gradient
+from torch_cryo_image_models import TiltSeries, calculate_defocus_gradient
 
 from torch_refine_tilt_axis_angle import (
     refine_tilt_axis_angle,

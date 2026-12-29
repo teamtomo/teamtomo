@@ -10,8 +10,9 @@ import torch
 import torch.nn.functional as F
 from torch_affine_utils import homogenise_coordinates
 from torch_affine_utils.transforms_3d import Rx, Ry, Rz, S, T
-from torch_cryo_image_models import Exposure
 from torch_ctf import CTF
+
+from torch_cryo_image_models.exposure import Exposure
 
 LocalShiftFn = Callable[[torch.Tensor], torch.Tensor]
 
@@ -51,8 +52,8 @@ class TiltSeries:
     Holds alignment parameters, all in Angstroms, plus metadata describing
     where matching raw tilt images live (`image_path`, `image_indices`,
     `pixel_spacing`). It never reads or holds image pixel data itself -
-    see `torch_tilt_series.io.load_tilt_series_images` and
-    `torch_tilt_series.preprocessing` for that. `project_points` maps 3D
+    see `torch_cryo_image_models.io.load_tilt_series_images` and
+    `torch_cryo_image_models.preprocessing` for that. `project_points` maps 3D
     points (Angstroms) to 2D detector positions (Angstroms); converting
     to/from pixel coordinates happens in `torch_reconstruct_tomogram`.
 
@@ -303,7 +304,7 @@ class TiltSeries:
         if self._pixel_spacing is None:
             raise ValueError(
                 "pixel_spacing is not set -> construct the TiltSeries via a "
-                "torch_tilt_series loader (e.g. from_aretomo_output, "
+                "torch_cryo_image_models loader (e.g. from_aretomo_output, "
                 "from_etomo_directory), or set it yourself."
             )
         return self._pixel_spacing
@@ -494,7 +495,7 @@ class TiltSeries:
         `local_shifts` and `sample2scope`. z = 0 is the plane through the tilt
         axis and the tomogram centre; +z points towards the electron source, so
         the defocus of a point is `defocus - 1e-4 * z` micrometres (see
-        `torch_tilt_series.ctf`).
+        `torch_cryo_image_models.ctf`).
 
         Parameters
         ----------
