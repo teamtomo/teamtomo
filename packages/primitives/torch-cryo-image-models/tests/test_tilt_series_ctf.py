@@ -349,6 +349,31 @@ def test_ctf_from_exposures_follows_the_geometry():
     torch.testing.assert_close(ts.ctf.defocus_um, ts.ctf_from_exposures().defocus_um)
 
 
+def test_fixed_ctf_keeps_the_defocus_when_the_centre_leaves_the_specimen():
+    """Moving the reconstruction centre in z moves the plane a CTF from the
+    exposures refers to, unless the CTF is fixed first."""
+    ts = TiltSeries(
+        torch.tensor([0.0, 60.0]),
+        torch.tensor(85.0),
+        torch.zeros(2, 2),
+        exposures=_exposures([3.0, 3.2]),
+    )
+    fixed = ts.copy()
+    fixed.ctf = fixed.ctf_from_exposures()
+    centre = torch.zeros(1, 3)
+    before = calculate_defocus_at_points(ts, centre)
+
+    moved_centre = torch.tensor([[1000.0, 0.0, 0.0]])  # the same physical point
+    for series in (ts, fixed):
+        series.stage2tomo = series.stage2tomo.clone()
+        series.stage2tomo[0, 3] = 1000.0
+    torch.testing.assert_close(calculate_defocus_at_points(fixed, moved_centre), before)
+    change = calculate_defocus_at_points(ts, moved_centre) - before
+    torch.testing.assert_close(
+        change.abs(), torch.tensor([[0.1, 0.2]]), atol=1e-4, rtol=0
+    )
+
+
 def _count_builds(monkeypatch):
     calls = []
     build = TiltSeries.ctf_from_exposures

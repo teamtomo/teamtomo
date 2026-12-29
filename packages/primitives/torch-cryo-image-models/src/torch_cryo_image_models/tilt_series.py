@@ -182,7 +182,9 @@ class TiltSeries:
         follows changes to the geometry; setting `ctf` to None returns to that.
         The result is reused until a geometry tensor, the device or an
         exposure's CTF changes (in place or replaced); it is rebuilt on every
-        read while `local_shifts` is set or gradients flow through it.
+        read while `local_shifts` is set or gradients flow through it. A CTF
+        built this way takes the specimen to lie at tomogram z = 0, so a z
+        translation in `stage2tomo` changes it; see `ctf_from_exposures`.
     exposures : Sequence[torch_cryo_image_models.Exposure] | None
         The exposure of each tilt, in the order of `tilt_angles`, usually
         without frames. Shared, not copied, by `copy`, and left where they are
@@ -590,6 +592,10 @@ class TiltSeries:
         microscope z = 0: `defocus_um + 1e-4 * z`, the inverse of the defocus of
         a point in `calculate_defocus_at_points`. The other fields are stacked
         as they are.
+
+        The specimen is taken to lie at tomogram z = 0. To move the
+        reconstruction centre off the specimen in z, fix the CTF first with
+        `ts.ctf = ts.ctf_from_exposures()`.
 
         Returns
         -------
