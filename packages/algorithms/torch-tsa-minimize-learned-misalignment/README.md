@@ -65,6 +65,19 @@ Deviations from upstream:
 - **Recentring:** solved exactly in the series' projection geometry.
 - **Scope:** spline and volume-warp modes are not ported.
 
+## Speed and memory
+
+The defaults follow upstream. These options of `minimize_learned_misalignment`
+trade a little of that for speed, except `chunk_size`, which changes neither the
+loss nor the gradient:
+
+- `sample_mask`, `min_sample_fraction`: skip patches with too little sample in
+  them, given a map of where the sample is (e.g. a segmentation).
+- `precision_kept`: before each optimisation, keep only the patches holding this
+  fraction of the total precision.
+- `lbfgs_options`, `anchoring_tilts_per_round`: fewer loss evaluations.
+- `chunk_size`: patches per forward and backward pass.
+
 ## Known limitation: steep tilts
 
 The steepest tilts are only weakly constrained by the score, so where they end

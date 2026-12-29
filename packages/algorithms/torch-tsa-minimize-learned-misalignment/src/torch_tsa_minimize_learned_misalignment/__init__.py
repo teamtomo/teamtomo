@@ -19,6 +19,7 @@ from torch_tsa_minimize_learned_misalignment._geometry import (
     MovementGrid,
     alignment_error,
     patch_positions,
+    patch_sample_fractions,
 )
 from torch_tsa_minimize_learned_misalignment._images import (
     crop_for_downsampling,
@@ -29,6 +30,8 @@ from torch_tsa_minimize_learned_misalignment._objective import (
     ScoringProblem,
     evaluate,
     patch_scores,
+    prune_patches,
+    select_sample_patches,
 )
 from torch_tsa_minimize_learned_misalignment._optimize import (
     optimize_global,
@@ -56,7 +59,10 @@ __all__ = [
     "optimize_global",
     "optimize_movement_grid",
     "patch_positions",
+    "patch_sample_fractions",
     "patch_scores",
     "preprocess_images",
+    "prune_patches",
     "run_anchoring",
+    "select_sample_patches",
 ]
