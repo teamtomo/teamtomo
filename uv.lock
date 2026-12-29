@@ -42,7 +42,7 @@ members = [
     "torch-image-interpolation",
     "torch-local-resolution",
     "torch-motion-correction",
-    "torch-noise2noise-denoising",
+    "torch-noise2noise",
     "torch-reconstruct-tomogram",
     "torch-refine-tilt-axis-angle",
     "torch-scattering",
@@ -4179,7 +4179,7 @@ dependencies = [
     { name = "torch-image-interpolation" },
     { name = "torch-local-resolution" },
     { name = "torch-motion-correction" },
-    { name = "torch-noise2noise-denoising" },
+    { name = "torch-noise2noise" },
     { name = "torch-reconstruct-tomogram" },
     { name = "torch-refine-tilt-axis-angle" },
     { name = "torch-scattering" },
@@ -4269,7 +4269,7 @@ requires-dist = [
     { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
     { name = "torch-local-resolution", editable = "packages/algorithms/torch-local-resolution" },
     { name = "torch-motion-correction", editable = "packages/algorithms/torch-motion-correction" },
-    { name = "torch-noise2noise-denoising", editable = "packages/algorithms/torch-noise2noise-denoising" },
+    { name = "torch-noise2noise", editable = "packages/algorithms/torch-noise2noise" },
     { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
     { name = "torch-refine-tilt-axis-angle", editable = "packages/algorithms/torch-refine-tilt-axis-angle" },
     { name = "torch-scattering", editable = "packages/primitives/torch-scattering" },
@@ -5823,8 +5823,8 @@ test = [
 ]
 
 [[package]]
-name = "torch-noise2noise-denoising"
-source = { editable = "packages/algorithms/torch-noise2noise-denoising" }
+name = "torch-noise2noise"
+source = { editable = "packages/algorithms/torch-noise2noise" }
 dependencies = [
     { name = "pydantic" },
     { name = "teamtomo-basemodel" },

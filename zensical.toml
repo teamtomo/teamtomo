@@ -139,10 +139,10 @@ nav = [
       { "Overview" = "algorithms/torch-motion-correction/index.md" },
       { "API reference" = "algorithms/torch-motion-correction/api.md" },
     ] },
-    { "torch-noise2noise-denoising" = [
-      { "Overview" = "algorithms/torch-noise2noise-denoising/index.md" },
-      { "API reference" = "algorithms/torch-noise2noise-denoising/api.md" },
-      { "Examples" = [{ "Denoise a simulated tomogram with Noise2Noise" = "algorithms/torch-noise2noise-denoising/examples/denoise_tomogram.md" }] },
+    { "torch-noise2noise" = [
+      { "Overview" = "algorithms/torch-noise2noise/index.md" },
+      { "API reference" = "algorithms/torch-noise2noise/api.md" },
+      { "Examples" = [{ "Denoise a simulated tomogram with Noise2Noise" = "algorithms/torch-noise2noise/examples/denoise_tomogram.md" }] },
     ] },
     { "torch-reconstruct-tomogram" = [
       { "Overview" = "algorithms/torch-reconstruct-tomogram/index.md" },

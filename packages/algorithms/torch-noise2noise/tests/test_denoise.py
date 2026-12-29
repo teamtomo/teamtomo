@@ -2,14 +2,14 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from torch_noise2noise_denoising import (
+from torch_noise2noise import (
     Noise2NoiseConfig,
     Noise2NoiseModel,
     UNet,
     denoise_image_2d,
     denoise_volume_3d,
 )
-from torch_noise2noise_denoising.denoise import _reflect_pad
+from torch_noise2noise.denoise import _reflect_pad
 
 
 def _model(ndim, identity=False):

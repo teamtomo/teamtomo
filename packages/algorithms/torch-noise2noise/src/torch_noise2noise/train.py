@@ -8,16 +8,16 @@ from typing import Literal, cast
 import torch
 import torch.nn.functional as F
 
-from torch_noise2noise_denoising._sampling import (
+from torch_noise2noise._sampling import (
     _as_image_list,
     _joint_mean_std,
     _Region,
     _sample_patch_pairs,
     _split_regions,
 )
-from torch_noise2noise_denoising.config import Noise2NoiseConfig
-from torch_noise2noise_denoising.model import Noise2NoiseModel
-from torch_noise2noise_denoising.unet import UNet, _move_unet, _run_unet
+from torch_noise2noise.config import Noise2NoiseConfig
+from torch_noise2noise.model import Noise2NoiseModel
+from torch_noise2noise.unet import UNet, _move_unet, _run_unet
 
 TrainingCallback = Callable[[int, float, float | None], None]
 
