@@ -43,6 +43,7 @@ dependencies = [
     "torch-structure-manipulation",
     "ttts-refine-particle-poses",
     "ttts-particle-averaging",
+    "ttts-reference-based-tilt-series-alignment",
     "ttts-template-matching",
     "torch-tsa-fit-to-tracks",
     "torch-tsa-fiducial-tracking",
@@ -101,6 +102,7 @@ torch-calculate-electrostatic-potential = { workspace = true }
 torch-structure-manipulation = { workspace = true }
 ttts-refine-particle-poses = { workspace = true }
 ttts-particle-averaging = { workspace = true }
+ttts-reference-based-tilt-series-alignment = { workspace = true }
 ttts-template-matching = { workspace = true }
 torch-tsa-fit-to-tracks = { workspace = true }
 torch-tsa-fiducial-tracking = { workspace = true }

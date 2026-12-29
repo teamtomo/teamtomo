@@ -25,6 +25,7 @@ from torch_cryo_image_models.io import (
     from_warp_xml,
     load_tilt_series_images,
 )
+from torch_cryo_image_models.movement_grid import MovementGrid
 from torch_cryo_image_models.particle_images import (
     ParticleImages,
     calculate_transfer_function,
@@ -53,6 +54,7 @@ TiltSeries.from_warp_xml = classmethod(  # type: ignore[attr-defined]
 
 __all__ = [
     "Exposure",
+    "MovementGrid",
     "ParticleImages",
     "TiltSeries",
     "apply_gain",

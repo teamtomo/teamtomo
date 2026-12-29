@@ -120,30 +120,6 @@ def test_patch_positions_match_missalignment_grid():
     assert patch_positions((500.0, 2000.0, 2000.0), 10.0, 96, 0.1)[:, 0].eq(0).all()
 
 
-def test_movement_grid_constant_nodes_shift_uniformly_and_is_differentiable():
-    n_tilts, image_shape = 4, (3000.0, 4000.0)
-    g = torch.Generator().manual_seed(1)
-    per_tilt = torch.randn(n_tilts, 2, generator=g) * 20  # (x, y) per tilt
-    leaf = per_tilt[..., None, None].expand(n_tilts, 2, 3, 3).clone()
-    leaf.requires_grad_(True)
-    points = (torch.rand(50, n_tilts, 2, generator=g) - 0.5) * torch.tensor(image_shape)
-    shifts = MovementGrid(leaf, image_shape)(points)
-    # the movement is subtracted, and shifts are (y, x)
-    expected = (-per_tilt.flip(-1)).expand(50, n_tilts, 2)
-    torch.testing.assert_close(shifts, expected, atol=1e-4, rtol=1e-5)
-    shifts.sum().backward()
-    assert leaf.grad is not None and leaf.grad.abs().sum() > 0
-
-
-def test_movement_grid_passes_through_nodes():
-    nodes = torch.randn(1, 2, 3, 3)
-    grid = MovementGrid(nodes, (300.0, 300.0))
-    at_nodes = torch.tensor([[[-150.0, -150.0]], [[0.0, 150.0]]])  # (y, x)
-    shifts = grid(at_nodes)
-    torch.testing.assert_close(shifts[0, 0], -nodes[0, :, 0, 0].flip(-1))
-    torch.testing.assert_close(shifts[1, 0], -nodes[0, :, 1, 2].flip(-1))
-
-
 def test_recentre_pins_zero_tilt_and_is_a_3d_shift():
     ts = make_tilt_series()
     before = ts.sample_translations.clone()

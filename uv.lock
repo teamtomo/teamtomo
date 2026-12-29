@@ -64,6 +64,7 @@ members = [
     "ttts-level-sample",
     "ttts-particle-averaging",
     "ttts-pick-from-segmentation",
+    "ttts-reference-based-tilt-series-alignment",
     "ttts-refine-particle-poses",
     "ttts-template-matching",
 ]
@@ -4199,6 +4200,7 @@ dependencies = [
     { name = "ttts-level-sample" },
     { name = "ttts-particle-averaging" },
     { name = "ttts-pick-from-segmentation" },
+    { name = "ttts-reference-based-tilt-series-alignment" },
     { name = "ttts-refine-particle-poses" },
     { name = "ttts-template-matching" },
 ]
@@ -4288,6 +4290,7 @@ requires-dist = [
     { name = "ttts-level-sample", editable = "packages/algorithms/ttts-level-sample" },
     { name = "ttts-particle-averaging", editable = "packages/algorithms/ttts-particle-averaging" },
     { name = "ttts-pick-from-segmentation", editable = "packages/algorithms/ttts-pick-from-segmentation" },
+    { name = "ttts-reference-based-tilt-series-alignment", editable = "packages/algorithms/ttts-reference-based-tilt-series-alignment" },
     { name = "ttts-refine-particle-poses", editable = "packages/algorithms/ttts-refine-particle-poses" },
     { name = "ttts-template-matching", editable = "packages/algorithms/ttts-template-matching" },
 ]
@@ -6860,7 +6863,6 @@ dependencies = [
     { name = "numpy" },
     { name = "torch" },
     { name = "torch-cryo-image-models" },
-    { name = "torch-cubic-spline-grids" },
     { name = "torch-estimate-tomogram-misalignment" },
     { name = "torch-fourier-filter" },
     { name = "torch-reconstruct-tomogram" },
@@ -6888,7 +6890,6 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.3" },
     { name = "torch" },
     { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
-    { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
     { name = "torch-estimate-tomogram-misalignment", editable = "packages/algorithms/torch-estimate-tomogram-misalignment" },
     { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
     { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
@@ -7246,6 +7247,56 @@ test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-segment-tomogram", editable = "packages/algorithms/torch-segment-tomogram" },
+]
+
+[[package]]
+name = "ttts-reference-based-tilt-series-alignment"
+source = { editable = "packages/algorithms/ttts-reference-based-tilt-series-alignment" }
+dependencies = [
+    { name = "torch" },
+    { name = "torch-cryo-image-models" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-ctf" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-ctf" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
 ]
 
 [[package]]
