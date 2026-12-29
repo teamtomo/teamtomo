@@ -189,6 +189,10 @@ nav = [
       { "Overview" = "algorithms/ttts-level-sample/index.md" },
       { "API reference" = "algorithms/ttts-level-sample/api.md" },
     ] },
+    { "ttts-pick-from-segmentation" = [
+      { "Overview" = "algorithms/ttts-pick-from-segmentation/index.md" },
+      { "API reference" = "algorithms/ttts-pick-from-segmentation/api.md" },
+    ] },
   ] },
   { "I/O" = [
     "io/index.md",

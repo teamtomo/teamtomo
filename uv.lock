@@ -61,6 +61,7 @@ members = [
     "torch-tsa-minimize-learned-misalignment",
     "torch-tsa-projection-matching",
     "ttts-level-sample",
+    "ttts-pick-from-segmentation",
 ]
 overrides = [{ name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" }]
 
@@ -4196,6 +4197,7 @@ dependencies = [
     { name = "torch-tsa-minimize-learned-misalignment" },
     { name = "torch-tsa-projection-matching" },
     { name = "ttts-level-sample" },
+    { name = "ttts-pick-from-segmentation" },
 ]
 
 [package.dev-dependencies]
@@ -4285,6 +4287,7 @@ requires-dist = [
     { name = "torch-tsa-minimize-learned-misalignment", editable = "packages/algorithms/torch-tsa-minimize-learned-misalignment" },
     { name = "torch-tsa-projection-matching", editable = "packages/algorithms/torch-tsa-projection-matching" },
     { name = "ttts-level-sample", editable = "packages/algorithms/ttts-level-sample" },
+    { name = "ttts-pick-from-segmentation", editable = "packages/algorithms/ttts-pick-from-segmentation" },
 ]
 
 [package.metadata.requires-dev]
@@ -7066,6 +7069,64 @@ dev = [
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+]
+
+[[package]]
+name = "ttts-pick-from-segmentation"
+source = { editable = "packages/algorithms/ttts-pick-from-segmentation" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "scipy" },
+    { name = "torch" },
+    { name = "torch-find-peaks" },
+    { name = "torch-tilt-series" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-segment-tomogram" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-segment-tomogram" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "scipy" },
+    { name = "torch" },
+    { name = "torch-find-peaks", editable = "packages/primitives/torch-find-peaks" },
+    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-segment-tomogram", editable = "packages/algorithms/torch-segment-tomogram" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-segment-tomogram", editable = "packages/algorithms/torch-segment-tomogram" },
 ]
 
 [[package]]
