@@ -19,6 +19,9 @@ with 8, 16, 32, 64, 64 and 64 filters (the first with stride 1, the others
 stride 2, all with padding 1), global average pooling, ``Linear(64, 16) ->
 LayerNorm -> SiLU``, then a bias-free linear score head and a linear
 log-precision head. Normalisation epsilons are torch's defaults (1e-5).
+
+On GPUs the blocks run on fused Mojo kernels (`_fused.py`) if the weights are
+frozen and the patches are ``96^3``; the torch code here serves everything else.
 """
 
 from __future__ import annotations
@@ -26,6 +29,8 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as F
 from torch import nn
+
+from torch_estimate_tomogram_misalignment._fused import fused_blocks, use_fused_blocks
 
 FILTERS = (8, 16, 32, 64, 64, 64)
 STRIDES = (1, 2, 2, 2, 2, 2)
@@ -127,8 +132,11 @@ class MisalignmentScorer(nn.Module):
         log_precision: torch.Tensor
             ``(N,)`` log precision (confidence) of each score.
         """
-        for block in self.blocks:
-            x = block(x)
-        x = x.mean(dim=(-3, -2, -1))
+        if use_fused_blocks(x, self.blocks):
+            x = fused_blocks(x, self.blocks)
+        else:
+            for block in self.blocks:
+                x = block(x)
+            x = x.mean(dim=(-3, -2, -1))
         x = F.silu(self.fc_norm(self.fc(x)))
         return self.score_head(x)[:, 0], self.log_precision_head(x)[:, 0]
