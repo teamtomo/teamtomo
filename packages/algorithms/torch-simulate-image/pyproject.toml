@@ -42,6 +42,8 @@ dependencies = [
     "torch-ctf>=0.7.0",
     "torch-fourier-filter>=0.7.0",
     "torch-grid-utils>=0.7.0",
+    "torch-image-interpolation>=0.7.0",
+    "torch-scattering>=0.7.0",
     "torch-transform-image>=0.7.0",
 ]
 
@@ -51,6 +53,7 @@ torch-affine-utils = { workspace = true }
 torch-ctf = { workspace = true }
 torch-fourier-filter = { workspace = true }
 torch-grid-utils = { workspace = true }
+torch-image-interpolation = { workspace = true }
 torch-scattering = { workspace = true }
 torch-calculate-electrostatic-potential = { workspace = true }
 torch-ctf-estimation = { workspace = true }
@@ -73,7 +76,6 @@ repository = "https://github.com/teamtomo/teamtomo"
 test = [
     "pytest",
     "pytest-cov",
-    "torch-scattering",
     "torch-calculate-electrostatic-potential",
 ]
 examples = [

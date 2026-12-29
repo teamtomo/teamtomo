@@ -27,8 +27,13 @@ pip install torch-cryo-image-models[io]
 
 ## Exposures and detector corrections
 
-- `Exposure`: `(t, h, w)` frames with their pixel spacing, dose per frame (one value
-  or one per frame), pre-exposure and voltage.
+- `Exposure`: the pixel spacing, dose per frame (one value or one per frame),
+  pre-exposure and voltage of one exposure, with its `(t, h, w)` frames or, when
+  they aren't loaded, just their number (`n_frames`) and the movie file
+  (`frames_path`, never read by this package), and optionally their CTF (a
+  `torch_ctf.CTF` at the image centre) and motion (`frame_shifts` per frame and a
+  `local_shifts_2d` model), the counterparts of a `TiltSeries`' CTF and alignment.
+  `frame_positions` places points of the aligned exposure on every frame.
 - `orient_reference`: orient a gain or dark reference onto the frames.
 - `orientation_from_motioncor`: the orientation for MotionCor2's `-RotGain` /
   `-FlipGain` and RELION's `--gain_rot` / `--gain_flip`.
@@ -117,8 +122,46 @@ package loads and preprocesses the raw tilt images it describes:
   background plane subtraction, a bandpass filter (mirror-padded and soft-masked
   to suppress edge artifacts), and central-crop normalization
 
+* per-tilt CTF parameters (`ts.ctf`, a [`torch_ctf.CTF`](../torch-ctf), loaded by
+  `from_warp_xml`), the defocus of 3D points in every tilt
+  (`calculate_defocus_at_points`) and 2D CTFs for the subtilts of 3D points
+  (`calculate_ctf_at_points`, via [`torch-ctf`](../torch-ctf))
+
 All 3D/2D positions are in `zyx`/`yx` coordinates, in Angstroms, relative to the
 tomogram/detector center. Translations are stored in Angstroms as `(y, x)`.
+
+### CTF
+
+```python
+from torch_cryo_image_models import (
+    calculate_ctf_at_points,
+    calculate_defocus_at_points,
+    from_warp_xml,
+)
+
+ts = from_warp_xml("TS_01.xml")  # ts.ctf.defocus_um, ts.ctf.astigmatism_um, ... per tilt
+defocus = calculate_defocus_at_points(ts, points_zyx)  # (n_points, n_tilts), micrometres
+ctf = calculate_ctf_at_points(ts, points_zyx, image_shape=(64, 64), pixel_spacing=6.0)
+# (n_points, n_tilts, 64, 33): rfft layout, DC at [0, 0]
+```
+
+Defocus and astigmatism are in micrometres (underfocus positive); astigmatism is
+`(defocus_u - defocus_v) / 2`, its angle in degrees from x towards +y (rows), phase
+shift in degrees. `ts.ctf.defocus_um[t]` is the defocus at microscope z = 0 (the plane
+through the tilt axis and the tomogram centre); a point at height z Angstroms, +z
+towards the electron source, has defocus `ts.ctf.defocus_um[t] - 1e-4 * z`. The CTF
+uses torch-ctf's sign: `-amplitude_contrast` at zero frequency, the negative of
+RELION's. Dose weighting and higher-order aberrations are not included. See
+[docs/ctf_conventions.md](docs/ctf_conventions.md).
+
+A tilt series can also be built from the CTFs fitted to its exposures, each at its
+image centre. Passing `exposures` (one `Exposure` per tilt, usually without frames) and
+no `ctf` fills `ts.ctf` from them: an exposure's defocus becomes the defocus at
+microscope z = 0 by adding `1e-4 * z`, with z the height of the point of the
+tomogram's central plane at that tilt's image centre (`ts.image_centre_points()`).
+Those points then have exactly the fitted defocus in `calculate_defocus_at_points`.
+
+### Reconstruction
 
 Subtilt/subvolume extraction and full volume reconstruction live in
 [`torch-reconstruct-tomogram`](../../algorithms/torch-reconstruct-tomogram/README.md).

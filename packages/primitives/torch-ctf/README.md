@@ -76,6 +76,44 @@ Also changed in 0.7.0:
   `kx = 0` column Hermitian, as intended. It reads the frequency grid as
   `[ky, kx]`; before, it read it the wrong way round and changed nothing.
 
+## CTF parameters
+
+`CTF` holds the CTF parameters of an image, or of a stack of images such as a
+tilt series, as tensors: a scalar for one image or one value per image. Scalars
+are shared by all images. CTF estimation returns one.
+
+```python
+import torch
+from torch_ctf import CTF, calculate_ctf_2d
+
+ctf = CTF(
+    defocus_um=torch.tensor([2.0, 2.1, 2.2]),  # one value per tilt
+    voltage_kev=torch.tensor(300.0),
+    spherical_aberration_mm=torch.tensor(2.7),
+    amplitude_contrast_fraction=torch.tensor(0.07),
+    phase_shift_degrees=torch.tensor(0.0),
+)
+ctfs = calculate_ctf_2d(
+    defocus=ctf.defocus_um,
+    astigmatism=ctf.astigmatism_um,
+    astigmatism_angle=ctf.astigmatism_angle_degrees,
+    voltage=ctf.voltage_kev,
+    spherical_aberration=ctf.spherical_aberration_mm,
+    amplitude_contrast=ctf.amplitude_contrast_fraction,
+    phase_shift=ctf.phase_shift_degrees,
+    pixel_size=2.0,
+    image_shape=(64, 64),
+    rfft=True,
+    fftshift=False,
+)  # (3, 64, 33)
+```
+
+## Unreleased
+
+- `CTF`, a dataclass of CTF parameters with astigmatism, is new. It replaces the
+  `CTF` model of `torch-ctf-estimation`, so that estimation results and the
+  packages that use them share one type.
+
 ## Development
 
 torch-ctf is developed in the [TeamTomo monorepo](https://github.com/teamtomo/teamtomo);

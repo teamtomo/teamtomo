@@ -2,6 +2,11 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
+from torch_cryo_image_models.ctf import (
+    calculate_ctf_at_points,
+    calculate_defocus_at_points,
+    calculate_defocus_gradient,
+)
 from torch_cryo_image_models.detector import (
     apply_gain,
     correct_defects,
@@ -42,6 +47,9 @@ __all__ = [
     "Exposure",
     "TiltSeries",
     "apply_gain",
+    "calculate_ctf_at_points",
+    "calculate_defocus_at_points",
+    "calculate_defocus_gradient",
     "correct_defects",
     "find_hot_pixels",
     "find_reference_orientation",

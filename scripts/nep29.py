@@ -236,11 +236,15 @@ def rewrite_workflow(text: str, floors: Floors) -> tuple[str, list[str], list[st
     changes: list[str] = []
     floor = floors.python[1]
 
+    # A version below the floor becomes the floor, so a matrix of only the lowest
+    # and highest Python keeps testing the lowest.
     def filter_matrix(m: re.Match[str]) -> str:
         items = re.findall(r'"(3\.\d+)"', m[1])
-        kept = [v for v in items if _minor(v) >= floor]
-        if kept == items:
+        if all(_minor(v) >= floor for v in items):
             return m[0]
+        kept = [
+            f"3.{minor}" for minor in sorted({max(_minor(v), floor) for v in items})
+        ]
         changes.append(f"matrix {items} -> {kept}")
         return m[0].replace(m[1], ", ".join(f'"{v}"' for v in kept))
 

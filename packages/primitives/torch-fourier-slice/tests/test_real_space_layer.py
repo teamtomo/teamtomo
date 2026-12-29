@@ -136,6 +136,29 @@ def test_gridding_correction_is_separable_and_unit_at_the_origin():
     )
 
 
+@pytest.mark.parametrize(("sidelength", "crop"), [(16, 8), (18, 9), (16, 16)])
+def test_gridding_correction_crop_is_the_central_crop(sidelength, crop):
+    """`crop` keeps the box centre at crop // 2, as a centred crop does."""
+    lo = sidelength // 2 - crop // 2
+    region = slice(lo, lo + crop)
+    full = gridding_correction(sidelength, "linear")
+    cropped = gridding_correction(sidelength, "linear", crop=crop)
+    torch.testing.assert_close(cropped, full[region, region, region])
+    assert cropped[crop // 2, crop // 2, crop // 2].item() == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("crop", [0, 17])
+def test_gridding_correction_rejects_crop_outside_the_box(crop):
+    with pytest.raises(ValueError, match="crop"):
+        gridding_correction(16, "linear", crop=crop)
+
+
+@pytest.mark.parametrize("ndim", [0, 1, 4])
+def test_gridding_correction_rejects_unsupported_ndim(ndim):
+    with pytest.raises(ValueError, match="ndim"):
+        gridding_correction(16, "linear", ndim=ndim)
+
+
 def test_gridding_correction_rejects_unknown_interpolation():
     with pytest.raises(ValueError, match="interpolation"):
         gridding_correction(8, "nope")

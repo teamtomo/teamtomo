@@ -193,6 +193,38 @@ def test_fourier_rescale_2d_target_shape(circle):
     assert new_spacing[1] == pytest.approx(2.0)
 
 
+@pytest.mark.parametrize("factor", [2, 3])
+@pytest.mark.parametrize(
+    "source_shape", [(8, 8), (7, 7), (8, 7), (7, 8), (6, 6, 6), (5, 5, 5), (5, 6, 6)]
+)
+def test_upscaling_by_an_integer_keeps_the_samples(source_shape, factor):
+    """Padding interpolates: the image's own samples, Nyquist frequency included,
+    are every factor-th one of the upscaled image, and mirroring one axis about
+    its centre before upscaling mirrors the result. The image's samples hold
+    however the Nyquist frequency is shared out; the samples in between need it
+    split evenly between its positive and negative frequency."""
+    torch.manual_seed(0)
+    image = torch.randn(2, *source_shape, dtype=torch.float64)
+    rescale = fourier_rescale_2d if len(source_shape) == 2 else fourier_rescale_3d
+    target_shape = tuple(factor * n for n in source_shape)
+    rescaled, _ = rescale(image, target_shape=target_shape)
+    # the centre [n // 2] stays at the centre
+    samples = [
+        slice(factor * n // 2 - factor * (n // 2), None, factor) for n in source_shape
+    ]
+    torch.testing.assert_close(rescaled[(..., *samples)], image)
+
+    for dim in range(-len(source_shape), 0):
+        mirrored, _ = rescale(_mirror(image, dim), target_shape=target_shape)
+        torch.testing.assert_close(mirrored, _mirror(rescaled, dim))
+
+
+def _mirror(image: torch.Tensor, dim: int) -> torch.Tensor:
+    """Mirror ``image`` along ``dim`` about its centre, index ``n // 2``."""
+    shift = 1 - image.shape[dim] % 2
+    return torch.roll(torch.flip(image, (dim,)), shift, dim)
+
+
 def test_fourier_rescale_3d_target_shape(sphere):
     # Test upscaling with target_shape
     rescaled, new_spacing = fourier_rescale_3d(image=sphere, target_shape=(56, 56, 56))
@@ -260,6 +292,16 @@ def test_providing_target_spacing_and_shape_2d():
     with pytest.raises(ValueError, match="Either target_spacing or target_shape"):
         fourier_rescale_2d(image=image, source_spacing=1)
 
+    # Test that a spacing with the wrong number of entries raises an error
+    with pytest.raises(ValueError, match="spacing must have 2 entries"):
+        fourier_rescale_2d(
+            image=image, source_spacing=(1.0, 1.0, 1.0), target_shape=(56, 56)
+        )
+    with pytest.raises(ValueError, match="spacing must have 2 entries"):
+        fourier_rescale_2d(
+            image=image, source_spacing=(1.0, 1.0, 1.0), target_spacing=(1.0, 1.0, 1.0)
+        )
+
 
 def test_providing_target_spacing_and_shape_3d():
     # Test that specifying both target_shape and target_spacing raises an error
@@ -281,6 +323,16 @@ def test_providing_target_spacing_and_shape_3d():
     # Test that specifying neither raises an error
     with pytest.raises(ValueError, match="Either target_spacing or target_shape"):
         fourier_rescale_3d(image=image, source_spacing=1)
+
+    # Test that a spacing with the wrong number of entries raises an error
+    with pytest.raises(ValueError, match="spacing must have 3 entries"):
+        fourier_rescale_3d(
+            image=image, source_spacing=(1.0, 1.0), target_shape=(56, 56, 56)
+        )
+    with pytest.raises(ValueError, match="spacing must have 3 entries"):
+        fourier_rescale_3d(
+            image=image, source_spacing=(1.0, 1.0), target_spacing=(1.0, 1.0)
+        )
 
 
 def test_preserve_mean_with_target_shape_2d(circle):
@@ -353,6 +405,14 @@ def test_fourier_rescale_rfft_2d_with_even_odd_arrays(source_shape, target_shape
     )
     torch.testing.assert_close(unshifted, torch.fft.ifftshift(dft_rescaled, dim=(-2,)))
 
+    # It is the rfft of a real image, so a round trip through one keeps it; in
+    # double precision, as float32 rounding of the large DC term is near 1e-3
+    exact = unshifted.to(torch.complex128)
+    real = torch.fft.irfftn(exact, s=target_shape, dim=(-2, -1))
+    torch.testing.assert_close(
+        exact, torch.fft.rfftn(real, dim=(-2, -1)), rtol=0, atol=1e-6
+    )
+
 
 @pytest.mark.parametrize(
     "source_shape,target_shape",
@@ -409,6 +469,14 @@ def test_fourier_rescale_rfft_3d_with_even_odd_arrays(source_shape, target_shape
         unshifted, torch.fft.ifftshift(dft_rescaled, dim=(-3, -2))
     )
 
+    # It is the rfft of a real image, so a round trip through one keeps it; in
+    # double precision, as float32 rounding of the large DC term is near 1e-3
+    exact = unshifted.to(torch.complex128)
+    real = torch.fft.irfftn(exact, s=target_shape, dim=(-3, -2, -1))
+    torch.testing.assert_close(
+        exact, torch.fft.rfftn(real, dim=(-3, -2, -1)), rtol=0, atol=1e-6
+    )
+
 
 def _integer_frequencies(n: int, size: int, is_rfft: bool, fftshifted: bool):
     """Integer frequency of each DFT index along one dimension of real length n."""
@@ -423,7 +491,9 @@ def _integer_frequencies(n: int, size: int, is_rfft: bool, fftshifted: bool):
 def test_fourier_rescale_dimension_keeps_each_frequency(is_rfft, fftshifted):
     """Every output index holds the input's value at the same frequency, or zero
     where the input has no such frequency, for all lengths and parities, along a
-    middle dimension of a batch."""
+    middle dimension of a batch. Padding an even length splits its Nyquist value,
+    which then becomes two frequencies: half at each in a full dimension, half at
+    the positive one in an rfft dimension."""
     for n in range(1, 10):
         for target in range(1, 10):
             size = n // 2 + 1 if is_rfft else n
@@ -442,7 +512,11 @@ def test_fourier_rescale_dimension_keeps_each_frequency(is_rfft, fftshifted):
             for j, f in enumerate(
                 _integer_frequencies(target, target_size, is_rfft, fftshifted).tolist()
             ):
-                if f in source:
+                if target > n and n % 2 == 0 and abs(2 * f) == n:
+                    # an even length stores Nyquist once: at +n/2 in an rfft
+                    nyquist = n // 2 if is_rfft else -(n // 2)
+                    expected[:, j] = dft[:, source.index(nyquist)] / 2
+                elif f in source:
                     expected[:, j] = dft[:, source.index(f)]
             torch.testing.assert_close(
                 rescaled, expected, msg=f"source {n}, target {target}"

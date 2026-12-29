@@ -41,6 +41,7 @@ nav = [
     ] },
     { "torch-cryo-image-models" = [
       { "Overview" = "primitives/torch-cryo-image-models/index.md" },
+      { "CTF conventions in torch-cryo-image-models" = "primitives/torch-cryo-image-models/ctf_conventions.md" },
       { "API reference" = "primitives/torch-cryo-image-models/api.md" },
       { "Examples" = [{ "Load a tilt series from AreTomo output" = "primitives/torch-cryo-image-models/examples/load_from_aretomo.md" }] },
     ] },

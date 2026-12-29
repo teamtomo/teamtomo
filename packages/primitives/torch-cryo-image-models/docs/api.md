@@ -1,9 +1,9 @@
 # API reference
 
-Everything below is importable from `torch_cryo_image_models` directly. The loaders are
-also available as class methods, `TiltSeries.from_aretomo_output(...)`,
-`TiltSeries.from_etomo_directory(...)` and `TiltSeries.from_warp_xml(...)`. They need the optional IO dependencies:
-`pip install torch-cryo-image-models[io]`.
+Everything below is importable from `torch_cryo_image_models` directly. The loaders
+are also available as class methods, `TiltSeries.from_aretomo_output(...)`,
+`TiltSeries.from_etomo_directory(...)` and `TiltSeries.from_warp_xml(...)`. They need
+the optional IO dependencies: `pip install torch-cryo-image-models[io]`.
 
 ## Exposures
 
@@ -79,6 +79,25 @@ also available as class methods, `TiltSeries.from_aretomo_output(...)`,
 ## Tilt series
 
 ::: torch_cryo_image_models.tilt_series.TiltSeries
+    options:
+      show_root_heading: true
+      heading_level: 3
+
+## CTF
+
+The conventions are in [CTF conventions](ctf_conventions.md).
+
+::: torch_cryo_image_models.ctf.calculate_defocus_at_points
+    options:
+      show_root_heading: true
+      heading_level: 3
+
+::: torch_cryo_image_models.ctf.calculate_defocus_gradient
+    options:
+      show_root_heading: true
+      heading_level: 3
+
+::: torch_cryo_image_models.ctf.calculate_ctf_at_points
     options:
       show_root_heading: true
       heading_level: 3
