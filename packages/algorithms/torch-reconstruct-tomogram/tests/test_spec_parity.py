@@ -14,8 +14,8 @@ import pytest
 import torch
 import torch_fourier_slice as tfs
 from torch_affine_utils.transforms_3d import Rz
+from torch_cryo_image_models import TiltSeries
 from torch_ctf import CTF
-from torch_tilt_series import TiltSeries
 
 import torch_reconstruct_tomogram as trt
 from torch_reconstruct_tomogram import reconstruct

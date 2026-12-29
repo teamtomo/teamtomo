@@ -1,7 +1,7 @@
 import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rx, Ry
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 from ttts_level_sample import (
     SampleSlab,

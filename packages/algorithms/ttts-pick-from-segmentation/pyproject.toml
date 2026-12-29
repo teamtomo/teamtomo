@@ -48,7 +48,7 @@ dependencies = [
     "scipy",
     "torch",
     "torch-find-peaks",
-    "torch-tilt-series>=0.7.0",
+    "torch-cryo-image-models",
 ]
 
 [project.urls]

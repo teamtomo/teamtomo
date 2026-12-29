@@ -8,7 +8,7 @@ import torch
 import torch.nn.functional as F
 from torch_find_peaks import find_peaks_2d
 from torch_subpixel_crop import subpixel_crop_2d
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 from torch_tsa_fit_to_tracks import TiltAlignResult, affine_projection, fit_tilt_series
 
 from torch_tsa_fiducial_tracking.bead_correlation import (

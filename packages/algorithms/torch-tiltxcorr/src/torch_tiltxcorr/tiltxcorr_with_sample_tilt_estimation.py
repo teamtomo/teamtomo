@@ -6,7 +6,7 @@ import torch
 import torch.nn.functional as F
 import numpy as np
 from scipy.optimize import minimize_scalar
-from torch_tilt_series import preprocess_tilt_series_images
+from torch_cryo_image_models import preprocess_tilt_series_images
 
 from torch_tiltxcorr.utils import (
     accumulate_shifts_from_stretched_images,
@@ -69,7 +69,7 @@ def tiltxcorr_with_sample_tilt_estimation(
         Default 10.
     preprocess : bool
         If True (default), preprocess `tilt_series` via
-        `torch_tilt_series.preprocess_tilt_series_images` (background plane
+        `torch_cryo_image_models.preprocess_tilt_series_images` (background plane
         subtraction, a bandpass filter with `low` and `falloff` fixed at
         0.025 cycles/pixel and `high` from `pixel_spacing_angstroms` /
         `lowpass_angstroms` above, and central-crop normalization) before

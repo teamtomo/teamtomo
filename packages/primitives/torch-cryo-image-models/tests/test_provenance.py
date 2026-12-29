@@ -3,7 +3,7 @@ import pickle
 import pytest
 import torch
 
-from torch_tilt_series import TiltSeries, loader_provenance
+from torch_cryo_image_models import TiltSeries, loader_provenance
 
 
 def _tilt_series(provenance=None):
@@ -20,7 +20,7 @@ def test_loader_provenance_records_loader_source_and_versions(tmp_path):
     assert provenance["loader"] == "from_test"
     assert provenance["source"] == str((tmp_path / "a.xml").resolve())
     packages = provenance["packages"]
-    assert "torch-tilt-series" in packages
+    assert "torch-cryo-image-models" in packages
     assert "torch-affine-utils" in packages
     assert "numpy" not in packages  # only teamtomo packages
 
@@ -40,8 +40,8 @@ def test_copy_keeps_an_independent_provenance():
     ts = _tilt_series(loader_provenance("from_test", None))
     copied = ts.copy()
     assert copied.provenance == ts.provenance
-    copied.provenance["packages"]["torch-tilt-series"] = "changed"
-    assert ts.provenance["packages"]["torch-tilt-series"] != "changed"
+    copied.provenance["packages"]["torch-cryo-image-models"] = "changed"
+    assert ts.provenance["packages"]["torch-cryo-image-models"] != "changed"
 
 
 @pytest.mark.parametrize("save", ["pickle", "torch"])
@@ -60,5 +60,5 @@ def test_repr_shows_provenance():
     text = repr(ts)
     assert "n_tilts=3" in text
     assert "'loader': 'from_test'" in text
-    assert "'torch-tilt-series'" in text
+    assert "'torch-cryo-image-models'" in text
     assert ts.provenance["git_commit"][:12] in text

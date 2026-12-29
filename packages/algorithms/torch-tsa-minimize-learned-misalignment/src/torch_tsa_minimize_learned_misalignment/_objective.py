@@ -11,8 +11,8 @@ from torch_reconstruct_tomogram import reconstruct_subvolume
 from torch_tsa_minimize_learned_misalignment._geometry import patch_sample_fractions
 
 if TYPE_CHECKING:
+    from torch_cryo_image_models import TiltSeries
     from torch_estimate_tomogram_misalignment import MisalignmentScorer
-    from torch_tilt_series import TiltSeries
 
 # subvolume reconstruction as the pretrained networks saw it in training:
 # 2x oversampled, no CTF, tilts weighted equally, Fourier weights clamped at 1,

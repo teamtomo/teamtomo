@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 import torch
 
-from torch_tilt_series import (
+from torch_cryo_image_models import (
     calculate_ctf_at_points,
     calculate_defocus_at_points,
     from_warp_xml,

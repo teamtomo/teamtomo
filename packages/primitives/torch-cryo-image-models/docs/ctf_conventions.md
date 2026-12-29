@@ -1,4 +1,4 @@
-# CTF conventions in torch-tilt-series
+# CTF conventions in torch-cryo-image-models
 
 A `TiltSeries` carries its CTF parameters as `ts.ctf`, a `torch_ctf.CTF`
 with per-tilt fields, and `calculate_defocus_at_points` /
@@ -64,7 +64,7 @@ those of `CTF`.
 ```python
 import torch
 from torch_ctf import CTF
-from torch_tilt_series import (
+from torch_cryo_image_models import (
     calculate_ctf_at_points,
     calculate_defocus_at_points,
 )

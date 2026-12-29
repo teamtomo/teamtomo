@@ -16,8 +16,8 @@ from torch_affine_utils.transforms_3d import Rx, Ry
 from torch_ctf import CTF
 from torch_cubic_spline_grids import CubicBSplineGrid2d, CubicBSplineGrid3d
 
-from torch_tilt_series.provenance import loader_provenance
-from torch_tilt_series.tilt_series import LocalShiftFn, TiltSeries, _writable
+from torch_cryo_image_models.provenance import loader_provenance
+from torch_cryo_image_models.tilt_series import LocalShiftFn, TiltSeries, _writable
 
 if TYPE_CHECKING:
     from alnfile.data_model import AlnData
@@ -266,7 +266,7 @@ def from_warp_xml(
     `TiltSeries` and is ignored.
 
     The `TiltSeries`' `ctf` (a `torch_ctf.CTF` with per-tilt fields, see
-    `torch_tilt_series.ctf`) is loaded when the XML has a `CTF` node with a
+    `torch_cryo_image_models.ctf`) is loaded when the XML has a `CTF` node with a
     `Defocus`, or a `GridCTF`: voltage, Cs and amplitude contrast from the
     node, and per-tilt defocus, astigmatism, its angle and the phase shift
     from `GridCTF`, `GridCTFDefocusDelta`, `GridCTFDefocusAngle` and
@@ -495,9 +495,9 @@ def load_tilt_series_images(
     Reads `tilt_series.image_path` and selects/orders rows via
     `tilt_series.image_indices` so the result lines up 1:1 with
     `tilt_series.tilt_angles` etc. Returns unnormalized float32 pixel data at
-    `tilt_series.pixel_spacing`; see `torch_tilt_series.utils` for the
+    `tilt_series.pixel_spacing`; see `torch_cryo_image_models.utils` for the
     central-crop normalization and background subtraction used elsewhere in
-    teamtomo, and `torch_tilt_series.preprocessing` for a full preprocessing
+    teamtomo, and `torch_cryo_image_models.preprocessing` for a full preprocessing
     pipeline built on top of those.
 
     Parameters
@@ -524,7 +524,7 @@ def load_tilt_series_images(
     if tilt_series.image_path is None:
         raise ValueError(
             "tilt_series.image_path is not set -> construct the TiltSeries "
-            "via a torch_tilt_series loader (e.g. from_aretomo_output, "
+            "via a torch_cryo_image_models loader (e.g. from_aretomo_output, "
             "from_etomo_directory) that resolves it, or load images yourself."
         )
 
