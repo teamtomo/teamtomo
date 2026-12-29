@@ -39,7 +39,7 @@ from std.sys import inlined_assembly
 from std.sys.info import _is_sm_9x_or_newer
 
 from layout import Coord, Idx, TileTensor
-from layout.tile_layout import Layout, TensorLayout, row_major
+from layout.layout import Layout, TensorLayout, row_major
 from teamtomo_cubic import keys_weight, keys_weight_derivative
 from teamtomo_pointer import pointer_at
 

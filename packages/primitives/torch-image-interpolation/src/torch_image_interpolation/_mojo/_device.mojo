@@ -32,7 +32,7 @@ The kernels are also specialised on the layout types of their input
 from max.gpu import global_idx
 from std.math import ceildiv
 
-from layout.tile_layout import TensorLayout
+from layout.layout import TensorLayout
 from max.gpu.host import DeviceContext, DeviceStream
 
 from _common import (

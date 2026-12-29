@@ -28,7 +28,7 @@ product taps. Edge handling mirrors the torch path of this package:
 from std.math import floor
 from std.sys import is_gpu
 
-from layout.tile_layout import TensorLayout
+from layout.layout import TensorLayout
 
 from _common import (
     CUBIC,
@@ -186,7 +186,7 @@ struct Stencil[ndim: Int, interp: Int]:
         var axis_step = _stride[1](coords)
         var base = Array[Int, 3](uninitialized=True)
         comptime for a in range(Self.ndim):
-            var x = coords.ptr[unsafe_offset=at + a * axis_step]
+            var x = coords.unsafe_ptr()[unsafe_offset=at + a * axis_step]
             if not _inside(x, p.dim(a)):
                 self.inside = False
                 return
@@ -314,7 +314,7 @@ def _sample_one[
         for j in range(p.c * p.inner):
             dst[unsafe_offset=o * p.inner + j] = 0.0
         return
-    var img_p = img.ptr
+    var img_p = img.unsafe_ptr()
     var width = _runs_of[ndim, runs](img, img, p)
     if width != 0:
         var at = o * p.inner
@@ -481,7 +481,7 @@ def _run_width[
     pieces are aligned if those are; and its length must be a multiple of the
     width, so that a piece is wholly inside the run or wholly past its end.
     """
-    var address = Int(t.ptr.unsafe_offset(0))
+    var address = Int(t.unsafe_ptr().unsafe_offset(0))
     comptime for halvings in range(2):
         comptime width = 4 >> halvings
         if (p.c * p.inner) % width == 0 and address % (4 * width) == 0:
@@ -681,12 +681,12 @@ def _sample_backward_impl[
     var st = Stencil[ndim, interp](coords, s, img, p)
     var gc = Array[Float32, 3](fill=0.0)
     if st.inside:
-        var img_p = img.ptr
+        var img_p = img.unsafe_ptr()
         var cs = _stride[0](img)
-        var gout_p = grad_out.ptr
+        var gout_p = grad_out.unsafe_ptr()
         var go = s * _stride[0](grad_out)
         var gstep = _stride[1](grad_out)
-        var gimg_p = grad_img.ptr
+        var gimg_p = grad_img.unsafe_ptr()
         var width = _runs_of[ndim, runs](
             img, grad_img if grad_image_needed else img, p
         )
@@ -782,10 +782,10 @@ def _insert_one[
     var st = Stencil[ndim, interp](coords, s, img, p)
     if not st.inside:
         return
-    var v_p = values.ptr
+    var v_p = values.unsafe_ptr()
     var vo = s * _stride[0](values)
     var vstep = _stride[1](values)
-    var img_p = img.ptr
+    var img_p = img.unsafe_ptr()
     var cs = _stride[0](img)
     comptime if W == 0:
         if p.inner == 2:
@@ -934,10 +934,10 @@ def _insert_backward_impl[
     var st = Stencil[ndim, interp](coords, s, grad_img, p)
     var gc = Array[Float32, 3](fill=0.0)
     if st.inside:
-        var v_p = values.ptr
+        var v_p = values.unsafe_ptr()
         var vo = s * _stride[0](values)
         var vstep = _stride[1](values)
-        var gimg_p = grad_img.ptr
+        var gimg_p = grad_img.unsafe_ptr()
         var cs = _stride[0](grad_img)
         comptime if W == 0:
             if p.inner == 2:

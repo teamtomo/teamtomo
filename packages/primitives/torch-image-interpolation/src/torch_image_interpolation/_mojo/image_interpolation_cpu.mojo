@@ -33,7 +33,7 @@ from std.sys import num_physical_cores
 from max.algorithm import parallelize
 from teamtomo_spline import BSPLINE, CATMULL_ROM
 
-from layout.tile_layout import TensorLayout
+from layout.layout import TensorLayout
 
 from _common import (
     CUBIC,
@@ -160,7 +160,7 @@ def _slab_of[
     CL: TensorLayout, //, ndim: Int, interp: Int
 ](coords: Tensor[CL], s: Int, p: InterpParams, slab_w: Int) -> Int:
     """Slab index of sample `s` along axis 0, or -1 if it lies outside the image."""
-    var x = coords.ptr[unsafe_offset=s * _stride[0](coords)]
+    var x = coords.unsafe_ptr()[unsafe_offset=s * _stride[0](coords)]
     var d0 = p.dim(0)
     if not _inside(x, d0):
         return -1
