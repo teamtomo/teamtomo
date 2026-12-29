@@ -19,17 +19,31 @@ def test_import_warns_that_the_package_moved(fresh_import):
 
 
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
-def test_names_are_those_of_torch_cryo_image_models(fresh_import):
+@pytest.mark.parametrize(
+    "name",
+    [
+        "TiltSeries",
+        "calculate_ctf_at_points",
+        "calculate_defocus_at_points",
+        "calculate_defocus_gradient",
+        "from_aretomo_output",
+        "from_etomo_directory",
+        "from_warp_xml",
+        "load_tilt_series_images",
+        "normalize_on_central_crop",
+        "preprocess_tilt_series_images",
+        "subtract_plane",
+    ],
+)
+def test_names_are_those_of_torch_cryo_image_models(fresh_import, name):
     torch_tilt_series = fresh_import("torch_tilt_series")
-    for name in torch_tilt_series.__all__:
-        assert getattr(torch_tilt_series, name) is getattr(
-            torch_cryo_image_models, name
-        )
-    assert torch_tilt_series.TiltSeries.from_aretomo_output is not None
+    assert getattr(torch_tilt_series, name) is getattr(torch_cryo_image_models, name)
 
 
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
-@pytest.mark.parametrize("submodule", ["io", "preprocessing", "tilt_series", "utils"])
+@pytest.mark.parametrize(
+    "submodule", ["ctf", "io", "preprocessing", "tilt_series", "utils"]
+)
 def test_old_submodule_imports_resolve_to_the_moved_modules(fresh_import, submodule):
     old = fresh_import(f"torch_tilt_series.{submodule}")
     moved = getattr(torch_cryo_image_models, submodule)

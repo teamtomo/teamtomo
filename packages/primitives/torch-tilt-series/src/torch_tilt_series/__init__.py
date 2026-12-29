@@ -1,8 +1,8 @@
 """Deprecated: torch-tilt-series moved to torch-cryo-image-models.
 
-Every name, and the ``io``, ``preprocessing``, ``tilt_series`` and ``utils``
-submodules, are those of ``torch_cryo_image_models``, so existing imports keep
-working until they are switched over.
+Every name, and the ``ctf``, ``io``, ``preprocessing``, ``tilt_series`` and
+``utils`` submodules, are those of ``torch_cryo_image_models``, so existing imports
+keep working until they are switched over.
 """
 
 import sys
@@ -12,6 +12,12 @@ from importlib.metadata import PackageNotFoundError, version
 import torch_cryo_image_models
 from torch_cryo_image_models import (
     TiltSeries,
+    calculate_ctf_at_points,
+    calculate_defocus_at_points,
+    calculate_defocus_gradient,
+    from_aretomo_output,
+    from_etomo_directory,
+    from_warp_xml,
     load_tilt_series_images,
     normalize_on_central_crop,
     preprocess_tilt_series_images,
@@ -32,13 +38,19 @@ warnings.warn(
 
 # `import torch_tilt_series.io` finds the moved module here, so code written
 # against the old layout gets the very same objects.
-for _name in ("io", "preprocessing", "tilt_series", "utils"):
+for _name in ("ctf", "io", "preprocessing", "tilt_series", "utils"):
     _module = getattr(torch_cryo_image_models, _name)
     sys.modules[f"{__name__}.{_name}"] = _module
     globals()[_name] = _module
 
 __all__ = [
     "TiltSeries",
+    "calculate_ctf_at_points",
+    "calculate_defocus_at_points",
+    "calculate_defocus_gradient",
+    "from_aretomo_output",
+    "from_etomo_directory",
+    "from_warp_xml",
     "load_tilt_series_images",
     "normalize_on_central_crop",
     "preprocess_tilt_series_images",
