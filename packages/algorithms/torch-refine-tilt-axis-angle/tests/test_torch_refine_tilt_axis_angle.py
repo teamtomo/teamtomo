@@ -301,6 +301,27 @@ def test_resolve_tilt_axis_direction_from_noisy_high_tilts(candidate):
     assert agreement > 0.8
 
 
+def test_opposite_tilt_axis_keeps_tomogram_coordinates_with_an_inverted_stage():
+    """The recipe in the docstring: the same tomogram points project to the same
+    positions along `a - 180`, with opposite heights."""
+    points = torch.tensor([[100.0, 0.0, 0.0], [-30.0, 200.0, 50.0]])
+    ts = _tilt_series(176.1)
+    ts.x_tilts = torch.linspace(-2.0, 3.0, len(ts.tilt_angles))
+    ts.tomo2stage = torch.tensor(
+        [[0.8, 0.6, 0, 20], [-0.6, 0.8, 0, -7], [0, 0, 1, 5], [0, 0, 0, 1]]
+    )
+    projected, heights = ts.project_points(points), ts.scope_z(points)
+
+    ts.tilt_axis_angle = ts.tilt_axis_angle - 180
+    assert not torch.allclose(ts.project_points(points), projected, atol=1.0)
+    t = ts.tomo2stage.clone()
+    t[:3] *= -1
+    ts.tomo2stage = t
+
+    torch.testing.assert_close(ts.project_points(points), projected, atol=1e-2, rtol=0)
+    torch.testing.assert_close(ts.scope_z(points), -heights, atol=1e-2, rtol=0)
+
+
 @pytest.mark.parametrize(
     ("measured", "match"),
     [

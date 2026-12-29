@@ -37,7 +37,7 @@ functions, and their peak memory, against the same pipeline written plainly
 
 ## CTF weighting
 
-Pass `ctf_weighting=True` to `reconstruct_subvolume()` or `reconstruct_tomogram()` to weight the reconstruction by the CTF of the tilts, as Warp does. The CTF parameters come from `tilt_series.ctf`, a `torch_ctf.CTF` with a scalar or one value per tilt for each field (`from_warp_xml` loads it). Each patch is reconstructed from its crops multiplied by their CTF at the patch center (`torch_cryo_image_models.calculate_ctf_at_points`, so at the defocus of the patch's height in each tilt), inserted with `|CTF|` as weights and divided by the summed `|CTF|`. Every frequency is then the `|CTF|`-weighted average of the phase-flipped tilts. The contrast is inverted relative to the images (dark particles come back bright), which marks a CTF-weighted reconstruction, and the CTF amplitude is not deconvolved (see `torch_fourier_filter.wiener.ctf_deconvolve()` for that). `cos_tilt_weighting` and `weight_floor` apply as they do without CTF weighting.
+Pass `ctf_weighting=True` to `reconstruct_subvolume()` or `reconstruct_tomogram()` to weight the reconstruction by the CTF of the tilts. The CTF parameters come from `tilt_series.ctf`, a `torch_ctf.CTF` with a scalar or one value per tilt for each field (`from_warp_xml` loads it). Each patch is reconstructed from its crops multiplied by their CTF at the patch center (`torch_cryo_image_models.calculate_ctf_at_points`, so at the defocus of the patch's height in each tilt), inserted with `|CTF|` as weights and divided by the summed `|CTF|`. Every frequency is then the `|CTF|`-weighted average of the phase-flipped tilts. The contrast is inverted relative to the images (dark particles come back bright), which marks a CTF-weighted reconstruction, and the CTF amplitude is not deconvolved (see `torch_fourier_filter.wiener.ctf_deconvolve()` for that). `cos_tilt_weighting` and `weight_floor` apply as they do without CTF weighting.
 
 ```python
 from torch_cryo_image_models import from_warp_xml
@@ -81,7 +81,7 @@ See the [`examples/`](examples/) folder for scripts showing how to load a tilt s
   same results to float32 rounding, and differentiable with respect to `images`
   with torch-fourier-slice's Mojo backend.
 - `reconstruct_subvolume` and `reconstruct_tomogram` take a keyword-only
-  `ctf_weighting` option (default `False`) for Warp-style CTF weighting with
+  `ctf_weighting` option (default `False`) for CTF weighting with
   the CTF parameters in `tilt_series.ctf`, see [CTF weighting](#ctf-weighting).
 - Requires `torch-ctf>=0.8.0`.
 

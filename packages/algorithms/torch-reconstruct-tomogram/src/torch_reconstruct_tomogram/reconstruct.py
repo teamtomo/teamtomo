@@ -438,8 +438,8 @@ def reconstruct_subvolume(
         `cos_tilt_weighting=False, weight_floor=1.0` for networks trained on
         reconstructions without these weights, such as MissAlignment's.
     ctf_weighting : bool
-        Weight the reconstruction by the CTF of the tilts, as Warp does, using
-        the CTF parameters in `tilt_series.ctf`. Each subvolume's crops are
+        Weight the reconstruction by the CTF of the tilts, using the CTF
+        parameters in `tilt_series.ctf`. Each subvolume's crops are
         multiplied by their CTF at the subvolume center
         (`torch_cryo_image_models.calculate_ctf_at_points`), inserted with `|CTF|`
         as weights and divided by the summed `|CTF|`: every frequency is the
@@ -626,7 +626,7 @@ def reconstruct_tomogram(
         `cos_tilt_weighting=False, weight_floor=1.0` for networks trained on
         reconstructions without these weights, such as MissAlignment's.
     ctf_weighting : bool
-        Weight every patch by the CTF of the tilts, as Warp does; see
+        Weight every patch by the CTF of the tilts; see
         `reconstruct_subvolume`. The contrast is inverted relative to a
         reconstruction without it (dark particles come back bright). Each
         patch is corrected with the defocus at its center, so smaller patches

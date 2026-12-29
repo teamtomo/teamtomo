@@ -18,6 +18,17 @@ def resolve_tilt_axis_direction(
     geometry predicts (`torch_cryo_image_models.calculate_defocus_gradient`), which
     `a - 180` negates.
 
+    The two also differ in 3D: `a - 180` fits the same tracks with every point
+    inverted through the stage origin, so particle positions and volumes made
+    with `a` no longer match. Use this before reconstructing or picking. To keep
+    existing tomogram coordinates, also invert the per-series transform::
+
+        t = ts.tomo2stage.clone()
+        t[:3] *= -1
+        ts.tomo2stage = t
+
+    A `local_shifts` model lives in stage space and has to be inverted as well.
+
     Parameters
     ----------
     tilt_series : TiltSeries
