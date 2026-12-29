@@ -63,6 +63,7 @@ members = [
     "torch-tsa-projection-matching",
     "ttts-level-sample",
     "ttts-pick-from-segmentation",
+    "ttts-refine-particle-poses",
     "ttts-template-matching",
 ]
 overrides = [{ name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" }]
@@ -4196,6 +4197,7 @@ dependencies = [
     { name = "torch-tsa-projection-matching" },
     { name = "ttts-level-sample" },
     { name = "ttts-pick-from-segmentation" },
+    { name = "ttts-refine-particle-poses" },
     { name = "ttts-template-matching" },
 ]
 
@@ -4283,6 +4285,7 @@ requires-dist = [
     { name = "torch-tsa-projection-matching", editable = "packages/algorithms/torch-tsa-projection-matching" },
     { name = "ttts-level-sample", editable = "packages/algorithms/ttts-level-sample" },
     { name = "ttts-pick-from-segmentation", editable = "packages/algorithms/ttts-pick-from-segmentation" },
+    { name = "ttts-refine-particle-poses", editable = "packages/algorithms/ttts-refine-particle-poses" },
     { name = "ttts-template-matching", editable = "packages/algorithms/ttts-template-matching" },
 ]
 
@@ -7182,6 +7185,78 @@ test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-segment-tomogram", editable = "packages/algorithms/torch-segment-tomogram" },
+]
+
+[[package]]
+name = "ttts-refine-particle-poses"
+source = { editable = "packages/algorithms/ttts-refine-particle-poses" }
+dependencies = [
+    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
+    { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
+    { name = "numpy" },
+    { name = "teamtomo-mojo-utils" },
+    { name = "torch" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-fourier-rescale" },
+    { name = "torch-fourier-slice" },
+    { name = "torch-so3" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-ctf" },
+    { name = "torch-grid-utils" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-ctf" },
+    { name = "torch-grid-utils" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "max", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = ">=26.8.0" },
+    { name = "mojo", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", specifier = "==1.3.0" },
+    { name = "numpy", specifier = ">=2.3" },
+    { name = "teamtomo-mojo-utils", editable = "packages/utils/teamtomo-mojo-utils" },
+    { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
+    { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
+    { name = "torch-so3", editable = "packages/primitives/torch-so3" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
 ]
 
 [[package]]
