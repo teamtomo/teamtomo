@@ -218,7 +218,6 @@ def _reconstruct(
         binned_series,
         volume_shape=(round(depth / pixel_spacing), width, width),
         sidelength=64,
-        batch_size=4,
         output_pixel_spacing=pixel_spacing,
         images=torch.stack(binned),
     )

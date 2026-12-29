@@ -50,6 +50,7 @@ dependencies = [
     "einops",
     "torch-fourier-slice>=0.8.0",
     "torch-fourier-rescale>=0.7.0",
+    "torch-fourier-shift",
     "torch-ctf",
     "torch-grid-utils>=0.8.0",
     "torch-subpixel-crop",
@@ -97,6 +98,7 @@ torch-tilt-series = { workspace = true }
 # https://docs.astral.sh/ruff
 [tool.ruff]
 line-length = 88
+target-version = "py311"
 src = ["src"]
 fix = true
 # unsafe-fixes = true
@@ -125,6 +127,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/*.py" = ["D", "S"]
 "docs/*.py" = ["D", "A"]
+"benchmarks/*.py" = ["D", "E501", "B023"]
 
 # https://docs.astral.sh/ruff/formatter/
 [tool.ruff.format]
