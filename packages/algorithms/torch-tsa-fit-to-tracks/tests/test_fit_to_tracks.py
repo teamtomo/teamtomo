@@ -1,6 +1,6 @@
 import pytest
 import torch
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 from torch_tsa_fit_to_tracks import fit_tilt_series, triangulate_points
 

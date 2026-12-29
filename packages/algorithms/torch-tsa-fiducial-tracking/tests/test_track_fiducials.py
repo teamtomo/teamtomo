@@ -1,7 +1,7 @@
 import pytest
 import torch
 from torch_image_interpolation import insert_into_image_2d
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 from torch_tsa_fiducial_tracking import bead_correlation_maps, track_fiducials
 

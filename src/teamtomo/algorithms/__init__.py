@@ -42,11 +42,6 @@ except ImportError:
     torch_segment_tomogram = None  # type: ignore[assignment]
 
 try:
-    import torch_tilt_selection
-except ImportError:
-    torch_tilt_selection = None  # type: ignore[assignment]
-
-try:
     import torch_tiltxcorr
 except ImportError:
     torch_tiltxcorr = None  # type: ignore[assignment]
@@ -72,11 +67,6 @@ except ImportError:
     torch_tsa_fiducial_tracking = None  # type: ignore[assignment]
 
 try:
-    import torch_tsa_minimize_learned_misalignment
-except ImportError:
-    torch_tsa_minimize_learned_misalignment = None  # type: ignore[assignment]
-
-try:
     import torch_tsa_projection_matching
 except ImportError:
     torch_tsa_projection_matching = None  # type: ignore[assignment]
@@ -90,12 +80,10 @@ __all__ = [
     "torch_refine_tilt_axis_angle",
     "torch_segment_micrograph",
     "torch_segment_tomogram",
-    "torch_tilt_selection",
     "torch_tiltxcorr",
     "torch_local_resolution",
     "torch_reconstruct_tomogram",
     "torch_tsa_fit_to_tracks",
     "torch_tsa_fiducial_tracking",
-    "torch_tsa_minimize_learned_misalignment",
     "torch_tsa_projection_matching",
 ]

@@ -51,7 +51,7 @@ dependencies = [
     "torch-estimate-tomogram-misalignment",
     "torch-fourier-filter",
     "torch-reconstruct-tomogram",
-    "torch-tilt-series",
+    "torch-cryo-image-models",
 ]
 
 [tool.teamtomo]

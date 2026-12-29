@@ -11,10 +11,10 @@ Takes already-loaded, already-preprocessed images.
 
 import einops
 import torch
+from torch_cryo_image_models import TiltSeries, calculate_ctf_at_points
 from torch_fourier_rescale import fourier_rescale_rfft_2d
 from torch_fourier_slice import gridding_correction as _gridding_correction
 from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
-from torch_tilt_series import TiltSeries, calculate_ctf_at_points
 
 from torch_reconstruct_tomogram.projection import _extract_particle_tilt_series
 from torch_reconstruct_tomogram.reconstruct import (

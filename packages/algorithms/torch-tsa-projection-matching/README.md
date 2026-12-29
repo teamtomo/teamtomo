@@ -8,7 +8,7 @@
 Marker-free tilt-series alignment by projection matching in PyTorch.
 
 `torch-tsa-projection-matching` refines the per-tilt shifts of a
-`torch_tilt_series.TiltSeries` by matching each tilt image to a reprojection
+`torch_cryo_image_models.TiltSeries` by matching each tilt image to a reprojection
 of the tomogram reconstructed from all the other tilts, the fine-alignment
 approach of AreTomo. It needs no fiducials.
 

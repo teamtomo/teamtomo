@@ -10,7 +10,7 @@ import torch
 from torch_cubic_spline_grids import CubicBSplineGrid1d
 
 if TYPE_CHECKING:
-    from torch_tilt_series import TiltSeries
+    from torch_cryo_image_models import TiltSeries
 
 
 def patch_positions(
@@ -148,7 +148,7 @@ class MovementGrid:
     the shift is linear in it, so gradients flow straight through.
 
     An instance is a ``local_shifts_2d`` callable for a
-    `torch_tilt_series.TiltSeries`. It wraps any ``local_shifts_2d``
+    `torch_cryo_image_models.TiltSeries`. It wraps any ``local_shifts_2d``
     the series already had, so the movement is added on top of it.
 
     Parameters

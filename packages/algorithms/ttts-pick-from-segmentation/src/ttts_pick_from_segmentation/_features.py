@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     import torch
-    from torch_tilt_series import TiltSeries
+    from torch_cryo_image_models import TiltSeries
 
     from ._picks import Picks
 

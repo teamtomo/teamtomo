@@ -58,7 +58,7 @@ def synthetic_tilt_series(image_size, device):
     The image content does not affect the run time, only the sizes do.
     """
     import torch
-    from torch_tilt_series import TiltSeries
+    from torch_cryo_image_models import TiltSeries
 
     g = torch.Generator().manual_seed(0)
     ts = TiltSeries(

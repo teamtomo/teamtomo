@@ -2,10 +2,9 @@ import numpy as np
 import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rz
-from torch_cryo_image_models import Exposure
+from torch_cryo_image_models import Exposure, TiltSeries, load_tilt_series_images
 from torch_ctf import CTF, calculate_ctf_2d
 from torch_fourier_slice import gridding_correction
-from torch_tilt_series import TiltSeries, load_tilt_series_images
 
 from torch_reconstruct_tomogram import (
     project_points,

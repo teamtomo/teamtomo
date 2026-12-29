@@ -7,15 +7,15 @@ from typing import TYPE_CHECKING
 
 import torch
 import torch.nn.functional as F
+from torch_cryo_image_models import load_tilt_series_images
 from torch_fourier_rescale import fourier_rescale_2d
 from torch_reconstruct_tomogram import reconstruct_tomogram
 from torch_segment_tomogram import predict_probabilities
-from torch_tilt_series import load_tilt_series_images
 
 from ttts_level_sample._slab import SampleSlab, fit_sample_slab, refine_sample_slab
 
 if TYPE_CHECKING:
-    from torch_tilt_series import TiltSeries
+    from torch_cryo_image_models import TiltSeries
 
 _NETWORK_SLICE_SPACING = 10.0  # Å between z slices
 _VOID_THRESHOLD = 0.5

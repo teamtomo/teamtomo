@@ -32,7 +32,7 @@ from torch_tsa_minimize_learned_misalignment._optimize import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from torch_tilt_series import TiltSeries
+    from torch_cryo_image_models import TiltSeries
 
 BASE_PIXEL_SPACING = 10.0
 PIXEL_SPACING_TOLERANCE = 0.05

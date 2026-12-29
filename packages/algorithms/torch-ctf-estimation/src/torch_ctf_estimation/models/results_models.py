@@ -308,7 +308,7 @@ def linear_defocus_gradient_yx(
 
     Normalised positions span ``h - 1`` rows and ``w - 1`` columns of the image
     at ``pixel_spacing_angstroms``. The result compares directly with
-    `torch_tilt_series.calculate_defocus_gradient` when the image is in the
+    `torch_cryo_image_models.calculate_defocus_gradient` when the image is in the
     tilt series' orientation, and with `resolve_tilt_axis_direction` in
     torch-refine-tilt-axis-angle tells the tilt axis from its opposite.
 
@@ -354,7 +354,7 @@ def linear_tilt_axis_and_magnitude_deg(
     Tilt axis angle and tilt magnitude (degrees) from a linear defocus result.
 
     The tilt axis is the line of constant defocus, perpendicular to the defocus
-    gradient. Its angle ``a`` follows the TeamTomo convention of torch-tilt-series
+    gradient. Its angle ``a`` follows the TeamTomo convention of torch-cryo-image-models
     (``Rz(a) @ Ry(tilt)``), torch-tiltxcorr and torch-refine-tilt-axis-angle: the
     axis points along ``(-sin a, cos a)`` in ``(x, y) = (column, row)``, so
     ``a = 0`` is the y axis. Tilting about that axis moves the specimen along

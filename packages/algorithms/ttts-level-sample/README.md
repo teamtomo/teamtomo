@@ -5,7 +5,7 @@ the reconstruction.
 
 ```python
 from torch_reconstruct_tomogram import reconstruct_tomogram
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 from ttts_level_sample import level_sample
 
 tilt_series = TiltSeries.from_aretomo_output("TS_01.aln", pixel_spacing=1.7)

@@ -12,8 +12,9 @@ import torch
 import torch.nn.functional as F
 from torch_affine_utils import homogenise_coordinates
 from torch_affine_utils.transforms_3d import Rx, Ry, Rz, S, T
-from torch_cryo_image_models import Exposure
 from torch_ctf import CTF
+
+from torch_cryo_image_models.exposure import Exposure
 
 LocalShiftFn = Callable[[torch.Tensor], torch.Tensor]
 
@@ -54,8 +55,8 @@ class TiltSeries:
     where matching raw tilt images live (`image_path`, `image_indices`,
     `pixel_spacing`) and what the series was built with (`provenance`). It
     never reads or holds image pixel data itself - see
-    `torch_tilt_series.io.load_tilt_series_images` and
-    `torch_tilt_series.preprocessing` for that. `project_points` maps 3D
+    `torch_cryo_image_models.io.load_tilt_series_images` and
+    `torch_cryo_image_models.preprocessing` for that. `project_points` maps 3D
     points (Angstroms) to 2D detector positions (Angstroms); converting
     to/from pixel coordinates happens in `torch_reconstruct_tomogram`.
 
@@ -166,7 +167,7 @@ class TiltSeries:
         the `pixel_spacing` property raises `ValueError` while it is unset.
     provenance : dict | None
         What the series was built with. The loaders fill it with
-        `torch_tilt_series.provenance.loader_provenance`: the loader, the
+        `torch_cryo_image_models.provenance.loader_provenance`: the loader, the
         source file, the version of each installed teamtomo package and, when
         running from a git checkout, the commit. Kept by `copy()` and by
         pickling (`torch.save`). Default empty.
@@ -324,9 +325,9 @@ class TiltSeries:
             for key in ("loader", "source")
             if self.provenance.get(key) is not None
         }
-        version = self.provenance.get("packages", {}).get("torch-tilt-series")
+        version = self.provenance.get("packages", {}).get("torch-cryo-image-models")
         if version is not None:
-            built["torch-tilt-series"] = version
+            built["torch-cryo-image-models"] = version
         if "git_commit" in self.provenance:
             dirty = "+dirty" if self.provenance.get("git_dirty") else ""
             built["git_commit"] = f"{self.provenance['git_commit'][:12]}{dirty}"
@@ -342,7 +343,7 @@ class TiltSeries:
         if self._pixel_spacing is None:
             raise ValueError(
                 "pixel_spacing is not set -> construct the TiltSeries via a "
-                "torch_tilt_series loader (e.g. from_aretomo_output, "
+                "torch_cryo_image_models loader (e.g. from_aretomo_output, "
                 "from_etomo_directory), or set it yourself."
             )
         return self._pixel_spacing
@@ -538,7 +539,7 @@ class TiltSeries:
         `local_shifts` and `stage2scope`. z = 0 is the height of the stage
         origin (the tomogram centre, unless `stage2tomo` has a translation); +z
         points towards the electron source, so the defocus of a point is
-        `defocus - 1e-4 * z` micrometres (see `torch_tilt_series.ctf`).
+        `defocus - 1e-4 * z` micrometres (see `torch_cryo_image_models.ctf`).
 
         Parameters
         ----------

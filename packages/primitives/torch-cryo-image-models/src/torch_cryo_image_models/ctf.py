@@ -25,7 +25,7 @@ from torch_ctf import calculate_ctf_2d
 if TYPE_CHECKING:
     from torch_ctf import CTF
 
-    from torch_tilt_series.tilt_series import TiltSeries
+    from torch_cryo_image_models.tilt_series import TiltSeries
 
 ANGSTROM_TO_MICROMETRE = 1e-4
 

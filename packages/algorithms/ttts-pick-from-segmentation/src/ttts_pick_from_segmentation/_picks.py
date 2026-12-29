@@ -12,7 +12,7 @@ from scipy.spatial import KDTree
 from scipy.spatial.transform import Rotation
 
 if TYPE_CHECKING:
-    from torch_tilt_series import TiltSeries
+    from torch_cryo_image_models import TiltSeries
 
 
 @dataclass(frozen=True)

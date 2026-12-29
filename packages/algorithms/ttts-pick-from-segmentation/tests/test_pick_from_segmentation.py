@@ -5,8 +5,8 @@ import pytest
 import torch
 from scipy.spatial import KDTree
 from scipy.spatial.transform import Rotation
+from torch_cryo_image_models import TiltSeries
 from torch_segment_tomogram import list_features
-from torch_tilt_series import TiltSeries
 
 from ttts_pick_from_segmentation import (
     PICKERS,
