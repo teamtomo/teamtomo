@@ -1,3 +1,5 @@
+import dataclasses
+
 import pytest
 import torch
 from torch_estimate_tomogram_misalignment import MisalignmentScorer
@@ -14,9 +16,12 @@ from torch_tsa_minimize_learned_misalignment import (
     fourier_downsample,
     minimize_learned_misalignment,
     patch_positions,
+    patch_sample_fractions,
     patch_scores,
     preprocess_images,
+    prune_patches,
     run_anchoring,
+    select_sample_patches,
 )
 from torch_tsa_minimize_learned_misalignment._geometry import recentre
 
@@ -245,4 +250,91 @@ def test_minimize_rejects_wrong_pixel_spacing():
     with pytest.raises(ValueError, match=r"10\.0"):
         minimize_learned_misalignment(
             ts, torch.randn(9, 32, 32), sample_thickness=100.0
+        )
+
+
+def _loss_and_grad(ts, problem):
+    t = ts.copy()
+    delta = torch.zeros_like(t.sample_translations, requires_grad=True)
+    t.sample_translations = t.sample_translations + delta
+    return evaluate(t, problem), delta.grad
+
+
+def test_chunk_size_changes_neither_loss_nor_gradient():
+    ts = make_tilt_series()
+    loss, grad = _loss_and_grad(ts, make_problem(ts, batch_size=8))
+    for chunk in (3, 16):
+        problem = dataclasses.replace(make_problem(ts, batch_size=8), chunk_size=chunk)
+        chunked_loss, chunked_grad = _loss_and_grad(ts, problem)
+        assert chunked_loss == pytest.approx(loss, rel=1e-5)
+        torch.testing.assert_close(chunked_grad, grad, rtol=1e-4, atol=1e-7)
+
+
+def test_prune_patches_keeps_precise_patches_and_their_gradient_weights():
+    ts = make_tilt_series()
+    problem = make_problem(ts, batch_size=8)
+    assert prune_patches(ts, problem, 1.0).positions is problem.positions
+    _, lp = patch_scores(ts, problem)
+    p = lp.double().exp()
+    pruned = prune_patches(ts, problem, 0.5)
+    kept = (problem.positions[:, None] == pruned.positions[None]).all(-1).any(1)
+    assert 0 < kept.sum() < len(p)
+    assert p[kept].sum() >= 0.5 * p.sum()
+    assert p[kept].min() >= p[~kept].max()
+    weights = problem.patch_gradient_weights()
+    torch.testing.assert_close(pruned.gradient_weights, weights[kept])
+    with pytest.raises(ValueError):
+        prune_patches(ts, problem, 0.0)
+
+
+def test_patch_sample_fractions_reads_the_mask_in_the_volume_frame():
+    # sample in the half of the volume with x > 0, mask at its own pixel size
+    volume = (200.0, 400.0, 400.0)
+    mask = torch.zeros(10, 20, 20)
+    mask[..., 10:] = 1
+    positions = torch.tensor(
+        [[0.0, 0.0, 100.0], [0.0, 0.0, -100.0], [0.0, 0.0, 0.0], [0.0, 100.0, 200.0]]
+    )
+    fractions = patch_sample_fractions(mask, volume, positions, patch_extent=80.0)
+    # the last box is half outside the volume; only its inside half counts
+    torch.testing.assert_close(
+        fractions, torch.tensor([1.0, 0.0, 0.5, 1.0]), atol=0.05, rtol=0
+    )
+    outside = torch.tensor([[0.0, 0.0, 500.0]])
+    assert patch_sample_fractions(mask, volume, outside, patch_extent=80.0) == 0
+
+
+def test_select_sample_patches_keeps_masked_patches_and_their_weights():
+    ts = make_tilt_series()
+    problem = make_problem(ts, batch_size=8)
+    volume = (160.0, 480.0, 480.0)
+    mask = torch.zeros(16, 48, 48)
+    mask[:, :, 24:] = 1  # x > 0
+    selected = select_sample_patches(problem, mask, volume, 0.5)
+    expected = problem.positions[:, 2] > 0
+    torch.testing.assert_close(selected.positions, problem.positions[expected])
+    weights = problem.patch_gradient_weights()
+    torch.testing.assert_close(selected.gradient_weights, weights[expected])
+    with pytest.raises(ValueError, match="mask"):
+        select_sample_patches(problem, torch.zeros(4, 4, 4), volume, 0.1)
+
+
+def test_minimize_with_full_sample_mask_matches_no_mask():
+    ts = make_tilt_series(n_tilts=7)
+    images = torch.randn(7, 60, 60)
+    kwargs = {
+        "sample_thickness": 160.0,
+        "schedule": (Step(1, 1, "global"),),
+        "patch_size": PATCH,
+        "models": {1: make_model(1)},
+    }
+    plain = minimize_learned_misalignment(ts, images, **kwargs)
+    masked = minimize_learned_misalignment(
+        ts, images, sample_mask=torch.ones(4, 6, 6), **kwargs
+    )
+    # every patch is kept, so the first evaluation is the same
+    assert masked.losses[0][0] == pytest.approx(plain.losses[0][0], rel=1e-5)
+    with pytest.raises(ValueError, match="mask"):
+        minimize_learned_misalignment(
+            ts, images, sample_mask=torch.zeros(4, 6, 6), **kwargs
         )

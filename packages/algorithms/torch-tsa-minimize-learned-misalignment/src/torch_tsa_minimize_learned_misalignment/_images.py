@@ -17,6 +17,14 @@ from torch_tilt_series.utils import subtract_plane
 _EDGE = 128
 
 
+def _off_mps(images: torch.Tensor) -> torch.Tensor:
+    # MPS FFTs of sizes with a large prime factor (e.g. 887, or 652 = 4 x 163)
+    # can take many GB of driver memory, so on MPS these once-per-step image
+    # FFTs run on the CPU; the results match to ~1e-5.
+    # TODO: remove once MPS FFTs of such sizes stop allocating so much.
+    return images.cpu() if images.device.type == "mps" else images
+
+
 def crop_for_downsampling(images: torch.Tensor, factor: int) -> torch.Tensor:
     """Centre-crop images so each side is an even multiple of ``factor``.
 
@@ -71,12 +79,14 @@ def fourier_downsample(images: torch.Tensor, factor: int) -> torch.Tensor:
             "call crop_for_downsampling first"
         )
     ho, wo = h // factor, w // factor
+    device = images.device
+    images = _off_mps(images)
     dft = torch.fft.rfft2(images, norm="forward")
     dft = torch.cat(
         [dft[..., : ho // 2, : wo // 2 + 1], dft[..., -ho // 2 :, : wo // 2 + 1]],
         dim=-2,
     )
-    return torch.fft.irfft2(dft, s=(ho, wo), norm="forward")
+    return torch.fft.irfft2(dft, s=(ho, wo), norm="forward").to(device)
 
 
 def _soft_rectangle(h: int, w: int, pad: int, device) -> torch.Tensor:
@@ -120,12 +130,10 @@ def preprocess_images(images: torch.Tensor, patch_size: int = 96) -> torch.Tenso
     """
     if images.ndim != 3:
         raise ValueError(f"expected (n, h, w) images, got shape {tuple(images.shape)}")
-    if images.device.type == "mps":
-        # MPS has no float64, so fit the plane on the CPU.
-        # TODO: remove once MPS supports float64.
-        images = subtract_plane(images.cpu().double()).float().to(images.device)
-    else:
-        images = subtract_plane(images.double()).float()
+    # on the CPU for MPS input: MPS has no float64 for the plane fit, and see
+    # `_off_mps` for the FFTs
+    device = images.device
+    images = subtract_plane(_off_mps(images).double()).float()
 
     h, w = images.shape[-2:]
     # reflect padding needs pad < size; only images under 129 px are affected
@@ -142,4 +150,4 @@ def preprocess_images(images: torch.Tensor, patch_size: int = 96) -> torch.Tenso
     out = padded[:, pad : pad + h, pad : pad + w]
     mean = out.mean(dim=(-2, -1), keepdim=True)
     std = out.std(dim=(-2, -1), keepdim=True, unbiased=False)
-    return (out - mean) / std
+    return ((out - mean) / std).to(device)
