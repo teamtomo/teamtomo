@@ -62,6 +62,7 @@ members = [
     "torch-tsa-minimize-learned-misalignment",
     "torch-tsa-projection-matching",
     "ttts-level-sample",
+    "ttts-particle-averaging",
     "ttts-pick-from-segmentation",
     "ttts-refine-particle-poses",
     "ttts-template-matching",
@@ -4196,6 +4197,7 @@ dependencies = [
     { name = "torch-tsa-fit-to-tracks" },
     { name = "torch-tsa-projection-matching" },
     { name = "ttts-level-sample" },
+    { name = "ttts-particle-averaging" },
     { name = "ttts-pick-from-segmentation" },
     { name = "ttts-refine-particle-poses" },
     { name = "ttts-template-matching" },
@@ -4284,6 +4286,7 @@ requires-dist = [
     { name = "torch-tsa-fit-to-tracks", editable = "packages/algorithms/torch-tsa-fit-to-tracks" },
     { name = "torch-tsa-projection-matching", editable = "packages/algorithms/torch-tsa-projection-matching" },
     { name = "ttts-level-sample", editable = "packages/algorithms/ttts-level-sample" },
+    { name = "ttts-particle-averaging", editable = "packages/algorithms/ttts-particle-averaging" },
     { name = "ttts-pick-from-segmentation", editable = "packages/algorithms/ttts-pick-from-segmentation" },
     { name = "ttts-refine-particle-poses", editable = "packages/algorithms/ttts-refine-particle-poses" },
     { name = "ttts-template-matching", editable = "packages/algorithms/ttts-template-matching" },
@@ -7127,6 +7130,64 @@ dev = [
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+]
+
+[[package]]
+name = "ttts-particle-averaging"
+source = { editable = "packages/algorithms/ttts-particle-averaging" }
+dependencies = [
+    { name = "torch" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-fourier-slice" },
+    { name = "torch-grid-utils" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-fourier-shell-correlation" },
+    { name = "torch-so3" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-fourier-shell-correlation" },
+    { name = "torch-so3" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
+    { name = "torch-so3", editable = "packages/primitives/torch-so3" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
+    { name = "torch-so3", editable = "packages/primitives/torch-so3" },
 ]
 
 [[package]]
