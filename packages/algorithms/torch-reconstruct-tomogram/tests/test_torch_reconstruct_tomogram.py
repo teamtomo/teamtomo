@@ -264,16 +264,34 @@ def test_cos_tilt_weighting_scales_each_tilt(function, tmp_path):
     torch.testing.assert_close(default, weighted_images, atol=1e-6, rtol=1e-4)
 
 
-def test_reconstruct_subvolume_is_differentiable_in_translations(tmp_path):
-    """Gradients flow back through the insertion to the tilt translations."""
+@pytest.mark.parametrize("parameter", ["sample_translations", "tilt_angles", "scales"])
+def test_reconstruct_subvolume_is_differentiable(parameter, tmp_path, monkeypatch):
+    """Gradients reach the geometry, through the insertion rotations only if needed.
+
+    The rotations do not depend on the translations, so tracking them there would
+    only cost time in the backward pass.
+    """
+    import torch_reconstruct_tomogram.reconstruct as reconstruct_module
+
     tilt_series = make_tilt_series(tmp_path)
-    translations = torch.full((3, 2), 0.5, requires_grad=True)
-    tilt_series.sample_translations = translations
+    tilt_series.sample_translations = torch.full((3, 2), 0.5)
+    leaf = getattr(tilt_series, parameter).detach().clone().requires_grad_(True)
+    setattr(tilt_series, parameter, leaf)
+    tracked = {}
+    real_insert = reconstruct_module.insert_central_slices_rfft_3d_multichannel
+
+    def spy(*args, **kwargs):
+        tracked["rotations"] = kwargs["rotation_matrices"].requires_grad
+        return real_insert(*args, **kwargs)
+
+    monkeypatch.setattr(
+        reconstruct_module, "insert_central_slices_rfft_3d_multichannel", spy
+    )
     subvolume = reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8)
     subvolume.pow(2).sum().backward()
-    assert translations.grad is not None
-    assert torch.isfinite(translations.grad).all()
-    assert translations.grad.abs().sum() > 0
+    assert tracked["rotations"] == (parameter != "sample_translations")
+    assert torch.isfinite(leaf.grad).all()
+    assert leaf.grad.abs().sum() > 0
 
 
 @pytest.mark.parametrize("function", ["subvolume", "tomogram"])

@@ -24,6 +24,7 @@ same pipeline written plainly, one step per pass, is the spec
   not depend on the chunking.
 """
 
+import copy
 import functools
 from typing import Any
 
@@ -152,11 +153,14 @@ def _insertion_rotations(tilt_series: TiltSeries) -> torch.Tensor:
     """Rotations for the Fourier insertion.
 
     The transpose of the tomogram -> detector projection (Fourier slice
-    theorem), per-tilt scales included.
+    theorem), per-tilt scales included. It does not depend on the translations,
+    but through the 4x4 matrices autograd would track them and compute a rotation
+    gradient that is always zero, so they are detached here.
     """
-    projection = (
-        tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2stage[:3, :3]
-    )
+    # a shallow copy: `TiltSeries.copy` would detach the angles and scales too
+    geometry = copy.copy(tilt_series)
+    geometry.sample_translations = geometry.sample_translations.detach()
+    projection = geometry.projection_matrices[:, :3, :3] @ geometry.tomo2stage[:3, :3]
     return projection.mT
 
 
