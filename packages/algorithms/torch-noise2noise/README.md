@@ -1,4 +1,4 @@
-# torch-noise2noise-denoising
+# torch-noise2noise
 
 Noise2Noise denoising of cryo-EM images and cryo-ET tomograms in PyTorch.
 
@@ -9,13 +9,13 @@ Training and denoising work in 2D (micrographs) and 3D (tomograms), on `torch.Te
 ## Installation
 
 ```bash
-pip install torch-noise2noise-denoising
+pip install torch-noise2noise
 ```
 
 ## Usage
 
 ```python
-from torch_noise2noise_denoising import (
+from torch_noise2noise import (
     Noise2NoiseConfig,
     denoise_volume_3d,
     train_noise2noise_3d,

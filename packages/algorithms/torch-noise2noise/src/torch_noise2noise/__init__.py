@@ -2,23 +2,23 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-from torch_noise2noise_denoising._sampling import PatchPairs
-from torch_noise2noise_denoising.config import Noise2NoiseConfig
-from torch_noise2noise_denoising.denoise import (
+from torch_noise2noise._sampling import PatchPairs
+from torch_noise2noise.config import Noise2NoiseConfig
+from torch_noise2noise.denoise import (
     apply_network,
     denoise_image_2d,
     denoise_volume_3d,
 )
-from torch_noise2noise_denoising.model import Noise2NoiseModel
-from torch_noise2noise_denoising.train import (
+from torch_noise2noise.model import Noise2NoiseModel
+from torch_noise2noise.train import (
     train_network,
     train_noise2noise_2d,
     train_noise2noise_3d,
 )
-from torch_noise2noise_denoising.unet import UNet
+from torch_noise2noise.unet import UNet
 
 try:
-    __version__ = version("torch-noise2noise-denoising")
+    __version__ = version("torch-noise2noise")
 except PackageNotFoundError:
     __version__ = "uninstalled"
 

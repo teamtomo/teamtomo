@@ -37,7 +37,7 @@ dependencies = [
     "torch-simulate-image",
     "torch-reconstruct-tomogram",
     "torch-ctf-estimation",
-    "torch-noise2noise-denoising",
+    "torch-noise2noise",
     "teamtomo-basemodel",
     "teamtomo-mojo-utils; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "torch-calculate-electrostatic-potential",
@@ -97,7 +97,7 @@ torch-fit-in-map = { workspace = true }
 torch-simulate-image = { workspace = true }
 torch-reconstruct-tomogram = { workspace = true }
 torch-ctf-estimation = { workspace = true }
-torch-noise2noise-denoising = { workspace = true }
+torch-noise2noise = { workspace = true }
 teamtomo-basemodel = { workspace = true }
 teamtomo-mojo-utils = { workspace = true }
 torch-calculate-electrostatic-potential = { workspace = true }

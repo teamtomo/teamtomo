@@ -19,7 +19,7 @@ Prerequisites::
 Run::
 
     uv run --no-sync python \
-        packages/algorithms/torch-noise2noise-denoising/examples/tomogram_demo.py
+        packages/algorithms/torch-noise2noise/examples/tomogram_demo.py
 
 Environment:
     ``DEMO_DEVICE``   ``cuda`` if available, else ``cpu`` (default), or any torch
@@ -39,7 +39,7 @@ from torch_grid_utils import fftfreq_grid
 from torch_reconstruct_tomogram import reconstruct_tomogram
 from torch_tilt_series import TiltSeries
 
-from torch_noise2noise_denoising import (
+from torch_noise2noise import (
     Noise2NoiseConfig,
     denoise_volume_3d,
     train_noise2noise_3d,

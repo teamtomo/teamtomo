@@ -4,8 +4,8 @@ import math
 from collections.abc import Sequence
 
 import torch
-from torch_noise2noise_denoising import train_network
-from torch_noise2noise_denoising.train import TrainingCallback
+from torch_noise2noise import train_network
+from torch_noise2noise.train import TrainingCallback
 
 from ttts_noise2noise_and_wedge_filling._loss import _MissingWedgeLoss
 from ttts_noise2noise_and_wedge_filling.config import MissingWedgeConfig, TomogramCTF
@@ -24,7 +24,7 @@ def train_missing_wedge_3d(
     """Train a network to denoise tomograms, fill their wedge and correct their CTF.
 
     The network learns to predict one half from the other as in
-    `torch_noise2noise_denoising.train_noise2noise_3d`. As in IsoNet2, it does so on
+    `torch_noise2noise.train_noise2noise_3d`. As in IsoNet2, it does so on
     patches it has filled itself and which are then rotated, so that measured
     frequencies end up in the wedge, where they are removed from the input but known in
     the target. Its predictions are multiplied by the CTF before they are compared with

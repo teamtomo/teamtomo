@@ -2,7 +2,7 @@
 
 from pydantic import Field
 from teamtomo_basemodel import BaseModelTeamTomo
-from torch_noise2noise_denoising import Noise2NoiseConfig
+from torch_noise2noise import Noise2NoiseConfig
 
 
 class MissingWedgeConfig(Noise2NoiseConfig):

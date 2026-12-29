@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
-from torch_noise2noise_denoising import Noise2NoiseConfig, Noise2NoiseModel
+from torch_noise2noise import Noise2NoiseConfig, Noise2NoiseModel
 
 from ttts_noise2noise_and_wedge_filling.config import MissingWedgeConfig
 

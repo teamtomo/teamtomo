@@ -1,6 +1,6 @@
 import pytest
 import torch
-from torch_noise2noise_denoising import (
+from torch_noise2noise import (
     Noise2NoiseConfig,
     Noise2NoiseModel,
     UNet,

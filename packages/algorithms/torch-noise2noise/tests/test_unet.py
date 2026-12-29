@@ -1,8 +1,8 @@
 import pytest
 import torch
 
-from torch_noise2noise_denoising import UNet
-from torch_noise2noise_denoising.unet import _move_unet, _run_unet
+from torch_noise2noise import UNet
+from torch_noise2noise.unet import _move_unet, _run_unet
 
 
 @pytest.mark.parametrize("depth", [1, 2, 3])

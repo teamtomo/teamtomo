@@ -7,8 +7,8 @@ from typing import Literal
 
 import torch
 
-from torch_noise2noise_denoising.model import Noise2NoiseModel
-from torch_noise2noise_denoising.unet import _move_unet, _run_unet
+from torch_noise2noise.model import Noise2NoiseModel
+from torch_noise2noise.unet import _move_unet, _run_unet
 
 
 def denoise_image_2d(

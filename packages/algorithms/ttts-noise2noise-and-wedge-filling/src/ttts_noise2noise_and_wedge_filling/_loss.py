@@ -3,8 +3,8 @@
 from collections.abc import Sequence
 
 import torch
-from torch_noise2noise_denoising import PatchPairs
-from torch_noise2noise_denoising.train import Predictor
+from torch_noise2noise import PatchPairs
+from torch_noise2noise.train import Predictor
 
 from ttts_noise2noise_and_wedge_filling._ctf import _phase_flip, _transfer_function
 from ttts_noise2noise_and_wedge_filling._wedge import (

@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from torch_noise2noise_denoising._sampling import (
+from torch_noise2noise._sampling import (
     _as_image_list,
     _joint_mean_std,
     _sample_patch_pairs,

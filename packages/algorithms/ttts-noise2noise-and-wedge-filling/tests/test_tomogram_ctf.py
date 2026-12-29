@@ -1,7 +1,7 @@
 import pytest
 import torch
 from torch_ctf import calculate_ctf_1d
-from torch_noise2noise_denoising import PatchPairs
+from torch_noise2noise import PatchPairs
 
 from ttts_noise2noise_and_wedge_filling import MissingWedgeConfig, TomogramCTF
 from ttts_noise2noise_and_wedge_filling._ctf import _transfer_function

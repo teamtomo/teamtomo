@@ -6,8 +6,8 @@ from typing import ClassVar, Self
 
 import torch
 
-from torch_noise2noise_denoising.config import Noise2NoiseConfig
-from torch_noise2noise_denoising.unet import UNet, _move_unet
+from torch_noise2noise.config import Noise2NoiseConfig
+from torch_noise2noise.unet import UNet, _move_unet
 
 
 @dataclass

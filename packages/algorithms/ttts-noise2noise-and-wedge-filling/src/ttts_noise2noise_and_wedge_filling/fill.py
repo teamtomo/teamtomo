@@ -1,7 +1,7 @@
 """Filling the missing wedge of tomograms with a trained network."""
 
 import torch
-from torch_noise2noise_denoising import apply_network
+from torch_noise2noise import apply_network
 
 from ttts_noise2noise_and_wedge_filling._ctf import _phase_flip, _transfer_function
 from ttts_noise2noise_and_wedge_filling._wedge import (

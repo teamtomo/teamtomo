@@ -41,7 +41,7 @@ import torch
 from torch_ctf import calculate_ctf_2d
 from torch_fourier_slice import project_3d_to_2d
 from torch_grid_utils import fftfreq_grid
-from torch_noise2noise_denoising import (
+from torch_noise2noise import (
     Noise2NoiseConfig,
     denoise_volume_3d,
     train_noise2noise_3d,

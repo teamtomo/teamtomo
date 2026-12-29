@@ -2,9 +2,9 @@
 
 Denoise cryo-ET tomograms, fill their missing wedge and correct their CTF with one network, trained on two noisy halves of your own data.
 
-A U-Net learns to predict one half of a tomogram from the other, which removes noise, as in [`torch-noise2noise-denoising`](https://github.com/teamtomo/teamtomo/tree/main/packages/algorithms/torch-noise2noise-denoising). As in [IsoNet2](https://github.com/IsoNet-cryoET/IsoNet2), it also learns to restore frequencies in the missing wedge and those the CTF has damped. Training is self-supervised and per dataset; there are no pretrained weights.
+A U-Net learns to predict one half of a tomogram from the other, which removes noise, as in [`torch-noise2noise`](https://github.com/teamtomo/teamtomo/tree/main/packages/algorithms/torch-noise2noise). As in [IsoNet2](https://github.com/IsoNet-cryoET/IsoNet2), it also learns to restore frequencies in the missing wedge and those the CTF has damped. Training is self-supervised and per dataset; there are no pretrained weights.
 
-If you only want to denoise, or have micrographs, use `torch-noise2noise-denoising`.
+If you only want to denoise, or have micrographs, use `torch-noise2noise`.
 
 ## Installation
 
@@ -48,7 +48,7 @@ The network predicts the tomogram without its CTF: in training, its predictions 
 
 ## What you need to pass
 
-- **Halves.** Tomograms from the odd and even frames of each tilt movie, reconstructed through the same alignment. See [Preparing the two halves](https://github.com/teamtomo/teamtomo/tree/main/packages/algorithms/torch-noise2noise-denoising#preparing-the-two-halves).
+- **Halves.** Tomograms from the odd and even frames of each tilt movie, reconstructed through the same alignment. See [Preparing the two halves](https://github.com/teamtomo/teamtomo/tree/main/packages/algorithms/torch-noise2noise#preparing-the-two-halves).
 - **Tilt range.** For tomograms from `torch-reconstruct-tomogram` these are the lowest and highest of `tilt_series.tilt_angles`. In general, a tilt of `angle` measures the frequencies with `kz / kx = tan(angle)`. If a tomogram is flipped along z compared with its tilt angles, so is the sign of its range. With an asymmetric range a wrong sign puts the wedge in the wrong place: check that the power spectrum of the tomogram is empty where you say it is.
 - **Defocus.** Use the mean defocus of the tilt series. Astigmatism and the change of defocus through the sample are ignored.
 - **Phases.** `phase_flipped` says whether the phases of the tomogram were flipped before or during reconstruction, as Warp does. If not, they are flipped here. A wrong value isn't detected and gives wrong structure beyond the first zero.

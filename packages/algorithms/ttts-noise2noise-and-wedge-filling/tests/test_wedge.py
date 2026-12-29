@@ -1,7 +1,7 @@
 import pytest
 import torch
 from torch_affine_utils.transforms_3d import Ry
-from torch_noise2noise_denoising import (
+from torch_noise2noise import (
     Noise2NoiseConfig,
     PatchPairs,
     UNet,
