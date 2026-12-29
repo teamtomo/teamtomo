@@ -269,9 +269,15 @@ def test_subvolumes_are_chunked_to_max_memory(monkeypatch):
 def test_pruned_irfftn_crop_is_the_centred_crop():
     for n, s in ((16, 8), (16, 7), (15, 6), (12, 12)):
         x = torch.fft.rfftn(torch.randn(2, n, n, n), dim=(-3, -2, -1))
+        x.requires_grad_(True)
         full = torch.fft.fftshift(
             torch.fft.irfftn(x, s=(n,) * 3, dim=(-3, -2, -1)), dim=(-3, -2, -1)
         )
         lo = n // 2 - s // 2
         expected = full[..., lo : lo + s, lo : lo + s, lo : lo + s]
-        torch.testing.assert_close(reconstruct._pruned_irfftn_crop(x, n, s), expected)
+        pruned = reconstruct._pruned_irfftn_crop(x, n, s)
+        torch.testing.assert_close(pruned, expected)
+        cotangent = torch.randn_like(expected)
+        [grad] = torch.autograd.grad(pruned, x, cotangent)
+        [expected_grad] = torch.autograd.grad(expected, x, cotangent)
+        torch.testing.assert_close(grad, expected_grad)

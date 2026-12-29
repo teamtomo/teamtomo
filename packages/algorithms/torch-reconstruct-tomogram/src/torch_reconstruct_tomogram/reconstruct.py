@@ -117,14 +117,36 @@ class _PaddedImages:
         return self.windows[tilt[None, :], r0, c0]
 
 
+class _WrapCrop(torch.autograd.Function):
+    """`_wrap_crop`, with a backward that writes the padded gradient once.
+
+    Autograd's own backward pads each of the two pieces to the full size and adds
+    them, which costs more than the lines the pruned inverse FFT saves.
+    """
+
+    @staticmethod
+    def forward(ctx, x: torch.Tensor, dim: int, n: int, s: int) -> torch.Tensor:
+        ctx.dim, ctx.n = dim, n
+        h = s // 2
+        return torch.cat([x.narrow(dim, n - h, h), x.narrow(dim, 0, s - h)], dim=dim)
+
+    @staticmethod
+    def backward(ctx, grad: torch.Tensor):
+        dim, s = ctx.dim, grad.shape[ctx.dim]
+        h = s // 2
+        dropped = list(grad.shape)
+        dropped[dim] = ctx.n - s
+        pieces = [grad.narrow(dim, h, s - h), grad.new_zeros(dropped)]
+        return torch.cat([*pieces, grad.narrow(dim, 0, h)], dim=dim), None, None, None
+
+
 def _wrap_crop(x: torch.Tensor, dim: int, n: int, s: int) -> torch.Tensor:
     """Indices ``(i - s // 2) mod n`` for ``i in range(s)`` along ``dim``.
 
     The centred crop of the un-fftshifted array: centred index ``n // 2 - s // 2
     + i`` of ``fftshift(x)`` is index ``(i - s // 2) mod n`` of ``x``.
     """
-    h = s // 2
-    return torch.cat([x.narrow(dim, n - h, h), x.narrow(dim, 0, s - h)], dim=dim)
+    return _WrapCrop.apply(x, dim, n, s)
 
 
 def _pruned_irfftn_crop(volume_rfft: torch.Tensor, n: int, s: int) -> torch.Tensor:
