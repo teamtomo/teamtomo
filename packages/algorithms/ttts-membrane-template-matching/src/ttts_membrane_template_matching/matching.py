@@ -104,7 +104,8 @@ def particles_to_star(
     """
     z, y, x = positions.cpu().T.numpy()
     xyz = rotations.cpu().flip(1, 2).numpy()
-    rot, tilt, psi = Rotation.from_matrix(xyz).as_euler("ZYZ", degrees=True).T
+    # RELION's matrix of these angles is the transpose of scipy's intrinsic "ZYZ"
+    rot, tilt, psi = Rotation.from_matrix(xyz).inv().as_euler("ZYZ", degrees=True).T
     return pd.DataFrame(
         {
             "rlnTomoName": name,

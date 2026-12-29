@@ -130,15 +130,28 @@ def test_limit_follows_a_spherical_membrane(device):
     assert len(limit.voxels) == pytest.approx(expected, rel=0.1)
 
 
-def test_star_table_gives_back_the_rotations():
+def relion_matrix(rot, tilt, psi):
+    """RELION's `Euler_angles2matrix`: particle to tomogram, on xyz column vectors."""
+    (ca, cb, cg), (sa, sb, sg) = (
+        f(np.deg2rad([rot, tilt, psi])) for f in (np.cos, np.sin)
+    )
+    return np.array([
+        [cg * cb * ca - sg * sa, cg * cb * sa + sg * ca, -cg * sb],
+        [-sg * cb * ca - cg * sa, -sg * cb * sa + cg * ca, sg * sb],
+        [sb * ca, sb * sa, cb],
+    ])  # fmt: skip
+
+
+def test_star_table_places_a_point_where_relion_does():
     rotations = torch.stack([rotation(i) for i in range(5)])
     positions = torch.randn(5, 3)
     table = particles_to_star(positions, rotations, torch.arange(5.0), "TS_01")
+    point = torch.tensor([1.0, 2.0, 5.0])  # zyx in the particle
+    ours = (rotations @ point + positions).flip(1).numpy()
     angles = table[["rlnAngleRot", "rlnAngleTilt", "rlnAnglePsi"]].to_numpy()
-    xyz = Rotation.from_euler("ZYZ", angles, degrees=True).as_matrix()
-    assert np.allclose(xyz, rotations.flip(1, 2).numpy(), atol=1e-5)
-    columns = [f"rlnCenteredCoordinate{a}Angst" for a in "ZYX"]
-    assert np.allclose(table[columns].to_numpy(), positions.numpy())
+    centres = table[[f"rlnCenteredCoordinate{a}Angst" for a in "XYZ"]].to_numpy()
+    relion = [relion_matrix(*a) @ point.flip(0).numpy() for a in angles] + centres
+    assert np.allclose(ours, relion, atol=1e-5)
 
 
 @pytest.mark.parametrize("device", DEVICES)
