@@ -7,7 +7,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from torch_segment_tomogram._registry import ModelSpec, get_model_spec
+from torch_segment_tomogram._registry import (
+    MEMBRANE_COMPLEX_HF_REPOSITORY,
+    ModelSpec,
+    get_model_spec,
+)
 
 
 @dataclass(frozen=True)
@@ -42,6 +46,7 @@ class FeatureInfo:
 
 
 _EASYMODE_DOCS = "https://mgflast.github.io/easymode/models/{}/"
+_MEMBRANE_COMPLEX_DOCS = f"https://huggingface.co/{MEMBRANE_COMPLEX_HF_REPOSITORY}"
 
 # feature: (description, easymode variant, docs page); the variants are easymode's
 # defaults at the pinned weights revision
@@ -102,20 +107,39 @@ _FEATURES: dict[str, tuple[str, str, str]] = {
         "sv2-2.5d",
         "void",
     ),
+    # Membrane-embedded complexes of bacteria. Not easymode networks: the
+    # probability peaks at the centre of each complex (see ``_centre``), and
+    # `membrane_normals` aligns the peaks to the membrane.
+    "flagellar_motor": (
+        "Bacterial flagellar motors (a peak at the centre of each)",
+        "centre-2.5d",
+        "",
+    ),
+    "type_iv_pilus_machine": (
+        "Type IV pilus machines (a peak at the centre of each)",
+        "centre-2.5d",
+        "",
+    ),
+    "type_iv_secretion_system": (
+        "Type IV secretion systems (a peak at the centre of each)",
+        "centre-2.5d",
+        "",
+    ),
 }
 
 
 def _feature_info(name: str) -> FeatureInfo:
     description, variant, docs = _FEATURES[name]
     spec = get_model_spec(name, variant)
+    easymode = spec.pipeline != "centre"
     return FeatureInfo(
         name=name,
         description=description,
-        model=f"easymode {name} {variant} ({spec.architecture})",
+        model=f"{'easymode ' * easymode}{name} {variant} ({spec.architecture})",
         pixel_spacing=spec.pixel_spacing,
         default_threshold=spec.threshold,
         citation=spec.citation,
-        url=_EASYMODE_DOCS.format(docs),
+        url=_EASYMODE_DOCS.format(docs) if easymode else _MEMBRANE_COMPLEX_DOCS,
     )
 
 

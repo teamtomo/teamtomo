@@ -1,4 +1,4 @@
-"""Load the easymode networks and run them over tomograms."""
+"""Load the networks and run them over tomograms."""
 
 from __future__ import annotations
 
@@ -7,10 +7,14 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from torch_segment_tomogram import _ais, _tiled
+from torch_segment_tomogram import _ais, _centre, _tiled
 from torch_segment_tomogram._fetch import fetch_weights
 from torch_segment_tomogram._keras import read_h5_weights, read_scnm
-from torch_segment_tomogram._models import load_ezm, load_unet_groupnorm
+from torch_segment_tomogram._models import (
+    ezm_2d_centre,
+    load_ezm,
+    load_unet_groupnorm,
+)
 from torch_segment_tomogram._registry import MODELS, ModelSpec
 
 if TYPE_CHECKING:
@@ -39,7 +43,7 @@ def load_model_from_file(spec: ModelSpec, path: str | Path) -> nn.Module:
     spec: ModelSpec
         Registry entry of the network.
     path: str | Path
-        Local ``.scnm`` or ``.h5`` weight file.
+        Local ``.scnm``, ``.h5`` or (``ezm-2d-centre``) ``.pt`` weight file.
 
     Returns
     -------
@@ -48,6 +52,11 @@ def load_model_from_file(spec: ModelSpec, path: str | Path) -> nn.Module:
     """
     if spec.architecture == "unet-groupnorm":
         return load_unet_groupnorm(read_h5_weights(path))
+    if spec.architecture == "ezm-2d-centre":
+        centre = ezm_2d_centre()
+        # a plain state dict; weights_only, so nothing else is unpickled
+        centre.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+        return centre.eval()
     scnm = read_scnm(path)
     meta = scnm.metadata
     if (
@@ -100,8 +109,9 @@ def run_network(
     """Run one network over a tomogram, returning per-voxel probabilities.
 
     sv2 networks run with Ais's scheme (XY-only resampling, slab or 2.5D
-    inference), sv3 networks with easymode's 3D tiled scheme; see the module
-    docstrings of ``_ais`` and ``_tiled``.
+    inference), sv3 networks with easymode's 3D tiled scheme and the
+    membrane-complex networks on Z slabs; see the module docstrings of
+    ``_ais``, ``_tiled`` and ``_centre``.
 
     Parameters
     ----------
@@ -141,12 +151,22 @@ def run_network(
         model = load_model(spec, run_device)
     else:
         model = model.to(run_device).eval()
-    volume = tomogram.to(run_device)
     network: Callable[[torch.Tensor], torch.Tensor] = model
     if run_device.type == "mps":
         network = _synchronized(model)
 
-    if spec.pipeline == "tiled-3d":
+    if spec.pipeline == "centre":
+        # slabs are cut where the tomogram is; only tiles move to the device
+        result = _centre.predict_centres(
+            network,
+            tomogram,
+            pixel_spacing,
+            spec.pixel_spacing,
+            tta=tta,
+            batch_size=batch_size,
+            device=run_device,
+        )
+    elif spec.pipeline == "tiled-3d":
         if tile_size is None:
             tile_size = (
                 _tiled.MPS_DEFAULT_TILE_SIZE
@@ -158,7 +178,7 @@ def run_network(
             tile = (tile, tile, tile)
         result = _tiled.predict_tiled(
             network,
-            volume,
+            tomogram.to(run_device),
             pixel_spacing,
             spec.pixel_spacing,
             tta=tta,
@@ -173,7 +193,7 @@ def run_network(
             raise ValueError("sv2 models take a single XY tile size")
         result = _ais.predict_ais(
             network,
-            volume,
+            tomogram.to(run_device),
             pixel_spacing,
             spec.pixel_spacing,
             slab=spec.pipeline == "slab",

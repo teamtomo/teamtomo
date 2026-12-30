@@ -2,7 +2,8 @@ cff-version: 1.2.0
 title: "torch-segment-tomogram"
 message: >-
   If you use this software, please cite the networks it runs (see references):
-  easymode (So-Last et al. 2026) and, for sv2 models, Ais (Last et al. 2024).
+  easymode (So-Last et al. 2026) and, for sv2 models, Ais (Last et al. 2024);
+  for the membrane-complex features, Owens et al. (in preparation).
 type: software
 license: BSD-3-Clause
 repository-code: "https://github.com/teamtomo/teamtomo"

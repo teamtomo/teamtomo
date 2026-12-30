@@ -41,15 +41,58 @@ for name, info in list_features().items():
 | ribosome, microtubule, tric | easymode sv3-3d | 10 |
 | npc, nuclear_envelope, lipid_droplet, void | easymode sv2-2.5d | 30 |
 | mitochondrion, nucleus, cytoplasm | easymode sv2-2.5d | 50 |
+| flagellar_motor, type_iv_pilus_machine, type_iv_secretion_system | centre-2.5d (see [Membrane complexes](#membrane-complexes)) | 10 |
 
 `list_features()` describes each feature and gives its network, citation and
 documentation link.
 
+## Membrane complexes
+
+`flagellar_motor`, `type_iv_pilus_machine` and `type_iv_secretion_system` are
+not easymode networks and do not give a mask of the complex: the probability
+peaks at the centre of each complex, so its peaks are particle positions (find
+them with [torch-find-peaks](../../primitives/torch-find-peaks)). The networks
+were trained on tomograms of bacteria, protein dark.
+
+Because these complexes sit in a membrane, each position can also be aligned.
+`membrane_normals` gives the membrane normal at each point, pointing out of the
+cell, and `relion_euler_angles` turns the normals into tilt and psi priors for
+subtomogram averaging (the rotation about the normal is left at zero):
+
+```python
+import torch
+from torch_segment_tomogram import (
+    membrane_normals,
+    predict_probabilities,
+    relion_euler_angles,
+)
+
+probabilities = predict_probabilities(tomogram, 13.48, "flagellar_motor")
+points = ...  # (n, 3) zyx peaks of `probabilities`, in voxels
+normals, planarity = membrane_normals(tomogram, points, pixel_spacing=13.48)
+rot, tilt, psi = relion_euler_angles(normals).unbind(1)
+```
+
+The normal comes from the tomogram's own density. Pass
+`membrane=predict_probabilities(tomogram, 13.48, "membrane")` to take it from
+the membrane segmentation wherever that finds a membrane within 15 nm of the
+point. `planarity` is near 1 on a single flat sheet and low where no membrane is
+resolved.
+
+Measured on held-out tomograms of bacteria, as the number of expert-marked
+sites that have one of the 50 highest peaks of their tomogram within 20 nm:
+
+| feature | sites found | tomograms | tta |
+|---|---|---|---|
+| type_iv_secretion_system | 33 of 40 | 14 | 2 |
+| type_iv_pilus_machine | 158 of 171 | 54 | 2 |
+| flagellar_motor | 121 of 144 | 97 | 1 |
+
 ## How it works
 
-- **Networks.** There are three architectures: a 3D slab U-Net (sv2-3d), a 2.5D
-  U-Net with 16 slices in and one out (sv2-2.5d), and a 3D residual U-Net with
-  GroupNorm (sv3-3d). They are written in PyTorch from the layer configuration
+- **Networks.** There are three easymode architectures: a 3D slab U-Net
+  (sv2-3d), a 2.5D U-Net with 16 slices in and one out (sv2-2.5d), and a 3D
+  residual U-Net with GroupNorm (sv3-3d). They are written in PyTorch from the layer configuration
   stored in the weight files. The weights are read with `h5py`; nothing is
   unpickled and TensorFlow is not needed.
 - **Inference.** The sv2 networks run the way `ais segment` runs them: XY-only
@@ -57,6 +100,11 @@ documentation link.
   way `easymode segment` runs them: 3D resampling, tiles of (160, 256, 256) (or (96, 192, 192) on Apple GPUs), up
   to 16-fold TTA. Normalisation, resampling, padding and tiling follow easymode,
   so outputs match easymode's.
+- **Membrane complexes.** A smaller 2.5D U-Net of the same family (centre-2.5d)
+  runs on 5 nm Z slabs every 3 nm, contrast-stretched and resampled to
+  10 Å/px, in tiles of 640 px, with the same up to 8-fold TTA. Its weights are a
+  torch state dict, loaded with `weights_only=True`, from their own repository.
+  `tile_size` and `tile_overlap` do not apply.
 - **Weights.** Downloaded on first use with [pooch](https://www.fatiando.org/pooch)
   from [`mgflast/easymode-v2`](https://huggingface.co/mgflast/easymode-v2) at a
   pinned revision, and checked against their sha256. Files are cached in
@@ -102,5 +150,10 @@ reimplements the networks and their inference schemes in PyTorch.
   also cite Ais: Last *et al.* (2024). *Ais: streamlining segmentation of
   cryo-electron tomography datasets.* eLife.
   [10.7554/eLife.98552](https://doi.org/10.7554/eLife.98552)
+
+The membrane-complex networks (flagellar motor, type IV pilus machine, type IV
+secretion system), their training and the membrane alignment are the work of
+Owens, Hart, Morse & Jensen (manuscript in preparation); `list_features()`
+gives the citation.
 
 The code in this package is BSD-3-Clause licensed.

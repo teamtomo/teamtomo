@@ -8,7 +8,7 @@ import pytest
 import torch
 from torch import nn
 
-from torch_segment_tomogram import _ais, _tiled
+from torch_segment_tomogram import _ais, _centre, _tiled
 from torch_segment_tomogram._inference import run_network
 from torch_segment_tomogram._normalize import normalize_global_mad
 from torch_segment_tomogram._registry import get_model_spec
@@ -182,6 +182,53 @@ def test_int8_reinterpreted_as_uint8():
         tile_overlap=16,
     )
     torch.testing.assert_close(a, b)
+
+
+class CentreSlab(nn.Module):
+    """Like ezm-2d-centre: (N, 5, 640, 640) -> (N, 1, 640, 640); the centre slab."""
+
+    def forward(self, x):
+        assert x.shape[1:] == (5, 640, 640)
+        return x[:, 2:3].clone()
+
+
+@pytest.mark.parametrize("tta", [1, 3, 8])
+def test_predict_centres_stitches_tiles(tta):
+    """A tomogram constant along Z comes back as its contrast-stretched image."""
+    image = torch.randn(700, 650)
+    vol = image.expand(12, -1, -1)
+    out = _centre.predict_centres(CentreSlab(), vol, 10.0, 10.0, tta=tta, batch_size=3)
+    low, high = _centre.contrast_limits(vol)
+    expected = ((image - low) / (high - low)).clamp(0, 1).expand(12, -1, -1)
+    assert out.shape == vol.shape and out.dtype == torch.float32
+    torch.testing.assert_close(out, expected, atol=1e-3, rtol=0)
+
+
+def test_predict_centres_interpolates_between_slabs():
+    """Slab centres are 3 nm apart; the slices between them are interpolated."""
+    ramp = torch.arange(40.0)[:, None, None].expand(-1, 32, 48).clone()
+    ramp[0], ramp[-1] = -1000.0, 1000.0  # keep the stretch off the ramp's ends
+    out = _centre.predict_centres(CentreSlab(), ramp, 5.0, 10.0)
+    assert out.shape == ramp.shape
+    profile = out[:, 16, 24]
+    steps = profile[8:30].diff()
+    torch.testing.assert_close(steps, steps.mean().expand(21), atol=2e-3, rtol=0)
+    assert steps.mean() > 0
+
+
+def test_run_network_centre_pipeline_ignores_tile_options():
+    vol = torch.randn(9, 40, 44)
+    out = run_network(
+        get_model_spec("flagellar_motor", "centre-2.5d"),
+        vol,
+        13.3,
+        model=CentreSlab(),
+        tta=2,
+        tile_size=64,
+        device="cpu",
+    )
+    assert out.shape == vol.shape and out.dtype == torch.float32
+    assert 0.0 <= out.min() and out.max() <= 1.0
 
 
 class Pointwise3dSlab(nn.Module):

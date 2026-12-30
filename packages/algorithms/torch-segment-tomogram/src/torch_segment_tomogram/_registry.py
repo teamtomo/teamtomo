@@ -31,7 +31,19 @@ AIS_CITATION = (
     "tomography datasets. eLife. https://doi.org/10.7554/eLife.98552"
 )
 
-Architecture = Literal["ezm-3d", "ezm-2d", "unet-groupnorm"]
+# The membrane-complex networks (flagellar motor, type IV pilus machine, type IV
+# secretion system) are not easymode networks: they were trained by the authors
+# of `MEMBRANE_COMPLEX_CITATION` and are hosted in their own repository. The
+# model card gives their licence as BSD-3-Clause.
+MEMBRANE_COMPLEX_HF_REPOSITORY = "braxtonowens/membrane-complex-finders"
+MEMBRANE_COMPLEX_HF_REVISION = "e9b617538a8850f69c267e3fcbe18652c4a9348a"
+MEMBRANE_COMPLEX_HF_BASE_URL = (
+    f"https://huggingface.co/{MEMBRANE_COMPLEX_HF_REPOSITORY}"
+    f"/resolve/{MEMBRANE_COMPLEX_HF_REVISION}/"
+)
+MEMBRANE_COMPLEX_CITATION = "Owens, Hart, Morse & Jensen. Manuscript in preparation."
+
+Architecture = Literal["ezm-3d", "ezm-2d", "unet-groupnorm", "ezm-2d-centre"]
 Status = Literal["validated", "useful", "experimental"]
 
 
@@ -53,8 +65,10 @@ class ModelSpec:
         Size of the weight file in bytes.
     architecture: Architecture
         ``"ezm-3d"`` (3D slab U-Net), ``"ezm-2d"`` (2.5D U-Net, 16 slices in,
-        one slice out) or ``"unet-groupnorm"`` (easymode's
-        ``unet-membrain-groupnorm`` 3D residual U-Net).
+        one slice out), ``"unet-groupnorm"`` (easymode's
+        ``unet-membrain-groupnorm`` 3D residual U-Net) or ``"ezm-2d-centre"``
+        (a smaller ``ezm-2d`` on five Z slabs, whose output peaks at the centre
+        of each complex).
     pixel_spacing: float
         Pixel spacing (Å) the network runs at. sv2 models resample XY only.
     status: Status
@@ -64,6 +78,9 @@ class ModelSpec:
         easymode's timestamp for this weight file.
     threshold: float
         easymode's default probability threshold.
+    base_url: str
+        Where the weight file is downloaded from; easymode's repository at its
+        pinned revision unless given.
     """
 
     feature: str
@@ -76,22 +93,32 @@ class ModelSpec:
     status: Status
     timestamp: str
     threshold: float = 0.5
+    base_url: str = HF_BASE_URL
 
     @property
-    def pipeline(self) -> Literal["slab", "2.5d", "tiled-3d"]:
-        """Inference scheme: Ais slab (ezm-3d), Ais 2.5D (ezm-2d) or easymode 3D."""
-        return {"ezm-3d": "slab", "ezm-2d": "2.5d", "unet-groupnorm": "tiled-3d"}[
-            self.architecture  # type: ignore[return-value]
-        ]
+    def pipeline(self) -> Literal["slab", "2.5d", "tiled-3d", "centre"]:
+        """Inference scheme.
+
+        Ais slab (ezm-3d), Ais 2.5D (ezm-2d), easymode 3D (unet-groupnorm) or
+        centre maps of Z slabs (ezm-2d-centre).
+        """
+        return {
+            "ezm-3d": "slab",
+            "ezm-2d": "2.5d",
+            "unet-groupnorm": "tiled-3d",
+            "ezm-2d-centre": "centre",
+        }[self.architecture]  # type: ignore[return-value]
 
     @property
     def url(self) -> str:
         """Download URL of the weight file at the pinned revision."""
-        return HF_BASE_URL + self.filename
+        return self.base_url + self.filename
 
     @property
     def citation(self) -> str:
         """What to cite when using this network."""
+        if self.architecture == "ezm-2d-centre":
+            return MEMBRANE_COMPLEX_CITATION
         if self.architecture == "unet-groupnorm":
             return EASYMODE_CITATION
         # sv2 models were trained and are run with Ais
@@ -378,6 +405,45 @@ _SPECS = [
         30.0,
         "validated",
         "20260916162601",
+    ),
+    _spec(
+        "flagellar_motor",
+        "centre-2.5d",
+        "models/flagellar_motor_centre-2.5d.pt",
+        "be1ab546fde1a6c79d6a54fbf30bc539b57c1ea8d69087539b57ebbf52e2ee41",
+        31123027,
+        "ezm-2d-centre",
+        10.0,
+        "useful",
+        "20261229081600",
+        0.5,
+        MEMBRANE_COMPLEX_HF_BASE_URL,
+    ),
+    _spec(
+        "type_iv_pilus_machine",
+        "centre-2.5d",
+        "models/type_iv_pilus_machine_centre-2.5d.pt",
+        "f0bf545d57e722302bb28d28d7684495ead5b3089157603cdad36caf994fca3a",
+        31123027,
+        "ezm-2d-centre",
+        10.0,
+        "useful",
+        "20261229081600",
+        0.5,
+        MEMBRANE_COMPLEX_HF_BASE_URL,
+    ),
+    _spec(
+        "type_iv_secretion_system",
+        "centre-2.5d",
+        "models/type_iv_secretion_system_centre-2.5d.pt",
+        "268f1773d8235f9af8210f4a8b562e2df98060e8d5ff68efd2dcb9f4ee725128",
+        31122885,
+        "ezm-2d-centre",
+        10.0,
+        "useful",
+        "20261229081600",
+        0.5,
+        MEMBRANE_COMPLEX_HF_BASE_URL,
     ),
 ]
 
