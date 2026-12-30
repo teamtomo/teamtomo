@@ -71,6 +71,12 @@ PRETRAINED_SCHEDULE: tuple[Step, ...] = (
     Step(8, 1, (3, 3)),
 )
 
+# PRETRAINED_SCHEDULE without steps 4, 7 and 8. On one 41-tilt series their
+# alignment changes did not change the subtomogram average (see the README)
+SHORT_SCHEDULE: tuple[Step, ...] = tuple(
+    step for step in PRETRAINED_SCHEDULE if step.iteration not in (4, 7, 8)
+)
+
 
 @dataclass
 class LearnedMisalignmentResult:
@@ -135,7 +141,8 @@ def minimize_learned_misalignment(
         Extent of the tomogram along z, in Å; with the image field of view it
         sets where patches are placed.
     schedule: tuple[Step, ...]
-        The steps to run.
+        The steps to run. `SHORT_SCHEDULE` leaves out the steps that did not
+        improve a subtomogram average.
     patch_size, patch_overlap, batch_size: int, float, int
         Patch side length (px), fractional overlap between patches, and
         patches per backward pass (MissAlignment: 96, 0.1, 16).

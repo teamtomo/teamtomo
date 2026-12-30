@@ -40,6 +40,7 @@ from torch_tsa_minimize_learned_misalignment._optimize import (
 )
 from torch_tsa_minimize_learned_misalignment.minimize import (
     PRETRAINED_SCHEDULE,
+    SHORT_SCHEDULE,
     LearnedMisalignmentResult,
     Step,
     minimize_learned_misalignment,
@@ -47,6 +48,7 @@ from torch_tsa_minimize_learned_misalignment.minimize import (
 
 __all__ = [
     "PRETRAINED_SCHEDULE",
+    "SHORT_SCHEDULE",
     "LearnedMisalignmentResult",
     "MovementGrid",
     "ScoringProblem",
