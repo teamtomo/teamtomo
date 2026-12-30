@@ -158,12 +158,11 @@ def minimize_learned_misalignment(
         Tilts per side added to the trusted set per anchoring round
         (upstream: 1).
     fast: bool
-        Fewer loss evaluations in the ``"global"`` and movement-grid steps: a
-        longer first LBFGS step, a stop once the loss stalls, LBFGS curvature
-        kept between grid steps, and 15 evaluations per grid step (unless
-        ``lbfgs_options`` sets ``max_eval``). Anchoring steps are unchanged,
-        because shortening them led to a different final alignment. ``False``
-        (the default) optimises as upstream does.
+        Fewer loss evaluations: a longer first LBFGS step and a stop once the
+        loss stalls, in every optimisation; LBFGS curvature kept between grid
+        steps; and 15 evaluations per grid step (unless ``lbfgs_options`` sets
+        ``max_eval``). Each anchoring round starts LBFGS afresh, as upstream.
+        ``False`` (the default) optimises as upstream does.
     sample_mask: torch.Tensor or None
         ``(d, h, w)`` map in ``[0, 1]`` (1 = sample) over the tomogram that
         ``sample_thickness`` and the image field of view define, at any pixel
@@ -238,14 +237,11 @@ def minimize_learned_misalignment(
                 problem, sample_mask, volume_shape, min_sample_fraction
             )
 
-        memory = CurvatureMemory() if fast and step.mode == "global" else None
-
         def optimize(
-            ts: TiltSeries,
-            problem: ScoringProblem = problem,
-            memory: CurvatureMemory | None = memory,
+            ts: TiltSeries, problem: ScoringProblem = problem
         ) -> tuple[TiltSeries, list[float]]:
             pruned = prune_patches(ts, problem, precision_kept)
+            memory = CurvatureMemory() if fast else None
             return optimize_global(ts, pruned, lbfgs_options, memory)
 
         if step.mode == "global":
