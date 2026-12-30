@@ -92,7 +92,9 @@ def test_score_and_input_gradient_match_spec(device, size, fused):
     expected = score_and_gradient(lambda x: spec.score(model.state_dict(), x), x)
     model.to(device)
     assert _fused.use_fused_blocks(x.to(device), model.blocks) == fused
-    assert_matches(score_and_gradient(model, x.to(device)), expected)
+    # the kernels store activations and gradients as float16
+    rtol = 3e-3 if fused else 1e-4
+    assert_matches(score_and_gradient(model, x.to(device)), expected, rtol)
 
 
 @pytest.mark.parametrize("device", GPUS)

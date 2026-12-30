@@ -25,6 +25,8 @@ KERNELS = KernelLoader(
     package="torch-estimate-tomogram-misalignment",
 )
 
+STORAGE = torch.float16  # `ST` in _blocks.mojo
+WEIGHTS = torch.float16  # `WT` in _blocks.mojo
 PATCH_SIZE = 96  # the size the kernels are compiled for
 N_NORM_FIELDS = 7  # `FIELDS` in _blocks.mojo
 # floats per patch for the sums of one level's threadgroups: at most 12^3
@@ -76,8 +78,8 @@ class _PooledBlocks(torch.autograd.Function):
         weights, outputs, norms, buffers = [], [], [], []
         for level, block in enumerate(blocks):
             d, c = PATCH_SIZE >> level, block.conv.out_channels
-            w = block.conv.weight.flatten(2).permute(2, 1, 0).contiguous()
-            y = x.new_empty((n, d, d, d, c))
+            w = block.conv.weight.flatten(2).permute(2, 1, 0).to(WEIGHTS).contiguous()
+            y = x.new_empty((n, d, d, d, c), dtype=STORAGE)
             norm = x.new_empty((n, N_NORM_FIELDS, c))
             gamma_beta = torch.stack([block.norm.weight, block.norm.bias])
             buffers += [w, block.conv.bias, gamma_beta, y, norm]
@@ -88,7 +90,10 @@ class _PooledBlocks(torch.autograd.Function):
         if ctx.needs_input_grad[0]:
             ctx.save_for_backward(*weights, *outputs, *norms)
         scale, offset = norms[-1][:, 0], norms[-1][:, 1]
-        z = outputs[-1] * scale[:, None, None, None] + offset[:, None, None, None]
+        z = (
+            outputs[-1].float() * scale[:, None, None, None]
+            + offset[:, None, None, None]
+        )
         return F.silu(z).mean(dim=(1, 2, 3))
 
     @staticmethod
@@ -104,8 +109,11 @@ class _PooledBlocks(torch.autograd.Function):
         buffers = []
         for w, y, norm in zip(weights, outputs, norms, strict=True):
             buffers += [w.transpose(1, 2).contiguous(), y, norm, torch.empty_like(y)]
+        # g is stored in STORAGE: scale the seed into its range, and gx back
+        unit = seed.abs().amax().clamp(min=1e-30)
+        seed = seed / unit
         _launch("backward", n, seed, gx, grad.new_empty(n * N_PARTIALS), *buffers)
-        return gx, None
+        return gx * unit, None
 
 
 def fused_blocks(x: torch.Tensor, blocks: nn.ModuleList) -> torch.Tensor:

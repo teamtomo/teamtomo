@@ -24,6 +24,10 @@ from teamtomo_pointer import pointer_at
 
 from _blocks import (
     F32Ptr,
+    SPtr,
+    ST,
+    WPtr,
+    WT,
     GROUPS,
     TILE,
     backward_first_kernel,
@@ -55,6 +59,16 @@ def size(level: Int) -> Int:
 @always_inline
 def _f32(address: PythonObject) raises -> F32Ptr:
     return pointer_at[Scalar[DType.float32]](Int(py=address))
+
+
+@always_inline
+def _s(address: PythonObject) raises -> SPtr:
+    return pointer_at[Scalar[ST]](Int(py=address))
+
+
+@always_inline
+def _w(address: PythonObject) raises -> WPtr:
+    return pointer_at[Scalar[WT]](Int(py=address))
 
 
 struct Queue(Movable):
@@ -146,9 +160,9 @@ def forward(
         queue.stream.value().enqueue_function(
             compiled,
             _f32(a[0]),
-            _f32(a[2]),
+            _w(a[2]),
             _f32(a[3]),
-            _f32(a[5]),
+            _s(a[5]),
             partials,
             grid_dim=(tx, ty, ty * n),
             block_dim=(TILE, TILE, TILE),
@@ -157,9 +171,9 @@ def forward(
         queue.ctx.enqueue_function(
             compiled,
             _f32(a[0]),
-            _f32(a[2]),
+            _w(a[2]),
             _f32(a[3]),
-            _f32(a[5]),
+            _s(a[5]),
             partials,
             grid_dim=(tx, ty, ty * n),
             block_dim=(TILE, TILE, TILE),
@@ -177,11 +191,11 @@ def forward(
         if queue.stream:
             queue.stream.value().enqueue_function(
                 compiled,
-                _f32(a[at - 2]),
+                _s(a[at - 2]),
                 _f32(a[at - 1]),
-                _f32(a[at]),
+                _w(a[at]),
                 _f32(a[at + 1]),
-                _f32(a[at + 3]),
+                _s(a[at + 3]),
                 partials,
                 grid_dim=(t * (CO // CH), t, t * n),
                 block_dim=(TILE, TILE, TILE),
@@ -189,11 +203,11 @@ def forward(
         else:
             queue.ctx.enqueue_function(
                 compiled,
-                _f32(a[at - 2]),
+                _s(a[at - 2]),
                 _f32(a[at - 1]),
-                _f32(a[at]),
+                _w(a[at]),
                 _f32(a[at + 1]),
-                _f32(a[at + 3]),
+                _s(a[at + 3]),
                 partials,
                 grid_dim=(t * (CO // CH), t, t * n),
                 block_dim=(TILE, TILE, TILE),
@@ -224,9 +238,9 @@ def backward(
         queue.stream.value().enqueue_function(
             compiled,
             _f32(a[0]),
-            _f32(a[last + 1]),
+            _s(a[last + 1]),
             _f32(a[last + 2]),
-            _f32(a[last + 3]),
+            _s(a[last + 3]),
             partials,
             grid_dim=(t * (C // CH), t, t * n),
             block_dim=(TILE, TILE, TILE),
@@ -235,9 +249,9 @@ def backward(
         queue.ctx.enqueue_function(
             compiled,
             _f32(a[0]),
-            _f32(a[last + 1]),
+            _s(a[last + 1]),
             _f32(a[last + 2]),
-            _f32(a[last + 3]),
+            _s(a[last + 3]),
             partials,
             grid_dim=(t * (C // CH), t, t * n),
             block_dim=(TILE, TILE, TILE),
@@ -256,13 +270,13 @@ def backward(
         if queue.stream:
             queue.stream.value().enqueue_function(
                 compiled,
-                _f32(a[at + 3]),
-                _f32(a[at + 1]),
+                _s(a[at + 3]),
+                _s(a[at + 1]),
                 _f32(a[at + 2]),
-                _f32(a[at]),
-                _f32(a[at - 3]),
+                _w(a[at]),
+                _s(a[at - 3]),
                 _f32(a[at - 2]),
-                _f32(a[at - 1]),
+                _s(a[at - 1]),
                 partials,
                 grid_dim=(t * (CI // CH), t, t * n),
                 block_dim=(TILE, TILE, TILE),
@@ -270,13 +284,13 @@ def backward(
         else:
             queue.ctx.enqueue_function(
                 compiled,
-                _f32(a[at + 3]),
-                _f32(a[at + 1]),
+                _s(a[at + 3]),
+                _s(a[at + 1]),
                 _f32(a[at + 2]),
-                _f32(a[at]),
-                _f32(a[at - 3]),
+                _w(a[at]),
+                _s(a[at - 3]),
                 _f32(a[at - 2]),
-                _f32(a[at - 1]),
+                _s(a[at - 1]),
                 partials,
                 grid_dim=(t * (CI // CH), t, t * n),
                 block_dim=(TILE, TILE, TILE),
@@ -292,10 +306,10 @@ def backward(
     if queue.stream:
         queue.stream.value().enqueue_function(
             compiled_first,
-            _f32(a[6]),
-            _f32(a[4]),
+            _s(a[6]),
+            _s(a[4]),
             _f32(a[5]),
-            _f32(a[3]),
+            _w(a[3]),
             _f32(a[1]),
             grid_dim=(tx, ty, ty * n),
             block_dim=(TILE, TILE, TILE),
@@ -303,10 +317,10 @@ def backward(
     else:
         queue.ctx.enqueue_function(
             compiled_first,
-            _f32(a[6]),
-            _f32(a[4]),
+            _s(a[6]),
+            _s(a[4]),
             _f32(a[5]),
-            _f32(a[3]),
+            _w(a[3]),
             _f32(a[1]),
             grid_dim=(tx, ty, ty * n),
             block_dim=(TILE, TILE, TILE),
