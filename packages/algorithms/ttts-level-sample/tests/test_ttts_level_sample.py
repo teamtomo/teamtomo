@@ -97,6 +97,33 @@ def test_refine_sample_slab(x_tilt, y_tilt):
     assert slab.thickness == pytest.approx(1200, abs=3 * SPACING)
 
 
+@pytest.fixture(scope="module")
+def sample_below_contrast() -> torch.Tensor:
+    """A sample from z = 200 to 1800 Å, and stronger contrast in the lowest 400 Å."""
+    tomogram = torch.randn(250, 128, 128, generator=torch.Generator().manual_seed(0))
+    tomogram[135:215] *= 1.5
+    tomogram[:20] *= 2.0
+    return tomogram
+
+
+def test_refine_sample_slab_ignores_contrast_far_from_the_start(
+    sample_below_contrast, recwarn
+):
+    start = SampleSlab(torch.tensor([1.0, 0, 0]), 1000.0, 1600.0)
+    slab = refine_sample_slab(sample_below_contrast, SPACING, start)
+    assert slab.offset == pytest.approx(1000, abs=2 * SPACING)
+    assert slab.thickness == pytest.approx(1600, abs=3 * SPACING)
+    assert not recwarn
+
+
+def test_refine_sample_slab_warns_without_surfaces_near_the_start(
+    sample_below_contrast,
+):
+    start = SampleSlab(torch.tensor([1.0, 0, 0]), -800.0, 600.0)
+    with pytest.warns(UserWarning, match="no slab was found"):
+        refine_sample_slab(sample_below_contrast, SPACING, start)
+
+
 def test_levelling_transform():
     normal = slab_normal(-15, 12)
     levelling = levelling_transform(SampleSlab(normal, 250.0, 1000.0))
