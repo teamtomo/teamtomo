@@ -123,6 +123,16 @@ def evaluate(
     loss: float
         The precision-weighted mean score over all patches.
     """
+    return _evaluate(tilt_series, problem, backward)[0]
+
+
+def _evaluate(
+    tilt_series: TiltSeries, problem: ScoringProblem, backward: bool = True
+) -> tuple[float, float]:
+    """`evaluate`'s loss, and the factor that makes its gradient the loss's own.
+
+    The factor is exact when all batches have the same size.
+    """
     tilt_series.pixel_spacing = problem.pixel_spacing
     positions = problem.positions
     weights = problem.patch_gradient_weights().to(positions.device)
@@ -145,7 +155,7 @@ def evaluate(
         raise ValueError(
             f"total precision is {precision}; the network output is broken"
         )
-    return weighted / precision
+    return weighted / precision, 1.0 / (precision * weights.mean().item())
 
 
 def patch_scores(

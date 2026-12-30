@@ -23,6 +23,7 @@ from torch_tsa_minimize_learned_misalignment._objective import (
     select_sample_patches,
 )
 from torch_tsa_minimize_learned_misalignment._optimize import (
+    CurvatureMemory,
     optimize_global,
     optimize_movement_grid,
     resample_movement_nodes,
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
 
 BASE_PIXEL_SPACING = 10.0
 PIXEL_SPACING_TOLERANCE = 0.05
+FAST_GRID_MAX_EVAL = 15  # evaluations per movement-grid step with ``fast``
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,7 @@ def minimize_learned_misalignment(
     precision_kept: float = 1.0,
     lbfgs_options: dict | None = None,
     anchoring_tilts_per_round: int = 1,
+    fast: bool = False,
     sample_mask: torch.Tensor | None = None,
     min_sample_fraction: float = 0.1,
     models: dict[int, MisalignmentScorer] | None = None,
@@ -154,6 +157,13 @@ def minimize_learned_misalignment(
     anchoring_tilts_per_round: int
         Tilts per side added to the trusted set per anchoring round
         (upstream: 1).
+    fast: bool
+        Fewer loss evaluations in the ``"global"`` and movement-grid steps: a
+        longer first LBFGS step, a stop once the loss stalls, LBFGS curvature
+        kept between grid steps, and 15 evaluations per grid step (unless
+        ``lbfgs_options`` sets ``max_eval``). Anchoring steps are unchanged,
+        because shortening them led to a different final alignment. ``False``
+        (the default) optimises as upstream does.
     sample_mask: torch.Tensor or None
         ``(d, h, w)`` map in ``[0, 1]`` (1 = sample) over the tomogram that
         ``sample_thickness`` and the image field of view define, at any pixel
@@ -200,6 +210,7 @@ def minimize_learned_misalignment(
     volume_shape = (float(sample_thickness), *image_shape)
     movement_nodes: torch.Tensor | None = None
     all_losses: list[list[float]] = []
+    grid_memory: CurvatureMemory | None = None
 
     for index, step in enumerate(schedule):
         if step.iteration not in models:
@@ -227,9 +238,15 @@ def minimize_learned_misalignment(
                 problem, sample_mask, volume_shape, min_sample_fraction
             )
 
-        def optimize(ts: TiltSeries, problem: ScoringProblem = problem):
+        memory = CurvatureMemory() if fast and step.mode == "global" else None
+
+        def optimize(
+            ts: TiltSeries,
+            problem: ScoringProblem = problem,
+            memory: CurvatureMemory | None = memory,
+        ) -> tuple[TiltSeries, list[float]]:
             pruned = prune_patches(ts, problem, precision_kept)
-            return optimize_global(ts, pruned, lbfgs_options)
+            return optimize_global(ts, pruned, lbfgs_options, memory)
 
         if step.mode == "global":
             tilt_series, losses = optimize(tilt_series)
@@ -241,6 +258,14 @@ def minimize_learned_misalignment(
                 anchoring_tilts_per_round,
             )
         elif isinstance(step.mode, tuple) and len(step.mode) == 2:
+            grid_options = lbfgs_options
+            if fast:
+                grid_options = {"max_eval": FAST_GRID_MAX_EVAL} | (lbfgs_options or {})
+                same_grid = movement_nodes is not None and (
+                    tuple(movement_nodes.shape[-2:]) == tuple(step.mode)
+                )
+                if grid_memory is None or not same_grid:
+                    grid_memory = CurvatureMemory()
             movement_nodes = resample_movement_nodes(
                 movement_nodes, step.mode, len(tilt_series.tilt_angles)
             ).to(device)
@@ -250,7 +275,8 @@ def minimize_learned_misalignment(
                 movement_nodes,
                 image_shape,
                 base_local_shifts,
-                lbfgs_options,
+                grid_options,
+                grid_memory,
             )
         else:
             raise ValueError(f"unknown alignment mode {step.mode!r}")
