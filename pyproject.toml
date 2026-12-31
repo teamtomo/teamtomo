@@ -219,4 +219,6 @@ filterwarnings = [
     'ignore:Setting the dtype on a NumPy array has been deprecated:DeprecationWarning:mrcfile(\.|$)',
     # torch-so3 can't use healpy on Windows
     'ignore:healpy cannot be installed on Windows systems:UserWarning:torch_so3(\.|$)',
+    # its Mojo kernels are on by default on CUDA, but untested there
+    'ignore:torch-estimate-tomogram-misalignment runs its network on Mojo kernels:UserWarning',
 ]
