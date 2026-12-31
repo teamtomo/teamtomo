@@ -105,10 +105,11 @@ def run_network(
     batch_size: int = 1,
     device: str | torch.device | None = None,
     model: nn.Module | None = None,
+    z_spacing: float | None = None,
 ) -> torch.Tensor:
     """Run one network over a tomogram, returning per-voxel probabilities.
 
-    sv2 networks run with Ais's scheme (XY-only resampling, slab or 2.5D
+    sv2 networks run with Ais's scheme (XY resampling, slab or 2.5D
     inference), sv3 networks with easymode's 3D tiled scheme and the
     membrane-complex networks on Z slabs; see the module docstrings of
     ``_ais``, ``_tiled`` and ``_centre``.
@@ -136,6 +137,10 @@ def run_network(
         Device to run on; ``None`` picks CUDA, then MPS, then CPU.
     model: nn.Module | None
         Use this network instead of downloading the registered one.
+    z_spacing: float | None
+        Resample sv2 inputs whose slices are further apart than this, in Å;
+        ``None`` keeps z, as Ais does. Ignored by sv3 networks, which resample all
+        three axes, and by the membrane-complex networks, which cut their own slabs.
 
     Returns
     -------
@@ -203,6 +208,7 @@ def run_network(
             if tile_overlap is None
             else tile_overlap,
             batch_size=batch_size,
+            z_spacing=z_spacing,
         )
     result = result.to(tomogram.device)
     _release_cached_memory(run_device)

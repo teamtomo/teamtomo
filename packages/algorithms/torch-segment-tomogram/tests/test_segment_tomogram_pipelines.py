@@ -159,6 +159,63 @@ def test_predict_ais_resamples_xy_only(slab, expected_inputs):
     assert seen == expected_inputs
 
 
+@pytest.mark.parametrize("slab", [True, False])
+@pytest.mark.parametrize(
+    ("pixel_spacing", "z_spacing", "n_slices"),
+    [
+        (20.0, 10.0, 80),
+        (5.0, 10.0, 40),  # finer slices are kept
+        (10.3, 10.0, 40),  # within 5%: not resampled, as Ais does in XY
+        (20.0, None, 40),
+    ],
+)
+def test_z_spacing_sets_the_slices_the_network_sees(
+    slab, pixel_spacing, z_spacing, n_slices
+):
+    """A slab of density keeps its place in z, whatever the network's z spacing."""
+    network = SlabIdentity() if slab else CentreSlice()
+    seen = []
+
+    def infer(*args, **kwargs):
+        seen.append(args[1].shape[0])
+        return real(*args, **kwargs)
+
+    vol = torch.zeros(40, 32, 32)
+    vol[8:20] = 1.0
+    name = "infer_slab" if slab else "infer_2p5d"
+    real = getattr(_ais, name)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_ais, name, infer)
+        mp.setattr(_ais, "normalize_global_mad", lambda x: x)
+        out = _ais.predict_ais(
+            network,
+            vol,
+            pixel_spacing,
+            pixel_spacing,
+            slab=slab,
+            tta=1,
+            tile_size=64,
+            tile_overlap=16,
+            z_spacing=z_spacing,
+        )
+    assert seen == [n_slices]
+    assert out.shape == vol.shape
+    torch.testing.assert_close(out > 0.5, vol > 0.5)
+
+
+def test_z_resampling_uses_native_normalisation(monkeypatch):
+    shapes = []
+
+    def record(x):
+        shapes.append(tuple(x.shape))
+        return normalize_global_mad(x)
+
+    monkeypatch.setattr(_ais, "normalize_global_mad", record)
+    vol = torch.randn(20, 32, 32)
+    _ais.predict_ais(CentreSlice(), vol, 20.0, 20.0, slab=False, z_spacing=10.0)
+    assert shapes == [(20, 32, 32)]
+
+
 def test_int8_reinterpreted_as_uint8():
     vol8 = torch.randint(-128, 127, (20, 40, 40), dtype=torch.int8)
     a = _ais.predict_ais(
