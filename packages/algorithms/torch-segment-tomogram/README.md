@@ -154,6 +154,8 @@ reimplements the networks and their inference schemes in PyTorch.
 The membrane-complex networks (flagellar motor, type IV pilus machine, type IV
 secretion system), their training and the membrane alignment are the work of
 Owens, Hart, Morse & Jensen (manuscript in preparation); `list_features()`
-gives the citation.
+gives the citation. Their weights, training data and licence (BSD-3-Clause) are
+described at
+[braxtonowens/membrane-complex-finders](https://huggingface.co/braxtonowens/membrane-complex-finders).
 
 The code in this package is BSD-3-Clause licensed.
