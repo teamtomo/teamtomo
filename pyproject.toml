@@ -64,6 +64,7 @@ dependencies = [
     "torch-estimate-tomogram-misalignment",
     "ttts-level-sample",
     "ttts-pick-from-segmentation",
+    "ttviz-tilt-series-alignment",
 ]
 
 # Force uv to use workspace versions of packages (instead of PyPI versions)
@@ -123,6 +124,7 @@ starfile = { workspace = true }
 teamtomo-orientation-distribution = { workspace = true }
 teamtomo-render-map = { workspace = true }
 teamtomo-render-tilt-series = { workspace = true }
+ttviz-tilt-series-alignment = { workspace = true }
 torch-segment-tomogram = { workspace = true }
 torch-tilt-selection = { workspace = true }
 torch-estimate-tomogram-misalignment = { workspace = true }

@@ -26,7 +26,8 @@ CI runs `uv sync --locked`, so a stale `uv.lock` fails it.
 - `packages/utils/`: shared helpers (e.g. `teamtomo-basemodel`).
 - `packages/io/`: file I/O packages, as they move in from their own repos.
 - `packages/viz/`: plotting and visualisation (e.g.
-  `teamtomo-orientation-distribution`).
+  `teamtomo-orientation-distribution`), in the style of
+  [notes/viz-style.md](notes/viz-style.md).
 - `packages/mojo/`: pure Mojo packages, for conda rather than PyPI (e.g.
   `eerfile`, which the Python `eerfile` links to and ships).
 - `packages/skel/`: the template for a new package

@@ -284,6 +284,7 @@ nav = [
     { "Contribution Guidelines for TeamTomo" = "developer/index.md" },
     { "Testing fast implementations against a spec" = "developer/algorithm-fast-backends.md" },
     { "Creating a new TeamTomo package" = "developer/create-new-package.md" },
+    { "Viz style guide" = "developer/viz-style.md" },
     { "TeamTomo Package Versioning policy" = "developer/package-versioning-policy.md" },
     { "Release Instructions" = "developer/release-instructions.md" },
   ] },
