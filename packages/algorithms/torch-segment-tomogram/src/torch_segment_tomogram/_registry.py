@@ -118,7 +118,7 @@ class ModelSpec:
     def citation(self) -> str:
         """What to cite when using this network."""
         if self.architecture == "ezm-2d-centre":
-            # their network builds on easymode's, and the model card asks for both
+            # the U-Net architecture is easymode's, and the model card asks for both
             return f"{MEMBRANE_COMPLEX_CITATION} {EASYMODE_CITATION}"
         if self.architecture == "unet-groupnorm":
             return EASYMODE_CITATION

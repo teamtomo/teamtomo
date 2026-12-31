@@ -181,8 +181,9 @@ reimplements the networks and their inference schemes in PyTorch.
 
 The membrane-complex networks (flagellar motor, type IV pilus machine, type IV
 secretion system) and their training are the work of Owens, Hart, Morse & Jensen
-(manuscript in preparation). Their network builds on easymode's, so please cite
-easymode as well; `list_features()` gives both citations. Their weights, training data and licence (BSD-3-Clause) are
+(manuscript in preparation). The weights are their own; only the U-Net
+architecture is easymode's, so please cite easymode as well. `list_features()`
+gives both citations. Their weights, training data and licence (BSD-3-Clause) are
 described at
 [braxtonowens/membrane-complex-finders](https://huggingface.co/braxtonowens/membrane-complex-finders).
 
