@@ -55,9 +55,9 @@ levelling      = T(-offset along z) @ R(sample normal -> z)
    with a robust estimator. Ice contamination, holes and false positives are
    down-weighted, and surfaces cut off by the end of the volume are left out.
 4. `refine_sample_slab` refines that slab against the tomogram: it finds the
-   slab that best separates voxels with high local contrast (sample) from voxels
-   with low local contrast (empty). This matters because the network works slice
-   by slice in z and flattens tilted surfaces.
+   slab near it that best separates voxels with high local contrast (sample) from
+   voxels with low local contrast (empty). This matters because the network works
+   slice by slice in z and flattens tilted surfaces.
 5. `levelling_transform` turns the slab into the levelling transform.
 
 To use your own segmentation, call `fit_sample_slab`, optionally

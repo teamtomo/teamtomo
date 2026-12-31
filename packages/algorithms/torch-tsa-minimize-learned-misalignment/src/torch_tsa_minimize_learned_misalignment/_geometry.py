@@ -59,6 +59,63 @@ def patch_positions(
     return grid.reshape(-1, 3)
 
 
+def patch_sample_fractions(
+    sample_mask: torch.Tensor,
+    volume_shape: tuple[float, float, float],
+    positions: torch.Tensor,
+    patch_extent: float,
+    samples_per_axis: int = 8,
+) -> torch.Tensor:
+    """Fraction of each patch's box inside the volume that is sample.
+
+    The mask is read with trilinear interpolation at ``samples_per_axis**3``
+    points spread evenly through each box and averaged over the points inside
+    the volume: the mask says nothing about the rest, which coarse patches
+    taller than a thin sample mostly are. A box entirely outside gets 0.
+
+    Parameters
+    ----------
+    sample_mask: torch.Tensor
+        ``(d, h, w)`` values in ``[0, 1]`` (1 = sample) covering the whole
+        tomogram, at any pixel spacing.
+    volume_shape: tuple[float, float, float]
+        ``(d, h, w)`` extent in Å that the mask covers, centred on the origin.
+    positions: torch.Tensor
+        ``(n, 3)`` patch centres, ``(z, y, x)`` Å relative to the volume centre.
+    patch_extent: float
+        Patch side length in Å.
+    samples_per_axis: int
+        Mask samples per axis within each box.
+
+    Returns
+    -------
+    fractions: torch.Tensor
+        ``(n,)`` mean mask value over the part of each patch's box inside
+        the volume.
+    """
+    if sample_mask.ndim != 3:
+        raise ValueError(
+            f"sample_mask must be (d, h, w), got {tuple(sample_mask.shape)}"
+        )
+    k = samples_per_axis
+    offsets = (torch.arange(k, dtype=torch.float32) + 0.5) / k - 0.5  # cell centres
+    offsets = offsets.to(positions.device) * patch_extent
+    box = torch.stack(torch.meshgrid(offsets, offsets, offsets, indexing="ij"), -1)
+    points = positions.float()[:, None] + box.reshape(-1, 3)  # (n, k^3, zyx)
+    half = torch.tensor(volume_shape, device=positions.device, dtype=torch.float32) / 2
+    grid = (points / half).flip(-1)  # grid_sample wants (x, y, z) in [-1, 1]
+    mask = sample_mask.to(device=positions.device, dtype=torch.float32)
+    values = torch.nn.functional.grid_sample(
+        mask[None, None],
+        grid[None, :, :, None],
+        mode="bilinear",  # trilinear for 5D input
+        padding_mode="border",
+        align_corners=False,
+    )[0, 0, :, :, 0]  # (n, k^3)
+    inside = (grid.abs() <= 1).all(-1).float()
+    return (values * inside).sum(-1) / inside.sum(-1).clamp(min=1)
+
+
 @functools.cache
 def _cardinal_grids(n: int) -> tuple[CubicBSplineGrid1d, ...]:
     """Interpolating cubic B-splines through unit impulses on ``n`` nodes."""

@@ -35,12 +35,20 @@ class AlignmentNanError(RuntimeError):
 
 
 def _lbfgs_step(
-    parameters: list[torch.Tensor], loss_fn: Callable[[], float]
+    parameters: list[torch.Tensor],
+    loss_fn: Callable[[], float],
+    lbfgs_options: dict | None = None,
 ) -> list[float]:
-    """One LBFGS step; returns every loss the closure evaluated."""
+    """One LBFGS step; returns every loss the closure evaluated.
+
+    ``lbfgs_options`` are extra `torch.optim.LBFGS` arguments (e.g.
+    ``max_eval``, ``tolerance_change``); upstream uses the defaults.
+    """
     previous = torch.get_float32_matmul_precision()
     torch.set_float32_matmul_precision("highest")
-    optimiser = torch.optim.LBFGS(parameters, line_search_fn="strong_wolfe")
+    optimiser = torch.optim.LBFGS(
+        parameters, line_search_fn="strong_wolfe", **(lbfgs_options or {})
+    )
     losses: list[float] = []
 
     def closure() -> float:
@@ -61,7 +69,9 @@ def _lbfgs_step(
 
 
 def optimize_global(
-    tilt_series: TiltSeries, problem: ScoringProblem
+    tilt_series: TiltSeries,
+    problem: ScoringProblem,
+    lbfgs_options: dict | None = None,
 ) -> tuple[TiltSeries, list[float]]:
     """Optimise one 2D translation per tilt, in place.
 
@@ -75,6 +85,8 @@ def optimize_global(
         The alignment to refine; modified in place.
     problem: ScoringProblem
         Images, patch positions and network.
+    lbfgs_options: dict or None
+        Extra `torch.optim.LBFGS` arguments; ``None`` keeps upstream's defaults.
 
     Returns
     -------
@@ -92,7 +104,7 @@ def optimize_global(
             return evaluate(tilt_series, problem)
 
         try:
-            losses = _lbfgs_step([delta], loss_fn)
+            losses = _lbfgs_step([delta], loss_fn, lbfgs_options)
         except AlignmentNanError:
             tilt_series.sample_translations = before.clone()
             continue
@@ -127,6 +139,7 @@ def optimize_movement_grid(
     nodes: torch.Tensor,
     image_shape: tuple[float, float],
     base_local_shifts: Callable | None = None,
+    lbfgs_options: dict | None = None,
 ) -> tuple[TiltSeries, torch.Tensor, list[float]]:
     """Optimise per-tilt movement-grid node values, in place.
 
@@ -146,6 +159,8 @@ def optimize_movement_grid(
         ``(h, w)`` image extent in Å, which the lattice spans.
     base_local_shifts: callable or None
         Existing ``local_shifts_2d`` to keep under the movement grid.
+    lbfgs_options: dict or None
+        Extra `torch.optim.LBFGS` arguments; ``None`` keeps upstream's defaults.
 
     Returns
     -------
@@ -161,7 +176,9 @@ def optimize_movement_grid(
         leaf = start.clone().requires_grad_(True)
         tilt_series.local_shifts_2d = MovementGrid(leaf, image_shape, base_local_shifts)
         try:
-            losses = _lbfgs_step([leaf], lambda: evaluate(tilt_series, problem))
+            losses = _lbfgs_step(
+                [leaf], lambda: evaluate(tilt_series, problem), lbfgs_options
+            )
         except AlignmentNanError:
             continue
         refined = leaf.detach()
@@ -177,6 +194,7 @@ def run_anchoring(
     tilt_series: TiltSeries,
     optimize_fn: Callable[[TiltSeries], tuple[TiltSeries, list[float]]],
     initial_reliable_fraction: float = 0.5,
+    tilts_per_round: int = 1,
 ) -> tuple[TiltSeries, list[float]]:
     """Global optimisation with progressively widened tilt anchoring.
 
@@ -186,7 +204,8 @@ def run_anchoring(
     untrusted (high) tilts towards the centre is stored; after it, the
     untrusted tilts are re-hung from the outermost trusted tilt with those
     relative offsets, so they follow its movement without being pulled into
-    local minima. One tilt per side is trusted more per round, then a final
+    local minima. ``tilts_per_round`` more tilts per side (upstream: 1) are
+    trusted each round, then a final
     optimisation runs with every tilt free. A round whose last evaluated loss
     is not below the best so far is reverted to the best translations (the
     anchoring is still applied).
@@ -200,6 +219,8 @@ def run_anchoring(
         losses)``, e.g. `optimize_global` with a fixed problem.
     initial_reliable_fraction: float
         Fraction of tilts, nearest to zero tilt, trusted in the first round.
+    tilts_per_round: int
+        Tilts per side added to the trusted set each round.
 
     Returns
     -------
@@ -237,7 +258,7 @@ def run_anchoring(
         for k, i in enumerate(range(pos_start, n)):
             t[order[i]] = t[order[i - 1]] + pos[k]
         tilt_series.sample_translations = t
-        per_side -= 1
+        per_side = max(0, per_side - tilts_per_round)
 
     tilt_series, losses = optimize_fn(tilt_series)
     if losses[-1] >= best:

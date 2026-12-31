@@ -139,11 +139,15 @@ def test_reconstruct_tomogram(tmp_path):
     assert torch.isfinite(volume).all()
 
 
-def test_reconstruct_tomogram_batch_size(tmp_path):
+def test_reconstruct_tomogram_max_memory_gb(tmp_path):
     tilt_series = make_tilt_series(tmp_path)
     recon_no_batch = reconstruct_tomogram(tilt_series, (16, 16, 16), sidelength=8)
+    # two 24^3 boxes' working memory: the 8 patches are done 2 at a time
     recon_with_batch = reconstruct_tomogram(
-        tilt_series, (16, 16, 16), sidelength=8, batch_size=2
+        tilt_series,
+        (16, 16, 16),
+        sidelength=8,
+        max_memory_gb=2 * 16 * 24**2 * 13 / 1024**3,
     )
     assert recon_no_batch.shape == (16, 16, 16)
     assert recon_with_batch.shape == (16, 16, 16)
@@ -260,16 +264,34 @@ def test_cos_tilt_weighting_scales_each_tilt(function, tmp_path):
     torch.testing.assert_close(default, weighted_images, atol=1e-6, rtol=1e-4)
 
 
-def test_reconstruct_subvolume_is_differentiable_in_translations(tmp_path):
-    """Gradients flow back through the insertion to the tilt translations."""
+@pytest.mark.parametrize("parameter", ["sample_translations", "tilt_angles", "scales"])
+def test_reconstruct_subvolume_is_differentiable(parameter, tmp_path, monkeypatch):
+    """Gradients reach the geometry, through the insertion rotations only if needed.
+
+    The rotations do not depend on the translations, so tracking them there would
+    only cost time in the backward pass.
+    """
+    import torch_reconstruct_tomogram.reconstruct as reconstruct_module
+
     tilt_series = make_tilt_series(tmp_path)
-    translations = torch.full((3, 2), 0.5, requires_grad=True)
-    tilt_series.sample_translations = translations
+    tilt_series.sample_translations = torch.full((3, 2), 0.5)
+    leaf = getattr(tilt_series, parameter).detach().clone().requires_grad_(True)
+    setattr(tilt_series, parameter, leaf)
+    tracked = {}
+    real_insert = reconstruct_module.insert_central_slices_rfft_3d_multichannel
+
+    def spy(*args, **kwargs):
+        tracked["rotations"] = kwargs["rotation_matrices"].requires_grad
+        return real_insert(*args, **kwargs)
+
+    monkeypatch.setattr(
+        reconstruct_module, "insert_central_slices_rfft_3d_multichannel", spy
+    )
     subvolume = reconstruct_subvolume(tilt_series, torch.zeros(3), sidelength=8)
     subvolume.pow(2).sum().backward()
-    assert translations.grad is not None
-    assert torch.isfinite(translations.grad).all()
-    assert translations.grad.abs().sum() > 0
+    assert tracked["rotations"] == (parameter != "sample_translations")
+    assert torch.isfinite(leaf.grad).all()
+    assert leaf.grad.abs().sum() > 0
 
 
 @pytest.mark.parametrize("function", ["subvolume", "tomogram"])
@@ -307,13 +329,13 @@ def test_edge_taper_fades_image_borders_in_output_voxels(
     import torch_reconstruct_tomogram.reconstruct as reconstruct_module
 
     captured = {}
-    real_extract = reconstruct_module._extract_particle_tilt_series
+    real_padded_images = reconstruct_module._PaddedImages
 
-    def spy(tilt_series, images, *args, **kwargs):
+    def spy(images, n):
         captured["images"] = images.clone()
-        return real_extract(tilt_series, images, *args, **kwargs)
+        return real_padded_images(images, n)
 
-    monkeypatch.setattr(reconstruct_module, "_extract_particle_tilt_series", spy)
+    monkeypatch.setattr(reconstruct_module, "_PaddedImages", spy)
     tilt_series = make_tilt_series(tmp_path, size=64)
     generator = torch.Generator().manual_seed(0)
     images = 5 + torch.randn((3, 64, 64), generator=generator)

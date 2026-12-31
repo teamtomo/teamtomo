@@ -9,6 +9,10 @@ authors (https://github.com/mgflast/easymode; So-Last et al. 2026, bioRxiv
 10.64898/2026.05.19.726344). The sv2 networks were trained with and are run as
 by Ais (Last et al. 2024, eLife). This package reimplements the networks and
 inference schemes in PyTorch and fetches the published weights at runtime.
+
+The membrane-complex features (flagellar motor, type IV pilus machine, type IV
+secretion system) are the exception: their networks are by Owens, Hart, Morse
+and Jensen, and their probabilities peak at the centre of each complex.
 """
 
 from importlib.metadata import PackageNotFoundError, version
@@ -25,4 +29,9 @@ from torch_segment_tomogram._predict import (
     predict_probabilities,
 )
 
-__all__ = ["FeatureInfo", "list_features", "predict_mask", "predict_probabilities"]
+__all__ = [
+    "FeatureInfo",
+    "list_features",
+    "predict_mask",
+    "predict_probabilities",
+]

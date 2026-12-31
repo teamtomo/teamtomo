@@ -67,7 +67,7 @@ subvolumes = reconstruct_subvolume(
 # 5. Reconstruct the full tomogram
 volume_shape = (256, 512, 512)
 sidelength = 128
-tomogram = reconstruct_tomogram(tilt_series, volume_shape, sidelength, batch_size=None)
+tomogram = reconstruct_tomogram(tilt_series, volume_shape, sidelength)
 
 # Or reconstruct at desired pixel size: output_pixel_spacing targets an arbitrary
 # output voxel size independent of the raw data's, at both the local
@@ -82,7 +82,6 @@ tomogram_binned = reconstruct_tomogram(
     volume_shape=binned_shape,
     sidelength=sidelength,
     output_pixel_spacing=OUTPUT_PIXEL_SPACING,
-    batch_size=None,
 )
 
 # 6. Save the result

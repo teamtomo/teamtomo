@@ -27,6 +27,14 @@ Each tilt is multiplied by the cosine of its tilt angle (`cos_tilt_weighting=Tru
 
 *EMPIAR-10499 with `cos_tilt_weighting=False, weight_floor=1.0` ("old defaults") and with the defaults ("new defaults"). The noise no longer hides the sample from easymode's segmentation network (orange).*
 
+## Memory
+
+`reconstruct_subvolume` and `reconstruct_tomogram` reconstruct patches in chunks
+whose working memory fits `max_memory_gb` (default 2). The result does not depend
+on it; the images and the output come on top. `benchmarks/bench.py` times both
+functions, and their peak memory, against the same pipeline written plainly
+(`tests/_spec.py`), which the tests also check them against.
+
 ## Installation
 
 ```bash
@@ -49,6 +57,13 @@ See the [`examples/`](examples/) folder for scripts showing how to load a tilt s
   tilt by cos(tilt angle) and divide by insertion weights of at least 2 instead
   of 1, so the values and power spectrum of every reconstruction change. Pass
   `cos_tilt_weighting=False, weight_floor=1.0` for the previous result.
+- **Breaking:** `reconstruct_tomogram`'s `batch_size` is replaced by `max_memory_gb`, also on
+  `reconstruct_subvolume`, which no longer reconstructs every subvolume at once.
+  `output_pixel_spacing` is now `reconstruct_tomogram`'s fourth positional
+  argument.
+- Faster (about 1.5x on the CPU and 1.8x on Apple GPUs) with the
+  same results to float32 rounding, and differentiable with respect to `images`
+  with torch-fourier-slice's Mojo backend.
 
 ## Changed in 0.8.0
 

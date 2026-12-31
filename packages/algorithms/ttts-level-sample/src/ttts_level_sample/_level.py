@@ -125,9 +125,9 @@ def segment_sample(
     """Mask the sample in a tomogram: every voxel that is not void.
 
     Uses the `void` network of torch-segment-tomogram (easymode, by Mart
-    So-Last), which finds the regions outside the sample. The network resamples a
-    tomogram in y and x but not in z, and works best with slices 10 Å apart, so
-    coarser tomograms are interpolated in z first.
+    So-Last), which finds the regions outside the sample. The network works best
+    with slices 10 Å apart, so coarser tomograms are interpolated in z first.
+    Finer ones keep their slices.
 
     Parameters
     ----------
@@ -146,7 +146,9 @@ def segment_sample(
     d = tomogram.shape[0]
     n_slices = max(d, round(d * pixel_spacing / _NETWORK_SLICE_SPACING))
     slices = _resize_z(tomogram.float(), n_slices)
-    void = predict_probabilities(slices, pixel_spacing, "void", device=device)
+    void = predict_probabilities(
+        slices, pixel_spacing, "void", z_spacing=None, device=device
+    )
     return _resize_z(void, d) < _VOID_THRESHOLD
 
 
@@ -218,7 +220,6 @@ def _reconstruct(
         binned_series,
         volume_shape=(round(depth / pixel_spacing), width, width),
         sidelength=64,
-        batch_size=4,
         output_pixel_spacing=pixel_spacing,
         images=torch.stack(binned),
     )
