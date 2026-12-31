@@ -51,6 +51,10 @@ dependencies = [
     "torch-fourier-rescale>=0.1.1",
 ]
 
+[tool.teamtomo]
+# Held back until it is renamed to ttts-tilt-selection: PyPI projects cannot be renamed.
+publish = false
+
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
 repository = "https://github.com/teamtomo/teamtomo"
