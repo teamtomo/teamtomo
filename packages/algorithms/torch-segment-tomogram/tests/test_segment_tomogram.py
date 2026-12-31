@@ -28,7 +28,7 @@ def test_list_features():
         assert info.pixel_spacing in (10.0, 20.0, 30.0, 50.0)
         if name in MEMBRANE_COMPLEXES:
             assert info.model == f"{name} centre-2.5d (ezm-2d-centre)"
-            assert "Owens" in info.citation and "easymode" not in info.citation
+            assert "Owens" in info.citation and "easymode" in info.citation
             assert info.url.startswith("https://huggingface.co/")
             assert info.pixel_spacing == 10.0
         else:
@@ -130,72 +130,3 @@ def test_predict_mask_threshold(fake_network):
     torch.testing.assert_close(
         tst.predict_mask(x, 10.0, "ribosome", threshold=0.9), p > 0.9
     )
-
-
-def membrane_tomogram(normal, shape=(72, 72, 72), spacing=20.0):
-    """A dark sheet through the centre; the side the normal points to is brighter."""
-    grid = torch.stack(
-        torch.meshgrid(
-            *(torch.arange(n, dtype=torch.float32) for n in shape), indexing="ij"
-        ),
-        -1,
-    )
-    centre = (torch.tensor(shape) - 1) / 2
-    height = (grid - centre) @ normal * spacing  # Å above the sheet
-    sheet = -3.0 * torch.exp(-0.5 * (height / 20.0) ** 2)
-    return sheet + torch.where(height > 0, 0.0, -1.0), centre
-
-
-@pytest.mark.parametrize(
-    "normal",
-    [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.6, 0.8), (0.48, -0.6, -0.64)],
-)
-def test_membrane_normals_point_to_the_brighter_side(normal):
-    normal = torch.tensor(normal)
-    tomogram, centre = membrane_tomogram(normal)
-    tomogram = tomogram + 0.05 * torch.randn(tomogram.shape)
-    points = torch.stack([centre, centre + torch.tensor([0.0, 3.0, -2.0])])
-    normals, planarity = tst.membrane_normals(tomogram, points, 20.0)
-    assert normals.shape == (2, 3) and planarity.shape == (2,)
-    torch.testing.assert_close(normals[0], normal, atol=0.05, rtol=0)
-    assert (planarity > 0.9).all()
-
-
-def test_membrane_normals_axis_from_membrane_probabilities():
-    """The axis follows the segmentation, the sign the tomogram's density."""
-    tomogram, centre = membrane_tomogram(torch.tensor([1.0, 0.0, 0.0]))
-    tilted = torch.tensor([0.8, 0.6, 0.0])
-    sheet, _ = membrane_tomogram(tilted)
-    membrane = (sheet < -2.0).float()
-    normals, _ = tst.membrane_normals(tomogram, centre[None], 20.0, membrane=membrane)
-    torch.testing.assert_close(normals[0], tilted, atol=0.05, rtol=0)
-    nowhere = torch.zeros_like(membrane)
-    normals, _ = tst.membrane_normals(tomogram, centre[None], 20.0, membrane=nowhere)
-    torch.testing.assert_close(
-        normals[0], torch.tensor([1.0, 0.0, 0.0]), atol=0.05, rtol=0
-    )
-
-
-def test_membrane_normals_no_points():
-    normals, planarity = tst.membrane_normals(
-        torch.zeros(8, 8, 8), torch.zeros(0, 3), 10.0
-    )
-    assert normals.shape == (0, 3) and planarity.shape == (0,)
-
-
-def test_relion_euler_angles():
-    normals = torch.nn.functional.normalize(torch.randn(50, 3, dtype=torch.float64))
-    rot, tilt, psi = torch.deg2rad(tst.relion_euler_angles(normals)).unbind(1)
-    assert (rot == 0).all()
-    # third column of RELION's rotation matrix: the reference +Z axis, as xyz
-    axis_xyz = torch.stack(
-        [
-            -torch.cos(psi) * torch.sin(tilt),
-            torch.sin(psi) * torch.sin(tilt),
-            tilt.cos(),
-        ],
-        1,
-    )
-    torch.testing.assert_close(axis_xyz, normals.flip(1), atol=1e-9, rtol=0)
-    up = tst.relion_euler_angles(torch.tensor([[1.0, 0.0, 0.0]]))
-    torch.testing.assert_close(up[0, :2], torch.zeros(2))

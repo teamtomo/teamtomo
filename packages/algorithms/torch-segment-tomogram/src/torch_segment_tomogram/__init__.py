@@ -13,7 +13,6 @@ inference schemes in PyTorch and fetches the published weights at runtime.
 The membrane-complex features (flagellar motor, type IV pilus machine, type IV
 secretion system) are the exception: their networks are by Owens, Hart, Morse
 and Jensen, and their probabilities peak at the centre of each complex.
-`membrane_normals` aligns such peaks to the membrane.
 """
 
 from importlib.metadata import PackageNotFoundError, version
@@ -24,7 +23,6 @@ except PackageNotFoundError:
     __version__ = "uninstalled"
 
 from torch_segment_tomogram._features import FeatureInfo
-from torch_segment_tomogram._membrane import membrane_normals, relion_euler_angles
 from torch_segment_tomogram._predict import (
     list_features,
     predict_mask,
@@ -34,8 +32,6 @@ from torch_segment_tomogram._predict import (
 __all__ = [
     "FeatureInfo",
     "list_features",
-    "membrane_normals",
     "predict_mask",
     "predict_probabilities",
-    "relion_euler_angles",
 ]

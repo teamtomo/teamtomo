@@ -108,8 +108,7 @@ _FEATURES: dict[str, tuple[str, str, str]] = {
         "void",
     ),
     # Membrane-embedded complexes of bacteria. Not easymode networks: the
-    # probability peaks at the centre of each complex (see ``_centre``), and
-    # `membrane_normals` aligns the peaks to the membrane.
+    # probability peaks at the centre of each complex (see ``_centre``).
     "flagellar_motor": (
         "Bacterial flagellar motors (a peak at the centre of each)",
         "centre-2.5d",
