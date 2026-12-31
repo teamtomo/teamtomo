@@ -64,6 +64,7 @@ members = [
     "ttts-level-sample",
     "ttts-membrane-template-matching",
     "ttts-particle-averaging",
+    "ttts-particle-classification-3d",
     "ttts-pick-from-segmentation",
     "ttts-reference-based-tilt-series-alignment",
     "ttts-refine-particle-poses",
@@ -4201,6 +4202,7 @@ dependencies = [
     { name = "ttts-level-sample" },
     { name = "ttts-membrane-template-matching" },
     { name = "ttts-particle-averaging" },
+    { name = "ttts-particle-classification-3d" },
     { name = "ttts-pick-from-segmentation" },
     { name = "ttts-reference-based-tilt-series-alignment" },
     { name = "ttts-refine-particle-poses" },
@@ -4292,6 +4294,7 @@ requires-dist = [
     { name = "ttts-level-sample", editable = "packages/algorithms/ttts-level-sample" },
     { name = "ttts-membrane-template-matching", editable = "packages/algorithms/ttts-membrane-template-matching" },
     { name = "ttts-particle-averaging", editable = "packages/algorithms/ttts-particle-averaging" },
+    { name = "ttts-particle-classification-3d", editable = "packages/algorithms/ttts-particle-classification-3d" },
     { name = "ttts-pick-from-segmentation", editable = "packages/algorithms/ttts-pick-from-segmentation" },
     { name = "ttts-reference-based-tilt-series-alignment", editable = "packages/algorithms/ttts-reference-based-tilt-series-alignment" },
     { name = "ttts-refine-particle-poses", editable = "packages/algorithms/ttts-refine-particle-poses" },
@@ -7263,6 +7266,64 @@ test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
+    { name = "torch-so3", editable = "packages/primitives/torch-so3" },
+]
+
+[[package]]
+name = "ttts-particle-classification-3d"
+source = { editable = "packages/algorithms/ttts-particle-classification-3d" }
+dependencies = [
+    { name = "torch" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-fourier-shell-correlation" },
+    { name = "torch-grid-utils" },
+    { name = "ttts-particle-averaging" },
+    { name = "ttts-refine-particle-poses" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-so3" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-so3" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+    { name = "ttts-particle-averaging", editable = "packages/algorithms/ttts-particle-averaging" },
+    { name = "ttts-refine-particle-poses", editable = "packages/algorithms/ttts-refine-particle-poses" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-so3", editable = "packages/primitives/torch-so3" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
     { name = "torch-so3", editable = "packages/primitives/torch-so3" },
 ]
 

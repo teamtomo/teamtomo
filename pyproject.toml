@@ -45,6 +45,7 @@ dependencies = [
     "ttts-particle-averaging",
     "ttts-reference-based-tilt-series-alignment",
     "ttts-membrane-template-matching",
+    "ttts-particle-classification-3d",
     "ttts-template-matching",
     "torch-tsa-fit-to-tracks",
     "torch-tsa-fiducial-tracking",
@@ -105,6 +106,7 @@ ttts-refine-particle-poses = { workspace = true }
 ttts-particle-averaging = { workspace = true }
 ttts-reference-based-tilt-series-alignment = { workspace = true }
 ttts-membrane-template-matching = { workspace = true }
+ttts-particle-classification-3d = { workspace = true }
 ttts-template-matching = { workspace = true }
 torch-tsa-fit-to-tracks = { workspace = true }
 torch-tsa-fiducial-tracking = { workspace = true }

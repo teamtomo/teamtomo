@@ -214,6 +214,10 @@ nav = [
       { "Overview" = "algorithms/ttts-membrane-template-matching/index.md" },
       { "API reference" = "algorithms/ttts-membrane-template-matching/api.md" },
     ] },
+    { "ttts-particle-classification-3d" = [
+      { "Overview" = "algorithms/ttts-particle-classification-3d/index.md" },
+      { "API reference" = "algorithms/ttts-particle-classification-3d/api.md" },
+    ] },
     { "ttts-template-matching" = [
       { "Overview" = "algorithms/ttts-template-matching/index.md" },
       { "API reference" = "algorithms/ttts-template-matching/api.md" },
