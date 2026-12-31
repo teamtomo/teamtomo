@@ -76,6 +76,11 @@ loss nor the gradient:
 - `precision_kept`: before each optimisation, keep only the patches holding this
   fraction of the total precision.
 - `lbfgs_options`, `anchoring_tilts_per_round`: fewer loss evaluations.
+- `fast`: about 40% fewer loss evaluations in steps 3-8, by starting with a longer
+  step, stopping when the loss stalls, and keeping LBFGS's curvature between the
+  movement-grid steps. Anchoring is unchanged. On a 41-tilt series the full schedule
+  took 570 s instead of 780 s (M4 Pro), with a final loss of 5.65 against 5.63; runs
+  with the defaults spread by about 0.07.
 - `chunk_size`: patches per forward and backward pass.
 
 ## Known limitation: steep tilts
