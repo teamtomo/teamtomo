@@ -47,7 +47,6 @@ dependencies = [
     "einops",
     "numpy>=2.3",
     "torch",
-    "torch-cubic-spline-grids",
     "torch-estimate-tomogram-misalignment",
     "torch-fourier-filter",
     "torch-reconstruct-tomogram",

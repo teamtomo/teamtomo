@@ -3,7 +3,7 @@ import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rx, Rz, T
 
-from torch_cryo_image_models import TiltSeries
+from torch_cryo_image_models import MovementGrid, TiltSeries
 
 DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
 
@@ -501,3 +501,28 @@ def test_scales_round_trip_to_stage_space():
     zyxw = ts.project_points(point_stage, output_zyxw=True)
     recovered = (ts.scope2stage @ ts.detector2scope @ zyxw[..., None])[..., :3, 0]
     assert torch.allclose(recovered, point_stage[:, None].expand(-1, 3, -1), atol=1e-4)
+
+
+def test_movement_grid_passes_through_its_nodes_and_adds_to_its_base():
+    nodes = torch.randn(1, 2, 3, 3, requires_grad=True)
+    yx = torch.tensor([[[-150.0, -200.0]], [[0.0, 200.0]]])  # corner, right edge
+    shifts = MovementGrid(nodes, (300.0, 400.0))(yx)
+    # nodes hold (x, y) movements, which are subtracted from (y, x) positions
+    expected = -torch.stack([nodes[:, :, 0, 0], nodes[:, :, 1, 2]]).flip(-1)
+    assert torch.allclose(shifts, expected, atol=1e-5)
+    shifts.sum().backward()
+    assert nodes.grad.abs().sum() > 0
+
+    twice = MovementGrid(nodes, (300.0, 400.0), base=MovementGrid(nodes, (300, 400)))
+    assert torch.allclose(twice(yx), 2 * shifts, atol=1e-5)
+
+
+def test_movement_grid_moves_a_whole_image_the_same():
+    movement = torch.randn(3, 2) * 20
+    ts = make_tilt_series()
+    points = torch.randn(20, 3) * 500
+    before = ts.project_points(points)
+    nodes = movement[..., None, None].expand(3, 2, 3, 3)
+    ts.local_shifts_2d = MovementGrid(nodes, (3000.0, 4000.0))
+    moved = ts.project_points(points) - before
+    assert torch.allclose(moved, -movement.flip(-1).expand(20, 3, 2), atol=1e-3)

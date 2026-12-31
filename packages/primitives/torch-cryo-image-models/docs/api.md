@@ -123,3 +123,10 @@ The conventions are in [CTF conventions](ctf_conventions.md).
     options:
       show_root_heading: true
       heading_level: 3
+
+## Movement of the tilt images
+
+::: torch_cryo_image_models.movement_grid.MovementGrid
+    options:
+      show_root_heading: true
+      heading_level: 3

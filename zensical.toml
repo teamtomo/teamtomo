@@ -198,6 +198,30 @@ nav = [
       { "Overview" = "algorithms/ttts-pick-from-segmentation/index.md" },
       { "API reference" = "algorithms/ttts-pick-from-segmentation/api.md" },
     ] },
+    { "ttts-refine-particle-poses" = [
+      { "Overview" = "algorithms/ttts-refine-particle-poses/index.md" },
+      { "API reference" = "algorithms/ttts-refine-particle-poses/api.md" },
+    ] },
+    { "ttts-particle-averaging" = [
+      { "Overview" = "algorithms/ttts-particle-averaging/index.md" },
+      { "API reference" = "algorithms/ttts-particle-averaging/api.md" },
+    ] },
+    { "ttts-reference-based-tilt-series-alignment" = [
+      { "Overview" = "algorithms/ttts-reference-based-tilt-series-alignment/index.md" },
+      { "API reference" = "algorithms/ttts-reference-based-tilt-series-alignment/api.md" },
+    ] },
+    { "ttts-membrane-template-matching" = [
+      { "Overview" = "algorithms/ttts-membrane-template-matching/index.md" },
+      { "API reference" = "algorithms/ttts-membrane-template-matching/api.md" },
+    ] },
+    { "ttts-particle-classification-3d" = [
+      { "Overview" = "algorithms/ttts-particle-classification-3d/index.md" },
+      { "API reference" = "algorithms/ttts-particle-classification-3d/api.md" },
+    ] },
+    { "ttts-template-matching" = [
+      { "Overview" = "algorithms/ttts-template-matching/index.md" },
+      { "API reference" = "algorithms/ttts-template-matching/api.md" },
+    ] },
   ] },
   { "I/O" = [
     "io/index.md",

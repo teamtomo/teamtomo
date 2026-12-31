@@ -129,6 +129,10 @@ package loads and preprocesses the raw tilt images it describes:
   `from_warp_xml`), the defocus of 3D points in every tilt
   (`calculate_defocus_at_points`) and 2D CTFs for the subtilts of 3D points
   (`calculate_ctf_at_points`, via [`torch-ctf`](../torch-ctf))
+* `extract_particle_images()`: particles cut out of every tilt image, with the
+  transfer function of each: the CTF at the particle's own height, dose and
+  whitening. `whiten_tilt_images()` whitens the images for it
+* `MovementGrid`: a smooth 2D movement of every tilt image, to use as `local_shifts_2d`
 
 All 3D/2D positions are in `zyx`/`yx` coordinates, in Angstroms, relative to the
 tomogram/detector center. Translations are stored in Angstroms as `(y, x)`.
