@@ -56,6 +56,7 @@ members = [
     "torch-tilt-selection",
     "torch-tilt-series",
     "torch-tiltxcorr",
+    "torch-trace-filaments",
     "torch-transform-image",
     "torch-tsa-fiducial-tracking",
     "torch-tsa-fit-to-tracks",
@@ -4195,6 +4196,7 @@ dependencies = [
     { name = "torch-structure-manipulation" },
     { name = "torch-subpixel-crop" },
     { name = "torch-tiltxcorr" },
+    { name = "torch-trace-filaments" },
     { name = "torch-transform-image" },
     { name = "torch-tsa-fiducial-tracking" },
     { name = "torch-tsa-fit-to-tracks" },
@@ -4287,6 +4289,7 @@ requires-dist = [
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
     { name = "torch-subpixel-crop", editable = "packages/primitives/torch-subpixel-crop" },
     { name = "torch-tiltxcorr", editable = "packages/algorithms/torch-tiltxcorr" },
+    { name = "torch-trace-filaments", editable = "packages/algorithms/torch-trace-filaments" },
     { name = "torch-transform-image", editable = "packages/primitives/torch-transform-image" },
     { name = "torch-tsa-fiducial-tracking", editable = "packages/algorithms/torch-tsa-fiducial-tracking" },
     { name = "torch-tsa-fit-to-tracks", editable = "packages/algorithms/torch-tsa-fit-to-tracks" },
@@ -6725,6 +6728,54 @@ test = [
     { name = "pytest-cov" },
     { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
     { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
+]
+
+[[package]]
+name = "torch-trace-filaments"
+source = { editable = "packages/algorithms/torch-trace-filaments" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "torch" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=2.3" },
+    { name = "scipy" },
+    { name = "torch" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
 ]
 
 [[package]]
