@@ -58,6 +58,10 @@ class DMImage:
     tags
         All tags of the image: ``tags["ImageTags"]`` has those of the microscope
         and camera.
+    data
+        Where the data is in the file.
+    is_colour
+        Whether the last axis is that of the colours.
     """
 
     name: str
