@@ -64,6 +64,7 @@ dependencies = [
     "torch-estimate-tomogram-misalignment",
     "ttts-level-sample",
     "ttts-pick-from-segmentation",
+    "torch-trace-filaments",
 ]
 
 # Force uv to use workspace versions of packages (instead of PyPI versions)
@@ -129,6 +130,7 @@ torch-estimate-tomogram-misalignment = { workspace = true }
 torch-tsa-minimize-learned-misalignment = { workspace = true }
 ttts-level-sample = { workspace = true }
 ttts-pick-from-segmentation = { workspace = true }
+torch-trace-filaments = { workspace = true }
 
 [tool.uv.workspace]
 members = [
