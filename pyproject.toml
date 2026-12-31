@@ -111,6 +111,7 @@ ttts-template-matching = { workspace = true }
 torch-tsa-fit-to-tracks = { workspace = true }
 torch-tsa-fiducial-tracking = { workspace = true }
 torch-tsa-projection-matching = { workspace = true }
+dmfile = { workspace = true }
 eerfile = { workspace = true }
 emfile = { workspace = true }
 dynamotable = { workspace = true }

@@ -34,6 +34,11 @@ group = "Metadata"
 description = "Read and write Dynamo table files."
 
 [[package]]
+name = "dmfile"
+group = "Images and models"
+description = "Read Gatan DigitalMicrograph files (DM3 and DM4), such as gain references."
+
+[[package]]
 name = "eerfile"
 group = "Images and models"
 description = "Read electron event representation (EER) files."

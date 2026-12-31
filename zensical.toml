@@ -229,6 +229,10 @@ nav = [
       { "Overview" = "io/alnfile/index.md" },
       { "API reference" = "io/alnfile/api.md" },
     ] },
+    { "dmfile" = [
+      { "Overview" = "io/dmfile/index.md" },
+      { "API reference" = "io/dmfile/api.md" },
+    ] },
     { "dynamotable" = [
       { "Overview" = "io/dynamotable/index.md" },
       { "API reference" = "io/dynamotable/api.md" },
