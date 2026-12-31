@@ -118,6 +118,7 @@ def test_predict_runs_curated_network(fake_network):
     x = torch.zeros(2, 4, 4)
     assert tst.predict_probabilities(x, 13.5, "membrane", **options).shape == x.shape
     tst.predict_mask(x, 13.5, "membrane", **options)
+    options["z_spacing"] = 10.0  # the default
     assert fake_network == [("membrane", "sv2-3d", 13.5, options)] * 2
 
 
@@ -130,3 +131,18 @@ def test_predict_mask_threshold(fake_network):
     torch.testing.assert_close(
         tst.predict_mask(x, 10.0, "ribosome", threshold=0.9), p > 0.9
     )
+
+
+def test_z_is_resampled_to_10_angstrom_by_default(fake_network):
+    x = torch.zeros(4, 4, 4)
+    tst.predict_probabilities(x, 20.0, "void")
+    tst.predict_mask(x, 20.0, "void")
+    tst.predict_probabilities(x, 20.0, "void", z_spacing=None)
+    tst.predict_mask(x, 20.0, "void", z_spacing=None)
+    assert [c[3]["z_spacing"] for c in fake_network] == [10.0, 10.0, None, None]
+
+
+@pytest.mark.parametrize("z_spacing", [0.0, -10.0, float("nan")])
+def test_z_spacing_must_be_positive(z_spacing):
+    with pytest.raises(ValueError, match="z_spacing must be positive"):
+        tst.predict_mask(torch.zeros(4, 4, 4), 20.0, "void", z_spacing=z_spacing)

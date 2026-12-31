@@ -139,15 +139,15 @@ def test_segment_sample(pixel_spacing, n_slices, monkeypatch):
     """The network sees slices at most 10 Å apart; the sample is what is not void."""
     seen = []
 
-    def bright_is_void(tomogram, spacing, feature, *, device):
-        seen.append((tomogram.shape, spacing, feature))
+    def bright_is_void(tomogram, spacing, feature, *, z_spacing, device):
+        seen.append((tomogram.shape, spacing, feature, z_spacing))
         return tomogram
 
     monkeypatch.setattr(_level, "predict_probabilities", bright_is_void)
     tomogram = torch.ones(40, 6, 5)
     tomogram[10:25] = 0
     mask = segment_sample(tomogram, pixel_spacing, device="cpu")
-    assert seen == [((n_slices, 6, 5), pixel_spacing, "void")]
+    assert seen == [((n_slices, 6, 5), pixel_spacing, "void", None)]
     assert torch.equal(mask, tomogram == 0)
 
 

@@ -6,8 +6,8 @@ scheme in torch so that outputs match Ais:
 
 1. ``global_mad`` normalisation at native sampling (an ``int8`` tomogram is
    first reinterpreted as ``uint8``, as Ais does for these models);
-2. **XY-only** linear resize (with anti-aliasing) to the model's pixel spacing;
-   Z is never resampled;
+2. linear resize (with anti-aliasing) of XY to the model's pixel spacing. Ais
+   never resamples Z; ``z_spacing`` adds that, which Ais does not have;
 3. reflect-padding of Y and X to a multiple of 32, plus 64;
 4. test-time augmentation over the first ``tta`` of the 8 combinations of
    ``rot90`` in XY (0-3 quarter turns) and an X flip;
@@ -22,7 +22,7 @@ scheme in torch so that outputs match Ais:
      the whole padded plane is predicted at once;
 
 6. averaging, clipping to [0, 1], and linear resampling (corners aligned) back
-   to the original XY size.
+   to the original XY size (and Z, if it was resampled).
 """
 
 from __future__ import annotations
@@ -186,6 +186,11 @@ def infer_2p5d(
     return out
 
 
+def _resize_z(volume: torch.Tensor, n_slices: int) -> torch.Tensor:
+    """Linear resize (with anti-aliasing) of the first axis to ``n_slices``."""
+    return resize(volume, (n_slices, *volume.shape[1:]), order=1, anti_aliasing=True)
+
+
 def predict_ais(
     model: Callable[[torch.Tensor], torch.Tensor],
     tomogram: torch.Tensor,
@@ -198,6 +203,7 @@ def predict_ais(
     tile_size: int = DEFAULT_TILE_SIZE,
     tile_overlap: int = DEFAULT_TILE_OVERLAP,
     batch_size: int = 1,
+    z_spacing: float | None = None,
 ) -> torch.Tensor:
     """Run an easymode sv2 network over a tomogram the way Ais does.
 
@@ -225,6 +231,9 @@ def predict_ais(
         Discarded border of each XY tile for slab inference.
     batch_size: int
         Tiles (slab) or slices (2.5D) per network call.
+    z_spacing: float | None
+        Resample Z to this spacing in Å, and back, if its slices are further apart.
+        ``None`` keeps Z, as Ais does.
 
     Returns
     -------
@@ -240,13 +249,17 @@ def predict_ais(
         volume = resize(
             volume, (round(h * factor), round(w * factor)), order=1, anti_aliasing=True
         )
+    n_slices = d
+    if z_spacing is not None and pixel_spacing / z_spacing >= 1.05:
+        n_slices = round(d * pixel_spacing / z_spacing)
+        volume = _resize_z(volume, n_slices)
     (pt, pb), (pl, pr) = pad_xy(volume.shape[1]), pad_xy(volume.shape[2])
     volume = reflect_pad(volume, [(pt, pb), (pl, pr)])
     ny, nx = volume.shape[1:]
 
     stride = slab_stride(depth, z_jitter)
 
-    result = torch.zeros((d, ny - pt - pb, nx - pl - pr), device=volume.device)
+    result = torch.zeros((n_slices, ny - pt - pb, nx - pl - pr), device=volume.device)
     for k in range(tta):
         quarter_turns, flip = tta_transform(k)
         vi = torch.rot90(volume, quarter_turns, dims=(1, 2))
@@ -262,5 +275,5 @@ def predict_ais(
             si = si.flip(2)
         si = torch.rot90(si, -quarter_turns, dims=(1, 2))
         result += si[:, pt : ny - pb, pl : nx - pr]
-    result = (result / tta).clamp(0.0, 1.0)
+    result = _resize_z((result / tta).clamp(0.0, 1.0), d)
     return zoom_aligned_linear(result, (h, w))
