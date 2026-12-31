@@ -12,8 +12,8 @@ re-derive it. The layout codes, and the layout types of each input they select,
 are documented in ``_mojo/_common.mojo``.
 
 A dense image -- a permutation of a contiguous layout, such as channels-last
--- is never copied: the kernels read a channels-last pixel's channels as one
-run of floats, taps in the inner loop (see "Channels-last pixels" in
+-- is gathered from in place: the kernels read a channels-last pixel's channels
+as one run of floats, taps in the inner loop (see "Channels-last pixels" in
 ``_mojo/_interp.mojo``), so in place moves no more memory than a planar copy
 would, and no copy is paid for. A few inputs are copied first:
 
@@ -27,6 +27,9 @@ would, and no copy is paid for. A few inputs are copied first:
   (an expanded, cropped or stepped image): the gradient is written with the
   image's stencil, so it must have the image's layout, which ``empty_like``
   gives only a dense one.
+- On CUDA before sm_90, a channels-last image that fills a third of L2 to all of
+  it, in a backward that writes the image gradient but not the coordinates', at
+  enough points (:func:`scatter_copy_bytes`).
 - Samples whose ``(n, c)`` view needs a copy (:func:`samples_for`).
 - The image (and weights) gradient an insertion's backward reads
   (:func:`contiguous`): its stencil is built for a contiguous image.
@@ -43,11 +46,11 @@ dispatcher-bound).
 
 from __future__ import annotations
 
+import functools
 import math
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
-if TYPE_CHECKING:
-    import torch
+import torch
 
 # A launch's layout: the values of `STRIDED`, `UNIT_X` and `DENSE` in
 # `_mojo/_common.mojo`.
@@ -135,31 +138,79 @@ def _is_sparse(image: torch.Tensor) -> bool:
     return True
 
 
+def _is_channels_last(image: torch.Tensor, ndim: int) -> bool:
+    """Whether ``image``'s channels, more than one, are one voxel apart."""
+    return image.dim() == ndim + 1 and image.shape[0] > 1 and image.stride(0) == 1
+
+
+@functools.cache
+def _cuda_scatter_copy_bytes(index: int) -> int:
+    """:func:`scatter_copy_bytes` of CUDA device ``index``."""
+    properties = torch.cuda.get_device_properties(index)
+    if properties.major >= 9:
+        return 0
+    return getattr(properties, "L2_cache_size", 0)  # not in every torch version
+
+
+def scatter_copy_bytes(device: torch.device) -> int:
+    """The largest channels-last image copied to scatter its gradient alone.
+
+    The L2 size on CUDA before sm_90, which adds a pixel's channels one float
+    atomic at a time (sm_90+ has vector reductions: see "Channels-last pixels" in
+    ``_mojo/_interp.mojo``); 0, never, elsewhere.
+
+    On an RTX 6000 Ada (sm_89, 96 MB of L2; 4 and 16 channels), fwd+bwd in place
+    took up to 2x as long as copying first between a third of L2 and all of it, if
+    the launch writes each voxel about once or more (``n`` points times the taps of
+    the stencil: bicubic up to 16 voxels per point, trilinear 8, bilinear 4).
+    Smaller images and fewer points gain nothing, and the copy costs ~0.1 ms; on
+    larger images in place is faster. With the coordinates' gradient too, in place
+    is as fast or faster at every size.
+    """
+    return _cuda_scatter_copy_bytes(device.index) if device.type == "cuda" else 0
+
+
 def copies(
-    image: torch.Tensor, n: int, ndim: int, interp: int, *, grad_image: bool
+    image: torch.Tensor,
+    n: int,
+    ndim: int,
+    interp: int,
+    *,
+    grad_image: bool,
+    grad_coords: bool,
 ) -> bool:
     """Whether a sample launch at ``n`` points reads a contiguous copy of ``image``.
 
-    ``grad_image``: the launch writes the image gradient, which has the layout
-    of the image it reads (False for a forward launch). ``interp`` is the
-    launch's interpolation code.
+    ``grad_image`` / ``grad_coords``: the launch writes the image gradient (which
+    has the layout of the image it reads) / the coordinates' gradient; both False
+    for a forward launch. ``interp`` is the launch's interpolation code.
     """
     if image.is_contiguous():
         return False
     if grad_image and not is_dense(tuple(image.shape), image.stride()):
         return True
+    voxels = math.prod(image.shape[-ndim:])
+    if grad_image and not grad_coords and _is_channels_last(image, ndim):
+        size = image.numel() * image.element_size()
+        most = scatter_copy_bytes(image.device)
+        return most < 3 * size <= 3 * most and n * _TAPS[interp] ** ndim >= voxels
     if not _is_sparse(image):
         return False
     rows = _TAPS[interp] ** (ndim - 1)
-    voxels = math.prod(image.shape[-ndim:])
     return n * rows * SPARSE_VOXELS_PER_STENCIL_ROW >= voxels
 
 
 def image_for(
-    image: torch.Tensor, n: int, ndim: int, interp: int, *, grad_image: bool
+    image: torch.Tensor,
+    n: int,
+    ndim: int,
+    interp: int,
+    *,
+    grad_image: bool,
+    grad_coords: bool,
 ) -> torch.Tensor:
     """The image a sample launch reads: ``image``, or its copy (see :func:`copies`)."""
-    if copies(image, n, ndim, interp, grad_image=grad_image):
+    if copies(image, n, ndim, interp, grad_image=grad_image, grad_coords=grad_coords):
         return image.contiguous()
     return image
 

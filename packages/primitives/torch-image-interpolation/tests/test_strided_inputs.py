@@ -5,9 +5,10 @@ gradient of the samples reach the kernels where they lie, described by their
 strides (``_mojo_backend/_layouts.py``, which makes every such decision). The
 exceptions are copied first: a sparse image, one no axis of which steps one
 voxel, sampled at enough points; an image whose gradient can't share its
-strides. A dense image, channels-last say, is never copied. Contiguous inputs are not
-described at all. That the kernels read every layout correctly, on every
-device, is tested in ``test_backend_agreement.py``.
+strides; on CUDA before sm_90, a channels-last image of about the size of L2 whose
+gradient alone is computed. Contiguous inputs are not described at all. That the
+kernels read every layout correctly, on every device, is tested in
+``test_backend_agreement.py``.
 
 The kernels index the coordinates and the samples with ONE batch axis: a
 ``(..., ndim)`` batch is flattened with ``reshape``, a view whenever its axes
@@ -16,6 +17,7 @@ and a copy otherwise (e.g. a batch with its axes swapped).
 """
 
 import math
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -432,8 +434,92 @@ def test_what_is_copied(layout, gather, scatter):
     image = _image_2d(layout)
     for interp in (0, 1, 2):
         for grad_image, expected in ((False, gather), (True, scatter)):
-            got = _layouts.copies(image, 10**6, 2, interp, grad_image=grad_image)
-            assert got == expected
+            for grad_coords in (False, True):
+                got = _layouts.copies(
+                    image,
+                    10**6,
+                    2,
+                    interp,
+                    grad_image=grad_image,
+                    grad_coords=grad_coords,
+                )
+                assert got == expected
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.complex64])
+@pytest.mark.parametrize(
+    ("ndim", "interp", "taps"), [(2, 0, 1), (2, 1, 4), (2, 2, 16), (3, 1, 8)]
+)
+def test_channels_last_scatter_copy(monkeypatch, ndim, interp, taps, dtype):
+    """Copied from a third of `scatter_copy_bytes`, to write its gradient alone."""
+    image = torch.zeros(*(8,) * ndim, 4, dtype=dtype).movedim(-1, 0)
+    size = image.numel() * image.element_size()
+    at = 8**ndim // taps  # each voxel written once
+
+    def copies(image, n=at, grad_image=True, grad_coords=False):
+        return _layouts.copies(
+            image, n, ndim, interp, grad_image=grad_image, grad_coords=grad_coords
+        )
+
+    assert not copies(image)  # the CPU: never
+    for most, expected in (
+        (size - 1, False),
+        (size, True),
+        (3 * size - 1, True),
+        (3 * size, False),
+    ):
+        monkeypatch.setattr(_layouts, "scatter_copy_bytes", lambda _, most=most: most)
+        assert copies(image) == expected
+    monkeypatch.setattr(_layouts, "scatter_copy_bytes", lambda _: size)
+    assert not copies(image, n=at - 1)
+    assert not copies(image, grad_coords=True)
+    assert not copies(image, grad_image=False)
+    assert not copies(image.contiguous())
+    assert not copies(image.transpose(1, 2).contiguous().transpose(1, 2))  # planar
+
+
+@pytest.mark.parametrize("device", MOJO_DEVICES)
+def test_channels_last_scatter_copy_gradient(monkeypatch, device):
+    """The gradient of an image copied to scatter it is that of one read in place."""
+    image = random_image(2, torch.float32, 4, shape=(8, 9))
+    image = image.movedim(0, -1).contiguous().movedim(-1, 0).to(device)
+    coords = torch.rand(500, 2, device=device) * 7
+    launches = _spy_launches(monkeypatch)
+
+    def gradient():
+        leaf = image.detach().requires_grad_(True)
+        out = SAMPLE[2](leaf, coords, interpolation="bicubic")
+        return torch.autograd.grad((out * torch.arange(4, device=device)).sum(), leaf)
+
+    with use_backend("mojo"):
+        (in_place,) = gradient()
+        monkeypatch.setattr(_layouts, "scatter_copy_bytes", lambda _: 4 * 4 * 72)
+        (copied,) = gradient()
+    assert [bufs[0].is_contiguous() for _, bufs, _ in launches] == [
+        False,
+        False,
+        False,  # the forward still reads in place
+        True,
+    ]
+    close(copied, in_place, **_tolerance(device))
+
+
+@pytest.mark.parametrize(
+    ("properties", "expected"),
+    [
+        ({"major": 8, "L2_cache_size": 100}, 100),
+        ({"major": 9, "L2_cache_size": 100}, 0),  # vector reductions
+        ({"major": 8}, 0),  # a torch that doesn't report the L2 size
+    ],
+)
+def test_scatter_copy_bytes(monkeypatch, properties, expected):
+    monkeypatch.setattr(
+        torch.cuda, "get_device_properties", lambda index: SimpleNamespace(**properties)
+    )
+    of_device = _layouts._cuda_scatter_copy_bytes.__wrapped__  # not the cached values
+    monkeypatch.setattr(_layouts, "_cuda_scatter_copy_bytes", of_device)
+    assert _layouts.scatter_copy_bytes(torch.device("cuda", 0)) == expected
+    assert _layouts.scatter_copy_bytes(torch.device("cpu")) == 0
 
 
 @pytest.mark.parametrize(
@@ -452,7 +538,9 @@ def test_sparse_copy_threshold(ndim, interp, rows):
     at = math.ceil(voxels / (rows * _layouts.SPARSE_VOXELS_PER_STENCIL_ROW))
 
     def copies(n, grad_image=False):
-        return _layouts.copies(image, n, ndim, interp, grad_image=grad_image)
+        return _layouts.copies(
+            image, n, ndim, interp, grad_image=grad_image, grad_coords=False
+        )
 
     assert copies(at) and not copies(at - 1)
     assert copies(1, grad_image=True)

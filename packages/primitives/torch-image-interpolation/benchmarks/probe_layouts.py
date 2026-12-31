@@ -1,7 +1,8 @@
 """Channels-last and stepped images across sizes: the numbers ``_layouts`` rests on.
 
-``_mojo_backend/_layouts.py`` never copies a dense image (channels-last read as
-pixel runs, ``_mojo/_interp.mojo``), and copies a sparse one from one point per
+``_mojo_backend/_layouts.py`` reads a dense image in place (channels-last read as
+pixel runs, ``_mojo/_interp.mojo``), except to scatter its gradient alone on some
+CUDA devices (``scatter_copy_bytes``), and copies a sparse one from one point per
 ``SPARSE_VOXELS_PER_STENCIL_ROW`` voxels per row of its stencil. This script
 times what both choices rest on, with the copy rules switched off so that each
 kernel reads its input where it lies. Every row is the median wall time of a
@@ -12,7 +13,8 @@ forward or forward+backward call, in ms (CSV on stdout):
   pixel runs moved 4 floats at a time), ``unaligned`` (the same layout one float
   off a vector's alignment: one float at a time), ``planar`` (its contiguous
   copy, the copy not included) and ``copy`` (``contiguous()`` alone).
-  ``in_place <= planar + copy`` on every row says no dense image needs a copy.
+  ``in_place <= planar + copy`` says a dense image needs no copy: expect it on
+  every row but ``grad_image`` ones of images ``scatter_copy_bytes`` covers.
 - ``stepped`` rows: a ``[..., ::2, ::2]`` view, ``in_place`` against
   ``copied`` first (the copy included), at 1-64 voxels per point: where they
   cross, divided by the rows of the stencil (1 nearest, 2 bilinear, 4 bicubic
