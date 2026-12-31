@@ -16,7 +16,7 @@ Rendering at super-resolution keeps the top `log2(factor)` bits of each
 sub-pixel position: an event on sensor pixel (row, col) with sub-pixel (h, v)
 lands on output pixel (row * vsize + (v >> vshift), col * hsize + (h >> hshift)).
 
-Two passes, both parallel without atomics (see `eer_cpu.mojo`):
+Two passes, both parallel without atomics (see `cpu.mojo`):
 
 1. `index_frame` parses a whole frame once and records a *checkpoint* -- the
    decoder state (bit position, pixel) -- at every band boundary, i.e. every
@@ -27,13 +27,12 @@ Two passes, both parallel without atomics (see `eer_cpu.mojo`):
    pairs: an item decodes its band of every frame of its group into its own
    region of the output, which stays in cache while the frames are summed.
 
-The CPU runs both passes on several bitstreams at once (`eer_lanes.mojo`).
+The CPU runs both passes on several bitstreams at once (`lanes.mojo`).
 """
 
 from std.atomic import Atomic, Ordering
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.memory import MutOpaquePointer
-from std.python import PythonObject
 from std.sys.info import is_gpu
 
 comptime BytePtr = Pointer[UInt8, UntrackedOrigin[mut=True]]
@@ -46,24 +45,19 @@ comptime ERR_OVERRUN: Int64 = -1  # a run passes the end of the frame
 # checkpoint bit position meaning "the frame has no codes left"
 comptime NO_CODES: UInt32 = 0xFFFFFFFF
 
-# output dtypes (`EerParams.out_dtype`). Counts are added straight into the
-# output, so only dtypes that hold them exactly (or wrap, as the reference's
-# integer conversion does) are here; others are rendered as int32 and converted.
-comptime OUT_U8 = 0
-comptime OUT_I16 = 1  # also uint16: +1 is the same bits either way
-comptime OUT_I32 = 2
-comptime OUT_F32 = 4
-
 
 @fieldwise_init
-struct EerParams(Copyable, DevicePassable, Movable):
-    """Scalar parameters of a decode, read once from the Python NamedTuple.
+struct DecodeParams(Copyable, DevicePassable, Movable):
+    """Scalar parameters of a decode.
 
     Fixed-width fields, so that the same struct is a GPU kernel argument.
     `n_pixels` is the sensor pixels per frame (`height * width`); `hsize` /
     `vsize` are the super-resolution factors and `hshift` / `vshift` the
     sub-pixel bits dropped to reach them. `band` is the sensor pixels per band
-    (a multiple of `width`, or on the GPU a divisor too), `n_bands = ceil(n_pixels / band)`.
+    (a multiple of `width`, or on the GPU a divisor too), and
+    `n_bands = ceil(n_pixels / band)`. The CPU overwrites the output if
+    `zero_output` is not 0, and adds to it otherwise; it uses up to `threads`
+    threads.
     """
 
     comptime device_type = Self
@@ -81,7 +75,6 @@ struct EerParams(Copyable, DevicePassable, Movable):
     var vsize: Int64
     var band: Int64
     var n_bands: Int64
-    var out_dtype: Int64
     var zero_output: Int64
     var threads: Int64
 
@@ -92,7 +85,7 @@ struct EerParams(Copyable, DevicePassable, Movable):
 
     @staticmethod
     def get_type_name() -> String:
-        return "EerParams"
+        return "DecodeParams"
 
     @always_inline
     def superres(self) -> Bool:
@@ -106,28 +99,6 @@ struct EerParams(Copyable, DevicePassable, Movable):
     def plane(self) -> Int:
         """Output pixels per group."""
         return Int(self.n_pixels * self.hsize * self.vsize)
-
-
-def read_params(p: PythonObject) raises -> EerParams:
-    """`EerParams` from the Python `EerParams` NamedTuple (read by name)."""
-    return EerParams(
-        n_frames=Int64(Int(py=p.n_frames)),
-        n_groups=Int64(Int(py=p.n_groups)),
-        width=Int64(Int(py=p.width)),
-        n_pixels=Int64(Int(py=p.n_pixels)),
-        skipbits=Int64(Int(py=p.skipbits)),
-        horzbits=Int64(Int(py=p.horzbits)),
-        vertbits=Int64(Int(py=p.vertbits)),
-        hshift=Int64(Int(py=p.hshift)),
-        vshift=Int64(Int(py=p.vshift)),
-        hsize=Int64(Int(py=p.hsize)),
-        vsize=Int64(Int(py=p.vsize)),
-        band=Int64(Int(py=p.band)),
-        n_bands=Int64(Int(py=p.n_bands)),
-        out_dtype=Int64(Int(py=p.out_dtype)),
-        zero_output=Int64(Int(py=p.zero_output)),
-        threads=Int64(Int(py=p.threads)),
-    )
 
 
 @always_inline
@@ -176,7 +147,9 @@ struct Stream(Copyable, Movable):
     var fast_end: Int  # `per_load` codes all start <= srcbits below this
 
     @always_inline
-    def __init__(out self, data: BytePtr, frames: I64Ptr, j: Int, p: EerParams):
+    def __init__(
+        out self, data: BytePtr, frames: I64Ptr, j: Int, p: DecodeParams
+    ):
         var off = Int(frames[unsafe_offset=2 * j])
         self.fp = data.unsafe_offset(off)
         self.words = data.unsafe_bitcast[UInt32]()
@@ -220,7 +193,7 @@ struct SubpixelMap(Copyable, Movable):
     var out_width: Int
 
     @always_inline
-    def __init__(out self, p: EerParams):
+    def __init__(out self, p: DecodeParams):
         self.width = Int(p.width)
         var magic = _fastdiv_magic(self.width)
         self.magic = magic[0]
@@ -253,7 +226,7 @@ def index_frame(
     data: BytePtr,
     frames: I64Ptr,
     j: Int,
-    p: EerParams,
+    p: DecodeParams,
     checkpoints: U32Ptr,
     status: I64Ptr,
     start_bit: Int = 0,
@@ -268,7 +241,7 @@ def index_frame(
     decoding from it yields exactly the events of pixels >= `k * band`.
     Checkpoints past the end of the stream hold `NO_CODES`.
 
-    The parse can resume from a state `eer_lanes.mojo` left it in: at
+    The parse can resume from a state `lanes.mojo` left it in: at
     (`start_bit`, `start_pix`), after `start_events` events, with the
     checkpoints before `start_k` recorded.
 
@@ -363,7 +336,7 @@ def decode_band[
     frames: I64Ptr,
     j: Int,
     k: Int,
-    p: EerParams,
+    p: DecodeParams,
     checkpoints: U32Ptr,
     dst: Pointer[Scalar[dtype], UntrackedOrigin[mut=True]],
 ):

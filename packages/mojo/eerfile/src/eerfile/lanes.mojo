@@ -13,17 +13,17 @@ slower (Apple M4 Pro).
 A lane runs `per_load` codes per round with no bounds check in between: it must
 start a round at least `per_load` worst-case codes before the end of its stream
 (`fast_end`) and of its pixels (`safe`). A lane that can't is finished by the
-one-stream decoder of `eer_decode.mojo`, which is exact at the ends, and takes
+one-stream decoder of `decode.mojo`, which is exact at the ends, and takes
 the next stream. When none is left, it idles on a stream of ones until the other
 lanes are done: continuation codes, which add 0 to the pixels they reach.
 """
 
 from std.bit import count_leading_zeros
 
-from eer_decode import (
+from .decode import (
     NO_CODES,
     BytePtr,
-    EerParams,
+    DecodeParams,
     I64Ptr,
     Stream,
     SubpixelMap,
@@ -62,7 +62,7 @@ def _consumed(w: UInt64) -> Int:
 
 
 @always_inline
-def lanes_support(p: EerParams) -> Bool:
+def lanes_support(p: DecodeParams) -> Bool:
     """Whether the lanes read this code layout (all real EER files: 2 + 2)."""
     var sub = Int(p.horzbits + p.vertbits)
     return 1 <= sub <= MAX_SUB
@@ -73,7 +73,7 @@ def index_frames(
     frames: I64Ptr,
     j0: Int,
     j1: Int,
-    p: EerParams,
+    p: DecodeParams,
     checkpoints: U32Ptr,
     status: I64Ptr,
 ):
@@ -204,7 +204,7 @@ def decode_bands[
     j1: Int,
     k0: Int,
     k1: Int,
-    p: EerParams,
+    p: DecodeParams,
     checkpoints: U32Ptr,
     dst: Pointer[Scalar[dtype], UntrackedOrigin[mut=True]],
 ):

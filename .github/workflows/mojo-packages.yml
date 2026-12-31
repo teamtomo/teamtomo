@@ -1,0 +1,127 @@
+# Builds, tests and publishes the Mojo packages (packages/mojo/) as conda packages on
+# https://prefix.dev/channels/mojo-forge:
+#
+#   pull request, push to main   -> build and test
+#   mojo-<package>-vX.Y.Z tag    -> build and test, then publish that package
+#   manual run                   -> build and test, and publish if asked to
+#
+# The tags are not <package>@vX.Y.Z: those release the Python packages (deploy.yml).
+#
+# Do not rename this file or the publish job's environment: each package's claim on
+# mojo-forge names both (see notes/release-instructions.md).
+
+name: Mojo packages
+
+on:
+  push:
+    branches: [main]
+    tags: ["mojo-*-v*"]
+    paths: ["packages/mojo/**", ".github/workflows/mojo-packages.yml"]
+  pull_request:
+    paths: ["packages/mojo/**", ".github/workflows/mojo-packages.yml"]
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Package, e.g. eerfile"
+        required: true
+        type: string
+      publish:
+        description: "Publish to mojo-forge (otherwise only build and test)"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.package }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  RATTLER_BUILD_VERSION: v0.82.0
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.plan.outputs.packages }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+          PACKAGE: ${{ inputs.package }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          publish=false
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            packages=$PACKAGE
+            publish=$PUBLISH
+          elif [[ "$REF_TYPE" == tag ]]; then
+            [[ "$TAG" =~ ^mojo-(.+)-v([0-9][^-]*)$ ]] || { echo "::error::$TAG is not mojo-<package>-vX.Y.Z"; exit 1; }
+            packages=${BASH_REMATCH[1]}
+            publish=true
+          else
+            packages=$(cd packages/mojo && ls -d */ | tr -d /)
+          fi
+          for package in $packages; do
+            recipe=packages/mojo/$package/conda.recipe/recipe.yaml
+            [[ -f "$recipe" ]] || { echo "::error::No recipe $recipe"; exit 1; }
+            if [[ "$REF_TYPE" == tag && "$EVENT" == push ]] && ! grep -qxF "  version: \"${BASH_REMATCH[2]}\"" "$recipe"; then
+              echo "::error::$recipe does not have the version of the tag, ${BASH_REMATCH[2]}"
+              exit 1
+            fi
+          done
+          echo "packages=$(jq -Rnc '[inputs | select(length > 0)]' <<< "$packages")" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  # The packages are noarch (Mojo source): any platform builds the same package, and
+  # each tests it by compiling and running its tests and examples.
+  build:
+    name: ${{ matrix.package }} on ${{ matrix.platform.name }}
+    needs: plan
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.plan.outputs.packages) }}
+        platform:
+          - { name: linux-64, runner: ubuntu-latest }
+          - { name: osx-arm64, runner: macos-latest }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: prefix-dev/rattler-build-action@1ca5f45832f419a46d1326ccc5861d7e14d67c44 # v0.2.39
+        with:
+          rattler-build-version: ${{ env.RATTLER_BUILD_VERSION }}
+          recipe-path: packages/mojo/${{ matrix.package }}/conda.recipe/recipe.yaml
+          build-args: -c https://conda.modular.com/max -c conda-forge
+          artifact-name: ${{ matrix.package }}-${{ matrix.platform.name }}
+
+  publish:
+    name: Publish ${{ matrix.package }}
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment: mojo-forge
+    permissions:
+      id-token: write # trusted publishing: no API key
+    strategy:
+      matrix:
+        package: ${{ fromJSON(needs.plan.outputs.packages) }}
+    steps:
+      - uses: prefix-dev/rattler-build-action@1ca5f45832f419a46d1326ccc5861d7e14d67c44 # v0.2.39
+        with:
+          rattler-build-version: ${{ env.RATTLER_BUILD_VERSION }}
+          setup-only: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.package }}-linux-64
+          path: output
+      - name: Upload to mojo-forge
+        run: rattler-build upload prefix --channel mojo-forge output/noarch/*.conda

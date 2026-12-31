@@ -99,6 +99,18 @@ def test_key_changes_with_the_include_dirs_sources(sources, tmp_path):
     assert build.build_key(sources, TARGET, [shared]) != key
 
 
+def test_key_changes_with_a_linked_package(sources, tmp_path):
+    package = tmp_path / "elsewhere"
+    package.mkdir()
+    (package / "__init__.mojo").write_text("comptime X = 1\n")
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "package").symlink_to(package, target_is_directory=True)
+    key = build.build_key(sources, TARGET, [shared])
+    (package / "__init__.mojo").write_text("comptime X = 2\n")
+    assert build.build_key(sources, TARGET, [shared]) != key
+
+
 def test_the_shared_mojo_sources_are_in_the_key(sources):
     key = build.build_key(sources, TARGET, [build.MOJO_INCLUDE_DIR])
     assert (build.MOJO_INCLUDE_DIR / "teamtomo_device_session.mojo").is_file()
