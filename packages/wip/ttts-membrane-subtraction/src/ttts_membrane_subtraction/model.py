@@ -3,7 +3,7 @@
 import torch
 from torch_cubic_spline_grids import CubicBSplineGrid3d
 
-from torch_subtract_membranes_tilt_series.geometry import (
+from ttts_membrane_subtraction.geometry import (
     MembraneGeometry,
     _upsample_shift,
 )

@@ -1,11 +1,13 @@
-# torch-subtract-membranes-tilt-series
+# ttts-membrane-subtraction
 
 *Work in progress.* Model membranes in 3D and subtract their projections from
 cryo-ET tilt images. A 3D analogue of
 [torch-subtract-membranes-2d](https://github.com/teamtomo/torch-subtract-membranes-2d).
+Projection, fitting and subtraction come from
+[ttts-signal-subtraction](../ttts-signal-subtraction).
 
 ```python
-from torch_subtract_membranes_tilt_series import model_membranes, subtract_membranes
+from ttts_membrane_subtraction import model_membranes, subtract_membranes
 
 # images: (t, h, w) preprocessed tilt images, tilt_series: TiltSeries
 # tomogram: (d, h, w) reconstructed from them, probabilities: membrane segmentation
@@ -39,9 +41,9 @@ four times longer.
    - amplitude: a smooth scale (cubic B-spline grid).
 
    Profiles start as the tomogram density binned by distance.
-3. **Projection** (`project_voxels`). Each band voxel is splatted bilinearly
+3. **Projection** (`project_voxels` in ttts-signal-subtraction). Each band voxel is splatted bilinearly
    into each tilt, using the global alignment of the `TiltSeries`.
-4. **Fit in tilt space** (`model_membranes`). Adam on profiles, displacement
+4. **Fit in tilt space** (`model_membranes`, with `refine_model`). Adam on profiles, displacement
    and amplitude. Each step projects into a few random tilts, fits a per-tilt,
    per-shell transfer T(|k|) = Re(sum I P*) / sum |P|^2 in closed form, and
    minimises |I - T P|^2 up to `resolution` (20 Å by default; the
@@ -49,7 +51,7 @@ four times longer.
    and scale. Fitting in
    tilt space avoids the missing-wedge bias of profiles measured in the
    tomogram.
-5. **Subtract** (`subtract_membranes`). Project, fit T per tilt, subtract.
+5. **Subtract** (`subtract_membranes`, with `subtract_model`). Project, fit T per tilt, subtract.
 
 ## Limitations
 

@@ -1,4 +1,4 @@
-"""Fit projected membrane models to tilt images: per-tilt radial transfer."""
+"""Per-tilt radial transfer between projected models and tilt images."""
 
 import torch
 
