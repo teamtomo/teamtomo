@@ -12,6 +12,7 @@ from ttts_pick_from_segmentation import (
     PICKERS,
     Picker,
     Picks,
+    orient_to_density,
     orient_to_surface,
     pick_from_segmentation,
 )
@@ -66,6 +67,22 @@ def test_touching_blobs_are_separated():
     assert sorted(index) == [0, 1, 2, 3]
     assert distance.max() < 8
     assert picks.scores == pytest.approx(torch.ones(4), abs=0.12)
+
+
+def test_highest_peaks_are_picked_below_half():
+    truth = torch.tensor([[0.0, 0, 0], [103, -204, -198], [5, 200, 13]])
+    heights = torch.tensor([0.3, 0.1, 0.05])
+    distance = (grid((60, 60, 60))[None] - truth[:, None, None, None]).norm(dim=-1)
+    peaks = heights[:, None, None, None] * torch.exp(-((distance / 40) ** 2) / 2)
+    volume = peaks.sum(dim=0)
+    picks = pick_from_segmentation(volume, tilt_series(), SPACING, "flagellar_motor")
+    assert (picks.positions - truth).norm(dim=-1).max() < 2
+    assert picks.scores == pytest.approx(heights, rel=0.05)
+    assert picks.axes is None
+    best = pick_from_segmentation(
+        volume, tilt_series(), SPACING, "flagellar_motor", max_picks=1
+    )
+    assert torch.equal(best.positions, picks.positions[:1])
 
 
 @pytest.fixture(scope="module")
@@ -145,6 +162,37 @@ def test_particles_take_the_normal_of_the_membrane(sphere):
     # each points from the membrane to its particle
     expected = torch.tensor([[1.0, 0, 0], [0, -1, 0]])
     assert (oriented.axes * expected).sum(dim=-1).min() > 0.98
+
+
+def cell_edge(normal):
+    """A dark membrane through the centre, with the brighter medium along `normal`."""
+    height = grid((144, 144, 144)) @ torch.tensor(normal)
+    membrane = torch.exp(-((height / 20) ** 2) / 2)
+    return -3 * membrane - (height < 0).float(), membrane
+
+
+@pytest.mark.parametrize(
+    "normal", [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.48, -0.6, -0.64)]
+)
+def test_density_gives_normals_out_of_the_cell(normal):
+    tomogram, _ = cell_edge(normal)
+    tomogram = tomogram + 0.05 * torch.randn(tomogram.shape)
+    picks = Picks(torch.zeros(1, 3), None, torch.ones(1), torch.arange(1))
+    oriented, planarity = orient_to_density(picks, tomogram, SPACING)
+    assert oriented.axes[0] @ torch.tensor(normal) > 0.99
+    assert planarity.item() > 0.9
+    assert (oriented.rotations()[0, :, 0] - oriented.axes[0]).abs().max() < 1e-5
+
+
+def test_density_gives_the_side_of_a_segmented_membrane():
+    tomogram, _ = cell_edge((1.0, 0.0, 0.0))
+    _, membrane = cell_edge((0.8, 0.6, 0.0))
+    picks = Picks(torch.zeros(1, 3), None, torch.ones(1), torch.arange(1))
+    oriented, _ = orient_to_density(picks, tomogram, SPACING, membrane)
+    assert oriented.axes[0] @ torch.tensor([0.8, 0.6, 0.0]) > 0.99
+    # a segmentation without a membrane nearby is not used
+    oriented, _ = orient_to_density(picks, tomogram, SPACING, 0 * membrane)
+    assert oriented.axes[0, 0] > 0.99
 
 
 def test_picks_stay_on_the_specimen_when_the_tomogram_is_levelled(sphere):

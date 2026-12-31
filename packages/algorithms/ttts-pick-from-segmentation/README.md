@@ -19,6 +19,7 @@ The table `PICKERS` says how each feature of `torch-segment-tomogram` is picked:
 | kind | features | z axis of each pick |
 |---|---|---|
 | blob | ribosome, TRiC, ferritin, proteasome, prohibitin, ATP synthase, vault, NPC, granules | unknown |
+| peak | flagellar motor, type IV pilus machine, type IV secretion system | unknown |
 | surface | membrane, nuclear envelope | normal of the surface |
 | filament | microtubule, MIP, actin, intermediate filament, hfIMPDH | along the filament |
 | region | nucleus, cytoplasm, void, ... | none: use it as a mask |
@@ -38,14 +39,29 @@ picks = pick_from_segmentation(membrane, tilt_series, 10.0, particles)
   gives the same places in the new tomogram.
 - The angle about the z axis is never known. It is random in `Picks.rotations`.
 - `orient_to_surface` gives picks in or on a membrane its normal.
+- `orient_to_density` gives picks in a cell's membrane its normal from the tomogram's own
+  density, pointing out of the cell.
 - `Picks.search_mask` is true near the picks, to search for a template only there. That
   is how blobs can get orientations.
 - `picks.to_star` writes a RELION 5 particle table.
+
+Complexes in the membrane of a bacterium get their normals from the density:
+
+```python
+motors = predict_probabilities(tomogram, 10.0, "flagellar_motor")
+picks = pick_from_segmentation(motors, tilt_series, 10.0, "flagellar_motor")
+picks, planarity = orient_to_density(picks, tomogram, 10.0)
+rotations = picks.rotations()  # (n, 3, 3) zyx, z to the normal, random about it
+```
+
+`planarity` is near 1 on a single flat sheet and low where no membrane is resolved.
 
 ## How it picks
 
 - **Blob:** the segmentation is smoothed at the size of the particle. Each maximum is a
   particle, so particles that touch are still separated.
+- **Peak:** these networks peak at the centre of each complex. The 50 highest peaks are
+  kept. They are candidates: many are false, also where the complex is absent.
 - **Surface:** smoothed, a sheet becomes a ridge. Its curvature gives the normal and the
   middle at each voxel. Points at least `distance` apart are kept.
 - **Shell:** spheres are found from the normals, then a smooth closed surface is fitted.
@@ -94,7 +110,10 @@ the edges, and for blobs with the best `--spacing` of those we tried (half a dia
 Picking particles and filaments from these segmentations was done first in easymode and
 Ais. The methods here were designed separately and share no code with them.
 
-The segmentation networks are easymode's, by Mart So-Last and colleagues, through
+The normals from density are the work of Braxton Owens, and so are the networks of the
+three features that use them, by Owens, Hart, Morse & Jensen (in preparation).
+
+The other segmentation networks are easymode's, by Mart So-Last and colleagues, through
 [`torch-segment-tomogram`](../../algorithms/torch-segment-tomogram). Please cite So-Last,
 Hale, Burt & Allegretti (2026), *easymode: general pretrained networks for cellular
 cryo-ET*, bioRxiv [10.64898/2026.05.19.726344](https://doi.org/10.64898/2026.05.19.726344).
