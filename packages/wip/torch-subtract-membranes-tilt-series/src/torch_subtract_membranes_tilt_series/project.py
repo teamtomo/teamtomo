@@ -1,7 +1,7 @@
 """Real-space projection of values at voxel centres into tilt images."""
 
 import torch
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 
 def voxel_projection_matrices(

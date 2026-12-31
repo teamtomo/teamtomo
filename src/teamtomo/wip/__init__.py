@@ -2,10 +2,10 @@
 
 # Import all WIP packages
 try:
-    import torch_tilt_series
+    import torch_cryo_image_models
 except ImportError:
-    torch_tilt_series = None  # type: ignore[assignment]
+    torch_cryo_image_models = None  # type: ignore[assignment]
 
 __all__ = [
-    "torch_tilt_series",
+    "torch_cryo_image_models",
 ]

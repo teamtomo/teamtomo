@@ -39,6 +39,12 @@ nav = [
       { "Overview" = "primitives/torch-calculate-electrostatic-potential/index.md" },
       { "API reference" = "primitives/torch-calculate-electrostatic-potential/api.md" },
     ] },
+    { "torch-cryo-image-models" = [
+      { "Overview" = "primitives/torch-cryo-image-models/index.md" },
+      { "CTF conventions in torch-cryo-image-models" = "primitives/torch-cryo-image-models/ctf_conventions.md" },
+      { "API reference" = "primitives/torch-cryo-image-models/api.md" },
+      { "Examples" = [{ "Load a tilt series from AreTomo output" = "primitives/torch-cryo-image-models/examples/load_from_aretomo.md" }] },
+    ] },
     { "torch-ctf" = [
       { "Overview" = "primitives/torch-ctf/index.md" },
       { "API reference" = "primitives/torch-ctf/api.md" },
@@ -99,10 +105,9 @@ nav = [
       { "Overview" = "primitives/torch-subpixel-crop/index.md" },
       { "API reference" = "primitives/torch-subpixel-crop/api.md" },
     ] },
-    { "torch-tilt-series" = [
+    { "torch-tilt-series (moved)" = [
       { "Overview" = "primitives/torch-tilt-series/index.md" },
       { "API reference" = "primitives/torch-tilt-series/api.md" },
-      { "Examples" = [{ "Load a tilt series from AreTomo output" = "primitives/torch-tilt-series/examples/load_from_aretomo.md" }] },
     ] },
     { "torch-transform-image" = [
       { "Overview" = "primitives/torch-transform-image/index.md" },
@@ -194,6 +199,34 @@ nav = [
       { "Overview" = "algorithms/ttts-level-sample/index.md" },
       { "API reference" = "algorithms/ttts-level-sample/api.md" },
     ] },
+    { "ttts-pick-from-segmentation" = [
+      { "Overview" = "algorithms/ttts-pick-from-segmentation/index.md" },
+      { "API reference" = "algorithms/ttts-pick-from-segmentation/api.md" },
+    ] },
+    { "ttts-refine-particle-poses" = [
+      { "Overview" = "algorithms/ttts-refine-particle-poses/index.md" },
+      { "API reference" = "algorithms/ttts-refine-particle-poses/api.md" },
+    ] },
+    { "ttts-particle-averaging" = [
+      { "Overview" = "algorithms/ttts-particle-averaging/index.md" },
+      { "API reference" = "algorithms/ttts-particle-averaging/api.md" },
+    ] },
+    { "ttts-reference-based-tilt-series-alignment" = [
+      { "Overview" = "algorithms/ttts-reference-based-tilt-series-alignment/index.md" },
+      { "API reference" = "algorithms/ttts-reference-based-tilt-series-alignment/api.md" },
+    ] },
+    { "ttts-membrane-template-matching" = [
+      { "Overview" = "algorithms/ttts-membrane-template-matching/index.md" },
+      { "API reference" = "algorithms/ttts-membrane-template-matching/api.md" },
+    ] },
+    { "ttts-particle-classification-3d" = [
+      { "Overview" = "algorithms/ttts-particle-classification-3d/index.md" },
+      { "API reference" = "algorithms/ttts-particle-classification-3d/api.md" },
+    ] },
+    { "ttts-template-matching" = [
+      { "Overview" = "algorithms/ttts-template-matching/index.md" },
+      { "API reference" = "algorithms/ttts-template-matching/api.md" },
+    ] },
   ] },
   { "I/O" = [
     "io/index.md",
@@ -254,6 +287,7 @@ nav = [
   { "Examples" = "examples/index.md" },
   { "Contributing" = [
     { "Contribution Guidelines for TeamTomo" = "developer/index.md" },
+    { "Testing fast implementations against a spec" = "developer/algorithm-fast-backends.md" },
     { "Creating a new TeamTomo package" = "developer/create-new-package.md" },
     { "TeamTomo Package Versioning policy" = "developer/package-versioning-policy.md" },
     { "Release Instructions" = "developer/release-instructions.md" },

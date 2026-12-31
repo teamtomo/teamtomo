@@ -95,6 +95,11 @@ result.result2d, result.thickness1d, result.thickness_joint
 - `Defocus1DResults.pixel_spacing_angstroms` records the pixel spacing of the
   fitted spectrum.
 - The tilt-corrected thickness spectrum leaves out reads past Nyquist.
+- `CTF` (`ctf_model` of the 1D results) is now `torch_ctf.CTF`, a dataclass,
+  instead of a pydantic model. It is still importable from
+  `torch_ctf_estimation.models`. It adds `astigmatism_um` and
+  `astigmatism_angle_degrees`, both 0 in the 1D results, which serialize as two
+  extra keys.
 
 ## Changed in 0.7.0
 

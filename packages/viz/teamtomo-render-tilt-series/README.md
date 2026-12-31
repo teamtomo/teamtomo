@@ -18,7 +18,7 @@ particles = Particles(
     rotations,  # (n, 3, 3), from the map to the tomogram
     shifts,  # (n, t, 2) yx from refinement, in Angstroms, optional
 )
-matrices = tilt_series.projection_matrices @ tilt_series.tomo2stage  # torch_tilt_series
+matrices = tilt_series.projection_matrices @ tilt_series.tomo2stage  # torch_cryo_image_models
 angle = tilt_series.tilt_axis_angle
 
 frames = render_tilt_series(images, matrices, pixel_spacing, angle, particles)

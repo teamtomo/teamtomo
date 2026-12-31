@@ -1,4 +1,4 @@
-"""Download easymode weights from Hugging Face with pooch (pinned revision + sha256).
+"""Download network weights from Hugging Face with pooch (pinned revision + sha256).
 
 Files are cached in ``pooch.os_cache("torch-segment-tomogram")``; set the
 ``TORCH_SEGMENT_TOMOGRAM_CACHE`` environment variable to use another directory.
@@ -18,6 +18,8 @@ _POOCH = pooch.create(
     path=pooch.os_cache("torch-segment-tomogram"),
     base_url=HF_BASE_URL,
     registry={s.filename: f"sha256:{s.sha256}" for s in MODELS.values()},
+    # networks that are not in easymode's repository
+    urls={s.filename: s.url for s in MODELS.values() if s.base_url != HF_BASE_URL},
     env=CACHE_ENV_VAR,
 )
 

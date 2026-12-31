@@ -25,7 +25,7 @@ dependencies = [
     "torch-fourier-shell-correlation",
     "torch-cubic-spline-grids",
     "torch-find-peaks",
-    "torch-tilt-series",
+    "torch-cryo-image-models",
     "torch-2dtm",
     "torch-motion-correction",
     "torch-cryoeraser",
@@ -42,6 +42,12 @@ dependencies = [
     "teamtomo-mojo-utils; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "torch-calculate-electrostatic-potential",
     "torch-structure-manipulation",
+    "ttts-refine-particle-poses",
+    "ttts-particle-averaging",
+    "ttts-reference-based-tilt-series-alignment",
+    "ttts-membrane-template-matching",
+    "ttts-particle-classification-3d",
+    "ttts-template-matching",
     "torch-tsa-fit-to-tracks",
     "torch-tsa-fiducial-tracking",
     "torch-tsa-projection-matching",
@@ -55,13 +61,10 @@ dependencies = [
     "mdocfile",
     "starfile",
     "teamtomo-orientation-distribution",
-    "teamtomo-render-map",
-    "teamtomo-render-tilt-series",
     "torch-segment-tomogram",
-    "torch-tilt-selection",
     "torch-estimate-tomogram-misalignment",
-    "torch-tsa-minimize-learned-misalignment",
     "ttts-level-sample",
+    "ttts-pick-from-segmentation",
 ]
 
 # Force uv to use workspace versions of packages (instead of PyPI versions)
@@ -84,7 +87,7 @@ torch-fourier-filter = { workspace = true }
 torch-fourier-shell-correlation = { workspace = true }
 torch-cubic-spline-grids = { workspace = true }
 torch-find-peaks = { workspace = true }
-torch-tilt-series = { workspace = true }
+torch-cryo-image-models = { workspace = true }
 torch-2dtm = { workspace = true }
 torch-motion-correction = { workspace = true }
 torch-cryoeraser = { workspace = true }
@@ -101,6 +104,12 @@ teamtomo-basemodel = { workspace = true }
 teamtomo-mojo-utils = { workspace = true }
 torch-calculate-electrostatic-potential = { workspace = true }
 torch-structure-manipulation = { workspace = true }
+ttts-refine-particle-poses = { workspace = true }
+ttts-particle-averaging = { workspace = true }
+ttts-reference-based-tilt-series-alignment = { workspace = true }
+ttts-membrane-template-matching = { workspace = true }
+ttts-particle-classification-3d = { workspace = true }
+ttts-template-matching = { workspace = true }
 torch-tsa-fit-to-tracks = { workspace = true }
 torch-tsa-fiducial-tracking = { workspace = true }
 torch-tsa-projection-matching = { workspace = true }
@@ -121,6 +130,7 @@ torch-tilt-selection = { workspace = true }
 torch-estimate-tomogram-misalignment = { workspace = true }
 torch-tsa-minimize-learned-misalignment = { workspace = true }
 ttts-level-sample = { workspace = true }
+ttts-pick-from-segmentation = { workspace = true }
 
 [tool.uv.workspace]
 members = [

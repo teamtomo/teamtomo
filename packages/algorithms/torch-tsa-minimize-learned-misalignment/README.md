@@ -16,7 +16,7 @@ back to the alignment parameters.
 ```python
 import mrcfile
 import torch
-from torch_tilt_series import from_aretomo_output
+from torch_cryo_image_models import from_aretomo_output
 from torch_tsa_minimize_learned_misalignment import minimize_learned_misalignment
 
 tilt_series = from_aretomo_output("TS_01.aln", pixel_spacing=10.0)
@@ -64,6 +64,26 @@ Deviations from upstream:
   exact. Upstream keeps the full image and corrects the scale per axis.
 - **Recentring:** solved exactly in the series' projection geometry.
 - **Scope:** spline and volume-warp modes are not ported.
+
+## Speed and memory
+
+The defaults follow upstream. These options of `minimize_learned_misalignment`
+trade a little of that for speed, except `chunk_size`, which changes neither the
+loss nor the gradient:
+
+- `sample_mask`, `min_sample_fraction`: skip patches with too little sample in
+  them, given a map of where the sample is (e.g. a segmentation).
+- `precision_kept`: before each optimisation, keep only the patches holding this
+  fraction of the total precision.
+- `lbfgs_options`, `anchoring_tilts_per_round`: fewer loss evaluations.
+- `fast`: fewer loss evaluations, by starting each optimisation with a longer
+  step, stopping when the loss stalls, and keeping LBFGS's curvature between the
+  movement-grid steps. On a 41-tilt series (EMPIAR-10499 TS_01, M4 Pro, `chunk_size=8`)
+  the full schedule took 280 s instead of 395 s. The ribosome average from its
+  alignment (455 ribosomes) matched the defaults': mean FSC with EMD-11650 over
+  16-8 Å of 0.231 against 0.230 (paired difference +0.001 ± 0.002, jackknife over
+  ten groups of ribosomes), although its final loss is higher (5.72 against 5.63).
+- `chunk_size`: patches per forward and backward pass.
 
 ## Known limitation: steep tilts
 

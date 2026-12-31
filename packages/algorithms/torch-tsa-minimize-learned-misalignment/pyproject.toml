@@ -47,12 +47,15 @@ dependencies = [
     "einops",
     "numpy>=2.3",
     "torch",
-    "torch-cubic-spline-grids",
     "torch-estimate-tomogram-misalignment",
     "torch-fourier-filter",
     "torch-reconstruct-tomogram",
-    "torch-tilt-series",
+    "torch-cryo-image-models",
 ]
+
+[tool.teamtomo]
+# Held back until it is renamed to ttts-tsa-minimize-learned-misalignment: PyPI projects cannot be renamed.
+publish = false
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"

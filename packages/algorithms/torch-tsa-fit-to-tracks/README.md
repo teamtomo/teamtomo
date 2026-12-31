@@ -15,7 +15,7 @@ The points can be gold fiducials (see `torch-tsa-fiducial-tracking`), patch cent
 (see `torch_tiltxcorr.tiltxcorr_patches`), or anything else tracked through
 the series.
 
-The geometry is a `torch_tilt_series.TiltSeries`; projection uses
+The geometry is a `torch_cryo_image_models.TiltSeries`; projection uses
 `TiltSeries.project_points`, so the fitted alignment is directly usable for
 reconstruction and subtilt extraction.
 

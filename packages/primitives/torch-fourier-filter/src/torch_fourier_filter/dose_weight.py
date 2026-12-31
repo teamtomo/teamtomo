@@ -40,6 +40,7 @@ def critical_exposure(
     a: float = 0.245,
     b: float = -1.665,
     c: float = 2.81,
+    voltage: float = 300.0,
 ) -> torch.Tensor:
     """
     Calculate the critical exposure using the Grant and Grigorieff 2015 formula.
@@ -56,6 +57,9 @@ def critical_exposure(
         The b parameter for the critical exposure formula. Default is -1.665.
     c: float
         The c parameter for the critical exposure formula. Default is 2.81.
+    voltage: float
+        The acceleration voltage in kV. The formula holds at 300 kV. Damage is faster
+        at 200 and 100 kV, where the critical exposure is lower. Default is 300.
 
     Returns
     -------
@@ -63,7 +67,7 @@ def critical_exposure(
     """
     eps = 1e-10
     Ne = a * torch.pow(fft_freq.clamp(min=eps), b) + c
-    return Ne
+    return Ne * _voltage_damage_divisor(voltage)
 
 
 def critical_exposure_bfactor(fft_freq: torch.Tensor, bfactor: float) -> torch.Tensor:

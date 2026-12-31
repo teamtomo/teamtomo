@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -18,8 +17,13 @@ from torch_tsa_minimize_learned_misalignment._images import (
     fourier_downsample,
     preprocess_images,
 )
-from torch_tsa_minimize_learned_misalignment._objective import ScoringProblem
+from torch_tsa_minimize_learned_misalignment._objective import (
+    ScoringProblem,
+    prune_patches,
+    select_sample_patches,
+)
 from torch_tsa_minimize_learned_misalignment._optimize import (
+    CurvatureMemory,
     optimize_global,
     optimize_movement_grid,
     resample_movement_nodes,
@@ -29,10 +33,11 @@ from torch_tsa_minimize_learned_misalignment._optimize import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from torch_tilt_series import TiltSeries
+    from torch_cryo_image_models import TiltSeries
 
 BASE_PIXEL_SPACING = 10.0
 PIXEL_SPACING_TOLERANCE = 0.05
+FAST_GRID_MAX_EVAL = 15  # evaluations per movement-grid step with ``fast``
 
 
 @dataclass(frozen=True)
@@ -102,6 +107,13 @@ def minimize_learned_misalignment(
     patch_overlap: float = 0.1,
     batch_size: int = 16,
     initial_reliable_fraction: float = 0.5,
+    chunk_size: int | None = None,
+    precision_kept: float = 1.0,
+    lbfgs_options: dict | None = None,
+    anchoring_tilts_per_round: int = 1,
+    fast: bool = False,
+    sample_mask: torch.Tensor | None = None,
+    min_sample_fraction: float = 0.1,
     models: dict[int, MisalignmentScorer] | None = None,
     device: torch.device | str | None = None,
     callback: Callable[[int, Step, TiltSeries, list[float]], None] | None = None,
@@ -132,6 +144,35 @@ def minimize_learned_misalignment(
         patches per backward pass (MissAlignment: 96, 0.1, 16).
     initial_reliable_fraction: float
         Fraction of central tilts trusted at the start of anchoring.
+    chunk_size: int or None
+        Patches per forward/backward pass, for memory and speed only (the
+        gradient batches stay ``batch_size``). Defaults to ``batch_size``.
+    precision_kept: float
+        Before each optimisation, keep only the patches holding this fraction
+        of the total precision (`prune_patches`). 1 (the default, as
+        upstream) keeps every patch.
+    lbfgs_options: dict or None
+        Extra `torch.optim.LBFGS` arguments for every optimisation, e.g.
+        ``{"max_eval": 15}``. ``None`` keeps upstream's defaults.
+    anchoring_tilts_per_round: int
+        Tilts per side added to the trusted set per anchoring round
+        (upstream: 1).
+    fast: bool
+        Fewer loss evaluations: a longer first LBFGS step and a stop once the
+        loss stalls, in every optimisation; LBFGS curvature kept between grid
+        steps; and 15 evaluations per grid step (unless ``lbfgs_options`` sets
+        ``max_eval``). Each anchoring round starts LBFGS afresh, as upstream.
+        ``False`` (the default) optimises as upstream does.
+    sample_mask: torch.Tensor or None
+        ``(d, h, w)`` map in ``[0, 1]`` (1 = sample) over the tomogram that
+        ``sample_thickness`` and the image field of view define, at any pixel
+        spacing, in the frame of ``tilt_series`` (e.g. a segmentation of a
+        tomogram reconstructed with it). Patches with less than
+        ``min_sample_fraction`` of their box (the part inside that tomogram)
+        marked as sample are not used.
+        ``None`` (the default) uses every patch.
+    min_sample_fraction: float
+        See ``sample_mask``.
     models: dict[int, MisalignmentScorer] or None
         Networks by iteration; missing ones are loaded with
         `torch_estimate_tomogram_misalignment.load_pretrained_model`.
@@ -168,6 +209,7 @@ def minimize_learned_misalignment(
     volume_shape = (float(sample_thickness), *image_shape)
     movement_nodes: torch.Tensor | None = None
     all_losses: list[list[float]] = []
+    grid_memory: CurvatureMemory | None = None
 
     for index, step in enumerate(schedule):
         if step.iteration not in models:
@@ -188,22 +230,49 @@ def minimize_learned_misalignment(
             model=model,
             patch_size=patch_size,
             batch_size=batch_size,
+            chunk_size=chunk_size,
         )
+        if sample_mask is not None:
+            problem = select_sample_patches(
+                problem, sample_mask, volume_shape, min_sample_fraction
+            )
+
+        def optimize(
+            ts: TiltSeries, problem: ScoringProblem = problem
+        ) -> tuple[TiltSeries, list[float]]:
+            pruned = prune_patches(ts, problem, precision_kept)
+            memory = CurvatureMemory() if fast else None
+            return optimize_global(ts, pruned, lbfgs_options, memory)
 
         if step.mode == "global":
-            tilt_series, losses = optimize_global(tilt_series, problem)
+            tilt_series, losses = optimize(tilt_series)
         elif step.mode == "anchoring":
             tilt_series, losses = run_anchoring(
                 tilt_series,
-                functools.partial(optimize_global, problem=problem),
+                optimize,
                 initial_reliable_fraction,
+                anchoring_tilts_per_round,
             )
         elif isinstance(step.mode, tuple) and len(step.mode) == 2:
+            grid_options = lbfgs_options
+            if fast:
+                grid_options = {"max_eval": FAST_GRID_MAX_EVAL} | (lbfgs_options or {})
+                same_grid = movement_nodes is not None and (
+                    tuple(movement_nodes.shape[-2:]) == tuple(step.mode)
+                )
+                if grid_memory is None or not same_grid:
+                    grid_memory = CurvatureMemory()
             movement_nodes = resample_movement_nodes(
                 movement_nodes, step.mode, len(tilt_series.tilt_angles)
             ).to(device)
             tilt_series, movement_nodes, losses = optimize_movement_grid(
-                tilt_series, problem, movement_nodes, image_shape, base_local_shifts
+                tilt_series,
+                prune_patches(tilt_series, problem, precision_kept),
+                movement_nodes,
+                image_shape,
+                base_local_shifts,
+                grid_options,
+                grid_memory,
             )
         else:
             raise ValueError(f"unknown alignment mode {step.mode!r}")
