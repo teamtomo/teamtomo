@@ -63,6 +63,7 @@ members = [
     "torch-tsa-projection-matching",
     "ttts-level-sample",
     "ttts-pick-from-segmentation",
+    "ttts-template-matching",
 ]
 overrides = [{ name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" }]
 
@@ -4195,6 +4196,7 @@ dependencies = [
     { name = "torch-tsa-projection-matching" },
     { name = "ttts-level-sample" },
     { name = "ttts-pick-from-segmentation" },
+    { name = "ttts-template-matching" },
 ]
 
 [package.dev-dependencies]
@@ -4281,6 +4283,7 @@ requires-dist = [
     { name = "torch-tsa-projection-matching", editable = "packages/algorithms/torch-tsa-projection-matching" },
     { name = "ttts-level-sample", editable = "packages/algorithms/ttts-level-sample" },
     { name = "ttts-pick-from-segmentation", editable = "packages/algorithms/ttts-pick-from-segmentation" },
+    { name = "ttts-template-matching", editable = "packages/algorithms/ttts-template-matching" },
 ]
 
 [package.metadata.requires-dev]
@@ -4907,7 +4910,9 @@ dependencies = [
     { name = "torch-ctf" },
     { name = "torch-cubic-spline-grids" },
     { name = "torch-fourier-filter" },
+    { name = "torch-fourier-rescale" },
     { name = "torch-grid-utils" },
+    { name = "torch-subpixel-crop" },
 ]
 
 [package.optional-dependencies]
@@ -4954,7 +4959,9 @@ requires-dist = [
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
     { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
+    { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+    { name = "torch-subpixel-crop", editable = "packages/primitives/torch-subpixel-crop" },
     { name = "warpxmlfile", marker = "extra == 'io'" },
 ]
 provides-extras = ["io"]
@@ -7175,6 +7182,70 @@ test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-segment-tomogram", editable = "packages/algorithms/torch-segment-tomogram" },
+]
+
+[[package]]
+name = "ttts-template-matching"
+source = { editable = "packages/algorithms/ttts-template-matching" }
+dependencies = [
+    { name = "torch" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-ctf" },
+    { name = "torch-fourier-rescale" },
+    { name = "torch-fourier-slice" },
+    { name = "torch-grid-utils" },
+    { name = "torch-image-interpolation" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-so3" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-so3" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
+    { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
+    { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+    { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-so3", editable = "packages/primitives/torch-so3" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-so3", editable = "packages/primitives/torch-so3" },
 ]
 
 [[package]]

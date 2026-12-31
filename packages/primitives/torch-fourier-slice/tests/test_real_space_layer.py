@@ -21,6 +21,7 @@ from scipy.spatial.transform import Rotation
 from scipy.stats import special_ortho_group
 from torch_fourier_shell_correlation import fsc
 
+from torch_fourier_slice import prepare_volume_for_slicing
 from torch_fourier_slice._gridding import _kernel_transform, gridding_correction
 
 
@@ -184,6 +185,27 @@ def test_projection_matches_analytic_projection(backend, interpolation, d):
 
     error = (images - truth[None]).pow(2).mean().sqrt() / scale
     assert error < 1e-3
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("pad_factor", [1.0, 2.0])
+def test_slices_of_a_prepared_volume_are_projections(backend, pad_factor):
+    volumes = torch.stack([_offset_blob(32, (3, -4, 5)), _offset_blob(32, (0, 6, -2))])
+    rotations = _rotations(5)
+    prepared = prepare_volume_for_slicing(
+        volumes, pad_factor=pad_factor, interpolation="cubic"
+    )
+    for volume, volume_rfft in zip(volumes, prepared, strict=True):
+        slices = backend.extract_central_slices_rfft_3d(
+            volume_rfft.contiguous(), rotations.mT.contiguous(), interpolation="cubic"
+        )
+        images = torch.fft.fftshift(torch.fft.irfftn(slices, dim=(1, 2)), dim=(1, 2))
+        pad = (images.shape[-1] - 32) // 2
+        images = images[:, pad : pad + 32, pad : pad + 32]
+        expected = backend.project_3d_to_2d(
+            volume, rotations, pad_factor=pad_factor, interpolation="cubic"
+        )
+        assert_close(images, expected, rtol=1e-3)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
