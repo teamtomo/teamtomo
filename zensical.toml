@@ -210,6 +210,10 @@ nav = [
       { "Overview" = "algorithms/ttts-reference-based-tilt-series-alignment/index.md" },
       { "API reference" = "algorithms/ttts-reference-based-tilt-series-alignment/api.md" },
     ] },
+    { "ttts-membrane-template-matching" = [
+      { "Overview" = "algorithms/ttts-membrane-template-matching/index.md" },
+      { "API reference" = "algorithms/ttts-membrane-template-matching/api.md" },
+    ] },
     { "ttts-template-matching" = [
       { "Overview" = "algorithms/ttts-template-matching/index.md" },
       { "API reference" = "algorithms/ttts-template-matching/api.md" },

@@ -62,6 +62,7 @@ members = [
     "torch-tsa-minimize-learned-misalignment",
     "torch-tsa-projection-matching",
     "ttts-level-sample",
+    "ttts-membrane-template-matching",
     "ttts-particle-averaging",
     "ttts-pick-from-segmentation",
     "ttts-reference-based-tilt-series-alignment",
@@ -4198,6 +4199,7 @@ dependencies = [
     { name = "torch-tsa-fit-to-tracks" },
     { name = "torch-tsa-projection-matching" },
     { name = "ttts-level-sample" },
+    { name = "ttts-membrane-template-matching" },
     { name = "ttts-particle-averaging" },
     { name = "ttts-pick-from-segmentation" },
     { name = "ttts-reference-based-tilt-series-alignment" },
@@ -4288,6 +4290,7 @@ requires-dist = [
     { name = "torch-tsa-fit-to-tracks", editable = "packages/algorithms/torch-tsa-fit-to-tracks" },
     { name = "torch-tsa-projection-matching", editable = "packages/algorithms/torch-tsa-projection-matching" },
     { name = "ttts-level-sample", editable = "packages/algorithms/ttts-level-sample" },
+    { name = "ttts-membrane-template-matching", editable = "packages/algorithms/ttts-membrane-template-matching" },
     { name = "ttts-particle-averaging", editable = "packages/algorithms/ttts-particle-averaging" },
     { name = "ttts-pick-from-segmentation", editable = "packages/algorithms/ttts-pick-from-segmentation" },
     { name = "ttts-reference-based-tilt-series-alignment", editable = "packages/algorithms/ttts-reference-based-tilt-series-alignment" },
@@ -7131,6 +7134,78 @@ dev = [
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+]
+
+[[package]]
+name = "ttts-membrane-template-matching"
+source = { editable = "packages/algorithms/ttts-membrane-template-matching" }
+dependencies = [
+    { name = "pandas" },
+    { name = "scipy" },
+    { name = "torch" },
+    { name = "torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-grid-utils" },
+    { name = "torch-image-interpolation" },
+    { name = "torch-structure-manipulation" },
+    { name = "ttts-template-matching" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-ctf" },
+    { name = "torch-so3" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-ctf" },
+    { name = "torch-so3" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pandas" },
+    { name = "scipy" },
+    { name = "torch" },
+    { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+    { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
+    { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
+    { name = "ttts-template-matching", editable = "packages/algorithms/ttts-template-matching" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
+    { name = "torch-so3", editable = "packages/primitives/torch-so3" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
+    { name = "torch-so3", editable = "packages/primitives/torch-so3" },
 ]
 
 [[package]]
