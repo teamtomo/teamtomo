@@ -9,6 +9,11 @@ from torch_tsa_projection_matching import (
     splat,
 )
 from torch_tsa_projection_matching import projection_matching as pm
+from torch_tsa_projection_matching.backprojection import (
+    affine_projection,
+    voxel_positions,
+)
+from torch_tsa_projection_matching.reprojection import SlabReprojector
 
 SIZE = 64
 SPACING = 20.0
@@ -18,6 +23,8 @@ AXIS = 85.0
 needs_mps = pytest.mark.skipif(
     not torch.backends.mps.is_available(), reason="needs an MPS device"
 )
+
+DEVICES = ["cpu", pytest.param("mps", marks=needs_mps)]
 
 
 def render(geometry, points_zyx, amplitudes, sigma_px, spacing=SPACING):
@@ -77,7 +84,52 @@ def test_splat_on_mps_matches_cpu_above_2_24_voxels():
     assert torch.allclose(result, expected, atol=1e-5 * float(expected.abs().max()))
 
 
-def test_projection_matching_recovers_shifts():
+@pytest.mark.parametrize("x_tilt_spread", [0.0, 3.0])
+@pytest.mark.parametrize("tilt", [0, 13, 25])
+@pytest.mark.parametrize("device", DEVICES)
+def test_reprojection_matches_the_projection_of_a_volume(tilt, x_tilt_spread, device):
+    g = torch.Generator().manual_seed(2)
+    n = len(TILT_ANGLES)
+    points = (torch.rand(3000, 3, generator=g) - 0.5) * SIZE * SPACING
+    points[:, 0] *= 0.4
+    geometry = TiltSeries(
+        tilt_angles=TILT_ANGLES,
+        tilt_axis_angle=AXIS + torch.randn(n, generator=g),
+        sample_translations=torch.randn(n, 2, generator=g) * 50,
+        x_tilts=x_tilt_spread * torch.randn(n, generator=g),
+        pixel_spacing=SPACING,
+    )
+    images = render(geometry, points, torch.randn(len(points), generator=g), 2.0)
+    images = images * pm.edge_taper_mask((SIZE, SIZE), width=(8.0, 8.0))
+    sources = torch.argsort(TILT_ANGLES.abs())
+    sources = sources[TILT_ANGLES[sources].abs() < TILT_ANGLES[tilt].abs() + 1e-3]
+    sources = sources[sources != tilt] if len(sources) > 1 else sources
+    matrices, offsets = affine_projection(geometry)
+    shape, z_center = (31, 90, 220), 60.0  # wide enough for every ray at 60 degrees
+    volume = torch.zeros(shape)
+    for s in sources:
+        positions = voxel_positions(
+            matrices[s], offsets[s], shape, (SIZE, SIZE), SPACING, z_center
+        )
+        volume += backproject(images[s], positions)
+    positions = voxel_positions(
+        matrices[tilt], offsets[tilt], shape, (SIZE, SIZE), SPACING, z_center
+    )
+    voxels_per_pixel = 1 / torch.linalg.det(matrices[tilt, :, 1:]).abs()
+    expected = splat(volume, positions, (SIZE, SIZE)) / voxels_per_pixel / shape[0]
+    reprojector = SlabReprojector(
+        images.to(device), matrices.to(device), geometry.tilt_axis_angle, SPACING
+    )
+    slab = (z_center, shape[0] * SPACING)
+    result = reprojector.project(tilt, sources.to(device), offsets.to(device), slab)
+    result = result.cpu()
+    assert torch.linalg.norm(result - expected) < 0.015 * torch.linalg.norm(expected)
+
+
+# torch's own MPS FFT resizes its output
+@pytest.mark.filterwarnings("ignore:An output with one or more elements was resized")
+@pytest.mark.parametrize("device", DEVICES)
+def test_projection_matching_recovers_shifts(device):
     g = torch.Generator().manual_seed(1)
     n = len(TILT_ANGLES)
     true_shifts = torch.randn(n, 2, generator=g) * 100
@@ -91,10 +143,11 @@ def test_projection_matching_recovers_shifts():
     images += 0.05 * torch.randn(images.shape, generator=g)
     start = geometry_with(true_shifts + torch.randn(n, 2, generator=g) * 50)
     start_error = rigid_free_rms(start.sample_translations, true_shifts)
+    start.to(device)
     result = align_by_projection_matching(
-        images, start, thickness=1000.0, lowpass_angstroms=60.0
+        images.to(device), start, thickness=1000.0, lowpass_angstroms=60.0
     )
-    error = rigid_free_rms(result.tilt_series.sample_translations, true_shifts)
+    error = rigid_free_rms(result.tilt_series.sample_translations.cpu(), true_shifts)
     assert start_error > 30.0
     assert error < 5.0  # A, a quarter of a pixel
     assert result.correlation.min() > 0.2
@@ -114,16 +167,19 @@ def test_highpass_removes_the_mean_at_any_pixel_spacing(monkeypatch, spacing):
     geometry = geometry_with(torch.zeros(len(TILT_ANGLES), 2))
     geometry.pixel_spacing = spacing
     images = torch.randn(len(TILT_ANGLES), 32, 32)
-    align_by_projection_matching(images, geometry, thickness=200.0, n_iterations=1)
+    align_by_projection_matching(
+        images, geometry, thickness=200.0, n_iterations=1, fit_slab=False
+    )
     assert filters  # called once per batch of images, with the same filter
     for low, _, falloff in filters:
         assert low == pytest.approx(spacing / 800.0)
         assert 0 < falloff <= low
 
 
+@pytest.mark.parametrize("search", [4000.0, 8000.0])
 @pytest.mark.parametrize("spacing", [20.0, 10.0])
-def test_slab_is_found_at_any_pixel_spacing(monkeypatch, spacing):
-    """Noise at fine detail must not stretch the slab when the pixels are small."""
+def test_slab_does_not_depend_on_pixel_spacing_or_search(monkeypatch, spacing, search):
+    """Neither noise nor the images that reach each depth may stretch the slab."""
     g = torch.Generator().manual_seed(0)
     n_points = 4000
     points = torch.empty(n_points, 3)
@@ -132,7 +188,7 @@ def test_slab_is_found_at_any_pixel_spacing(monkeypatch, spacing):
     geometry = geometry_with(torch.zeros(len(TILT_ANGLES), 2), spacing)
     amplitudes = torch.randn(n_points, generator=g)
     images = render(geometry, points, amplitudes, 30.0 / spacing, spacing)
-    images = images / images.std() + 5.0 * torch.randn(images.shape, generator=g)
+    images = images / images.std() + 8.0 * torch.randn(images.shape, generator=g)
     slabs = []
     fit_slab = pm._fit_slab
 
@@ -141,8 +197,11 @@ def test_slab_is_found_at_any_pixel_spacing(monkeypatch, spacing):
         return slabs[-1]
 
     monkeypatch.setattr(pm, "_fit_slab", record)
-    align_by_projection_matching(images, geometry, thickness=4000.0, n_iterations=1)
+    align_by_projection_matching(images, geometry, thickness=search, n_iterations=1)
     [(center, thickness)] = slabs
     # the specimen spans z = 0-600 A and the slab adds a 100 A margin
     assert center - thickness / 2 == pytest.approx(-100.0, abs=150.0)
     assert center + thickness / 2 == pytest.approx(700.0, abs=150.0)
+    if search == 4000.0:
+        with pytest.warns(UserWarning, match="increase thickness"):
+            align_by_projection_matching(images, geometry, 400.0, n_iterations=1)
