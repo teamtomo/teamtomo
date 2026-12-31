@@ -24,6 +24,8 @@ needs_mps = pytest.mark.skipif(
     not torch.backends.mps.is_available(), reason="needs an MPS device"
 )
 
+DEVICES = ["cpu", pytest.param("mps", marks=needs_mps)]
+
 
 def render(geometry, points_zyx, amplitudes, sigma_px, spacing=SPACING):
     projected = geometry.project_points(points_zyx) / spacing
@@ -84,7 +86,8 @@ def test_splat_on_mps_matches_cpu_above_2_24_voxels():
 
 @pytest.mark.parametrize("x_tilt_spread", [0.0, 3.0])
 @pytest.mark.parametrize("tilt", [0, 13, 25])
-def test_reprojection_matches_the_projection_of_a_volume(tilt, x_tilt_spread):
+@pytest.mark.parametrize("device", DEVICES)
+def test_reprojection_matches_the_projection_of_a_volume(tilt, x_tilt_spread, device):
     g = torch.Generator().manual_seed(2)
     n = len(TILT_ANGLES)
     points = (torch.rand(3000, 3, generator=g) - 0.5) * SIZE * SPACING
@@ -114,12 +117,19 @@ def test_reprojection_matches_the_projection_of_a_volume(tilt, x_tilt_spread):
     )
     voxels_per_pixel = 1 / torch.linalg.det(matrices[tilt, :, 1:]).abs()
     expected = splat(volume, positions, (SIZE, SIZE)) / voxels_per_pixel / shape[0]
-    reprojector = SlabReprojector(images, matrices, geometry.tilt_axis_angle, SPACING)
-    result = reprojector.project(tilt, sources, offsets, (z_center, shape[0] * SPACING))
+    reprojector = SlabReprojector(
+        images.to(device), matrices.to(device), geometry.tilt_axis_angle, SPACING
+    )
+    slab = (z_center, shape[0] * SPACING)
+    result = reprojector.project(tilt, sources.to(device), offsets.to(device), slab)
+    result = result.cpu()
     assert torch.linalg.norm(result - expected) < 0.015 * torch.linalg.norm(expected)
 
 
-def test_projection_matching_recovers_shifts():
+# torch's own MPS FFT resizes its output
+@pytest.mark.filterwarnings("ignore:An output with one or more elements was resized")
+@pytest.mark.parametrize("device", DEVICES)
+def test_projection_matching_recovers_shifts(device):
     g = torch.Generator().manual_seed(1)
     n = len(TILT_ANGLES)
     true_shifts = torch.randn(n, 2, generator=g) * 100
@@ -133,10 +143,11 @@ def test_projection_matching_recovers_shifts():
     images += 0.05 * torch.randn(images.shape, generator=g)
     start = geometry_with(true_shifts + torch.randn(n, 2, generator=g) * 50)
     start_error = rigid_free_rms(start.sample_translations, true_shifts)
+    start.to(device)
     result = align_by_projection_matching(
-        images, start, thickness=1000.0, lowpass_angstroms=60.0
+        images.to(device), start, thickness=1000.0, lowpass_angstroms=60.0
     )
-    error = rigid_free_rms(result.tilt_series.sample_translations, true_shifts)
+    error = rigid_free_rms(result.tilt_series.sample_translations.cpu(), true_shifts)
     assert start_error > 30.0
     assert error < 5.0  # A, a quarter of a pixel
     assert result.correlation.min() > 0.2

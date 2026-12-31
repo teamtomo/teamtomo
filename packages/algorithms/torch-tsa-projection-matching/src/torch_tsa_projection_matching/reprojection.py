@@ -127,9 +127,17 @@ class SlabReprojector:
         half = half.clamp(min=0.5)[:, None, None]
         rows, columns = self.running_sums.shape[-2:]
         y = 2 * (along + rows // 2) / (rows - 1) - 1
+        # the sums are constant past the last column: hold positions at the border
+        # (MPS has no border padding)
         ends = [
             torch.stack(
-                [2 * (across + end + columns // 2) / (columns - 1) - 1, y], dim=-1
+                [
+                    (2 * (across + end + columns // 2) / (columns - 1) - 1).clamp(
+                        -1, 1
+                    ),
+                    y,
+                ],
+                dim=-1,
             )
             for end in (-half, half)
         ]
@@ -137,7 +145,7 @@ class SlabReprojector:
             self.running_sums[sources, None],
             torch.cat(ends, dim=1),
             mode="bilinear",
-            padding_mode="border",  # constant past the last column
+            padding_mode="zeros",
             align_corners=True,
         )[:, 0].chunk(2, dim=1)
         return ((high - low) / (2 * half)).sum(dim=0)
