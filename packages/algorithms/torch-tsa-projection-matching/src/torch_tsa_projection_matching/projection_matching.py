@@ -11,9 +11,9 @@ from torch_tilt_series import TiltSeries, preprocess_tilt_series_images
 from torch_tsa_projection_matching.backprojection import (
     affine_projection,
     backproject,
-    splat,
     voxel_positions,
 )
+from torch_tsa_projection_matching.reprojection import SlabReprojector
 
 
 _CHUNK_VOXELS = 2_000_000  # voxels whose positions are built at once
@@ -55,29 +55,28 @@ def align_by_projection_matching(
     n_iterations: int = 5,
     max_shift: float | None = None,
     tolerance: float = 0.05,
-    cover_all_tilts: bool = True,
     fit_slab: bool = True,
     preprocess: bool = True,
 ) -> ProjectionMatchingResult:
     """Refine per-tilt shifts by matching each tilt to a reprojection.
 
     Projection matching, the fine-alignment approach of AreTomo. Each sweep
-    builds a tomogram outwards from the tilt closest to 0: every other tilt,
-    in order of increasing tilt angle, is cross-correlated with the
-    projection, at its own geometry, of the tomogram reconstructed from the
-    lower tilts; its shift is updated by the correlation peak and it is
-    then added to the tomogram. Sweeps repeat until the updates are below
-    `tolerance` pixels.
+    works outwards from the tilt closest to 0: every other tilt, in order of
+    increasing tilt angle, is cross-correlated with the projection, at its own
+    geometry, of the tomogram of the lower tilts, and its shift is updated by
+    the correlation peak before the next tilt is matched. Sweeps repeat until
+    the updates are below `tolerance` pixels.
 
     Matching against the lower tilts only anchors the alignment at 0
     degrees. Matching each tilt against all the other tilts instead lets the
     alignment drift by tens of Angstroms over successive sweeps on real data.
 
     The tomogram is a weighted backprojection in real space (ramp filter
-    perpendicular to the tilt axis). A rigid translation of the tomogram does
-    not change the projections; the part of each sweep's updates that only
-    moves the tomogram is removed, so the tomogram stays where the starting
-    geometry put it.
+    perpendicular to the tilt axis), whose projections are computed straight
+    from the images (`SlabReprojector`). A rigid translation of the tomogram
+    does not change the projections; the part of each sweep's updates that
+    only moves the tomogram is removed, so the tomogram stays where the
+    starting geometry put it.
 
     Parameters
     ----------
@@ -103,12 +102,6 @@ def align_by_projection_matching(
         of the shorter image side.
     tolerance : float
         Stop when the largest update is below this many pixels.
-    cover_all_tilts : bool
-        Make the tomogram wide enough, perpendicular to the tilt axis, that
-        every ray through every image crosses the whole slab (the image at
-        the largest tilt sees a region 1 / cos(tilt) wider than at 0
-        degrees; capped at 3x). Otherwise the reprojection is empty near the
-        image edges at high tilt.
     fit_slab : bool
         At every sweep, reconstruct `thickness` with the current geometry,
         find the specimen in it (where the band-passed variance along z rises
@@ -147,44 +140,27 @@ def align_by_projection_matching(
         )
     mask = edge_taper_mask((h, w), width=(0.1 * h, 0.1 * w), device=device)
     weighted = _ramp_filter(images * mask, tilt_series, lowpass)
-    search_shape = _volume_shape(tilt_series, thickness, (h, w), cover_all_tilts)
-    z_center, volume_shape = 0.0, search_shape
+    slab = (0.0, float(thickness))
 
     geometry = tilt_series.copy()
+    matrices, _ = affine_projection(geometry)
+    reprojector = SlabReprojector(
+        weighted, matrices, geometry.tilt_axis_angle.expand(n_tilts), spacing
+    )
+    matcher = _Matcher(images * mask, lowpass, max_shift / spacing)
+    order = torch.argsort(geometry.tilt_angles.abs())
     updates = []
     correlation = torch.ones(n_tilts, device=device)
     for _ in range(n_iterations):
         if fit_slab:  # re-found with the current geometry at every sweep
-            z_center, slab_thickness = _fit_slab(
-                weighted, geometry, search_shape, (h, w)
-            )
-            volume_shape = (
-                max(1, round(slab_thickness / spacing)),
-                search_shape[1],
-                search_shape[2],
-            )
-        matrices, offsets = affine_projection(geometry)
-        order = torch.argsort(geometry.tilt_angles.abs()).tolist()
+            slab = _fit_slab(weighted, geometry, thickness)
+        _, offsets = affine_projection(geometry)
         shifts = torch.zeros(n_tilts, 2, device=device)
-        volume = torch.zeros(volume_shape, device=device)
-        for k, t in enumerate(order):
-            shift_px = torch.zeros(2, device=device)
-            if k > 0:  # the tilt closest to 0 is the reference
-                reprojection = _project(
-                    volume, matrices[t], offsets[t], (h, w), spacing, z_center
-                )
-                shift_px, correlation[t] = _match(
-                    images[t] * mask, reprojection * mask, lowpass, max_shift / spacing
-                )
-                shifts[t] = shift_px * spacing
-            _backproject_into(
-                volume,
-                weighted[t],
-                matrices[t],
-                offsets[t] + shift_px * spacing,
-                spacing,
-                z_center,
-            )
+        # the tilt closest to 0 is the reference
+        for k, t in enumerate(order.tolist()[1:], start=1):
+            reprojection = reprojector.project(t, order[:k], offsets + shifts, slab)
+            shift_px, correlation[t] = matcher.match(t, reprojection * mask)
+            shifts[t] = shift_px * spacing
         shifts = _remove_tomogram_translation(shifts, matrices)
         geometry.sample_translations = geometry.sample_translations + shifts
         updates.append(shifts)
@@ -192,7 +168,7 @@ def align_by_projection_matching(
             break
     return ProjectionMatchingResult(
         tilt_series=geometry,
-        slab=(z_center, volume_shape[0] * spacing),
+        slab=slab,
         shift_updates=torch.stack(updates),
         correlation=correlation,
     )
@@ -201,11 +177,10 @@ def align_by_projection_matching(
 def _fit_slab(
     weighted: torch.Tensor,
     tilt_series: TiltSeries,
-    volume_shape: tuple[int, int, int],
-    image_shape: tuple[int, int],
+    thickness: float,
     margin: float = 100.0,
 ) -> tuple[float, float]:
-    """Z center and thickness (Angstroms) of the specimen in a reconstruction.
+    """Z center and thickness of the specimen in the central `thickness` Angstroms.
 
     The slab is where the band-passed (15-60 A) standard deviation of each z
     slice, over the central region and in three strips across the tilt axis
@@ -217,21 +192,19 @@ def _fit_slab(
     """
     spacing = tilt_series.pixel_spacing
     matrices, offsets = affine_projection(tilt_series)
-    d, hv, wv = volume_shape
-    across = min(wv, max(image_shape))
-    # only the central region is used: half the volume along the tilt axis
-    # and 60% of the image width across it, reconstructed on its own
-    y0, ny = hv // 4, 3 * hv // 4 - hv // 4
-    x0, nx = wv // 2 - int(0.3 * across), int(0.6 * across)
-    center_yx = torch.tensor(
-        [y0 + ny // 2 - hv // 2, x0 + nx // 2 - wv // 2],
-        device=weighted.device,
-        dtype=matrices.dtype,
+    h, w = weighted.shape[-2:]
+    axis = math.radians(float(tilt_series.tilt_axis_angle.float().mean()))
+    # the length of the tilt axis, along (-sin a, cos a) in xy, in the images
+    along = h * abs(math.cos(axis)) + w * abs(math.sin(axis))
+    # half of it and 60% of the longer image side across it
+    d, ny, nx = (
+        max(1, round(thickness / spacing)),
+        round(along / 2),
+        int(0.6 * max(h, w)),
     )
     core = torch.zeros(d, ny, nx, device=weighted.device)
     for t in range(len(weighted)):
-        offset = offsets[t] + matrices[t, :, 1:] @ (center_yx * spacing)
-        _backproject_into(core, weighted[t], matrices[t], offset, spacing)
+        _backproject_into(core, weighted[t], matrices[t], offsets[t], spacing)
     spectrum = torch.fft.rfftn(core)
     del core  # only the filtered volume is needed from here
     # band-pass of 15-60 A (0.75-3 voxels at 20 A), never finer than 0.75-3
@@ -323,95 +296,72 @@ def _backproject_into(
         volume[start:stop] += backproject(image, p)
 
 
-def _project(
-    volume: torch.Tensor,
-    matrix: torch.Tensor,
-    offset: torch.Tensor,
-    image_shape: tuple[int, int],
-    spacing: float,
-    z_center: float = 0.0,
-) -> torch.Tensor:
-    """Projection of `volume` at `(matrix, offset)`: the adjoint of `_backproject_into`."""
-    image = torch.zeros(image_shape, device=volume.device, dtype=volume.dtype)
-    for start, stop, z in _z_chunks(volume.shape):
-        p = voxel_positions(
-            matrix,
-            offset,
-            (stop - start, *volume.shape[1:]),
-            image_shape,
-            spacing,
-            z_center + z * spacing,
+class _Matcher:
+    """Finds the shift from a reprojection to each image by cross-correlation.
+
+    The images' spectra are computed once. Nothing is copied to the host, so
+    on a GPU the whole sweep is queued without waiting.
+    """
+
+    def __init__(self, images: torch.Tensor, lowpass: float, max_shift: float) -> None:
+        _, h, w = images.shape
+        device = images.device
+        # padding by the largest shift keeps the ends from wrapping onto each other
+        self.reach = math.floor(max_shift) + 1
+        self.shape = _fft_size(h + self.reach), _fft_size(w + self.reach)
+        images = images - images.mean(dim=(1, 2), keepdim=True)
+        self.energy = (images**2).sum(dim=(1, 2))
+        fy = torch.fft.fftfreq(self.shape[0], device=device)[:, None]
+        fx = torch.fft.rfftfreq(self.shape[1], device=device)[None, :]
+        self.spectra = torch.fft.rfft2(images, s=self.shape)
+        self.spectra *= torch.sqrt(fy**2 + fx**2) <= lowpass
+        lags = torch.arange(-self.reach, self.reach + 1, device=device)
+        self.too_far = lags[:, None] ** 2 + lags[None, :] ** 2 > max_shift**2
+
+    def match(
+        self, tilt: int, reprojection: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Shift (px) that moves `reprojection` onto image `tilt`, and the peak NCC."""
+        reprojection = reprojection - reprojection.mean()
+        spectrum = torch.fft.rfft2(reprojection, s=self.shape)
+        correlation = torch.fft.irfft2(
+            self.spectra[tilt] * spectrum.conj(), s=self.shape
         )
-        image += splat(volume[start:stop], p, image_shape)
-    return image
+        n = 2 * self.reach + 1  # lags -reach to reach
+        correlation = torch.roll(correlation, (self.reach, self.reach), dims=(0, 1))
+        correlation = correlation[:n, :n]
+        norm = torch.sqrt(self.energy[tilt] * (reprojection**2).sum())
+        correlation = correlation / norm.clamp(min=1e-12)
+        # allowed lags are at least one away from the border: both neighbors exist
+        peak = correlation.masked_fill(self.too_far, -torch.inf).argmax()
+        lag = torch.stack([peak // n, peak % n]) - self.reach
+        steps = torch.tensor([n, 1], device=peak.device)
+        values = correlation.reshape(-1)
+        before, after = values[peak - steps], values[peak + steps]
+        return lag + _vertex(before, values[peak], after), values[peak]
 
 
-def _volume_shape(
-    tilt_series: TiltSeries,
-    thickness: float,
-    image_shape: tuple[int, int],
-    cover_all_tilts: bool,
-) -> tuple[int, int, int]:
-    """(d, h, w) of the tomogram: y along the tilt axis, x perpendicular to it."""
-    h, w = image_shape
-    spacing = tilt_series.pixel_spacing
-    axis = math.radians(float(tilt_series.tilt_axis_angle.float().mean()))
-    # the tilt axis points along (-sin a, cos a) in image (x, y)
-    along = h * abs(math.cos(axis)) + w * abs(math.sin(axis))
-    across = w * abs(math.cos(axis)) + h * abs(math.sin(axis))
-    if cover_all_tilts:
-        largest = float(tilt_series.tilt_angles.abs().max())
-        across /= max(math.cos(math.radians(largest)), 1 / 3)
-    return (max(1, round(thickness / spacing)), round(along), round(across))
+def _vertex(
+    before: torch.Tensor, peak: torch.Tensor, after: torch.Tensor
+) -> torch.Tensor:
+    """Offset of the vertex of the parabola through a peak and its neighbors."""
+    curvature = before - 2 * peak + after
+    flat = curvature.abs() < 1e-12
+    offset = 0.5 * (before - after) / torch.where(flat, 1.0, curvature)
+    return torch.where(flat, 0.0, offset).clamp(-0.5, 0.5)
 
 
-def _match(
-    image: torch.Tensor, reprojection: torch.Tensor, lowpass: float, max_shift: float
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Shift (px) that moves `reprojection` onto `image`, and the peak NCC."""
-    h, w = image.shape
-    image = image - image.mean()
-    reprojection = reprojection - reprojection.mean()
-    p = h // 2, w // 2
-    a = F.pad(image, [p[1], p[1], p[0], p[0]])
-    b = F.pad(reprojection, [p[1], p[1], p[0], p[0]])
-    hh, ww = a.shape
-    product = torch.fft.rfft2(a) * torch.conj(torch.fft.rfft2(b))
-    fy = torch.fft.fftfreq(hh, device=image.device)[:, None]
-    fx = torch.fft.rfftfreq(ww, device=image.device)[None, :]
-    product = product * (torch.sqrt(fy**2 + fx**2) <= lowpass)
-    correlation = torch.fft.fftshift(torch.fft.irfft2(product, s=(hh, ww)))
-    norm = torch.sqrt((image**2).sum() * (reprojection**2).sum()).clamp(min=1e-12)
-    correlation = correlation / norm
-    cy, cx = hh // 2, ww // 2
-    yy = torch.arange(hh, device=image.device)[:, None] - cy
-    xx = torch.arange(ww, device=image.device)[None, :] - cx
-    correlation = torch.where(yy**2 + xx**2 <= max_shift**2, correlation, -torch.inf)
-    index = int(correlation.argmax())
-    py, px = index // ww, index % ww
-    peak = correlation[py, px]
-    dy = _vertex(correlation, py, px, 0)
-    dx = _vertex(correlation, py, px, 1)
-    shift = torch.tensor([py - cy + dy, px - cx + dx], device=image.device)
-    return shift, peak
-
-
-def _vertex(c: torch.Tensor, py: int, px: int, dim: int) -> float:
-    """Sub-pixel offset of a parabola through the peak and its neighbors."""
-    n = c.shape[dim]
-    i = py if dim == 0 else px
-    if i == 0 or i == n - 1:
-        return 0.0
-    if dim == 0:
-        minus, mid, plus = c[py - 1, px], c[py, px], c[py + 1, px]
-    else:
-        minus, mid, plus = c[py, px - 1], c[py, px], c[py, px + 1]
-    if not (torch.isfinite(minus) and torch.isfinite(plus)):
-        return 0.0
-    denominator = float(minus - 2 * mid + plus)
-    if abs(denominator) < 1e-12:
-        return 0.0
-    return max(-0.5, min(0.5, 0.5 * float(minus - plus) / denominator))
+def _fft_size(n: int) -> int:
+    """Smallest even size of at least `n` with no prime factor above 5."""
+    size = n + n % 2
+    while True:
+        rest = size
+        for prime in (2, 3, 5):
+            while rest % prime == 0:
+                rest //= prime
+        if rest == 1:
+            return size
+        size += 2
 
 
 def _ramp_filter(

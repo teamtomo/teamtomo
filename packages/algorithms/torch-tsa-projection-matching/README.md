@@ -14,18 +14,21 @@ approach of AreTomo. It needs no fiducials.
 
 ## How it works
 
-- Each sweep builds a tomogram outwards from the tilt closest to 0. Every
-  other tilt, in order of increasing tilt angle, is cross-correlated with the
-  projection (at its own geometry) of the tomogram reconstructed from the lower
-  tilts; its shift is updated by the correlation peak and it is then added to
-  the tomogram. Sweeps repeat until the updates are below a tolerance (usually
-  2-3 sweeps).
+- Each sweep works outwards from the tilt closest to 0. Every other tilt, in
+  order of increasing tilt angle, is cross-correlated with the projection (at
+  its own geometry) of the tomogram of the lower tilts, and its shift is updated
+  by the correlation peak before the next tilt is matched. Sweeps repeat until
+  the updates are below a tolerance (usually 3-4 sweeps).
 - Matching against the lower tilts anchors the alignment at 0 degrees. Matching
   each tilt against all the other tilts instead lets the alignment drift by
   tens of Angstroms over successive sweeps on real data.
 - The tomogram is a weighted backprojection in real space (ramp filter
-  perpendicular to the tilt axis) using the `TiltSeries` projection, widened
-  perpendicular to the axis so every ray at every tilt crosses it.
+  perpendicular to the tilt axis) using the `TiltSeries` projection, but it is
+  never built for the matching. A pixel of a projection sums the tomogram along
+  its ray, and that ray crosses each contributing image along a straight segment
+  perpendicular to the tilt axis, so the pixel is a sum of means along segments.
+  With every image integrated once in that direction, each mean is the difference
+  of two samples (`SlabReprojector`).
 - At each sweep the specimen slab is found in a thick reconstruction, and
   matching uses only that slab. A slab much thicker than the specimen weakens
   the 3D constraint; one thinner than the specimen biases the alignment.
@@ -48,3 +51,11 @@ result.correlation  # (n_tilts,) final correlation with the reprojection
 
 `thickness` is the range searched for the specimen; it should comfortably
 contain it.
+
+## Acknowledgements
+
+The alignment strategy follows AreTomo. Projecting a tomogram straight from the
+tilt images it is made of, instead of from a volume, is inspired by
+[Quinoa](https://github.com/thomasfrosio/quinoa) and
+[noa](https://github.com/thomasfrosio/noa) by Thomas Frosio, which project from
+central slices in Fourier space; the method and the code here are our own.
