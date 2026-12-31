@@ -11,6 +11,7 @@ from .marching_cubes import Surface, marching_cubes, remove_dust
 from .raster import DEPTH_SCALE, EMPTY, light_from_depth, raster_colors, raster_depth
 
 Color = tuple[float, float, float]
+JUMP = 0.03  # in depth that gets an outline, as a fraction of the surface's diameter
 
 
 def render_map(
@@ -154,38 +155,139 @@ def render_surface(
         view = _views(surface.vertices, rotation[None], fine)
     else:
         view = _view_at_scale(surface, rotation, size, scale, supersample)
-    stored = raster_depth(surface.vertices, surface.faces, view, (fine, fine))
-    colors = torch.as_tensor(color, dtype=torch.float32, device=device)
-    colors = (colors * (brightness * light)[:, None]).clamp(0, 1).contiguous()
-    image = raster_colors(
-        surface.vertices, surface.faces, view[0], stored[0], colors, paper
-    )
-    depth = (stored[0].float() / DEPTH_SCALE).clamp(max=1)
-    drawn = stored[0] != EMPTY
+    shape = (fine, fine)
+    image, depth, drawn = _draw(surface, light, view, shape, color, brightness, paper)
     if not clear:
         # the far half fades into the background, which shows what is in front
-        fade = (2 * (1 - depth)).clamp(0, 1)[..., None]
+        fade = (2 * (1 - depth.clamp(max=1))).clamp(0, 1)[..., None]
         image = paper + (image - paper) * fade
     if outline > 0:
-        # writing through a boolean index sometimes hits the wrong pixels on MPS
         line = _outline(depth, outline * supersample)
+        # writing through a boolean index sometimes hits the wrong pixels on MPS
         image = image.masked_fill(line[..., None], 0)
         drawn = drawn | line
     if clear:
-        # undrawn pixels are 0, so this averages the colour of the drawn ones
-        image = torch.cat([image, drawn[..., None].float()], dim=-1)
+        return _shrink_clear(image, drawn, supersample)
+    return F.avg_pool2d(image.permute(2, 0, 1), supersample).permute(1, 2, 0)
+
+
+def render_copies(
+    surface: Surface,
+    light: torch.Tensor,
+    rotations: torch.Tensor,
+    positions: torch.Tensor,
+    shape: tuple[int, int],
+    scale: float = 1.0,
+    color: Color | torch.Tensor = (1.0, 1.0, 1.0),
+    outline: float = 1.5,
+    brightness: float = 1.2,
+    supersample: int = 3,
+) -> torch.Tensor:
+    """Draw many copies of a lit surface in one transparent picture.
+
+    The surface is stored once, however many copies there are, and all of them are drawn
+    together. Where copies overlap, every pixel shows the nearest one.
+
+    Parameters
+    ----------
+    surface, light, color, brightness, supersample
+        As in `render_surface`.
+    rotations : torch.Tensor
+        `(n, 3, 3)` matrices, one for each copy, as in `render_map`.
+    positions : torch.Tensor
+        `(n, 3)` zyx, in pixels of the picture: where the centre of the map, voxel
+        `n // 2`, is drawn, and its depth. Smaller z is nearer to the viewer.
+    shape : tuple of int
+        `(h, w)` of the picture.
+    scale : float
+        Pixels of the picture per voxel.
+    outline : float
+        Width of the black lines around the copies and their folds, in pixels.
+
+    Returns
+    -------
+    image : torch.Tensor
+        `(h, w, 4)` RGB from 0 to 1 and opacity, on the device of `surface`.
+    """
+    n = len(positions)
+    if rotations.shape != (n, 3, 3) or positions.shape != (n, 3):
+        raise ValueError(
+            "expected (n, 3, 3) rotations and (n, 3) positions, got shapes"
+            f" {tuple(rotations.shape)} and {tuple(positions.shape)}"
+        )
+    vertices = surface.vertices
+    if len(surface.faces) == 0:
+        return vertices.new_zeros(*shape, 4)
+    # few numbers, so the CPU is quicker, and it has the precision for large scenes
+    centre = torch.tensor([side // 2 for side in surface.shape]).to(vertices)
+    radius = float((vertices - centre).norm(dim=-1).max()) * 1.02 * scale
+    positions = positions.detach().cpu().double()
+    yx, reach = positions[:, 1:], radius + outline
+    seen = ((yx > -reach) & (yx < torch.tensor(shape) + reach)).all(dim=-1)
+    if not seen.any():
+        return vertices.new_zeros(*shape, 4)
+    positions, rotations = positions[seen], rotations.detach().cpu().double()[seen]
+    near = positions[:, 0].min() - radius
+    deep = positions[:, 0].max() + radius - near
+    # the middle of the group of drawn pixels that make up one pixel of the picture
+    middle = positions * supersample + (supersample - 1) / 2
+    middle[:, 0] = (positions[:, 0] - near) / deep
+    zoom = torch.tensor([1 / deep, supersample, supersample]).double() * scale
+    linear = zoom[:, None] * rotations
+    offset = middle - linear @ centre.cpu().double()
+    views = torch.cat([linear, offset[..., None]], dim=-1).to(vertices)
+    fine = (shape[0] * supersample, shape[1] * supersample)
+    paper = vertices.new_zeros(3)
+    image, depth, drawn = _draw(surface, light, views, fine, color, brightness, paper)
+    if outline > 0:
+        # the same jump as in a picture of the surface alone
+        jump = JUMP * 2 * radius / float(deep)
+        line = _outline(depth, outline * supersample, jump)
+        image = image.masked_fill(line[..., None], 0)
+        drawn = drawn | line
+    return _shrink_clear(image, drawn, supersample)
+
+
+def _draw(
+    surface: Surface,
+    light: torch.Tensor,
+    views: torch.Tensor,
+    shape: tuple[int, int],
+    color: Color | torch.Tensor,
+    brightness: float,
+    paper: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Draw a copy of the surface for every view into one scene.
+
+    Returns its colours `(h, w, 3)`, its depth `(h, w)`, infinite where nothing is
+    drawn, and where something is.
+    """
+    vertices, faces = surface.vertices, surface.faces
+    [stored] = raster_depth(vertices, faces, views, shape, together=True)
+    colors = torch.as_tensor(color, dtype=torch.float32, device=vertices.device)
+    colors = (colors * (brightness * light)[:, None]).clamp(0, 1).contiguous()
+    image = raster_colors(vertices, faces, views, stored, colors, paper)
+    drawn = stored != EMPTY
+    depth = (stored.float() / DEPTH_SCALE).masked_fill(~drawn, math.inf)
+    return image, depth, drawn
+
+
+def _shrink_clear(
+    image: torch.Tensor, drawn: torch.Tensor, supersample: int
+) -> torch.Tensor:
+    """Average groups of pixels into `(h, w, 4)`, with the drawn fraction as opacity."""
+    # undrawn pixels are 0, so this averages the colour of the drawn ones
+    image = torch.cat([image, drawn[..., None].float()], dim=-1)
     image = F.avg_pool2d(image.permute(2, 0, 1), supersample).permute(1, 2, 0)
-    if clear:
-        color, opacity = image[..., :3], image[..., 3:]
-        image = torch.cat([color / opacity.clamp(min=1e-6), opacity], dim=-1)
-    return image
+    color, opacity = image[..., :3], image[..., 3:]
+    return torch.cat([color / opacity.clamp(min=1e-6), opacity], dim=-1)
 
 
-def _outline(depth: torch.Tensor, width: float, jump: float = 0.03) -> torch.Tensor:
+def _outline(depth: torch.Tensor, width: float, jump: float = JUMP) -> torch.Tensor:
     """Pixels within `width` of something nearer to the viewer by more than `jump`."""
     r = int(width)
     h, w = depth.shape
-    padded = F.pad(depth[None, None], (r, r, r, r), value=1.0)[0, 0]
+    padded = F.pad(depth[None, None], (r, r, r, r), value=math.inf)[0, 0]
     nearest = depth.clone()
     for y in range(-r, r + 1):
         for x in range(-r, r + 1):

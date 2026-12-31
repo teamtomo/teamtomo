@@ -8,7 +8,7 @@ import pytest
 import torch
 from torch import nn
 
-from torch_segment_tomogram import _ais, _tiled
+from torch_segment_tomogram import _ais, _centre, _tiled
 from torch_segment_tomogram._inference import run_network
 from torch_segment_tomogram._normalize import normalize_global_mad
 from torch_segment_tomogram._registry import get_model_spec
@@ -159,6 +159,63 @@ def test_predict_ais_resamples_xy_only(slab, expected_inputs):
     assert seen == expected_inputs
 
 
+@pytest.mark.parametrize("slab", [True, False])
+@pytest.mark.parametrize(
+    ("pixel_spacing", "z_spacing", "n_slices"),
+    [
+        (20.0, 10.0, 80),
+        (5.0, 10.0, 40),  # finer slices are kept
+        (10.3, 10.0, 40),  # within 5%: not resampled, as Ais does in XY
+        (20.0, None, 40),
+    ],
+)
+def test_z_spacing_sets_the_slices_the_network_sees(
+    slab, pixel_spacing, z_spacing, n_slices
+):
+    """A slab of density keeps its place in z, whatever the network's z spacing."""
+    network = SlabIdentity() if slab else CentreSlice()
+    seen = []
+
+    def infer(*args, **kwargs):
+        seen.append(args[1].shape[0])
+        return real(*args, **kwargs)
+
+    vol = torch.zeros(40, 32, 32)
+    vol[8:20] = 1.0
+    name = "infer_slab" if slab else "infer_2p5d"
+    real = getattr(_ais, name)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_ais, name, infer)
+        mp.setattr(_ais, "normalize_global_mad", lambda x: x)
+        out = _ais.predict_ais(
+            network,
+            vol,
+            pixel_spacing,
+            pixel_spacing,
+            slab=slab,
+            tta=1,
+            tile_size=64,
+            tile_overlap=16,
+            z_spacing=z_spacing,
+        )
+    assert seen == [n_slices]
+    assert out.shape == vol.shape
+    torch.testing.assert_close(out > 0.5, vol > 0.5)
+
+
+def test_z_resampling_uses_native_normalisation(monkeypatch):
+    shapes = []
+
+    def record(x):
+        shapes.append(tuple(x.shape))
+        return normalize_global_mad(x)
+
+    monkeypatch.setattr(_ais, "normalize_global_mad", record)
+    vol = torch.randn(20, 32, 32)
+    _ais.predict_ais(CentreSlice(), vol, 20.0, 20.0, slab=False, z_spacing=10.0)
+    assert shapes == [(20, 32, 32)]
+
+
 def test_int8_reinterpreted_as_uint8():
     vol8 = torch.randint(-128, 127, (20, 40, 40), dtype=torch.int8)
     a = _ais.predict_ais(
@@ -182,6 +239,53 @@ def test_int8_reinterpreted_as_uint8():
         tile_overlap=16,
     )
     torch.testing.assert_close(a, b)
+
+
+class CentreSlab(nn.Module):
+    """Like ezm-2d-centre: (N, 5, 640, 640) -> (N, 1, 640, 640); the centre slab."""
+
+    def forward(self, x):
+        assert x.shape[1:] == (5, 640, 640)
+        return x[:, 2:3].clone()
+
+
+@pytest.mark.parametrize("tta", [1, 3, 8])
+def test_predict_centres_stitches_tiles(tta):
+    """A tomogram constant along Z comes back as its contrast-stretched image."""
+    image = torch.randn(700, 650)
+    vol = image.expand(12, -1, -1)
+    out = _centre.predict_centres(CentreSlab(), vol, 10.0, 10.0, tta=tta, batch_size=3)
+    low, high = _centre.contrast_limits(vol)
+    expected = ((image - low) / (high - low)).clamp(0, 1).expand(12, -1, -1)
+    assert out.shape == vol.shape and out.dtype == torch.float32
+    torch.testing.assert_close(out, expected, atol=1e-3, rtol=0)
+
+
+def test_predict_centres_interpolates_between_slabs():
+    """Slab centres are 3 nm apart; the slices between them are interpolated."""
+    ramp = torch.arange(40.0)[:, None, None].expand(-1, 32, 48).clone()
+    ramp[0], ramp[-1] = -1000.0, 1000.0  # keep the stretch off the ramp's ends
+    out = _centre.predict_centres(CentreSlab(), ramp, 5.0, 10.0)
+    assert out.shape == ramp.shape
+    profile = out[:, 16, 24]
+    steps = profile[8:30].diff()
+    torch.testing.assert_close(steps, steps.mean().expand(21), atol=2e-3, rtol=0)
+    assert steps.mean() > 0
+
+
+def test_run_network_centre_pipeline_ignores_tile_options():
+    vol = torch.randn(9, 40, 44)
+    out = run_network(
+        get_model_spec("flagellar_motor", "centre-2.5d"),
+        vol,
+        13.3,
+        model=CentreSlab(),
+        tta=2,
+        tile_size=64,
+        device="cpu",
+    )
+    assert out.shape == vol.shape and out.dtype == torch.float32
+    assert 0.0 <= out.min() and out.max() <= 1.0
 
 
 class Pointwise3dSlab(nn.Module):

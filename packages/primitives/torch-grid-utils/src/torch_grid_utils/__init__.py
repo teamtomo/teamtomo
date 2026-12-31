@@ -3,6 +3,7 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from torch_grid_utils.coordinate_grid import coordinate_grid, image_center
+from torch_grid_utils.edge_taper_mask import edge_taper_mask
 from torch_grid_utils.fft_shape import (
     image_shape_from_dft_shape,
     next_fft_size,
@@ -55,6 +56,7 @@ __all__ = [
     "cube",
     "cuboid",
     "dft_center",
+    "edge_taper_mask",
     "fftfreq_grid",
     "fftfreq_grid_polar",
     "fftfreq_norm",

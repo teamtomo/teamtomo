@@ -40,7 +40,7 @@ exit_wave, exit_z = tilted_multislice(
 ctf = CtfConfig(defocus_um=3.0 + exit_z / 1e4, voltage_kv=300.0)
 ```
 
-The tilt axis is **y**, as in `torch_tilt_series.TiltSeries`, so a reconstruction of the
+The tilt axis is **y**, as in `torch_cryo_image_models.TiltSeries`, so a reconstruction of the
 simulated tilt series shares a frame with the input volume.
 
 Propagators that need the tilted volume itself (`projection`, `firstborn` and `rytov` in

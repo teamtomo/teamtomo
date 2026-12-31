@@ -100,8 +100,8 @@ def _n_scatter_workers(p: InterpParams, target_floats: Int) -> Int:
 
 @always_inline
 def _run_chunked[
-    body: def (Int) capturing
-](n: Int, workers: Int):
+    Body: def(Int) -> None
+](body: Body, n: Int, workers: Int):
     """Run `body(s)` for every sample `s` in `[0, n)`, on `workers` threads."""
     if workers <= 1:
         for s in range(n):
@@ -109,7 +109,7 @@ def _run_chunked[
         return
     var n_chunks = ceildiv(n, CHUNK)
 
-    def worker(ci: Int) {imm n}:
+    def worker(ci: Int) {imm body, imm n}:
         var s0 = ci * CHUNK
         var s1 = min(n, s0 + CHUNK)
         for s in range(s0, s1):
@@ -220,8 +220,8 @@ def _partition[
 
 @always_inline
 def _run_slabs[
-    body: def (Int) capturing
-](part: Partition, parity: Int, n_workers: Int):
+    Body: def(Int) -> None
+](body: Body, part: Partition, parity: Int, n_workers: Int):
     """Run `body(s)` for the samples of every slab with the given parity, in parallel.
 
     (`parity` is an argument rather than a captured loop variable: a
@@ -229,7 +229,7 @@ def _run_slabs[
     """
     var n_items = (part.n_slabs - parity + 1) // 2
 
-    def worker(i: Int) {imm part, imm parity}:
+    def worker(i: Int) {imm body, imm part, imm parity}:
         var k = 2 * i + parity
         for j in range(part.start[k], part.start[k + 1]):
             body(part.order[j])
@@ -239,11 +239,11 @@ def _run_slabs[
 
 @always_inline
 def _run_partitioned[
-    body: def (Int) capturing
-](part: Partition, n_workers: Int):
+    Body: def(Int) -> None
+](body: Body, part: Partition, n_workers: Int):
     """Run `body(s)` for every bucketed sample, even slabs first, then odd slabs."""
-    _run_slabs[body](part, 0, n_workers)
-    _run_slabs[body](part, 1, n_workers)
+    _run_slabs(body, part, 0, n_workers)
+    _run_slabs(body, part, 1, n_workers)
 
 
 # ---------------------------------------------------------------------------
@@ -254,11 +254,10 @@ def _run_partitioned[
 def _sample_forward_cpu[
     ndim: Int, interp: Int
 ](img: F32Ptr, coords: F32Ptr, dst: F32Ptr, p: InterpParams):
-    @__parameter
-    def body(s: Int):
+    def body(s: Int) {imm}:
         _sample_one[ndim, interp](img, coords, dst, s, p)
 
-    _run_chunked[body](p.n, _n_workers(p))
+    _run_chunked(body, p.n, _n_workers(p))
 
 
 def sample_forward(bufs: PythonObject, params_obj: PythonObject) raises -> PythonObject:
@@ -306,15 +305,14 @@ def _sample_backward_cpu[
     gcoords: F32Ptr,
     p: InterpParams,
 ):
-    @__parameter
-    def body(s: Int):
+    def body(s: Int) {imm}:
         _sample_backward_one[ndim, interp, atomic=False](
             img, coords, gout, gimg, gcoords, s, p
         )
 
     if p.need_grad_image == 0:
         # grad_coords only: a gather, every sample owns its output slot
-        _run_chunked[body](p.n, _n_workers(p))
+        _run_chunked(body, p.n, _n_workers(p))
         return
     var workers = _n_scatter_workers(p, p.c * p.inner * p.spatial_size())
     if workers <= 1:
@@ -324,7 +322,7 @@ def _sample_backward_cpu[
     # samples outside the image are not visited: their grad_coords stay at the
     # caller's zero initialisation
     var part = _partition[ndim, interp](coords, p, workers)
-    _run_partitioned[body](part, workers)
+    _run_partitioned(body, part, workers)
 
 
 def sample_backward(
@@ -375,8 +373,7 @@ def sample_backward(
 def _insert_forward_cpu[
     ndim: Int, interp: Int
 ](values: F32Ptr, coords: F32Ptr, img: F32Ptr, wimg: F32Ptr, p: InterpParams):
-    @__parameter
-    def body(s: Int):
+    def body(s: Int) {imm}:
         _insert_one[ndim, interp, atomic=False](values, coords, img, wimg, s, p)
 
     var workers = _n_scatter_workers(
@@ -387,7 +384,7 @@ def _insert_forward_cpu[
             body(s)
         return
     var part = _partition[ndim, interp](coords, p, workers)
-    _run_partitioned[body](part, workers)
+    _run_partitioned(body, part, workers)
 
 
 def insert_forward(bufs: PythonObject, params_obj: PythonObject) raises -> PythonObject:
@@ -442,13 +439,12 @@ def _insert_backward_cpu[
     gcoords: F32Ptr,
     p: InterpParams,
 ):
-    @__parameter
-    def body(s: Int):
+    def body(s: Int) {imm}:
         _insert_backward_one[ndim, interp](
             values, coords, gimg, gwimg, gvalues, gcoords, s, p
         )
 
-    _run_chunked[body](p.n, _n_workers(p))
+    _run_chunked(body, p.n, _n_workers(p))
 
 
 def insert_backward(

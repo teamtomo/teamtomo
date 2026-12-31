@@ -6,6 +6,7 @@ from max.gpu import global_idx
 from max.gpu.host import DeviceContext
 
 from teamtomo_device_session import DeviceSession as _DeviceSession
+from teamtomo_pointer import pointer_at
 
 comptime DeviceSession = _DeviceSession["copy_gpu"]
 comptime F32Ptr = Pointer[Scalar[DType.float32], UntrackedOrigin[mut=True]]
@@ -21,10 +22,10 @@ def copy_blocks(
     session: PythonObject, blocks: PythonObject, a: PythonObject
 ) raises -> PythonObject:
     """Copy `blocks * BLOCK` floats on Metal."""
-    var source = F32Ptr(unsafe_from_address=Int(py=a[0]))
-    var target = F32Ptr(unsafe_from_address=Int(py=a[1]))
+    var source = pointer_at[Scalar[DType.float32]](Int(py=a[0]))
+    var target = pointer_at[Scalar[DType.float32]](Int(py=a[1]))
     var n_blocks = Int(py=blocks)
-    var ctx: DeviceContext = session.downcast_value_ptr[DeviceSession]()[].ctx
+    var ctx: DeviceContext[] = session.downcast_value_ptr[DeviceSession]()[].ctx
     var compiled = ctx.compile_function[copy_kernel]()
     ctx.enqueue_function(
         compiled, source, target, grid_dim=n_blocks, block_dim=BLOCK

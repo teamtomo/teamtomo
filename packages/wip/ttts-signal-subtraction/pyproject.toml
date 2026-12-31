@@ -45,11 +45,11 @@ classifiers = [
 # Add your package dependencies here
 dependencies = [
     "torch",
-    "torch-tilt-series",
+    "torch-cryo-image-models",
 ]
 
 [tool.uv.sources]
-torch-tilt-series = { workspace = true }
+torch-cryo-image-models = { workspace = true }
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"

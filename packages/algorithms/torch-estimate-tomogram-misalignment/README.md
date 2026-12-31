@@ -66,6 +66,21 @@ pixel spacing; it is resampled to 10 Å/px. easymode recommends against denoised
 or otherwise filtered volumes, because the network was trained on raw
 reconstructions.
 
+## Speed on GPUs
+
+On CUDA and MPS, `96^3` patches run on Mojo kernels that fuse each block's convolution,
+normalisation and activation, in both the forward pass and the gradient with
+respect to the patch. They need frozen weights, as `load_pretrained_model` returns
+them, and give first derivatives only. Everything else (CPU, other patch
+sizes, training the network) runs in plain PyTorch.
+
+The kernels have been tested on MPS but not on CUDA, where they give a warning. To run
+everything in plain PyTorch, set an environment variable:
+
+```bash
+export TORCH_ESTIMATE_TOMOGRAM_MISALIGNMENT_KERNELS=off
+```
+
 ## What the score means
 
 1. The tomogram is resampled to 10 Å/px (linear interpolation, as `scipy.ndimage.zoom(order=1)`).

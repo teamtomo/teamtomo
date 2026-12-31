@@ -49,10 +49,10 @@ dependencies = [
     "scipy",
     "einops",
     "torch-affine-utils>=0.7.0",
-    "torch-grid-utils",
+    "torch-grid-utils>=0.8.0",
     "torch-transform-image>=0.7.0",
     "torch-fourier-rescale",
-    "torch-tilt-series",
+    "torch-cryo-image-models",
     "torch-subpixel-crop",
 ]
 

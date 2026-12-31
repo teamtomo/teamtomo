@@ -43,10 +43,10 @@ struct DeviceSession[package: StaticString](Movable, Writable):
     the wrapper is torn down, which serialises the host with the GPU.
     """
 
-    var ctx: DeviceContext
+    var ctx: DeviceContext[]
     var device_id: Int
     var stream_addr: Int
-    var stream: Optional[DeviceStream]
+    var stream: Optional[DeviceStream[]]
 
     def write_to(self, mut writer: Some[Writer]):
         writer.write("DeviceSession(device_id=", self.device_id, ")")

@@ -11,43 +11,81 @@ strong-Wolfe line search and default settings (up to 20 iterations,
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 import torch
+from torch_cryo_image_models import MovementGrid
+from torch_cryo_image_models.movement_grid import cardinal_basis
 
-from torch_tsa_minimize_learned_misalignment._geometry import (
-    MovementGrid,
-    _cardinal_basis,
-    recentre,
-)
-from torch_tsa_minimize_learned_misalignment._objective import ScoringProblem, evaluate
+from torch_tsa_minimize_learned_misalignment._geometry import recentre
+from torch_tsa_minimize_learned_misalignment._objective import ScoringProblem, _evaluate
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from torch_tilt_series import TiltSeries
+    from torch_cryo_image_models import TiltSeries
 
 MAX_RETRIES = 3
+
+# fast optimisation (`CurvatureMemory`)
+FIRST_STEP = 100.0  # summed over all parameters, Å; upstream's is 1
+STALL_EVALUATIONS = 5
+STALL_FRACTION = 0.05
 
 
 class AlignmentNanError(RuntimeError):
     """NaN in the parameters or the loss during an optimisation."""
 
 
+@dataclass
+class CurvatureMemory:
+    """LBFGS curvature shared by successive optimisations of the same parameters.
+
+    Passing one to `optimize_global` or `optimize_movement_grid` turns on the
+    fast optimisation: a longer first step, the gradient of the returned loss
+    instead of upstream's rescaled one, the curvature of the previous
+    optimisation as a starting point, and a stop once the last 5 evaluations
+    brought less than 5% of the total improvement.
+
+    Attributes
+    ----------
+    state: dict
+        `torch.optim.LBFGS` state after the last optimisation; empty at first.
+    """
+
+    state: dict = field(default_factory=dict)
+
+
 def _lbfgs_step(
-    parameters: list[torch.Tensor], loss_fn: Callable[[], float]
+    parameter: torch.Tensor,
+    loss_fn: Callable[[], tuple[float, float]],
+    lbfgs_options: dict | None = None,
+    memory: CurvatureMemory | None = None,
 ) -> list[float]:
-    """One LBFGS step; returns every loss the closure evaluated."""
+    """One LBFGS step on ``parameter``, in place.
+
+    ``loss_fn`` returns the loss and the factor that turns the accumulated
+    gradient into the loss's own; only the fast optimisation (``memory``) uses
+    the factor. ``lbfgs_options`` are extra `torch.optim.LBFGS` arguments (e.g.
+    ``max_eval``, ``tolerance_change``); upstream uses the defaults. Returns
+    every loss evaluated; the fast optimisation repeats the loss of the
+    parameters it returns if that was not the last evaluation.
+    """
+    if memory is not None:
+        return _fast_lbfgs_step(parameter, loss_fn, lbfgs_options, memory)
     previous = torch.get_float32_matmul_precision()
     torch.set_float32_matmul_precision("highest")
-    optimiser = torch.optim.LBFGS(parameters, line_search_fn="strong_wolfe")
+    optimiser = torch.optim.LBFGS(
+        [parameter], line_search_fn="strong_wolfe", **(lbfgs_options or {})
+    )
     losses: list[float] = []
 
     def closure() -> float:
         optimiser.zero_grad()
-        if any(torch.isnan(p).any() for p in parameters):
+        if torch.isnan(parameter).any():
             raise AlignmentNanError("NaN in alignment parameters")
-        loss = loss_fn()
+        loss, _ = loss_fn()
         if math.isnan(loss):
             raise AlignmentNanError("loss is NaN")
         losses.append(loss)
@@ -60,8 +98,99 @@ def _lbfgs_step(
     return losses
 
 
+def _fast_lbfgs_step(
+    parameter: torch.Tensor,
+    loss_fn: Callable[[], tuple[float, float]],
+    lbfgs_options: dict | None,
+    memory: CurvatureMemory,
+) -> list[float]:
+    """`_lbfgs_step` with a `CurvatureMemory`, which it updates.
+
+    LBFGS runs one iteration at a time, so that its state is complete whenever
+    the loss stalls. The evaluation that starts each iteration was already made
+    by the line search before it, and is looked up.
+    """
+    options: dict[str, Any] = {"max_iter": 20, "tolerance_change": 1e-9} | (
+        lbfgs_options or {}
+    )
+    max_iter = options.pop("max_iter")
+    max_eval = options.pop("max_eval", None) or max_iter * 5 // 4
+    # LBFGS's first step has an L1 length of 1, so its unit sets that length
+    start = parameter.detach().clone()
+    scaled = torch.zeros_like(start, requires_grad=True)
+    optimiser = torch.optim.LBFGS(
+        [scaled], line_search_fn="strong_wolfe", max_iter=1, **options
+    )
+    if memory.state:
+        # a null last step, so no curvature pair is made across two problems
+        null = {"d": torch.zeros_like(memory.state["d"]), "t": 0.0}
+        optimiser.state[scaled].update(memory.state | null)
+    losses: list[float] = []
+    seen: list[tuple[torch.Tensor, float, torch.Tensor]] = []  # this iteration's
+
+    def closure() -> float:
+        for at, loss, gradient in seen:
+            if torch.equal(at, scaled):
+                scaled.grad = gradient.clone()
+                return loss
+        parameter.data.copy_(start + FIRST_STEP * scaled.detach())
+        parameter.grad = None
+        if torch.isnan(parameter).any():
+            raise AlignmentNanError("NaN in alignment parameters")
+        loss, to_loss_gradient = loss_fn()
+        if math.isnan(loss):
+            raise AlignmentNanError("loss is NaN")
+        assert parameter.grad is not None
+        scaled.grad = parameter.grad * (FIRST_STEP * to_loss_gradient)
+        losses.append(loss)
+        seen.append((scaled.detach().clone(), loss, scaled.grad.clone()))
+        return loss
+
+    previous = torch.get_float32_matmul_precision()
+    torch.set_float32_matmul_precision("highest")
+    try:
+        current = closure()
+        for _ in range(max_iter):
+            n_before = len(losses)
+            # the looked-up first evaluation counts towards LBFGS's own limit
+            optimiser.param_groups[0]["max_eval"] = max_eval - n_before + 1
+            optimiser.step(closure)
+            before, current = current, closure()
+            seen[:] = [s for s in seen if torch.equal(s[0], scaled)]
+            if (
+                len(losses) == n_before
+                or len(losses) >= max_eval
+                or abs(before - current) < options["tolerance_change"]
+                or _stalled(losses)
+            ):
+                break
+    except AlignmentNanError:
+        memory.state = {}
+        raise
+    finally:
+        torch.set_float32_matmul_precision(previous)
+    parameter.data.copy_(start + FIRST_STEP * scaled.detach())
+    if optimiser.state[scaled].get("d") is not None:
+        memory.state = dict(optimiser.state[scaled])
+    if losses[-1] != current:
+        losses.append(current)
+    return losses
+
+
+def _stalled(losses: list[float]) -> bool:
+    """Whether the last few evaluations brought little of the improvement."""
+    if len(losses) <= STALL_EVALUATIONS:
+        return False
+    best = min(losses)
+    recent = min(losses[:-STALL_EVALUATIONS]) - best
+    return recent < STALL_FRACTION * (losses[0] - best)
+
+
 def optimize_global(
-    tilt_series: TiltSeries, problem: ScoringProblem
+    tilt_series: TiltSeries,
+    problem: ScoringProblem,
+    lbfgs_options: dict | None = None,
+    memory: CurvatureMemory | None = None,
 ) -> tuple[TiltSeries, list[float]]:
     """Optimise one 2D translation per tilt, in place.
 
@@ -75,6 +204,11 @@ def optimize_global(
         The alignment to refine; modified in place.
     problem: ScoringProblem
         Images, patch positions and network.
+    lbfgs_options: dict or None
+        Extra `torch.optim.LBFGS` arguments; ``None`` keeps upstream's defaults.
+    memory: CurvatureMemory or None
+        Use the fast optimisation, starting from this curvature and updating
+        it. ``None`` optimises as upstream does.
 
     Returns
     -------
@@ -87,12 +221,12 @@ def optimize_global(
     for _ in range(MAX_RETRIES):
         delta = torch.zeros_like(before, requires_grad=True)
 
-        def loss_fn(delta=delta) -> float:
+        def loss_fn(delta=delta) -> tuple[float, float]:
             tilt_series.sample_translations = before + delta
-            return evaluate(tilt_series, problem)
+            return _evaluate(tilt_series, problem)
 
         try:
-            losses = _lbfgs_step([delta], loss_fn)
+            losses = _lbfgs_step(delta, loss_fn, lbfgs_options, memory)
         except AlignmentNanError:
             tilt_series.sample_translations = before.clone()
             continue
@@ -116,8 +250,8 @@ def resample_movement_nodes(
     if tuple(nodes.shape[-2:]) == tuple(shape):
         return nodes.detach().clone()
     gh, gw = nodes.shape[-2:]
-    by = _cardinal_basis(torch.linspace(0, 1, shape[0]), gh)  # (h', gh)
-    bx = _cardinal_basis(torch.linspace(0, 1, shape[1]), gw)  # (w', gw)
+    by = cardinal_basis(torch.linspace(0, 1, shape[0]), gh)  # (h', gh)
+    bx = cardinal_basis(torch.linspace(0, 1, shape[1]), gw)  # (w', gw)
     return torch.einsum("ai,bj,tcij->tcab", by, bx, nodes.detach())
 
 
@@ -127,6 +261,8 @@ def optimize_movement_grid(
     nodes: torch.Tensor,
     image_shape: tuple[float, float],
     base_local_shifts: Callable | None = None,
+    lbfgs_options: dict | None = None,
+    memory: CurvatureMemory | None = None,
 ) -> tuple[TiltSeries, torch.Tensor, list[float]]:
     """Optimise per-tilt movement-grid node values, in place.
 
@@ -146,6 +282,11 @@ def optimize_movement_grid(
         ``(h, w)`` image extent in Å, which the lattice spans.
     base_local_shifts: callable or None
         Existing ``local_shifts_2d`` to keep under the movement grid.
+    lbfgs_options: dict or None
+        Extra `torch.optim.LBFGS` arguments; ``None`` keeps upstream's defaults.
+    memory: CurvatureMemory or None
+        Use the fast optimisation, starting from this curvature and updating
+        it. ``None`` optimises as upstream does.
 
     Returns
     -------
@@ -161,7 +302,9 @@ def optimize_movement_grid(
         leaf = start.clone().requires_grad_(True)
         tilt_series.local_shifts_2d = MovementGrid(leaf, image_shape, base_local_shifts)
         try:
-            losses = _lbfgs_step([leaf], lambda: evaluate(tilt_series, problem))
+            losses = _lbfgs_step(
+                leaf, lambda: _evaluate(tilt_series, problem), lbfgs_options, memory
+            )
         except AlignmentNanError:
             continue
         refined = leaf.detach()
@@ -177,6 +320,7 @@ def run_anchoring(
     tilt_series: TiltSeries,
     optimize_fn: Callable[[TiltSeries], tuple[TiltSeries, list[float]]],
     initial_reliable_fraction: float = 0.5,
+    tilts_per_round: int = 1,
 ) -> tuple[TiltSeries, list[float]]:
     """Global optimisation with progressively widened tilt anchoring.
 
@@ -186,7 +330,8 @@ def run_anchoring(
     untrusted (high) tilts towards the centre is stored; after it, the
     untrusted tilts are re-hung from the outermost trusted tilt with those
     relative offsets, so they follow its movement without being pulled into
-    local minima. One tilt per side is trusted more per round, then a final
+    local minima. ``tilts_per_round`` more tilts per side (upstream: 1) are
+    trusted each round, then a final
     optimisation runs with every tilt free. A round whose last evaluated loss
     is not below the best so far is reverted to the best translations (the
     anchoring is still applied).
@@ -200,6 +345,8 @@ def run_anchoring(
         losses)``, e.g. `optimize_global` with a fixed problem.
     initial_reliable_fraction: float
         Fraction of tilts, nearest to zero tilt, trusted in the first round.
+    tilts_per_round: int
+        Tilts per side added to the trusted set each round.
 
     Returns
     -------
@@ -237,7 +384,7 @@ def run_anchoring(
         for k, i in enumerate(range(pos_start, n)):
             t[order[i]] = t[order[i - 1]] + pos[k]
         tilt_series.sample_translations = t
-        per_side -= 1
+        per_side = max(0, per_side - tilts_per_round)
 
     tilt_series, losses = optimize_fn(tilt_series)
     if losses[-1] >= best:

@@ -58,6 +58,48 @@ def _edge_mean(x: torch.Tensor, ndim: int) -> torch.Tensor:
     return boundary_shell_average(x, n=n, n_spatial_dims=ndim)
 
 
+def prepare_volume_for_slicing(
+    volume: torch.Tensor, *, pad_factor: float = 2.0, interpolation: str = "linear"
+) -> torch.Tensor:
+    """Transform a real volume once, to extract central slices from it many times.
+
+    `project_3d_to_2d` prepares its volume at every call. Matching or refining
+    against a fixed volume is faster with this once and
+    `extract_central_slices_rfft_3d` for every set of poses.
+
+    Parameters
+    ----------
+    volume : torch.Tensor
+        Real cubic volumes ``(..., d, d, d)``, each centred on voxel ``d // 2``.
+        They are padded with zeros, so subtract a non-zero background first.
+    pad_factor : float
+        Real-space padding applied before the transform; ``2.0`` (default)
+        doubles the box. Must be ``>= 1.0``.
+    interpolation : str
+        ``"linear"`` or ``"cubic"``: how the slices will be interpolated, which
+        the gridding correction must match.
+
+    Returns
+    -------
+    volume_rfft : torch.Tensor
+        Unnormalised rfft ``(..., p, p, p // 2 + 1)`` of the padded volumes,
+        with the centre voxel at the origin.
+    """
+    if volume.dim() < 3 or len(set(volume.shape[-3:])) != 1:
+        raise ValueError(f"volume must be cubic, got {tuple(volume.shape)}")
+    sidelength = volume.shape[-1]
+    pad = _pad_width(sidelength, pad_factor)
+    # de-apodize *before* the transform so the interpolation puts it back
+    volume = volume / gridding_correction(
+        sidelength + 2 * pad, interpolation, device=volume.device, crop=sidelength
+    )
+    if pad > 0:
+        volume = F.pad(volume, pad=[pad] * 6)
+    # the centre voxel (n // 2) to the origin; for odd n only ifftshift does that
+    dims = (-3, -2, -1)
+    return torch.fft.rfftn(torch.fft.ifftshift(volume, dim=dims), dim=dims)
+
+
 def _project(
     volume: torch.Tensor,
     rotation_matrices: torch.Tensor,
@@ -81,17 +123,10 @@ def _project(
     # () or (bv,): the padding continues the volume from its edge mean, not 0
     edge_mean = _edge_mean(volume, ndim=3)
     volume = volume - edge_mean[..., None, None, None]
-    if pad > 0:
-        volume = F.pad(volume, pad=[pad] * 6)
-    box = volume.shape[-1]
-
-    # de-apodize *before* the transform so the interpolation puts it back
-    volume = volume / gridding_correction(box, interpolation, device=volume.device)
-
-    # the centre voxel (n // 2) to the origin; for odd n only ifftshift does that
-    volume_rfft = torch.fft.rfftn(
-        torch.fft.ifftshift(volume, dim=(-3, -2, -1)), dim=(-3, -2, -1)
+    volume_rfft = prepare_volume_for_slicing(
+        volume, pad_factor=pad_factor, interpolation=interpolation
     )
+    box = sidelength + 2 * pad
     # the rfft layer takes the inverse (image -> volume) rotation of the active
     # rotation the real-space layer accepts
     slices = extract_fn(

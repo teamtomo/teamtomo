@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 import torch
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 from ttts_signal_subtraction.project import project_voxels, voxel_projection_matrices
 from ttts_signal_subtraction.transfer import (

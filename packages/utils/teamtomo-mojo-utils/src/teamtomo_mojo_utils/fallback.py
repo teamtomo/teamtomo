@@ -18,7 +18,7 @@ Two environment variables change what happens:
   falling back.
 
 The platform facts quoted in the messages come from Modular's documentation
-for Mojo 1.2 (https://mojolang.org/docs/requirements/) and MAX 26.7
+for Mojo 1.3 (https://mojolang.org/docs/requirements/) and MAX 26.8
 (https://max.modular.com/stable/system-requirements/,
 https://max.modular.com/stable/gpu/hardware-compatibility/).
 """
@@ -56,7 +56,7 @@ MIN_GLIBC = (2, 34)
 MIN_MACOS = 15
 _GLIBC = f"{MIN_GLIBC[0]}.{MIN_GLIBC[1]}"
 # the pins of the mojo / max requirements, if the metadata can't be read
-_DEFAULT_REQUIREMENTS = ("mojo==1.2.0", "max>=26.7.0")
+_DEFAULT_REQUIREMENTS = ("mojo==1.3.0", "max>=26.8.0")
 
 _RULE = "=" * 70
 
@@ -184,7 +184,7 @@ def detect_gpu() -> str | None:
     return None
 
 
-#: The GPUs Mojo 1.2 can program, from Modular's GPU requirements
+#: The GPUs Mojo 1.3 can program, from Modular's GPU requirements
 #: (https://mojolang.org/docs/requirements/).
 SUPPORTED_GPUS = (
     "NVIDIA (driver 580 or newer): B200, B300, B100, DGX Spark, H200, H100, L4,\n"
@@ -211,18 +211,24 @@ class Diagnosis:
     fix: str
 
 
-def _requirements() -> tuple[str, ...]:
-    """The mojo / max requirements of this package, as pinned in its metadata."""
-    try:
-        requires = importlib.metadata.requires("teamtomo-mojo-utils") or []
-    except importlib.metadata.PackageNotFoundError:
-        return _DEFAULT_REQUIREMENTS
-    pins = []
-    for requirement in requires:
-        spec = requirement.split(";")[0].strip().replace(" ", "")
-        if re.match(r"^(mojo|max)\b", spec):
-            pins.append(spec)
-    return tuple(sorted(pins, reverse=True)) or _DEFAULT_REQUIREMENTS
+def _requirements(package: str) -> tuple[str, ...]:
+    """The mojo / max pins ``package`` needs, as in its metadata and this one's.
+
+    A package's own pin wins over this package's: the GPU packages require
+    ``max`` themselves, while this package requires only ``mojo``.
+    """
+    pins: dict[str, str] = {}
+    for name in (package, "teamtomo-mojo-utils"):
+        try:
+            requires = importlib.metadata.requires(name) or []
+        except importlib.metadata.PackageNotFoundError:
+            continue
+        for requirement in requires:
+            spec = requirement.split(";")[0].strip().replace(" ", "")
+            match = re.match(r"^(mojo|max)\b", spec)
+            if match:
+                pins.setdefault(match.group(1), spec)
+    return tuple(sorted(pins.values(), reverse=True)) or _DEFAULT_REQUIREMENTS
 
 
 def _quoted(requirements: Iterable[str]) -> str:
@@ -376,7 +382,7 @@ def diagnose(
         diagnosis = _platform_diagnosis(package, here)
         if diagnosis is not None:
             return diagnosis
-        requirements = _quoted(_requirements())
+        requirements = _quoted(_requirements(package))
         return Diagnosis(
             "not-installed",
             "the mojo and max packages (the Mojo compiler and runtime) are not\n"
@@ -423,7 +429,7 @@ def diagnose(
             "no-gpu-target",
             "Mojo has no GPU code generation for this GPU:\n"
             f"  {gpu or 'not identified'}.\n"
-            "  Modular lists these GPUs as supported by Mojo 1.2:\n"
+            "  Modular lists these GPUs as supported by Mojo 1.3:\n"
             f"  {SUPPORTED_GPUS}",
             "run on one of the GPUs above (if yours is listed, check the\n"
             "  driver version), or keep the tensors on the CPU, where the Mojo\n"
@@ -449,7 +455,7 @@ def diagnose(
                 "      export MODULAR_NVPTX_COMPILER_PATH=$(command -v ptxas)",
             )
     if isinstance(error, MojoBuildError):
-        requirements = _quoted(_requirements())
+        requirements = _quoted(_requirements(package))
         clear = (
             "      rm -rf " + " ".join(f"'{c}'" for c in caches)
             if caches

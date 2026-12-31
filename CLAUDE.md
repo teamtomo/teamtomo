@@ -27,6 +27,8 @@ CI runs `uv sync --locked`, so a stale `uv.lock` fails it.
 - `packages/io/`: file I/O packages, as they move in from their own repos.
 - `packages/viz/`: plotting and visualisation (e.g.
   `teamtomo-orientation-distribution`).
+- `packages/mojo/`: pure Mojo packages, for conda rather than PyPI (e.g.
+  `eerfile`, which the Python `eerfile` links to and ships).
 - `packages/skel/`: the template for a new package
   ([notes/create-new-package.md](notes/create-new-package.md)).
 
@@ -50,6 +52,18 @@ Each package has its own `pyproject.toml`, `src/<name>/` and `tests/`.
   is in CONTRIBUTING, "Testing the Mojo kernels on a GPU".
 - On Apple Silicon run with `PYTORCH_ENABLE_MPS_FALLBACK=0`, and read
   CONTRIBUTING, "Apple Silicon (MPS) pitfalls", before trusting an MPS result.
+
+## Design from first principles
+
+Design each method from a physical model of the specimen and the microscope
+first, then express it in this repository's own abstractions and conventions.
+Other software (RELION, Warp, IMOD, AreTomo, cryoSPARC, ...) is useful for
+reading its files and for checking our results against, not as a
+specification: don't adopt its parameterisations, flags or workarounds just
+because they exist there. Each implementation should make sense on its own, to
+someone who has never used that software. Where our answer differs from
+another package's, work out which is physically right rather than matching it.
+Code and docs describe the method on its own terms, without "as X does".
 
 ## Tests
 

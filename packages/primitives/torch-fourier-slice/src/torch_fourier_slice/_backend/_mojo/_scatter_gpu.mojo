@@ -75,7 +75,7 @@ def _axis_weights[interp: Int](f: Float32) -> SIMD[DType.float32, 4]:
 
 @always_inline
 def _add(p: Float32Ptr, offset: Int, v: Float32):
-    _ = Atomic.fetch_add[ordering=Ordering.RELAXED](p.unsafe_offset(offset), v)
+    _ = Atomic.fetch_add[ordering=Ordering.relaxed](p.unsafe_offset(offset), v)
 
 
 @always_inline

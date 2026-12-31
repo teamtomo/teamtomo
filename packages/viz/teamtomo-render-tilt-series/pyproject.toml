@@ -46,8 +46,13 @@ dependencies = [
     "torch",
     "teamtomo-render-map",
     "torch-affine-utils",
+    "torch-image-interpolation",
     "torch-transform-image",
 ]
+
+[tool.teamtomo]
+# Held back until it is renamed to ttviz-render-tilt-series: PyPI projects cannot be renamed.
+publish = false
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"

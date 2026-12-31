@@ -16,9 +16,11 @@ specialised with no per-sample branching on either.
 
 from std.atomic import Atomic, Ordering
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
+from std.memory import MutOpaquePointer
 from std.python import PythonObject
 
 from teamtomo_cubic import keys_weight, keys_weight_derivative
+from teamtomo_pointer import pointer_at
 
 # Raw pointer into a contiguous float32 buffer (a torch tensor, on CPU or GPU).
 # Origin erased: it aliases foreign torch memory whose lifetime the Python caller
@@ -179,19 +181,19 @@ def _read_params(params_obj: PythonObject) raises -> InterpParams:
 @always_inline
 def _ptr(t: PythonObject) raises -> F32Ptr:
     """Typed float32 pointer to a contiguous CPU tensor's buffer."""
-    return F32Ptr(unsafe_from_address=Int(py=t.data_ptr()))
+    return pointer_at[Scalar[DType.float32]](Int(py=t.data_ptr()))
 
 
 @always_inline
 def _dptr(addr: PythonObject) raises -> F32Ptr:
     """Typed float32 pointer into GPU memory from a raw device virtual address."""
-    return F32Ptr(unsafe_from_address=Int(py=addr))
+    return pointer_at[Scalar[DType.float32]](Int(py=addr))
 
 
 @always_inline
 def _atomic_add(p: F32Ptr, offset: Int, v: Float32):
     """Relaxed atomic `p[offset] += v` (lowers to the right CPU / GPU atomic)."""
-    _ = Atomic.fetch_add[ordering=Ordering.RELAXED](p.unsafe_offset(offset), v)
+    _ = Atomic.fetch_add[ordering=Ordering.relaxed](p.unsafe_offset(offset), v)
 
 
 @always_inline

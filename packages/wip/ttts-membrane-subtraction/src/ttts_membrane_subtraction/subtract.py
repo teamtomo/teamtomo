@@ -3,7 +3,7 @@
 import time
 
 import torch
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 from ttts_signal_subtraction import refine_model, subtract_model
 
 from ttts_membrane_subtraction.geometry import membrane_geometry, upsample_geometry

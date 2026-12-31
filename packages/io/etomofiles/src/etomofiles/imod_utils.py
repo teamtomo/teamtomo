@@ -228,7 +228,7 @@ def alignment_to_xf(
         `(n, 2)` position in each raw image of the point that is moved to the
         centre, in pixels from the centre of the image. These are `TX` and `TY` in
         AreTomo `.aln` files, and `TiltSeries.sample_translations` of
-        `torch-tilt-series` divided by the pixel spacing (with `yx=True`).
+        `torch-cryo-image-models` divided by the pixel spacing (with `yx=True`).
     yx : bool, default False
         Order of the coordinates of `shifts` and of the matrices:
         - False: [[A11, A12, DX], [A21, A22, DY]] (xy convention)

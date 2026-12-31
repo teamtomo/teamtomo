@@ -5,6 +5,8 @@ from torch_fourier_slice import project_3d_to_2d
 
 from teamtomo_render_map import (
     marching_cubes,
+    raster,
+    render_copies,
     render_map,
     render_surface,
     soft_light,
@@ -139,6 +141,81 @@ def test_kernels_match_torch(device, volume):
     # depths that round differently may move the edge of a shadow by a pixel
     different = (ours - reference).abs().amax(-1) > 0.02
     assert different.float().mean() < 0.005
+
+
+def scene(device):
+    """Copies of `TWO` that overlap, stick out of the picture and lie outside it."""
+    surface = marching_cubes(TWO.to(device), 0.0)
+    q = torch.linalg.qr(torch.randn(5, 3, 3, generator=torch.manual_seed(1)))[0]
+    rotations = q * torch.linalg.det(q)[:, None, None]
+    positions = torch.tensor(
+        [[90.0, 30, 40], [0, 38, 50.3], [-400, 3, 5], [20, 60.6, 80], [0, 500, 40]]
+    )
+    light = soft_light(surface)
+    return surface, light, rotations, positions
+
+
+@pytest.mark.parametrize("device", ["cpu", *GPUS])
+def test_copies_match_pictures_laid_over_each_other(device, monkeypatch):
+    surface, light, rotations, positions = scene(device)
+    positions = positions.round()
+    # more launches than one, for the same picture
+    monkeypatch.setattr(raster, "TRIANGLES_PER_LAUNCH", 2 * len(surface.faces))
+    picture = render_copies(surface, light, rotations, positions, (70, 100), 1.3)
+    expected = torch.zeros(70, 100, 4)
+    size, margin = 80, 80
+    for i in (0, 3, 1, 2):  # from far to near
+        alone = render_surface(
+            surface, light, rotations[i], size, background=None, scale=1.3
+        ).cpu()
+        canvas = torch.zeros(70 + 2 * margin, 100 + 2 * margin, 4)
+        y, x = (positions[i, 1:].int() + margin - size // 2).tolist()
+        canvas[y : y + size, x : x + size] = alone
+        alone = canvas[margin:-margin, margin:-margin]
+        solid = torch.cat([alone[..., :3], torch.ones(70, 100, 1)], dim=-1)
+        front, back = alone[..., 3:], expected[..., 3:]
+        both = front + back * (1 - front)
+        color = solid[..., :3] * front + expected[..., :3] * back * (1 - front)
+        expected = torch.cat([color / both.clamp(min=1e-6), both], dim=-1)
+    seen = [image[..., :3] * image[..., 3:] for image in (picture.cpu(), expected)]
+    different = (seen[0] - seen[1]).abs().amax(-1) > 0.1
+    assert (expected[..., 3] > 0.5).float().mean() > 0.15
+    # at the rims, where laid over pictures let the ones behind shine through
+    assert different.float().mean() < 0.002
+
+
+@pytest.mark.parametrize("device", ["cpu", *GPUS])
+def test_copies_are_placed_between_pixels(device):
+    surface = marching_cubes(ONE.to(device), 0.0)
+    light = torch.ones(len(surface.vertices), device=device)
+    for position in ([0.0, 30.0, 40.0], [0.0, 30.3, 39.6]):
+        opacity = render_copies(
+            surface, light, torch.eye(3)[None], torch.tensor([position]), (60, 80),
+            outline=0, supersample=8,
+        )[..., 3].cpu()  # fmt: skip
+        grid = torch.stack(
+            torch.meshgrid(torch.arange(60), torch.arange(80), indexing="ij")
+        )
+        middle = (opacity * grid).sum((1, 2)) / opacity.sum()
+        # the ball is half a voxel before the map's centre
+        expected = torch.tensor(position[1:]) - 0.5
+        assert (middle - expected).abs().max() < 0.02
+
+
+@pytest.mark.parametrize("device", GPUS)
+def test_copies_match_torch(device):
+    ours, reference = (
+        render_copies(*scene(place), (70, 100), 1.3).cpu() for place in (device, "cpu")
+    )
+    assert ((ours - reference).abs().amax(-1) > 0.02).float().mean() < 0.005
+
+
+def test_copies_need_a_rotation_for_each_position():
+    surface, light, rotations, positions = scene("cpu")
+    with pytest.raises(ValueError, match="rotations"):
+        render_copies(surface, light, rotations[:2], positions, (70, 100))
+    none = render_copies(surface, light, rotations[:0], positions[:0], (70, 100))
+    assert torch.equal(none, torch.zeros(70, 100, 4))
 
 
 def test_outline_and_background():

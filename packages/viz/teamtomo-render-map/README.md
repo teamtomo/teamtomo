@@ -31,6 +31,20 @@ on pixel `size // 2`, as in the rest of TeamTomo. The same `rotation` then gives
 matching projection from `torch_fourier_slice.project_3d_to_2d`. `background=None` makes
 the picture transparent around the surface.
 
+### Many copies
+
+`render_copies` draws any number of copies of a surface in one transparent picture, each
+with its own rotation and position. The surface is in memory once, and the GPU draws all
+copies together:
+
+```python
+from teamtomo_render_map import render_copies
+
+picture = render_copies(surface, light, rotations, positions, shape=(1000, 1400))
+```
+
+`positions` are zyx in pixels of the picture; copies with a smaller z are in front.
+
 ## How it works
 
 - **Surface**: marching cubes in two passes with one GPU thread per row of voxels, after

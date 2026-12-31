@@ -48,13 +48,13 @@ dependencies = [
     "numpy",
     "scipy",
     "torch-cubic-spline-grids",
-    "torch-tilt-series",
+    "torch-cryo-image-models",
     "ttts-signal-subtraction",
 ]
 
 [tool.uv.sources]
 torch-cubic-spline-grids = { workspace = true }
-torch-tilt-series = { workspace = true }
+torch-cryo-image-models = { workspace = true }
 ttts-signal-subtraction = { workspace = true }
 
 [project.urls]

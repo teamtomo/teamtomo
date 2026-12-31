@@ -3,7 +3,7 @@
 Projections and backprojections of images and volumes, and the central slices
 and central lines of their DFTs, in PyTorch.
 
-The compute kernels are written in Mojo (1.0.0, using the ``max`` package for GPU
+The compute kernels are written in Mojo (using the ``max`` package for GPU
 support). They are built and loaded the first time a function needs them; where
 that fails, every function falls back to the same operations in plain torch.
 `mojo_kernels_available` says whether the kernels can be used, and
@@ -97,6 +97,7 @@ from .insertion import (
     insert_central_slices_rfft_3d_multichannel,
 )
 from .project import (
+    prepare_volume_for_slicing,
     project_2d_to_1d,
     project_2d_to_1d_multichannel,
     project_3d_to_2d,
@@ -128,6 +129,7 @@ __all__ = [
     "insert_central_slices_rfft_3d",
     "insert_central_slices_rfft_3d_multichannel",
     "mojo_kernels_available",
+    "prepare_volume_for_slicing",
     "project_2d_to_1d",
     "project_2d_to_1d_multichannel",
     "project_3d_to_2d",
