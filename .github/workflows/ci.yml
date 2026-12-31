@@ -170,17 +170,32 @@ jobs:
           key: ${{ steps.mojo-cache.outputs.cache-primary-key }}
 
       # Cache the PDB files that mmdf's network tests download (its pdb: reader
-      # keeps them in ~/.cache/mmdf) and the EMPIAR movie of eerfile's slow tests,
-      # so an unreachable RCSB or EMPIAR doesn't fail CI. Other test data is in the
-      # repository. Saved only when the job passes, i.e. every download worked.
+      # keeps them in ~/.cache/mmdf), so an unreachable RCSB doesn't fail CI.
+      # Saved only when the job passes, i.e. every download worked.
       - name: Cache test downloads
         uses: actions/cache@v6
         with:
-          path: |
-            ~/.cache/mmdf
-            ~/.cache/eerfile-test-data
+          path: ~/.cache/mmdf
           key: test-data-${{ hashFiles('packages/**/tests/**/*.py') }}
           restore-keys: test-data-
+
+      # The slow tests also download an EMPIAR movie and pretrained weights from
+      # Zenodo and Hugging Face, ~400 MB. These have a cache of their own: runs
+      # without the slow tests would save the cache above without them, and a saved
+      # cache is never updated. The key covers the files that hold the URLs and
+      # checksums. Each download is checked against its checksum when it is used.
+      - name: Restore slow-test downloads
+        id: slow-data
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/eerfile-test-data
+            ~/.cache/fidder
+            ~/.cache/torch-estimate-tomogram-misalignment
+            ~/.cache/torch-tilt-selection
+          key: slow-test-data-${{ hashFiles('packages/io/eerfile/tests/eerfile_test_data.py', 'packages/algorithms/torch-segment-micrograph/src/torch_segment_micrograph/_fiducial.py', 'packages/algorithms/torch-estimate-tomogram-misalignment/src/torch_estimate_tomogram_misalignment/_registry.py', 'packages/algorithms/torch-tilt-selection/src/torch_tilt_selection/_model.py') }}
+          restore-keys: slow-test-data-
 
       # Tests the selected package directories, or "." for all of them. -rs lists each skip
       # reason, so the log shows only the GPU tests skip (no GPU on CI). The root
@@ -200,6 +215,33 @@ jobs:
           TEST_PATHS: ${{ needs.select.outputs.paths }}
         # TEST_PATHS is unquoted on purpose: it is a space-separated list.
         run: env -u XDG_CONFIG_HOME uv run pytest -c pyproject.toml -rs -n auto --dist loadgroup -m "$MARKERS" $TEST_PATHS
+
+      # Also after a test failure, so that one failed test doesn't make the next
+      # run download everything again, but only once every download is there.
+      - name: Check that the slow-test downloads are complete
+        id: slow-data-complete
+        if: ${{ !cancelled() && steps.slow-data.outcome == 'success' && steps.slow-data.outputs.cache-hit != 'true' }}
+        run: |
+          cd ~/.cache
+          for file in eerfile-test-data/*/*.eer fidder/*.ckpt \
+              torch-estimate-tomogram-misalignment/*/*.zip torch-tilt-selection/*.h5; do
+            if [ ! -f "$file" ]; then
+              echo "not saved: no $file"
+              exit 0
+            fi
+          done
+          echo "complete=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save slow-test downloads
+        if: ${{ !cancelled() && steps.slow-data-complete.outputs.complete == 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/eerfile-test-data
+            ~/.cache/fidder
+            ~/.cache/torch-estimate-tomogram-misalignment
+            ~/.cache/torch-tilt-selection
+          key: ${{ steps.slow-data.outputs.cache-primary-key }}
 
   # GitHub emails a scheduled run's failure only to whoever last edited its cron
   # line, so the team hears about it through one open issue instead.
