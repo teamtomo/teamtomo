@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import torch
+from torch_cryo_image_models import TiltSeries
 from torch_tsa_fit_to_tracks import affine_projection
 
 from ttviz_tilt_series_alignment._style import (
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
 
     from matplotlib.axes import Axes
     from matplotlib.figure import Figure
-    from torch_cryo_image_models import TiltSeries
 
 
 def alignment_shifts(
@@ -106,7 +106,7 @@ def plot_alignment_shifts(
     """
     from matplotlib import pyplot as plt
 
-    named = tilt_series if hasattr(tilt_series, "items") else {"": tilt_series}
+    named = {"": tilt_series} if isinstance(tilt_series, TiltSeries) else tilt_series
     if len(named) > len(THEME.series):
         raise ValueError(
             f"at most {len(THEME.series)} alignments can be told apart in one plot, "
