@@ -26,6 +26,14 @@ from max.gpu import barrier, block_idx, thread_idx
 
 comptime F32Ptr = Pointer[Scalar[DType.float32], UntrackedOrigin[mut=True]]
 comptime F4 = SIMD[DType.float32, 4]
+# dtype of the stored activations and gradients (`y`, `g`); arithmetic is float32
+comptime ST = DType.float16
+comptime SPtr = Pointer[Scalar[ST], UntrackedOrigin[mut=True]]
+# dtype of the weights, and of the convolutions' multiply-accumulates
+comptime WT = DType.float16
+comptime MT = DType.float32
+comptime WPtr = Pointer[Scalar[WT], UntrackedOrigin[mut=True]]
+comptime M4 = SIMD[MT, 4]
 comptime GROUPS = 8
 comptime EPS = Float32(1e-5)
 
@@ -57,6 +65,26 @@ def load4(p: F32Ptr, i: Int32) -> F4:
 @always_inline
 def store4(p: F32Ptr, i: Int32, v: F4):
     p.unsafe_offset(Int(i)).unsafe_store(v)
+
+
+@always_inline
+def load4s(p: SPtr, i: Int32) -> F4:
+    return p.unsafe_offset(Int(i)).unsafe_load[width=4]().cast[DType.float32]()
+
+
+@always_inline
+def store4s(p: SPtr, i: Int32, v: F4):
+    p.unsafe_offset(Int(i)).unsafe_store(v.cast[ST]())
+
+
+@always_inline
+def load4w(p: WPtr, i: Int32) -> F4:
+    return p.unsafe_offset(Int(i)).unsafe_load[width=4]().cast[DType.float32]()
+
+
+@always_inline
+def load4m(p: WPtr, i: Int32) -> M4:
+    return p.unsafe_offset(Int(i)).unsafe_load[width=4]().cast[MT]()
 
 
 @always_inline
@@ -98,9 +126,9 @@ def forward_first_kernel[
     CO: Int, D: Int, RUN: Int
 ](
     x: F32Ptr,  # (N, D, D, D)
-    w: F32Ptr,  # (27, 1, CO)
+    w: WPtr,  # (27, 1, CO)
     bias: F32Ptr,
-    y: F32Ptr,  # out (N, D, D, D, CO)
+    y: SPtr,  # out (N, D, D, D, CO)
     partials: F32Ptr,
 ):
     """Stride 1 convolution of one channel. A thread computes RUN voxels along x.
@@ -149,18 +177,18 @@ def forward_first_kernel[
                                 comptime for q in range(Q):
                                     comptime o = row + 4 * q
                                     comptime if step < RUN:
-                                        next[q] += v * load4(w, Int32(o))
+                                        next[q] += v * load4w(w, Int32(o))
                                     comptime if step > 0 and step < RUN + 1:
-                                        here[q] += v * load4(w, Int32(o + CO))
+                                        here[q] += v * load4w(w, Int32(o + CO))
                                     comptime if step > 1:
-                                        last[q] += v * load4(
+                                        last[q] += v * load4w(
                                             w, Int32(o + 2 * CO)
                                         )
             comptime if step > 1:
                 var at = (base + (oz * Dn + oy) * Dn + ix - 1) * Int32(CO)
                 comptime for q in range(Q):
                     var value = last[q] + b[q]
-                    store4(y, at + Int32(4 * q), value)
+                    store4s(y, at + Int32(4 * q), value)
                     sums[q] += value
                     squares[q] += value * value
     var slot = (bz * Int32(TY) + Int32(block_idx.y)) * Int32(TX) + Int32(
@@ -172,11 +200,11 @@ def forward_first_kernel[
 def forward_kernel[
     CI: Int, CO: Int, D: Int, CH: Int
 ](
-    y_in: F32Ptr,  # (N, D, D, D, CI)
+    y_in: SPtr,  # (N, D, D, D, CI)
     norm_in: F32Ptr,
-    w: F32Ptr,  # (27, CI, CO)
+    w: WPtr,  # (27, CI, CO)
     bias: F32Ptr,
-    y: F32Ptr,  # out (N, D/2, D/2, D/2, CO)
+    y: SPtr,  # out (N, D/2, D/2, D/2, CO)
     partials: F32Ptr,
 ):
     """Normalise and activate `y_in`, then convolve with stride 2.
@@ -200,6 +228,7 @@ def forward_kernel[
     var first = chunk * Int32(CH)
     var acc = Array[F4, Q](fill=F4(0))
     var squares = Array[F4, Q](fill=F4(0))
+    var macc = Array[M4, Q](fill=M4(0))
     if ox < Dm and oy < Dm and oz < Dm:
         var scale = Array[F4, QI](fill=F4(0))
         var offset = Array[F4, QI](fill=F4(0))
@@ -208,7 +237,7 @@ def forward_kernel[
             scale[i] = load4(norm_in, field + Int32(SCALE * CI + 4 * i))
             offset[i] = load4(norm_in, field + Int32(OFFSET * CI + 4 * i))
         comptime for q in range(Q):
-            acc[q] = load4(bias, first + Int32(4 * q))
+            macc[q] = load4(bias, first + Int32(4 * q)).cast[MT]()
         var base = patch * Dn * Dn * Dn
         for tap in range(Int32(27)):
             var kz = tap // 9
@@ -229,17 +258,18 @@ def forward_kernel[
                 var kernel = tap * Int32(CI * CO) + first
                 comptime for i in range(QI):
                     var z = (
-                        load4(y_in, at + Int32(4 * i)) * scale[i] + offset[i]
+                        load4s(y_in, at + Int32(4 * i)) * scale[i] + offset[i]
                     )
-                    var v = z * sigmoid(z)
+                    var v = (z * sigmoid(z)).cast[MT]()
                     comptime for c in range(4):
                         comptime for q in range(Q):
-                            acc[q] += v[c] * load4(
+                            macc[q] += v[c] * load4m(
                                 w, kernel + Int32((4 * i + c) * CO + 4 * q)
                             )
         var voxel = ((patch * Dm + oz) * Dm + oy) * Dm + ox
         comptime for q in range(Q):
-            store4(y, voxel * Int32(CO) + first + Int32(4 * q), acc[q])
+            acc[q] = macc[q].cast[DType.float32]()
+            store4s(y, voxel * Int32(CO) + first + Int32(4 * q), acc[q])
             squares[q] = acc[q] * acc[q]
     var slot = (bz * Int32(T) + Int32(block_idx.y)) * Int32(T) + tx
     write_partials[CO, CH](acc, squares, partials, slot, first)
@@ -354,9 +384,9 @@ def backward_seed_kernel[
     C: Int, D: Int, CH: Int
 ](
     gx: F32Ptr,  # (N, D, D, D, C), the gradient at the block's output
-    y: F32Ptr,
+    y: SPtr,
     norm: F32Ptr,
-    g: F32Ptr,  # out (N, D, D, D, C)
+    g: SPtr,  # out (N, D, D, D, C)
     partials: F32Ptr,
 ):
     """The gradient at the last block's normalised values."""
@@ -381,8 +411,8 @@ def backward_seed_kernel[
         var at = (((patch * Dn + iz) * Dn + iy) * Dn + ix) * Int32(C) + first
         comptime for q in range(Q):
             var o = at + Int32(4 * q)
-            store4(
-                g, o, act.pull_back[q](load4(gx, o), load4(y, o), a[q], b[q])
+            store4s(
+                g, o, act.pull_back[q](load4(gx, o), load4s(y, o), a[q], b[q])
             )
     var slot = (bz * Int32(T) + Int32(block_idx.y)) * Int32(T) + tx
     write_partials[C, CH](a, b, partials, slot, first)
@@ -391,13 +421,13 @@ def backward_seed_kernel[
 def backward_kernel[
     CI: Int, CO: Int, D: Int, CH: Int
 ](
-    g_out: F32Ptr,  # (N, D/2, D/2, D/2, CO)
-    y_out: F32Ptr,
+    g_out: SPtr,  # (N, D/2, D/2, D/2, CO)
+    y_out: SPtr,
     norm_out: F32Ptr,
-    wt: F32Ptr,  # (27, CO, CI)
-    y_in: F32Ptr,  # (N, D, D, D, CI)
+    wt: WPtr,  # (27, CO, CI)
+    y_in: SPtr,  # (N, D, D, D, CI)
     norm_in: F32Ptr,
-    g_in: F32Ptr,  # out (N, D, D, D, CI)
+    g_in: SPtr,  # out (N, D, D, D, CI)
     partials: F32Ptr,
 ):
     """Adjoint of `forward_kernel`, down to the previous level's normalised values.
@@ -425,7 +455,7 @@ def backward_kernel[
     var a = Array[F4, Q](fill=F4(0))
     var b = Array[F4, Q](fill=F4(0))
     if ox < Dm and oy < Dm and oz < Dm:
-        var acc = Array[F4, 8 * Q](fill=F4(0))
+        var acc = Array[M4, 8 * Q](fill=M4(0))
         var field = patch * Int32(FIELDS * CO)
         comptime for corner in range(8):
             comptime dz = corner // 4
@@ -439,11 +469,12 @@ def backward_kernel[
                 comptime for i in range(QO):
                     var o = at + Int32(4 * i)
                     var f = field + Int32(4 * i)
-                    var v = (
-                        load4(g_out, o) * load4(norm_out, f + Int32(INV_S * CO))
-                        + load4(y_out, o) * load4(norm_out, f + Int32(G_Y * CO))
+                    var vf = (
+                        load4s(g_out, o) * load4(norm_out, f + Int32(INV_S * CO))
+                        + load4s(y_out, o) * load4(norm_out, f + Int32(G_Y * CO))
                         + load4(norm_out, f + Int32(G_1 * CO))
                     )
+                    var v = vf.cast[MT]()
                     comptime for voxel in range(8):
                         comptime pz = voxel // 4
                         comptime py = (voxel // 2) % 2
@@ -455,7 +486,7 @@ def backward_kernel[
                             comptime tap = (kz * 3 + ky) * 3 + kx
                             comptime for c in range(4):
                                 comptime for q in range(Q):
-                                    acc[voxel * Q + q] += v[c] * load4(
+                                    acc[voxel * Q + q] += v[c] * load4m(
                                         wt,
                                         first
                                         + Int32(
@@ -474,11 +505,14 @@ def backward_kernel[
             ) + first
             comptime for q in range(Q):
                 var o = at + Int32(4 * q)
-                store4(
+                store4s(
                     g_in,
                     o,
                     act.pull_back[q](
-                        acc[voxel * Q + q], load4(y_in, o), a[q], b[q]
+                        acc[voxel * Q + q].cast[DType.float32](),
+                        load4s(y_in, o),
+                        a[q],
+                        b[q],
                     ),
                 )
     var slot = (bz * Int32(T) + Int32(block_idx.y)) * Int32(T) + tx
@@ -488,10 +522,10 @@ def backward_kernel[
 def backward_first_kernel[
     CO: Int, D: Int, RUN: Int
 ](
-    g_out: F32Ptr,  # (N, D, D, D, CO)
-    y_out: F32Ptr,
+    g_out: SPtr,  # (N, D, D, D, CO)
+    y_out: SPtr,
     norm_out: F32Ptr,
-    wt: F32Ptr,  # (27, CO, 1)
+    wt: WPtr,  # (27, CO, 1)
     gx: F32Ptr,  # out (N, D, D, D)
 ):
     """Adjoint of `forward_first_kernel`: the gradient at the network's input.
@@ -538,23 +572,23 @@ def backward_first_kernel[
                             comptime for q in range(Q):
                                 var o = at + Int32(4 * q)
                                 var v = (
-                                    load4(g_out, o) * inv_s[q]
-                                    + load4(y_out, o) * g_y[q]
+                                    load4s(g_out, o) * inv_s[q]
+                                    + load4s(y_out, o) * g_y[q]
                                     + g_1[q]
                                 )
                                 comptime k = row + 4 * q
                                 # input sx + 1 is seen by output sx through tap 2
                                 comptime if step < RUN:
                                     next += (
-                                        v * load4(wt, Int32(k + 2 * CO))
+                                        v * load4w(wt, Int32(k + 2 * CO))
                                     ).reduce_add()
                                 comptime if step > 0 and step < RUN + 1:
                                     here += (
-                                        v * load4(wt, Int32(k + CO))
+                                        v * load4w(wt, Int32(k + CO))
                                     ).reduce_add()
                                 comptime if step > 1:
                                     last += (
-                                        v * load4(wt, Int32(k))
+                                        v * load4w(wt, Int32(k))
                                     ).reduce_add()
         comptime if step > 1:
             gx[unsafe_offset=Int(base + (iz * Dn + iy) * Dn + sx - 1)] = last
