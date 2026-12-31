@@ -1,9 +1,9 @@
-"""A GPU renders the same images as the CPU. Nothing is run without a GPU."""
+"""A GPU renders the same images as the CPU. Without one, the calls still compile."""
 
 from std.os.path import join
 from std.sys import has_accelerator
 from std.tempfile import TemporaryDirectory
-from std.testing import TestSuite
+from std.testing import TestSuite, assert_raises
 
 from max.gpu.host import DeviceContext
 
@@ -43,6 +43,16 @@ def test_gpu_shows_the_events() raises:
                 assert_shows(
                     movie.render(ctx, nothing).to_host(), frames, nothing, 1
                 )
+
+
+def test_gpu_calls_compile_without_a_gpu() raises:
+    comptime if not has_accelerator():
+        with TemporaryDirectory() as directory:
+            var path = join(directory, "movie.eer")
+            write_frames(path, random_frames(N_FRAMES, 20))
+            var movie = EERFile(path)
+            with assert_raises():
+                _ = movie.render(DeviceContext(), 4)
 
 
 def main() raises:

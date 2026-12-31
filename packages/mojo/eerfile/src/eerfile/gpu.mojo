@@ -19,6 +19,7 @@ aligned), but for `frame_group`, int64 [n_frames]: the group of each frame.
 from max.gpu import global_idx
 from max.gpu.host import DeviceContext, DeviceStream
 from std.math import ceildiv
+from std.sys import has_accelerator
 
 from .decode import BytePtr, DecodeParams, I64Ptr, U32Ptr, decode_band
 
@@ -63,8 +64,29 @@ def launch_render[
 ) raises:
     """Add the frames of every group into `out_ptr`, which the caller zeroed.
 
-    On `stream`, or on the context's own queue if there is none.
+    On `stream`, or on the context's own queue if there is none. Raises if this was
+    compiled on a machine without a GPU, for which the kernel can't be compiled.
     """
+    comptime if not has_accelerator():
+        raise Error("eerfile was compiled on a machine without a GPU")
+    else:
+        _launch_render[superres, dtype](
+            ctx, stream, data, frames, frame_group, cp, out_ptr, p
+        )
+
+
+def _launch_render[
+    superres: Bool, dtype: DType
+](
+    ctx: DeviceContext[],
+    stream: Optional[DeviceStream[]],
+    data: BytePtr,
+    frames: I64Ptr,
+    frame_group: I64Ptr,
+    cp: U32Ptr,
+    out_ptr: Pointer[Scalar[dtype], UntrackedOrigin[mut=True]],
+    p: DecodeParams,
+) raises:
     var n = Int(p.n_frames * p.n_bands)
     if n == 0:
         return
