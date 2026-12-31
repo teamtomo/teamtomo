@@ -9,8 +9,8 @@ from teamtomo_basemodel import BaseModelTeamTomo
 class Noise2NoiseConfig(BaseModelTeamTomo):
     """Network and training options for Noise2Noise denoising.
 
-    The defaults follow cryoCARE: 20,000 steps of batches of 16 patches and a U-Net of
-    depth 3. The learning rate is half of cryoCARE's, at which training can blow up.
+    The defaults are for tomograms on a GPU. With twice the default learning rate,
+    training can blow up.
 
     Attributes
     ----------

@@ -50,6 +50,7 @@ patches, patch_centers = patch_grid(images, patch_shape=(128, 128), patch_step=(
 - **FFT shapes:** `rfft_shape`, `image_shape_from_dft_shape`, `next_fft_size`.
 - **Shapes:** `circle`, `rectangle`, `square`, `wedge` (2D) and `sphere`, `cuboid`,
   `cube`, `cone` (3D), each with optional soft edges.
+- **Edge taper:** `edge_taper_mask`, a mask that fades the edges of an image or volume.
 - **Polar grids:** `polar_grid`, `cartesian_to_polar`, `polar_to_cartesian`.
 - **Patch grids:** `patch_grid`, `patch_grid_lazy`, `patch_grid_centers`,
   `patch_grid_indices`.

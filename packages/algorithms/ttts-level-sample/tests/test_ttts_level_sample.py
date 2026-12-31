@@ -1,7 +1,7 @@
 import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rx, Ry
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 from ttts_level_sample import (
     SampleSlab,
@@ -97,6 +97,33 @@ def test_refine_sample_slab(x_tilt, y_tilt):
     assert slab.thickness == pytest.approx(1200, abs=3 * SPACING)
 
 
+@pytest.fixture(scope="module")
+def sample_below_contrast() -> torch.Tensor:
+    """A sample from z = 200 to 1800 Å, and stronger contrast in the lowest 400 Å."""
+    tomogram = torch.randn(250, 128, 128, generator=torch.Generator().manual_seed(0))
+    tomogram[135:215] *= 1.5
+    tomogram[:20] *= 2.0
+    return tomogram
+
+
+def test_refine_sample_slab_ignores_contrast_far_from_the_start(
+    sample_below_contrast, recwarn
+):
+    start = SampleSlab(torch.tensor([1.0, 0, 0]), 1000.0, 1600.0)
+    slab = refine_sample_slab(sample_below_contrast, SPACING, start)
+    assert slab.offset == pytest.approx(1000, abs=2 * SPACING)
+    assert slab.thickness == pytest.approx(1600, abs=3 * SPACING)
+    assert not recwarn
+
+
+def test_refine_sample_slab_warns_without_surfaces_near_the_start(
+    sample_below_contrast,
+):
+    start = SampleSlab(torch.tensor([1.0, 0, 0]), -800.0, 600.0)
+    with pytest.warns(UserWarning, match="no slab was found"):
+        refine_sample_slab(sample_below_contrast, SPACING, start)
+
+
 def test_levelling_transform():
     normal = slab_normal(-15, 12)
     levelling = levelling_transform(SampleSlab(normal, 250.0, 1000.0))
@@ -112,15 +139,15 @@ def test_segment_sample(pixel_spacing, n_slices, monkeypatch):
     """The network sees slices at most 10 Å apart; the sample is what is not void."""
     seen = []
 
-    def bright_is_void(tomogram, spacing, feature, *, device):
-        seen.append((tomogram.shape, spacing, feature))
+    def bright_is_void(tomogram, spacing, feature, *, z_spacing, device):
+        seen.append((tomogram.shape, spacing, feature, z_spacing))
         return tomogram
 
     monkeypatch.setattr(_level, "predict_probabilities", bright_is_void)
     tomogram = torch.ones(40, 6, 5)
     tomogram[10:25] = 0
     mask = segment_sample(tomogram, pixel_spacing, device="cpu")
-    assert seen == [((n_slices, 6, 5), pixel_spacing, "void")]
+    assert seen == [((n_slices, 6, 5), pixel_spacing, "void", None)]
     assert torch.equal(mask, tomogram == 0)
 
 

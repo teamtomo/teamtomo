@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 import torch
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 from torch_tsa_fit_to_tracks.triangulate_points import (
     affine_projection,

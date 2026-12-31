@@ -1,7 +1,7 @@
 """Refine an initial tilt axis angle."""
 
 import torch
-from torch_tilt_series import preprocess_tilt_series_images
+from torch_cryo_image_models import preprocess_tilt_series_images
 
 
 def refine_tilt_axis_angle(
@@ -63,7 +63,7 @@ def refine_tilt_axis_angle(
         Step size for the fine grid search (degrees).
     preprocess : bool, default=True
         If True, preprocess `tilt_series` via
-        `torch_tilt_series.preprocess_tilt_series_images` (background plane
+        `torch_cryo_image_models.preprocess_tilt_series_images` (background plane
         subtraction, a bandpass filter with `low` and `falloff` fixed at
         0.025 cycles/pixel and `high` below, and central-crop normalization)
         before the common-line search.

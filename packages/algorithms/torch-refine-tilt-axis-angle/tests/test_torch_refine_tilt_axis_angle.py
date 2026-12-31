@@ -2,8 +2,12 @@ import math
 
 import pytest
 import torch
+from torch_cryo_image_models import TiltSeries, calculate_defocus_gradient
 
-from torch_refine_tilt_axis_angle import refine_tilt_axis_angle
+from torch_refine_tilt_axis_angle import (
+    refine_tilt_axis_angle,
+    resolve_tilt_axis_direction,
+)
 from torch_refine_tilt_axis_angle.refine_tilt_axis_angle import _common_line_score
 
 
@@ -271,3 +275,61 @@ def test_common_line_score_masks_out_of_range_frequencies():
     # rho=0.4 -> col 3.2: both neighbours are in range.
     expected = 0.8 * spectrum[0, 3].item() + 0.2 * spectrum[0, 4].item()
     assert lookup(0.4) == pytest.approx(expected, abs=1e-3)
+
+
+def _tilt_series(tilt_axis_angle: float) -> TiltSeries:
+    tilt_angles = torch.arange(-60.0, 61.0, 3.0)
+    return TiltSeries(
+        tilt_angles, torch.tensor(tilt_axis_angle), torch.zeros(len(tilt_angles), 2)
+    )
+
+
+@pytest.mark.parametrize("candidate", [176.1, -3.9])
+def test_resolve_tilt_axis_direction_from_noisy_high_tilts(candidate):
+    """Gradients measured on the high tilts only, with noise of 30% of the
+    largest, pick the true direction from either candidate."""
+    truth = _tilt_series(176.1)
+    measured = calculate_defocus_gradient(truth)
+    generator = torch.Generator().manual_seed(0)
+    noise = torch.randn(measured.shape, generator=generator)
+    measured = measured + 0.3 * measured.norm(dim=-1).max() * noise
+    measured[truth.tilt_angles.abs() < 50] = torch.nan
+
+    angle, agreement = resolve_tilt_axis_direction(_tilt_series(candidate), measured)
+
+    assert float(angle) == pytest.approx(176.1, abs=1e-4)
+    assert agreement > 0.8
+
+
+def test_opposite_tilt_axis_keeps_tomogram_coordinates_with_an_inverted_stage():
+    """The recipe in the docstring: the same tomogram points project to the same
+    positions along `a - 180`, with opposite heights."""
+    points = torch.tensor([[100.0, 0.0, 0.0], [-30.0, 200.0, 50.0]])
+    ts = _tilt_series(176.1)
+    ts.x_tilts = torch.linspace(-2.0, 3.0, len(ts.tilt_angles))
+    ts.tomo2stage = torch.tensor(
+        [[0.8, 0.6, 0, 20], [-0.6, 0.8, 0, -7], [0, 0, 1, 5], [0, 0, 0, 1]]
+    )
+    projected, heights = ts.project_points(points), ts.scope_z(points)
+
+    ts.tilt_axis_angle = ts.tilt_axis_angle - 180
+    assert not torch.allclose(ts.project_points(points), projected, atol=1.0)
+    t = ts.tomo2stage.clone()
+    t[:3] *= -1
+    ts.tomo2stage = t
+
+    torch.testing.assert_close(ts.project_points(points), projected, atol=1e-2, rtol=0)
+    torch.testing.assert_close(ts.scope_z(points), -heights, atol=1e-2, rtol=0)
+
+
+@pytest.mark.parametrize(
+    ("measured", "match"),
+    [
+        (torch.zeros(41, 3), "must be"),
+        (torch.full((41, 2), torch.nan), "no finite row"),
+        (torch.zeros(41, 2), "no defocus gradient"),
+    ],
+)
+def test_resolve_tilt_axis_direction_rejects_unusable_gradients(measured, match):
+    with pytest.raises(ValueError, match=match):
+        resolve_tilt_axis_direction(_tilt_series(0.0), measured)

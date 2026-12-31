@@ -5,16 +5,19 @@ import pytest
 import torch
 from _keras_fixtures import write_scnm, write_sv3_h5
 
+from torch_segment_tomogram._inference import load_model_from_file
 from torch_segment_tomogram._keras import read_h5_weights, read_scnm
 from torch_segment_tomogram._models import (
     EzmUNet,
     UNetGroupNorm,
     ezm_2d,
+    ezm_2d_centre,
     ezm_3d,
     load_ezm,
     load_unet_groupnorm,
     unet_groupnorm_state_dict,
 )
+from torch_segment_tomogram._registry import get_model_spec
 
 
 def n_params(model):
@@ -87,6 +90,19 @@ def test_ezm_rejects_wrong_architecture(tmp_path):
     )
     with pytest.raises(ValueError, match="layer sequence mismatch"):
         load_ezm(read_scnm(tmp_path / "m.scnm"), model=small_ezm_3d())
+
+
+def test_ezm_2d_centre_state_dict_round_trip(tmp_path):
+    torch.manual_seed(0)
+    model = randomize_bn(ezm_2d_centre())
+    torch.save(model.state_dict(), tmp_path / "m.pt")
+    spec = get_model_spec("flagellar_motor", "centre-2.5d")
+    loaded = load_model_from_file(spec, tmp_path / "m.pt")
+    assert not loaded.training
+    x = torch.rand(1, 5, 32, 48)
+    with torch.no_grad():
+        torch.testing.assert_close(loaded(x), model(x))
+    assert loaded(x).shape == (1, 1, 32, 48)
 
 
 def test_unet_groupnorm_h5_round_trip(tmp_path):

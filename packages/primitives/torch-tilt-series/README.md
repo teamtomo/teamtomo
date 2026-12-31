@@ -1,45 +1,40 @@
 # torch-tilt-series
 
-[![License](https://img.shields.io/pypi/l/torch-tilt-series.svg?color=green)](https://github.com/teamtomo/teamtomo/blob/main/packages/primitives/torch-tilt-series/LICENSE)
-[![PyPI](https://img.shields.io/pypi/v/torch-tilt-series.svg?color=green)](https://pypi.org/project/torch-tilt-series)
-[![Python Version](https://img.shields.io/pypi/pyversions/torch-tilt-series.svg?color=green)](https://python.org)
-[![CI](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml/badge.svg)](https://github.com/teamtomo/teamtomo/actions/workflows/ci.yml)
+**Deprecated:** `torch-tilt-series` moved to
+[`torch-cryo-image-models`](../torch-cryo-image-models/README.md). This package
+only re-exports it, with a `DeprecationWarning` on import, so existing code keeps
+working until it is switched over:
 
-Tilt series data structure, projection and subtilt extraction for cryo-ET.
-
-## Overview
-
-This package provides a `TiltSeries` class for working with cryo-ET tilt series alignment geometry in PyTorch, plus loading and preprocessing for the raw tilt images it describes. It supports
-
-* loading alignment metadata from AreTomo (`.aln`) and ETOMO directories using [`alnfile`](https://github.com/teamtomo/alnfile) and [`etomofiles`](https://github.com/teamtomo/etomofiles)
-* storing tilt series alignment parameters: one rigid body per tilt (tilt angle, tilt axis angle, x-tilt, translation, scale) and one per-series `stage2tomo` that places the reconstruction relative to the specimen (see the `TiltSeries` docstring for the spaces and gauge freedoms)
-* `provenance`: every loader records the loader, the source file, the teamtomo package versions and, from a source checkout, the git commit
-* computing projection matrices and projecting 3D points into 2D detector coordinates
-* `load_tilt_series_images()`: loading the raw tilt images a `TiltSeries` points to (`image_path`/`image_indices`), via [`mrcfile`](https://github.com/ccpem/mrcfile)
-* `normalize_on_central_crop()` / `subtract_plane()`: normalization and linear background subtraction building blocks (`torch_tilt_series.utils`)
-* `preprocess_tilt_series_images()`: a full per-image preprocessing pipeline - background plane subtraction, a bandpass filter (mirror-padded and soft-masked to suppress edge artifacts), and central-crop normalization (`torch_tilt_series.preprocessing`)
-
-All 3D/2D positions are in `zyx`/`yx` coordinates, in Angstroms, relative to the tomogram/detector center. Translations are stored in Angstroms as `(y, x)`.
-
-Subtilt/subvolume extraction and full volume reconstruction live in [`torch-reconstruct-tomogram`](../../algorithms/torch-reconstruct-tomogram/README.md).
-
-
-## Installation
-
-```bash
-pip install torch-tilt-series
+```python
+# before
+from torch_tilt_series import TiltSeries
+# after
+from torch_cryo_image_models import TiltSeries
 ```
 
-To load alignment data from AreTomo or ETOMO files, or raw tilt images via `load_tilt_series_images()`, install the optional IO dependencies:
+Install `torch-cryo-image-models` (or `torch-cryo-image-models[io]` for the file
+loaders) instead.
 
-```bash
-pip install torch-tilt-series[io]
-```
+## Changes since 0.7.0
 
-## Examples
-
-See the [`examples/`](examples/) folder for scripts showing how to load a tilt series and use the API.
+- `TiltSeries.ctf` holds per-tilt CTF parameters as a `torch_ctf.CTF`, which
+  `from_warp_xml` loads, and `calculate_defocus_at_points` /
+  `calculate_ctf_at_points` give the defocus and 2D CTF of 3D points in every
+  tilt.
+- `from_warp_xml` absorbs `AreAnglesInverted="True"` into the geometry, with a
+  warning: `tilt_angles` are the negatives of Warp's `Angles`, and `stage2tomo`
+  holds the negated level angles without a z flip.
+  Points project to the same image positions as before, but code that reads
+  the tilt angles of such XMLs sees the opposite sign.
+- `from_warp_xml` reads the image size from the header of `image_path` when the
+  XML has no `ImageDimensionsAngstrom`.
+- `TiltSeries` takes the `exposures` of its tilts
+  (`torch_cryo_image_models.Exposure`, usually without frames). Without a
+  `ctf`, the per-tilt CTF comes from the exposures' CTFs
+  (`ctf_from_exposures`): each is fitted at its image centre, so its defocus is
+  moved to microscope z = 0 using the height of `image_centre_points`.
 
 ## License
 
-This project is licensed under the BSD 3-Clause License - see the LICENSE file for details.
+This project is licensed under the BSD 3-Clause License - see the LICENSE file
+for details.

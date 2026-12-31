@@ -8,7 +8,7 @@
 4. **Reconstruct** a half-tomogram from each copy with
    :func:`reconstruct_tomogram`, both through the same alignment.
 5. **Train** a 3D U-Net to predict one half-tomogram from the other with
-   :func:`train_noise2noise_3d`, as in cryoCARE. Apply it to both halves and average.
+   :func:`train_noise2noise_3d`. Apply it to both halves and average.
 6. **Score** the result against the phantom, at the frequencies which the tilt series
    measured.
 
@@ -19,7 +19,7 @@ Prerequisites::
 Run::
 
     uv run --no-sync python \
-        packages/algorithms/torch-noise2noise/examples/tomogram_demo.py
+        packages/algorithms/torch-noise2noise/examples/denoise_tomogram.py
 
 Environment:
     ``DEMO_DEVICE``   ``cuda`` if available, else ``cpu`` (default), or any torch
@@ -34,10 +34,10 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import torch
+from torch_cryo_image_models import TiltSeries
 from torch_fourier_slice import project_3d_to_2d
 from torch_grid_utils import fftfreq_grid
 from torch_reconstruct_tomogram import reconstruct_tomogram
-from torch_tilt_series import TiltSeries
 
 from torch_noise2noise import (
     Noise2NoiseConfig,

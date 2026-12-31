@@ -5,7 +5,7 @@ the reconstruction.
 
 ```python
 from torch_reconstruct_tomogram import reconstruct_tomogram
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 from ttts_level_sample import level_sample
 
 tilt_series = TiltSeries.from_aretomo_output("TS_01.aln", pixel_spacing=1.7)
@@ -55,9 +55,9 @@ levelling      = T(-offset along z) @ R(sample normal -> z)
    with a robust estimator. Ice contamination, holes and false positives are
    down-weighted, and surfaces cut off by the end of the volume are left out.
 4. `refine_sample_slab` refines that slab against the tomogram: it finds the
-   slab that best separates voxels with high local contrast (sample) from voxels
-   with low local contrast (empty). This matters because the network works slice
-   by slice in z and flattens tilted surfaces.
+   slab near it that best separates voxels with high local contrast (sample) from
+   voxels with low local contrast (empty). This matters because the network works
+   slice by slice in z and flattens tilted surfaces.
 5. `levelling_transform` turns the slab into the levelling transform.
 
 To use your own segmentation, call `fit_sample_slab`, optionally

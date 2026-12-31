@@ -4,7 +4,7 @@ Two conditions, both of which have let bad releases through before:
 
 * the commit must be on the canonical repository's ``main`` -- a tag pointing anywhere
   else, or a comparison against a fork's main, must not publish;
-* all three CI legs must be green on that exact commit.
+* every CI leg must be green on that exact commit.
 
 Usage::
 

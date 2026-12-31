@@ -5,7 +5,10 @@ Modes
 ``get_all_packages.py``
     Print every workspace package name, one per line, sorted.
 ``get_all_packages.py --publishable``
-    As above, but skip packages opted out via ``[tool.teamtomo] publish = false``.
+    As above, but skip packages in ``packages/wip`` and those opted out via
+    ``[tool.teamtomo] publish = false``.
+``get_all_packages.py --held-back``
+    Print the directory of every package that ``--publishable`` skips.
 ``get_all_packages.py --json [--publishable]``
     Print ``[{"name": ..., "path": ...}, ...]`` for consumption by ``fromJSON()``
     in a GitHub Actions matrix.
@@ -20,6 +23,7 @@ import tomllib
 from pathlib import Path
 
 ROOT_PYPROJECT = Path("pyproject.toml")
+WIP_DIRECTORY = Path("packages/wip")
 
 
 def _member_patterns() -> list[str]:
@@ -45,6 +49,8 @@ def get_all_packages(publishable_only: bool = False) -> dict[str, Path]:
                 continue
 
             if publishable_only:
+                if WIP_DIRECTORY in pyproject.parents:
+                    continue
                 publish = data.get("tool", {}).get("teamtomo", {}).get("publish", True)
                 if not publish:
                     continue
@@ -83,10 +89,22 @@ def main() -> None:
         action="store_true",
         help="skip packages that set [tool.teamtomo] publish = false",
     )
+    parser.add_argument(
+        "--held-back",
+        action="store_true",
+        help="print the directories of the packages that --publishable skips",
+    )
     args = parser.parse_args()
 
     if args.package_name:
         print(find_package_path(args.package_name))
+        return
+
+    if args.held_back:
+        publishable = get_all_packages(publishable_only=True)
+        for name, path in get_all_packages().items():
+            if name not in publishable:
+                print(path)
         return
 
     packages = get_all_packages(publishable_only=args.publishable)

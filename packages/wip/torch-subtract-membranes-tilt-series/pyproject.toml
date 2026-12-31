@@ -48,12 +48,12 @@ dependencies = [
     "numpy",
     "scipy",
     "torch-cubic-spline-grids",
-    "torch-tilt-series",
+    "torch-cryo-image-models",
 ]
 
 [tool.uv.sources]
 torch-cubic-spline-grids = { workspace = true }
-torch-tilt-series = { workspace = true }
+torch-cryo-image-models = { workspace = true }
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"

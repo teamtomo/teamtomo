@@ -52,6 +52,21 @@ new_tilt_axis_angle = refine_tilt_axis_angle(
 )
 ```
 
+Common lines give the axis only up to 180 degrees. `resolve_tilt_axis_direction`
+chooses between `a` and `a - 180` by comparing the defocus gradient measured in
+the high tilts with the one the geometry predicts:
+
+```python
+from torch_ctf_estimation import estimate_ctf
+from torch_refine_tilt_axis_angle import resolve_tilt_axis_direction
+
+gradients = torch.full((n_tilts, 2), torch.nan)
+for i in high_tilts:  # full-resolution images, in the tilt series' orientation
+    _, _, fit = estimate_ctf(images[i], optical, linear_fitting)  # defocus_model="linear"
+    gradients[i] = torch.tensor(fit.linear_defocus_gradient_yx(pixel_spacing, images[i].shape))
+tilt_axis_angle, agreement = resolve_tilt_axis_direction(tilt_series, gradients)
+```
+
 ## License
 
 This package is distributed under the BSD 3-Clause License.

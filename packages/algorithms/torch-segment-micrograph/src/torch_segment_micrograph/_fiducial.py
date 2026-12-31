@@ -27,11 +27,16 @@ NETWORK_PIXEL_SPACING = 8.0  # Å/px
 TILE_SHAPE = (512, 512)
 TILE_OVERLAP = 0.35
 
-# https://github.com/fatiando/pooch
+# https://doi.org/10.5281/zenodo.15831134, downloaded through Zenodo's API: for a
+# "doi:" URL, pooch first loads the record's web page, which often takes many
+# seconds and sometimes longer than pooch's 30 s timeout.
+_ZENODO_FILES = "https://zenodo.org/api/records/15831134/files/"
 _WEIGHTS = pooch.create(
     path=pooch.os_cache("fidder"),
-    base_url="doi:10.5281/zenodo.15831134/",
+    base_url=_ZENODO_FILES,
     registry={"fidder.ckpt": "md5:1f76bfc13757b1a5e84e6f6d6b51c8fe"},
+    urls={"fidder.ckpt": f"{_ZENODO_FILES}fidder.ckpt/content"},
+    retry_if_failed=3,
 )
 
 

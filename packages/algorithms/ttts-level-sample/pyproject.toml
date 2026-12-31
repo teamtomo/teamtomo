@@ -48,7 +48,7 @@ dependencies = [
     "torch-fourier-rescale",
     "torch-reconstruct-tomogram",
     "torch-segment-tomogram",
-    "torch-tilt-series[io]>=0.7.0",
+    "torch-cryo-image-models[io]",
 ]
 
 [project.urls]

@@ -51,6 +51,15 @@ Peaks can be returned as tensors, NumPy arrays or pandas DataFrames
 modules used for fitting are exported too, for building synthetic test data as
 above.
 
+`find_peaks_3d` keeps peaks apart within a cube by default. With
+`exclusion="sphere"`, `min_distance` is the straight-line distance between peaks
+(such as the diameter of a particle) and the peaks come highest first:
+
+```python
+peak_coords, peak_heights = find_peaks_3d(scores, min_distance=12.5, exclusion="sphere")
+best = peak_coords[:500]
+```
+
 ## Changed in 0.7.0
 
 - `refine_peaks_2d()` and `refine_peaks_3d()` return the fitted widths in the

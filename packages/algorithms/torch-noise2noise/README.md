@@ -2,7 +2,7 @@
 
 Noise2Noise denoising of cryo-EM images and cryo-ET tomograms in PyTorch.
 
-A U-Net is trained to predict one noisy half of your data from the other: for example, a tomogram reconstructed from the odd frames of each tilt movie from one reconstructed from the even frames. Noise is independent between the halves and can't be predicted, so the network learns to output the signal. This is the approach of [cryoCARE](https://github.com/juglab/cryoCARE_pip) and Warp's Noise2Map. Training is self-supervised and per dataset; there are no pretrained weights.
+A U-Net is trained to predict one noisy half of your data from the other: for example, a tomogram reconstructed from the odd frames of each tilt movie from one reconstructed from the even frames. Noise is independent between the halves and can't be predicted, so the network learns to output the signal. Training is self-supervised and per dataset; there are no pretrained weights.
 
 Training and denoising work in 2D (micrographs) and 3D (tomograms), on `torch.Tensor`s.
 
@@ -36,12 +36,12 @@ model.save("noise2noise.pt")  # Noise2NoiseModel.load("noise2noise.pt") later
 
 - **Denoise the halves, not their sum.** The sum has half the noise variance of either half, so it doesn't look like what the network was trained on. Average the two denoised halves instead.
 - **The missing wedge stays empty.** Features in a denoised tomogram are as stretched along z as they were before. To fill it too, use `ttts-noise2noise-and-wedge-filling`.
-- **Training length.** Training takes 20,000 steps by default, as in cryoCARE; 10,000 were enough for one cellular tomogram. The network that is returned is a running average over recent steps.
+- **Training length.** Training takes 20,000 steps by default; 10,000 were enough for one cellular tomogram. The network that is returned is a running average over recent steps.
 - **Validation.** By default the last 10% of each image along its last axis is held out for validation, and the network with the lowest validation loss is returned. That strip must be at least `patch_sidelength` wide; set `validation_fraction=0` to train on everything.
 - **Normalization.** Mean and standard deviation are computed jointly over both halves, stored with the model and reused when denoising.
 - **Augmentation.** 2D patches are flipped and rotated by multiples of 90 degrees. 3D patches are only flipped in the ways that keep the missing wedge of a tomogram in place for any range of tilts around y: along y, and along z and x together.
 - **Speed.** Train on a GPU. Nearly all of the time goes into the network itself. On CUDA GPUs which support it, the network runs in bfloat16; set `mixed_precision=False` for float32, which takes about twice as long. Tomograms can stay on the CPU at almost no cost.
-- **Memory.** The defaults (64³ patches in batches of 16, 32 base channels) follow cryoCARE and are sized for a GPU. Lower `batch_size` or `base_channels` if you run out.
+- **Memory.** The defaults (64³ patches in batches of 16, 32 base channels) are sized for a GPU. Lower `batch_size` or `base_channels` if you run out.
 
 ### Building on it
 
@@ -61,6 +61,11 @@ half_b = reconstruct_tomogram(tilt_series, volume_shape, sidelength=64, images=e
 ## Example
 
 [`examples/denoise_tomogram.py`](examples/denoise_tomogram.py) simulates a tilt series with independent noise in two halves, reconstructs two half-tomograms, denoises them and compares the result to the phantom.
+
+## Credits
+
+- Noise2Noise training: Lehtinen *et al.* (2018), *Noise2Noise: Learning Image Restoration without Clean Data*, ICML. [arXiv:1803.04189](https://arxiv.org/abs/1803.04189)
+- Its use on tomograms from the halves of each tilt movie, and the starting point for the network and its training options: Buchholz *et al.* (2019), *Cryo-CARE: Content-Aware Image Restoration for Cryo-Transmission Electron Microscopy Data*, ISBI. [arXiv:1810.05420](https://arxiv.org/abs/1810.05420)
 
 ## License
 
