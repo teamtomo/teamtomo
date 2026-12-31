@@ -155,9 +155,9 @@ class TiltSeries:
         return an additive correction of the same shape, in Angstroms.
     local_shifts_2d : Callable[[torch.Tensor], torch.Tensor] | None
         Optional per-tilt 2D correction. Called in `project_points` with the
-        projected points `(n_points, n_tilts, 2)` (yx), or
-        `(n_points, n_tilts, 4)` (zyxw) when `output_zyxw=True`, in
-        Angstroms, and must return an additive correction of the same shape.
+        projected points `(n_points, n_tilts, 2)` (yx) in Angstroms, and must
+        return an additive correction of the same shape. With
+        `output_zyxw=True` it is applied to the y and x columns only.
     image_path : Path | str | None
         Path to the MRC stack holding the raw tilt images. Only used by
         `load_tilt_series_images`; no image data is read on construction.
@@ -656,7 +656,7 @@ class TiltSeries:
           tilt-independent, applied once, before projection (e.g. for local
           specimen deformation/warping)
         - if `self.local_shifts_2d` is set, it is called with the projected
-          points (n_points, n_tilts, 2 or 4), in Angstroms, after
+          yx points (n_points, n_tilts, 2), in Angstroms, after
           projection: per-tilt, applied once per tilt (e.g. for per-tilt
           image alignment refinement)
         - output_zyxw, if True, skips dropping the z row: returns
@@ -697,5 +697,9 @@ class TiltSeries:
             projected, "nparticles ntilts c 1 -> nparticles ntilts c"
         )
         if self.local_shifts_2d is not None:
-            projected = projected + self.local_shifts_2d(projected)
+            yx = projected[..., 1:3] if output_zyxw else projected
+            shifts = self.local_shifts_2d(yx)
+            if output_zyxw:
+                shifts = F.pad(shifts, (1, 1), value=0.0)  # z and w stay put
+            projected = projected + shifts
         return projected  # (points, tilts, yx) or (points, tilts, zyxw)
