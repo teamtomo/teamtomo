@@ -9,9 +9,9 @@ from torch import nn
 class UNet(nn.Module):
     """U-Net mapping a single-channel 2D image or 3D volume to one of the same shape.
 
-    Follows the CARE/cryoCARE design: two 3x3(x3) convolutions with leaky ReLU per
-    level, max pooling down, transposed convolutions up and skip connections. There
-    is no batch normalization because 3D batches are small.
+    Two 3x3(x3) convolutions with leaky ReLU per level, max pooling down, transposed
+    convolutions up and skip connections. There is no batch normalization because 3D
+    batches are small.
 
     Parameters
     ----------
