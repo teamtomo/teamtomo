@@ -10,14 +10,11 @@ def _add_soft_edge_single_binary_image(
 ) -> torch.FloatTensor:
     if smoothing_radius == 0:
         return image.float()
-    # move explicitly to cpu for scipy
-    distances = ndi.distance_transform_edt(torch.logical_not(image).to("cpu"))
-
-    # mps device does not support float64, move to float32 before tensor conversion
-    if image.device.type == "mps":
-        distances = distances.astype("float32")
-
-    distances = torch.as_tensor(distances, device=image.device).float()
+    # SciPy may return a tensor for tensor input, so give it a numpy array
+    background = torch.logical_not(image).cpu().numpy()
+    distances = torch.from_numpy(ndi.distance_transform_edt(background))
+    # float32 before the device move: mps does not support float64
+    distances = distances.float().to(image.device)
     idx = torch.logical_and(distances > 0, distances <= smoothing_radius)
     output = torch.clone(image).float()
     output[idx] = torch.cos((torch.pi / 2) * (distances[idx] / smoothing_radius))
