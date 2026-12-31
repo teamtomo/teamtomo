@@ -198,6 +198,10 @@ nav = [
       { "Overview" = "algorithms/ttts-pick-from-segmentation/index.md" },
       { "API reference" = "algorithms/ttts-pick-from-segmentation/api.md" },
     ] },
+    { "ttts-refine-particle-poses" = [
+      { "Overview" = "algorithms/ttts-refine-particle-poses/index.md" },
+      { "API reference" = "algorithms/ttts-refine-particle-poses/api.md" },
+    ] },
     { "ttts-template-matching" = [
       { "Overview" = "algorithms/ttts-template-matching/index.md" },
       { "API reference" = "algorithms/ttts-template-matching/api.md" },
