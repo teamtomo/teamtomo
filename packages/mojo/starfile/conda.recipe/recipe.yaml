@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
+#
+#   rattler-build build --recipe packages/mojo/starfile/conda.recipe \
+#     -c https://conda.modular.com/max -c conda-forge
+schema_version: 1
+
+context:
+  version: "0.1.0"
+
+package:
+  name: starfile
+  version: ${{ version }}
+
+source:
+  - path: ../src
+    target_directory: src
+  - path: ../tests
+    target_directory: tests
+  - path: ../examples
+    target_directory: examples
+  - path: ../LICENSE
+  - path: ../README.md
+
+build:
+  number: 0
+  # source, not .mojoc: a precompiled module only loads in the compiler build
+  # that made it, and needs one package per platform
+  noarch: generic
+  script:
+    - mkdir -p $PREFIX/lib/mojo
+    - cp -R src/starfile $PREFIX/lib/mojo/
+
+requirements:
+  run:
+    # Mojo source can break between minor versions. 1.4 nightlies sort below
+    # 1.4, hence the .dev0
+    - mojo >=1.3.0,<1.4.0.dev0
+    # the `max` Mojo package: parallelize
+    - max-core
+
+tests:
+  - package_contents:
+      strict: true
+      files:
+        - lib/mojo/starfile/__init__.mojo
+        - lib/mojo/starfile/blocks.mojo
+        - lib/mojo/starfile/file.mojo
+        - lib/mojo/starfile/reader.mojo
+        - lib/mojo/starfile/tokens.mojo
+        - lib/mojo/starfile/writer.mojo
+  - files:
+      source:
+        - tests/
+        - examples/
+    script:
+      - mojo run tests/test_reading.mojo
+      - mojo run tests/test_writing.mojo
+      - mojo run examples/select_particles.mojo
+
+about:
+  homepage: https://github.com/teamtomo/teamtomo
+  repository: https://github.com/teamtomo/teamtomo
+  license: BSD-3-Clause
+  license_file: LICENSE
+  summary: Read and write STAR files, such as RELION's, as typed columns.

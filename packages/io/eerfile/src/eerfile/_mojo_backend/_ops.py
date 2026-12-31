@@ -16,7 +16,7 @@ import torch
 from ._kernels import cpu_kernels, device_session, gpu_kernels
 
 # output dtypes the CPU kernel writes directly -> kernel code (`OUT_*` in
-# _mojo/eer_decode.mojo). It adds 8-bit counts into the output, so these are the
+# _mojo/eer_params.mojo). It adds 8-bit counts into the output, so these are the
 # dtypes whose sums match the reference's (exact, or wrapping as its integer
 # conversion does); any other dtype (float16, which stops counting at 2048,
 # bool, float64, ...) is rendered as int32 counts and converted.

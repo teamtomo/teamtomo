@@ -27,6 +27,8 @@ CI runs `uv sync --locked`, so a stale `uv.lock` fails it.
 - `packages/io/`: file I/O packages, as they move in from their own repos.
 - `packages/viz/`: plotting and visualisation (e.g.
   `teamtomo-orientation-distribution`).
+- `packages/mojo/`: pure Mojo packages, for conda rather than PyPI (e.g.
+  `eerfile`, which the Python `eerfile` links to and ships).
 - `packages/skel/`: the template for a new package
   ([notes/create-new-package.md](notes/create-new-package.md)).
 

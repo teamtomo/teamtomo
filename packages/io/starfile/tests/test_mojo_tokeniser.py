@@ -22,6 +22,8 @@ EDGE_CASES = {
     "boolean_and_text": "data_\nloop_\n_a #1\n_b #2\nTrue 1\nhello 2\n",
     "long_integers": "data_\nloop_\n_a #1\n_b #2\n12345678901234567890 1\n2 3\n",
     "infinity": "data_\nloop_\n_a #1\n_b #2\ninf -inf\n1.0 2.0\n",
+    "text_like_infinity": "data_\nloop_\n_a #1\n_b #2\nimg.mrc -I\ninfin in\n",
+    "signed_infinity": "data_\nloop_\n_a #1\n_b #2\n+INF a\nInfinity b\n",
     "crlf": "data_x\r\n\r\nloop_\r\n_a #1\r\n_b #2\r\n1 2.5\r\n3 4.5\r\n",
     "indented_data_lines": "  data_first\nloop_\n_a #1\n1\n   data_second\n_k 5\n",
     "empty_quoted": 'data_\nloop_\n_a #1\n_b #2\n"" 1\n"" 2\n',
