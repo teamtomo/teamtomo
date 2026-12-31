@@ -21,7 +21,7 @@ MEMBRANE_COMPLEXES = {
 
 def test_list_features():
     features = tst.list_features()
-    assert len(features) == 27
+    assert len(features) == 28
     for name, info in features.items():
         assert info.name == name
         assert info.default_threshold == 0.5
@@ -32,7 +32,8 @@ def test_list_features():
             assert info.url.startswith("https://huggingface.co/")
             assert info.pixel_spacing == 10.0
         else:
-            assert info.model.startswith(f"easymode {name} ")
+            network = "void" if name == "sample" else name
+            assert info.model.removeprefix("1 - ").startswith(f"easymode {network} ")
             assert "10.64898/2026.05.19.726344" in info.citation
             assert info.url.startswith("https://mgflast.github.io/easymode/models/")
 
@@ -43,7 +44,7 @@ def test_curated_networks():
     assert "sv2-3d" in features["membrane"].model
     assert "sv2-2.5d" in features["nucleus"].model
     assert features["nucleus"].pixel_spacing == 50.0
-    assert {feature for feature, _ in MODELS} == set(features)
+    assert {feature for feature, _ in MODELS} == set(features) - {"sample"}
 
 
 def test_registry_entries():
@@ -82,7 +83,7 @@ def test_get_model_spec_unknown():
 
 def test_list_features_returns_a_copy():
     tst.list_features().clear()
-    assert len(tst.list_features()) == 27
+    assert len(tst.list_features()) == 28
 
 
 def test_unknown_feature():
@@ -146,3 +147,14 @@ def test_z_is_resampled_to_10_angstrom_by_default(fake_network):
 def test_z_spacing_must_be_positive(z_spacing):
     with pytest.raises(ValueError, match="z_spacing must be positive"):
         tst.predict_mask(torch.zeros(4, 4, 4), 20.0, "void", z_spacing=z_spacing)
+
+
+def test_sample_is_not_void(fake_network):
+    x = torch.zeros(2, 4, 5)
+    void = tst.predict_probabilities(x, 30.0, "void")
+    sample = tst.predict_probabilities(x, 30.0, "sample")
+    torch.testing.assert_close(sample, 1 - void)
+    torch.testing.assert_close(tst.predict_mask(x, 30.0, "sample"), sample > 0.5)
+    assert [c[:2] for c in fake_network] == [("void", "sv2-2.5d")] * 3
+    info = tst.list_features()["sample"]
+    assert info.model == "1 - " + tst.list_features()["void"].model

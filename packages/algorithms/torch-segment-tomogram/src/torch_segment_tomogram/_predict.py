@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from torch_segment_tomogram._features import FEATURES, FeatureInfo, get_feature
+from torch_segment_tomogram._features import (
+    FEATURES,
+    FeatureInfo,
+    complement_of,
+    get_feature,
+)
 from torch_segment_tomogram._inference import run_network
 
 if TYPE_CHECKING:
@@ -85,7 +90,7 @@ def predict_probabilities(
     _, spec = get_feature(feature)
     if z_spacing is not None and not z_spacing > 0:
         raise ValueError(f"z_spacing must be positive, got {z_spacing}")
-    return run_network(
+    probabilities = run_network(
         spec,
         tomogram,
         pixel_spacing,
@@ -96,6 +101,9 @@ def predict_probabilities(
         device=device,
         z_spacing=z_spacing,
     )
+    if complement_of(feature) is not None:
+        probabilities = 1.0 - probabilities
+    return probabilities
 
 
 def predict_mask(
