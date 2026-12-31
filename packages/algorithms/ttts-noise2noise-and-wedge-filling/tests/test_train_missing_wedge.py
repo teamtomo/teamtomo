@@ -7,13 +7,13 @@ from torch_grid_utils import fftfreq_norm
 from ttts_noise2noise_and_wedge_filling import (
     MissingWedgeConfig,
     MissingWedgeModel,
-    TomogramCTF,
     fill_missing_wedge_3d,
     train_missing_wedge_3d,
 )
 from ttts_noise2noise_and_wedge_filling._ctf import _transfer_function
 from ttts_noise2noise_and_wedge_filling._wedge import (
     _apply_fourier_filter,
+    _edge_beams,
     _measured_mask,
 )
 
@@ -27,7 +27,7 @@ TINY_CONFIG = MissingWedgeConfig(
     validation_interval=3,
     n_validation_patches=8,
 )
-CTF = TomogramCTF(pixel_spacing=6.5, defocus_um=4.5, phase_flipped=False)
+OPTIONS = {"pixel_spacing": 6.5, "phase_flipped": False}
 
 
 def _noisy_halves(shape):
@@ -35,15 +35,17 @@ def _noisy_halves(shape):
     return signal + torch.randn_like(signal), signal + torch.randn_like(signal)
 
 
-@pytest.mark.parametrize("ctf", [CTF, [CTF, CTF]])
-def test_training_reports_progress(ctf):
+@pytest.mark.parametrize("one_for_all", [True, False])
+def test_training_reports_progress(make_tilt_series, one_for_all):
     a, b = _noisy_halves((2, 16, 16, 40))
     calls = []
     model = train_missing_wedge_3d(
         a,
         b,
-        tilt_range=[(-60, 60), (-69, 45)],
-        ctf=ctf,
+        make_tilt_series()
+        if one_for_all
+        else [make_tilt_series(-60, 60), make_tilt_series(-69, 45)],
+        **OPTIONS,
         config=TINY_CONFIG,
         callback=lambda *args: calls.append(args),
     )
@@ -52,35 +54,28 @@ def test_training_reports_progress(ctf):
     assert [step for step, _, _ in calls] == [3, 6]
 
 
-def test_training_on_a_sequence_counts_every_volume():
-    """One tilt range and CTF per volume, also when tensors hold several of them."""
+def test_training_on_a_sequence_counts_every_volume(make_tilt_series):
+    """One tilt series per volume, also when tensors hold several of them."""
     a, b = _noisy_halves((2, 16, 16, 40))
     c, d = _noisy_halves((12, 18, 32))
     train_missing_wedge_3d(
-        [a, c], [b, d], [(-60, 60)] * 3, [CTF] * 3, config=TINY_CONFIG
+        [a, c], [b, d], [make_tilt_series()] * 3, **OPTIONS, config=TINY_CONFIG
     )
 
 
-@pytest.mark.parametrize(
-    "tilt_range", [(60, -60), (-60, 100), [(-60, 60)] * 3, (-60, 0, 60)]
-)
-def test_training_rejects_invalid_tilt_range(tilt_range):
+def test_training_rejects_wrong_number_of_tilt_series(make_tilt_series):
     a, b = _noisy_halves((2, 16, 16, 40))
-    with pytest.raises(ValueError, match="tilt range"):
-        train_missing_wedge_3d(a, b, tilt_range, CTF, config=TINY_CONFIG)
+    with pytest.raises(ValueError, match="one tilt series"):
+        train_missing_wedge_3d(
+            a, b, [make_tilt_series()] * 3, **OPTIONS, config=TINY_CONFIG
+        )
 
 
-def test_training_rejects_wrong_number_of_ctfs():
-    a, b = _noisy_halves((2, 16, 16, 40))
-    with pytest.raises(ValueError, match="CTF"):
-        train_missing_wedge_3d(a, b, (-60, 60), [CTF] * 3, config=TINY_CONFIG)
-
-
-def test_training_is_deterministic_given_seed():
+def test_training_is_deterministic_given_seed(make_tilt_series):
     a, b = _noisy_halves((16, 16, 40))
     states = [
         train_missing_wedge_3d(
-            a, b, (-60, 60), CTF, config=TINY_CONFIG
+            a, b, make_tilt_series(), **OPTIONS, config=TINY_CONFIG
         ).network.state_dict()
         for _ in range(2)
     ]
@@ -100,14 +95,15 @@ def _random_rods(shape, n_rods, generator):
     return (rods - rods.mean()) / rods.std()
 
 
-def _train_on_rods(ctf, noise_std):
+def _train_on_rods(tilt_series, pixel_spacing, noise_std):
     """The truth, the average of its noisy halves and what a network makes of them."""
-    tilt_range = (-60, 50)
+    options = {"pixel_spacing": pixel_spacing, "phase_flipped": False}
     generator = torch.Generator().manual_seed(0)
     truth = _random_rods((48, 48, 64), n_rods=60, generator=generator)
     shape = tuple(truth.shape)
-    measured = _measured_mask(shape, tilt_range)
-    data = _apply_fourier_filter(truth, _transfer_function(shape, ctf))
+    measured = _measured_mask(shape, _edge_beams(tilt_series))
+    transfer = _transfer_function(shape, tilt_series, **options)
+    data = _apply_fourier_filter(truth, transfer)
     halves = [
         _apply_fourier_filter(data + noise_std * noise, measured)
         for noise in torch.randn((2, *shape), generator=generator)
@@ -120,15 +116,19 @@ def _train_on_rods(ctf, noise_std):
         n_steps=300,
         validation_fraction=0,
     )
-    model = train_missing_wedge_3d(*halves, tilt_range, ctf, config=config)
-    filled = sum(fill_missing_wedge_3d(half, model, tilt_range, ctf) for half in halves)
-    return truth, sum(halves) / 2, filled / 2, measured
+    model = train_missing_wedge_3d(*halves, tilt_series, **options, config=config)
+    filled = sum(
+        fill_missing_wedge_3d(half, model, tilt_series, **options) for half in halves
+    )
+    return truth, sum(halves) / 2, filled / 2, measured, transfer
 
 
 @pytest.mark.slow
-def test_missing_wedge_is_filled():
+def test_missing_wedge_is_filled(make_tilt_series):
     """Signal is recovered at frequencies which the input doesn't hold."""
-    truth, average, filled, measured = _train_on_rods(CTF, noise_std=1.0)
+    truth, average, filled, measured, _ = _train_on_rods(
+        make_tilt_series(-60, 50), pixel_spacing=6.5, noise_std=1.0
+    )
 
     def wedge_correlation(volume):
         in_wedge = torch.stack(
@@ -141,13 +141,13 @@ def test_missing_wedge_is_filled():
 
 
 @pytest.mark.slow
-def test_ctf_is_corrected():
+def test_ctf_is_corrected(make_tilt_series):
     """Amplitudes are restored around the first zero of the CTF, also in the wedge."""
-    ctf = TomogramCTF(pixel_spacing=5.0, defocus_um=5.5, phase_flipped=False)
-    truth, average, corrected, measured = _train_on_rods(ctf, noise_std=0.1)
-    shape = tuple(truth.shape)
-    frequencies = fftfreq_norm(image_shape=shape, rfft=True)
-    around_zero = (_transfer_function(shape, ctf).abs() < 0.3) & (frequencies < 0.2)
+    truth, average, corrected, measured, transfer = _train_on_rods(
+        make_tilt_series(-60, 50, defocus_um=5.5), pixel_spacing=5.0, noise_std=0.1
+    )
+    frequencies = fftfreq_norm(image_shape=tuple(truth.shape), rfft=True)
+    around_zero = (transfer.abs() < 0.3) & (frequencies < 0.2)
 
     def amplitude(volume, region):
         """Amplitude relative to the truth of what correlates with the truth."""

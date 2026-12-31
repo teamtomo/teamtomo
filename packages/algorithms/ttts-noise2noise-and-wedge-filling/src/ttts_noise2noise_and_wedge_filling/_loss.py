@@ -3,26 +3,28 @@
 from collections.abc import Sequence
 
 import torch
+from torch_cryo_image_models import TiltSeries
 from torch_noise2noise import PatchPairs
 from torch_noise2noise.train import Predictor
 
 from ttts_noise2noise_and_wedge_filling._ctf import _phase_flip, _transfer_function
 from ttts_noise2noise_and_wedge_filling._wedge import (
     _apply_fourier_filter,
+    _edge_beams,
     _measured_mask,
     _rotate_cube,
     _wedge_filling_rotations,
 )
-from ttts_noise2noise_and_wedge_filling.config import MissingWedgeConfig, TomogramCTF
+from ttts_noise2noise_and_wedge_filling.config import MissingWedgeConfig
 
 
 class _MissingWedgeLoss:
     """Noise2Noise loss which also teaches the network to fill the missing wedge.
 
-    Follows IsoNet2. The network first fills the wedge of the input half. Rotating the
-    filled patch turns measured frequencies into the wedge, where they are removed
-    again: the network has to restore them, and the other half, rotated the same way,
-    says what they should be. Only frequencies measured in the other half count.
+    The network first fills the wedge of the input half. Rotating the filled patch
+    turns measured frequencies into the wedge, where they are removed again: the
+    network has to restore them, and the other half, rotated the same way, says what
+    they should be. Only frequencies measured in the other half count.
 
     The network predicts what the tomogram would be without its CTF: its predictions
     are multiplied by the CTF wherever they stand in for data or are compared with it.
@@ -32,8 +34,9 @@ class _MissingWedgeLoss:
 
     def __init__(
         self,
-        tilt_ranges: Sequence[tuple[float, float]],
-        ctfs: Sequence[TomogramCTF],
+        tilt_series: Sequence[TiltSeries],
+        pixel_spacing: float,
+        phase_flipped: bool,
         config: MissingWedgeConfig,
         device: torch.device,
     ) -> None:
@@ -42,40 +45,36 @@ class _MissingWedgeLoss:
         # a quarter turn around the tilt axis: moves the wedge onto measured frequencies
         self.quarter_turn = torch.tensor([[0.0, 0, -1], [0, 1, 0], [1, 0, 0]])
 
-        shape = (config.patch_sidelength,) * 3
-        unique_ranges = sorted(set(tilt_ranges))
-        self.range_indices = torch.tensor(
-            [unique_ranges.index(tilt_range) for tilt_range in tilt_ranges]
-        )
-        self.measured = torch.stack(
-            [_measured_mask(shape, limits, device=device) for limits in unique_ranges]
-        )
-        self.rotated_measured = torch.stack(
-            [
-                torch.stack(
-                    [
-                        _measured_mask(shape, limits, rotation, device=device)
-                        for rotation in self.rotations
-                    ]
-                )
-                for limits in unique_ranges
-            ]
+        self.patch_shape = (config.patch_sidelength,) * 3
+        self.edge_beams = torch.stack(
+            [_edge_beams(series).to(device) for series in tilt_series]
         )
         self.transfer_functions = torch.stack(
-            [_transfer_function(shape, ctf, device=device) for ctf in ctfs]
+            [
+                _transfer_function(
+                    self.patch_shape,
+                    series,
+                    pixel_spacing,
+                    phase_flipped,
+                    device=device,
+                )
+                for series in tilt_series
+            ]
         )
 
     def __call__(
         self, predict: Predictor, pairs: PatchPairs, generator: torch.Generator
     ) -> torch.Tensor:
-        range_indices = self.range_indices[pairs.image_indices]
         rotation_indices = torch.randint(
             len(self.rotations), (len(pairs.inputs),), generator=generator
         )
         rotations = self.rotations[rotation_indices]
-        measured = self.measured[range_indices][:, None]
-        rotated_measured = self.rotated_measured[range_indices, rotation_indices]
-        rotated_measured = rotated_measured[:, None]
+        # turn the beams along with the patches
+        edge_beams = self.edge_beams[pairs.image_indices]
+        edge_beams = edge_beams @ pairs.orientations.mT.to(edge_beams)
+        rotated_beams = edge_beams @ rotations.mT.to(edge_beams)
+        measured = _measured_mask(self.patch_shape, edge_beams)[:, None]
+        rotated_measured = _measured_mask(self.patch_shape, rotated_beams)[:, None]
 
         transfer = self.transfer_functions[pairs.image_indices][:, None]
         inputs = _apply_fourier_filter(pairs.inputs, measured * _phase_flip(transfer))

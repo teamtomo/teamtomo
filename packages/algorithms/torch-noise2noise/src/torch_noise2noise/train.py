@@ -148,7 +148,8 @@ def train_network(
         Called with the network, a batch of normalized patch pairs and a generator for
         random choices; returns a scalar. The network maps `(b, 1, *patch_shape)`
         patches to patches of the same shape. Patches of volumes are only flipped in
-        ways which keep a missing wedge from tilts around y in place.
+        ways which keep a missing wedge from tilts around y in place;
+        `PatchPairs.orientations` says how.
     config : Noise2NoiseConfig
         Network and training options.
     device : torch.device | str | None

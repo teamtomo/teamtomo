@@ -3,55 +3,87 @@
 import itertools
 
 import torch
-from torch_grid_utils import fftfreq_grid
+from torch_cryo_image_models import TiltSeries
+
+
+@torch.no_grad()
+def _edge_beams(tilt_series: TiltSeries) -> torch.Tensor:
+    """Directions of the beam through the tomogram at the lowest and highest tilt.
+
+    Parameters
+    ----------
+    tilt_series : TiltSeries
+        Tilt series the tomogram was reconstructed with.
+
+    Returns
+    -------
+    edge_beams : torch.Tensor
+        `(2, 3)` zyx unit vectors in tomogram space.
+    """
+    angles = tilt_series.tilt_angles
+    edges = torch.stack([angles.argmin(), angles.argmax()])
+    scope2tomo = tilt_series.stage2tomo[:3, :3] @ tilt_series.scope2stage[edges, :3, :3]
+    return scope2tomo[:, :, 0]  # the beam runs along z in the microscope
 
 
 def _measured_mask(
-    image_shape: tuple[int, int, int],
-    tilt_range: tuple[float, float],
-    rotation_matrix: torch.Tensor | None = None,
-    device: torch.device | None = None,
+    image_shape: tuple[int, int, int], edge_beams: torch.Tensor
 ) -> torch.Tensor:
     """Frequencies a tilt series measures, i.e. those outside the missing wedge.
 
-    A tilt by `angle` degrees around the y axis measures the frequencies with
-    `kz / kx = tan(angle)`, so the mask holds every direction between the first and
-    the last tilt.
+    An image measures the plane of frequencies perpendicular to the beam. While the
+    beam turns from one edge of the tilt range to the other, this plane sweeps over the
+    frequencies which are on one side of it at first and on the other side at last.
 
     Parameters
     ----------
     image_shape : tuple[int, int, int]
         `(d, h, w)` shape of the volume.
-    tilt_range : tuple[float, float]
-        Lowest and highest tilt angle in degrees, around the y axis of the volume.
-    rotation_matrix : torch.Tensor | None
-        `(3, 3)` zyx rotation the volume has been rotated by. The mask is evaluated
-        in the rotated frame rather than resampled.
-    device : torch.device | None
-        Device of the mask.
+    edge_beams : torch.Tensor
+        `(..., 2, 3)` zyx unit vectors along the beam at both ends of the tilt range,
+        in the frame of the volume.
 
     Returns
     -------
     mask : torch.Tensor
-        `(d, h, w // 2 + 1)` boolean mask matching `torch.fft.rfftn`.
+        `(..., d, h, w // 2 + 1)` boolean mask matching `torch.fft.rfftn`, on the
+        device of `edge_beams`.
     """
-    low, high = tilt_range
-    frequencies = fftfreq_grid(image_shape=image_shape, rfft=False, device=device)
-    if rotation_matrix is not None:
-        frequencies = frequencies @ rotation_matrix.to(frequencies)
-    kz, _, kx = frequencies.unbind(-1)
-    # a direction and its opposite are the same line: fold angles into [-90, 90)
-    angles = torch.rad2deg(torch.atan2(kz, kx))
-    angles = torch.remainder(angles + 90, 180) - 90
-    tolerance = 1e-3
-    measured = (angles >= low - tolerance) & (angles <= high + tolerance)
-    measured |= (kz == 0) & (kx == 0)  # the tilt axis is in every tilt
+    axes = [
+        _fftfreq_with_both_nyquists(length, rfft=dim == 2, device=edge_beams.device)
+        for dim, length in enumerate(image_shape)
+    ]
+    frequencies = torch.stack(torch.meshgrid(*axes, indexing="ij"), dim=-1)
+    first, last = torch.einsum(
+        "dhwi, ...ei -> e...dhw", frequencies, edge_beams.to(frequencies)
+    )
+    on_plane = 1e-5 * torch.linalg.vector_norm(frequencies, dim=-1)
+    missed = (torch.minimum(first, last) > on_plane) | (
+        torch.maximum(first, last) < -on_plane
+    )
 
-    # the Nyquist frequency of an even length stands for both of its signs, which
-    # lie on opposite sides of an asymmetric tilt range: keep it only if both are
-    # measured, so that masking a real volume gives a real volume
-    opposite = torch.roll(measured.flip((0, 1, 2)), shifts=(1, 1, 1), dims=(0, 1, 2))
-    return (measured & opposite)[..., : image_shape[-1] // 2 + 1]
+    # the Nyquist frequency of an even length stands for both of its signs, which can
+    # lie on opposite sides of an edge of the wedge: keep it only if both are measured,
+    # so that masking a real volume gives a real volume
+    for dim, length in zip((-3, -2, -1), image_shape, strict=True):
+        if length % 2 == 0:
+            missed, other_sign = missed.split([missed.shape[dim] - 1, 1], dim=dim)
+            missed.narrow(dim, length // 2, 1).logical_or_(other_sign)
+    return ~missed
+
+
+def _fftfreq_with_both_nyquists(
+    length: int, rfft: bool, device: torch.device
+) -> torch.Tensor:
+    """`fftfreq` or `rfftfreq`, with the other sign of the Nyquist frequency appended.
+
+    Only even lengths have a Nyquist frequency; it is at `length // 2`.
+    """
+    fftfreq = torch.fft.rfftfreq if rfft else torch.fft.fftfreq
+    frequencies = fftfreq(length, device=device)
+    if length % 2 == 0:
+        frequencies = torch.cat([frequencies, -frequencies[length // 2, None]])
+    return frequencies
 
 
 def _apply_fourier_filter(

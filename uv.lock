@@ -7274,8 +7274,8 @@ name = "ttts-noise2noise-and-wedge-filling"
 source = { editable = "packages/algorithms/ttts-noise2noise-and-wedge-filling" }
 dependencies = [
     { name = "pydantic" },
-    { name = "teamtomo-basemodel" },
     { name = "torch" },
+    { name = "torch-cryo-image-models" },
     { name = "torch-ctf" },
     { name = "torch-grid-utils" },
     { name = "torch-noise2noise" },
@@ -7292,18 +7292,22 @@ dev = [
     { name = "rich" },
     { name = "ruff" },
     { name = "torch-affine-utils" },
+    { name = "torch-fourier-slice" },
+    { name = "torch-reconstruct-tomogram" },
 ]
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-affine-utils" },
+    { name = "torch-fourier-slice" },
+    { name = "torch-reconstruct-tomogram" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "pydantic", specifier = ">=2.0,<3" },
-    { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
     { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
     { name = "torch-noise2noise", editable = "packages/algorithms/torch-noise2noise" },
@@ -7320,11 +7324,15 @@ dev = [
     { name = "rich" },
     { name = "ruff" },
     { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
+    { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
+    { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
 ]
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
+    { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
+    { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
 ]
 
 [[package]]

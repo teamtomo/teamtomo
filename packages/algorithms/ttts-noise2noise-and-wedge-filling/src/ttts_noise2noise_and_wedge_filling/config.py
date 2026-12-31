@@ -1,7 +1,6 @@
-"""Configuration for training and parameters of the CTF."""
+"""Configuration for training."""
 
 from pydantic import Field
-from teamtomo_basemodel import BaseModelTeamTomo
 from torch_noise2noise import Noise2NoiseConfig
 
 
@@ -25,34 +24,3 @@ class MissingWedgeConfig(Noise2NoiseConfig):
     batch_size: int = Field(default=4, ge=1)
     n_steps: int = Field(default=10_000, ge=1)
     wedge_loss_weight: float = Field(default=10.0, gt=0)
-
-
-class TomogramCTF(BaseModelTeamTomo):
-    """Contrast transfer function of a tomogram.
-
-    Attributes
-    ----------
-    pixel_spacing : float
-        Voxel size of the tomogram in Å.
-    defocus_um : float
-        Mean defocus of the tilt series in µm; positive is underfocus.
-    phase_flipped : bool
-        Whether the phases were flipped before or during reconstruction, as Warp does.
-        `torch-reconstruct-tomogram` doesn't flip them.
-    voltage_kv : float
-        Acceleration voltage in kV.
-    spherical_aberration_mm : float
-        Spherical aberration in mm.
-    amplitude_contrast : float
-        Fraction of amplitude contrast.
-    phase_shift_deg : float
-        Phase shift of a phase plate in degrees.
-    """
-
-    pixel_spacing: float = Field(gt=0)
-    defocus_um: float = Field(gt=0)
-    phase_flipped: bool
-    voltage_kv: float = Field(default=300.0, gt=0)
-    spherical_aberration_mm: float = Field(default=2.7, ge=0)
-    amplitude_contrast: float = Field(default=0.07, ge=0, lt=1)
-    phase_shift_deg: float = 0.0

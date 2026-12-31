@@ -64,7 +64,7 @@ def test_sampled_pairs_share_position_and_augmentation(shape):
     a = _coordinate_image(shape)
     b = a + 1e6
     regions, _ = _split_regions([shape], patch_sidelength=8, validation_fraction=0)
-    inputs, targets, _ = _sample_patch_pairs(
+    inputs, targets, _, _ = _sample_patch_pairs(
         [a],
         [b],
         regions,
@@ -82,7 +82,7 @@ def test_sampled_pairs_share_position_and_augmentation(shape):
 def test_volumes_are_only_flipped_in_ways_which_keep_the_missing_wedge_in_place():
     volume = _coordinate_image((8, 8, 8))
     regions, _ = _split_regions([volume.shape], 8, validation_fraction=0)
-    patches, _, _ = _sample_patch_pairs(
+    patches, _, _, _ = _sample_patch_pairs(
         [volume],
         [volume],
         regions,
@@ -97,12 +97,34 @@ def test_volumes_are_only_flipped_in_ways_which_keep_the_missing_wedge_in_place(
     )
 
 
+@pytest.mark.parametrize("ndim", [2, 3])
+def test_sampled_pairs_say_how_they_are_oriented(ndim):
+    """What was at `r` from the centre of a patch is now at `orientation @ r`."""
+    n = 5
+    image = _coordinate_image((n,) * ndim)
+    regions, _ = _split_regions([image.shape], n, validation_fraction=0)
+    pairs = _sample_patch_pairs(
+        [image],
+        [image],
+        regions,
+        patch_sidelength=n,
+        n_patches=64,
+        generator=torch.Generator().manual_seed(0),
+        augment=True,
+    )
+    assert len(torch.unique(pairs.orientations, dim=0)) == (8 if ndim == 2 else 4)
+    positions = torch.cartesian_prod(*[torch.arange(n) - n // 2] * ndim)
+    for patch, orientation in zip(pairs.inputs[:, 0], pairs.orientations, strict=True):
+        moved = (positions.float() @ orientation.T).long() + n // 2
+        assert torch.equal(patch[tuple(moved.T)], image.flatten())
+
+
 def test_sampled_patches_stay_in_region():
     a = _coordinate_image((16, 40)) % 40  # value is the column index
     _, validation = _split_regions(
         [(16, 40)], patch_sidelength=8, validation_fraction=0.25
     )
-    inputs, _, _ = _sample_patch_pairs(
+    inputs, _, _, orientations = _sample_patch_pairs(
         [a],
         [a],
         validation,
@@ -112,6 +134,7 @@ def test_sampled_patches_stay_in_region():
         augment=False,
     )
     assert inputs.min() >= 30
+    assert torch.equal(orientations, torch.eye(2).expand(16, 2, 2))
 
 
 def test_sampled_pairs_say_which_image_they_come_from():
@@ -119,7 +142,7 @@ def test_sampled_pairs_say_which_image_they_come_from():
     regions, _ = _split_regions(
         [tuple(image.shape) for image in images], 8, validation_fraction=0
     )
-    inputs, _, image_indices = _sample_patch_pairs(
+    inputs, _, image_indices, _ = _sample_patch_pairs(
         images,
         images,
         regions,

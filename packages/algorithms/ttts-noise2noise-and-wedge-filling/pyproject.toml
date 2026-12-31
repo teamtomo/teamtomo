@@ -45,10 +45,10 @@ classifiers = [
 dependencies = [
     "torch",
     "pydantic>=2.0,<3",
+    "torch-cryo-image-models",
     "torch-ctf>=0.7.0",
     "torch-grid-utils",
     "torch-noise2noise",
-    "teamtomo-basemodel",
 ]
 
 [project.urls]
@@ -57,7 +57,13 @@ repository = "https://github.com/teamtomo/teamtomo"
 
 # https://peps.python.org/pep-0735/
 [dependency-groups]
-test = ["pytest", "pytest-cov", "torch-affine-utils"]
+test = [
+    "pytest",
+    "pytest-cov",
+    "torch-affine-utils",
+    "torch-fourier-slice",
+    "torch-reconstruct-tomogram",
+]
 dev = [
     { include-group = "test" },
     "ipython",

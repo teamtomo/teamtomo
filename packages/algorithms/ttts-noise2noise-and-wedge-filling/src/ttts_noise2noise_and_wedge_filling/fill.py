@@ -1,22 +1,25 @@
 """Filling the missing wedge of tomograms with a trained network."""
 
 import torch
+from torch_cryo_image_models import TiltSeries
 from torch_noise2noise import apply_network
 
 from ttts_noise2noise_and_wedge_filling._ctf import _phase_flip, _transfer_function
 from ttts_noise2noise_and_wedge_filling._wedge import (
     _apply_fourier_filter,
+    _edge_beams,
     _measured_mask,
 )
-from ttts_noise2noise_and_wedge_filling.config import TomogramCTF
 from ttts_noise2noise_and_wedge_filling.model import MissingWedgeModel
 
 
 def fill_missing_wedge_3d(
     volume: torch.Tensor,
     model: MissingWedgeModel,
-    tilt_range: tuple[float, float],
-    ctf: TomogramCTF,
+    tilt_series: TiltSeries,
+    pixel_spacing: float,
+    *,
+    phase_flipped: bool,
     patch_sidelength: int | None = None,
     overlap: int | None = None,
     batch_size: int = 16,
@@ -30,14 +33,16 @@ def fill_missing_wedge_3d(
     Parameters
     ----------
     volume : torch.Tensor
-        `(..., d, h, w)` volume(s) from tilts around their y axis.
+        `(..., d, h, w)` volume(s), with their missing wedge around the z axis.
     model : MissingWedgeModel
         Model from `train_missing_wedge_3d`.
-    tilt_range : tuple[float, float]
-        Lowest and highest tilt angle of the volume(s) in degrees, as passed to
-        `train_missing_wedge_3d`.
-    ctf : TomogramCTF
-        CTF of the volume(s).
+    tilt_series : TiltSeries
+        Tilt series the volume(s) were reconstructed with, including its `ctf`.
+    pixel_spacing : float
+        Voxel size of the volume(s) in Å, the same as in training.
+    phase_flipped : bool
+        Whether the phases of the images were flipped before or during reconstruction,
+        see `train_missing_wedge_3d`.
     patch_sidelength : int | None
         Sidelength of the patches passed through the network. Must be divisible
         by `2 ** model.config.depth`. Defaults to the training patch sidelength.
@@ -67,9 +72,11 @@ def fill_missing_wedge_3d(
         patch_sidelength = model.config.patch_sidelength
     device = torch.device(device) if device is not None else model.device
     patch_shape = (patch_sidelength,) * 3
-    input_filter = _measured_mask(patch_shape, tilt_range, device=device) * _phase_flip(
-        _transfer_function(patch_shape, ctf, device=device)
+    transfer = _transfer_function(
+        patch_shape, tilt_series, pixel_spacing, phase_flipped, device=device
     )
+    measured = _measured_mask(patch_shape, _edge_beams(tilt_series).to(device))
+    input_filter = measured * _phase_flip(transfer)
     return apply_network(
         volume,
         model,

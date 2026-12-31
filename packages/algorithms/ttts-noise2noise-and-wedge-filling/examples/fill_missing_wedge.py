@@ -3,15 +3,16 @@
 1. **Simulate** a phantom: a slab of randomly placed Gaussian blobs.
 2. **Project** it into a tilt series from -60 to +60 degrees with
    :func:`project_3d_to_2d`, using the geometry of a :class:`TiltSeries`, and apply
-   the CTF of a microscope to the projections.
+   its CTF to the projections.
 3. **Split** the dose: add independent noise to two copies of every tilt. These
    stand in for the sums of the odd and even frames of each tilt movie.
 4. **Reconstruct** a half-tomogram from each copy with
-   :func:`reconstruct_tomogram`, both through the same alignment.
+   :func:`reconstruct_tomogram`, both through the same alignment and weighted by the
+   CTF, which flips the phases.
 5. **Train** a 3D U-Net to predict one half-tomogram from the other with
-   :func:`train_noise2noise_3d`, as in cryoCARE, and another which also fills the
-   missing wedge and corrects the CTF with :func:`train_missing_wedge_3d`, as in
-   IsoNet2. Apply each to both halves and average.
+   :func:`train_noise2noise_3d`, and another which also fills the missing wedge and
+   corrects the CTF with :func:`train_missing_wedge_3d`. Apply each to both halves
+   and average.
 6. **Score** the results against the phantom, separately at the frequencies which the
    tilt series measured and at those in its missing wedge, where the reconstruction
    holds nothing.
@@ -38,7 +39,8 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import torch
-from torch_ctf import calculate_ctf_2d
+from torch_cryo_image_models import TiltSeries, calculate_ctf_at_points
+from torch_ctf import CTF
 from torch_fourier_slice import project_3d_to_2d
 from torch_grid_utils import fftfreq_grid
 from torch_noise2noise import (
@@ -47,11 +49,9 @@ from torch_noise2noise import (
     train_noise2noise_3d,
 )
 from torch_reconstruct_tomogram import reconstruct_tomogram
-from torch_tilt_series import TiltSeries
 
 from ttts_noise2noise_and_wedge_filling import (
     MissingWedgeConfig,
-    TomogramCTF,
     fill_missing_wedge_3d,
     train_missing_wedge_3d,
 )
@@ -65,8 +65,9 @@ SIDELENGTH = 128  # phantom box, in voxels
 SLAB_THICKNESS = 32  # voxels in z which contain blobs
 N_BLOBS = 200
 TILT_ANGLES = torch.arange(-60, 61, 3, dtype=torch.float32)
+PIXEL_SPACING = 5.0  # Å
 # its first zero is at 0.144 cycles per voxel, within the resolution of the phantom
-CTF = TomogramCTF(pixel_spacing=5.0, defocus_um=6.0, phase_flipped=False)
+DEFOCUS_UM = 6.0
 NOISE_LEVEL = 3.0  # noise standard deviation per half, relative to the signal's
 VOLUME_SHAPE = (48, SIDELENGTH, SIDELENGTH)  # reconstructed tomogram, (d, h, w)
 
@@ -90,22 +91,16 @@ def simulate_phantom(generator: torch.Generator) -> torch.Tensor:
     return phantom
 
 
-def apply_ctf(images: torch.Tensor) -> torch.Tensor:
-    """Projections as the microscope gives them, but with dense features kept bright."""
-    ctf = calculate_ctf_2d(
-        defocus=torch.tensor(CTF.defocus_um, device=images.device),
-        astigmatism=0,
-        astigmatism_angle=0,
-        voltage=CTF.voltage_kv,
-        spherical_aberration=CTF.spherical_aberration_mm,
-        amplitude_contrast=CTF.amplitude_contrast,
-        phase_shift=CTF.phase_shift_deg,
-        pixel_size=CTF.pixel_spacing,
-        image_shape=tuple(images.shape[-2:]),
-        rfft=True,
-        fftshift=False,
+def project(phantom: torch.Tensor, tilt_series: TiltSeries) -> torch.Tensor:
+    """Images of the phantom as the microscope gives them, with dense features dark."""
+    rotation_matrices = (
+        tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2stage[:3, :3]
     )
-    return torch.fft.irfft2(torch.fft.rfft2(images) * -ctf, s=images.shape[-2:])
+    projections = project_3d_to_2d(phantom, rotation_matrices)
+    image_shape = tuple(projections.shape[-2:])
+    centre = torch.zeros((1, 3), device=phantom.device)
+    ctfs = calculate_ctf_at_points(tilt_series, centre, image_shape, PIXEL_SPACING)[0]
+    return torch.fft.irfft2(torch.fft.rfft2(projections) * ctfs, s=image_shape)
 
 
 def correlations(volume: torch.Tensor, truth: torch.Tensor) -> tuple[float, float]:
@@ -133,13 +128,17 @@ def main() -> None:
         tilt_angles=TILT_ANGLES,
         tilt_axis_angle=torch.tensor(0.0),
         sample_translations=torch.zeros((len(TILT_ANGLES), 2)),
-        pixel_spacing=CTF.pixel_spacing,
+        pixel_spacing=PIXEL_SPACING,
+        ctf=CTF(
+            defocus_um=DEFOCUS_UM,
+            voltage_kev=300.0,
+            spherical_aberration_mm=2.7,
+            amplitude_contrast_fraction=0.07,
+            phase_shift_degrees=0.0,
+        ),
         device=DEVICE,
     )
-    rotation_matrices = (
-        tilt_series.projection_matrices[:, :3, :3] @ tilt_series.tomo2stage[:3, :3]
-    )
-    clean = apply_ctf(project_3d_to_2d(phantom, rotation_matrices))
+    clean = project(phantom, tilt_series)
 
     # 3. two halves with independent noise
     noise_std = NOISE_LEVEL * float(clean.std())
@@ -148,7 +147,7 @@ def main() -> None:
         for _ in range(2)
     )
 
-    # 4. one tomogram per half
+    # 4. one tomogram per half; weighting by the CTF makes dense features bright
     half_a, half_b = (
         reconstruct_tomogram(
             tilt_series,
@@ -156,6 +155,7 @@ def main() -> None:
             sidelength=32,
             images=images,
             preprocess=False,
+            ctf_weighting=True,
         ).to(DEVICE)
         for images in (odd, even)
     )
@@ -183,19 +183,22 @@ def main() -> None:
     denoised = (denoise_volume_3d(half_a, model) + denoise_volume_3d(half_b, model)) / 2
 
     print("Noise2Noise, missing wedge and CTF")
-    tilt_range = (float(TILT_ANGLES.min()), float(TILT_ANGLES.max()))
     model = train_missing_wedge_3d(
         half_a,
         half_b,
-        tilt_range,
-        CTF,
+        tilt_series,
+        PIXEL_SPACING,
+        phase_flipped=True,
         config=MissingWedgeConfig(**options),
         callback=report,
     )
-    filled = (
-        fill_missing_wedge_3d(half_a, model, tilt_range, CTF)
-        + fill_missing_wedge_3d(half_b, model, tilt_range, CTF)
-    ) / 2
+    filled_a, filled_b = (
+        fill_missing_wedge_3d(
+            half, model, tilt_series, PIXEL_SPACING, phase_flipped=True
+        )
+        for half in (half_a, half_b)
+    )
+    filled = (filled_a + filled_b) / 2
 
     # 6. score against the part of the phantom which was reconstructed
     margin = (SIDELENGTH - VOLUME_SHAPE[0]) // 2

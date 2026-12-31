@@ -27,11 +27,16 @@ class PatchPairs(NamedTuple):
     image_indices : torch.Tensor
         `(b,)` indices of the images the patches come from, with leading dimensions
         flattened.
+    orientations : torch.Tensor
+        `(b, ndim, ndim)` rotations and reflections the patches have been augmented
+        with. They act on yx or zyx column vectors: what was at `r` from the centre of
+        the patch is now at `orientation @ r`.
     """
 
     inputs: torch.Tensor
     targets: torch.Tensor
     image_indices: torch.Tensor
+    orientations: torch.Tensor
 
 
 def _as_image_list(
@@ -130,7 +135,7 @@ def _sample_patch_pairs(
         replacement=True,
         generator=generator,
     )
-    inputs, targets = [], []
+    inputs, targets, orientations = [], [], []
     for region_index in region_indices.tolist():
         region = regions[region_index]
         a, b = images_a[region.image_index], images_b[region.image_index]
@@ -146,40 +151,59 @@ def _sample_patch_pairs(
         ]
         crop = tuple(slice(start, start + patch_sidelength) for start in starts)
         pair = torch.stack([image[crop].to(device=device) for image in (a, b)])
+        orientation = torch.eye(ndim)
         if augment:
-            pair = _augment(pair, generator=generator)
+            pair, orientation = _augment(pair, generator=generator)
         inputs.append(pair[0])
         targets.append(pair[1])
+        orientations.append(orientation)
     return PatchPairs(
         inputs=torch.stack(inputs)[:, None],
         targets=torch.stack(targets)[:, None],
         image_indices=torch.tensor(
             [regions[index].image_index for index in region_indices.tolist()]
         ),
+        orientations=torch.stack(orientations),
     )
 
 
-def _augment(pair: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
+def _augment(
+    pair: torch.Tensor, generator: torch.Generator
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Apply the same random flips (and 2D rotation) to both patches of a pair.
 
     In 3D only the flips are used which keep the missing wedge of a tomogram in
     place, for any range of tilts around y: along y, and along z and x together. A
     flip along z or x alone would mirror the tilt range. The pair is also randomly
     swapped.
+
+    Returns
+    -------
+    pair : torch.Tensor
+        The augmented pair.
+    orientation : torch.Tensor
+        Matrix of the flips and rotation, see `PatchPairs`.
     """
     if pair.ndim == 3:
         k = int(torch.randint(4, (1,), generator=generator))
         pair = torch.rot90(pair, k=k, dims=(1, 2))
+        quarter_turn = torch.tensor([[0.0, -1.0], [1.0, 0.0]])
+        orientation = torch.linalg.matrix_power(quarter_turn, k)
         if _coin_flip(generator):
             pair = pair.flip(1)
+            orientation = torch.diag(torch.tensor([-1.0, 1.0])) @ orientation
     else:
+        signs = torch.ones(3)
         if _coin_flip(generator):
             pair = pair.flip(2)
+            signs[1] = -1
         if _coin_flip(generator):
             pair = pair.flip((1, 3))
+            signs[[0, 2]] = -1
+        orientation = torch.diag(signs)
     if _coin_flip(generator):
         pair = pair.flip(0)
-    return pair
+    return pair, orientation
 
 
 def _coin_flip(generator: torch.Generator) -> bool:
