@@ -124,6 +124,29 @@ Remove one that has never been published, because `pip install teamtomo` would n
 Deploy skips the tests of held-back packages, since the `teamtomo` meta-package may not
 install them; CI still runs them.
 
+## Mojo packages
+
+The packages in `packages/mojo/` are published to the conda channel
+[mojo-forge](https://prefix.dev/channels/mojo-forge) by `mojo-packages.yml`, separately
+from the Python packages. Set the version in the package's `conda.recipe/recipe.yaml`,
+merge, then push a tag with the same version:
+
+```bash
+git tag -a mojo-eerfile-v0.1.0 -m "Release the Mojo package eerfile 0.1.0"
+git push upstream mojo-eerfile-v0.1.0
+```
+
+Before the first release of a package, claim its name at
+<https://prefix.dev/channels/mojo-forge/claim>, which also allows the workflow to publish it:
+
+| Field | Value |
+|---|---|
+| Package name | `<package>` |
+| Owner | `teamtomo` |
+| Repository | `teamtomo` |
+| Workflow file | `mojo-packages.yml` |
+| Environment | `mojo-forge` |
+
 ## CITATION.cff
 
 The author list is refreshed by the `Update CITATION authors` workflow, which runs monthly and opens a pull request.
