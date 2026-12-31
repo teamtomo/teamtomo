@@ -3,6 +3,19 @@
 Read and write STAR files, such as RELION's, in Mojo, as typed columns, on several
 threads. No Python is involved. The conda package holds Mojo source, for Mojo 1.3.
 
+## Install
+
+With [pixi](https://pixi.sh), from the mojo-forge channel. List it first: conda-forge
+has a Python package of the same name.
+
+```toml
+[workspace]
+channels = ["https://prefix.dev/mojo-forge", "https://conda.modular.com/max", "conda-forge"]
+
+[dependencies]
+starfile = "*"
+```
+
 ## Use
 
 ```mojo

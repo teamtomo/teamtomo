@@ -5,6 +5,18 @@ at up to 4x super-resolution and sum their frames into dose fractions, in one pa
 on the CPU or the GPU. No Python is involved. The conda package holds Mojo source,
 for Mojo 1.3.
 
+## Install
+
+With [pixi](https://pixi.sh), from the mojo-forge channel:
+
+```toml
+[workspace]
+channels = ["https://prefix.dev/mojo-forge", "https://conda.modular.com/max", "conda-forge"]
+
+[dependencies]
+eerfile = "*"
+```
+
 ## Use
 
 ```mojo
