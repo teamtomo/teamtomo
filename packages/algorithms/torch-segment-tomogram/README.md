@@ -60,7 +60,7 @@ cell, and `relion_euler_angles` turns the normals into tilt and psi priors for
 subtomogram averaging (the rotation about the normal is left at zero):
 
 ```python
-import torch
+from torch_find_peaks import find_peaks_3d
 from torch_segment_tomogram import (
     membrane_normals,
     predict_probabilities,
@@ -68,7 +68,11 @@ from torch_segment_tomogram import (
 )
 
 probabilities = predict_probabilities(tomogram, 13.48, "flagellar_motor")
-points = ...  # (n, 3) zyx peaks of `probabilities`, in voxels
+# peaks at least 10 nm apart, highest first: (n, 3) zyx in voxels, and heights
+points, heights = find_peaks_3d(
+    probabilities, min_distance=100 / 13.48, threshold_abs=0.02, exclusion="sphere"
+)
+points = points[:50]
 normals, planarity = membrane_normals(tomogram, points, pixel_spacing=13.48)
 rot, tilt, psi = relion_euler_angles(normals).unbind(1)
 ```
