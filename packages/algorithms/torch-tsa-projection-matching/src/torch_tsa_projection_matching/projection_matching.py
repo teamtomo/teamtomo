@@ -1,6 +1,7 @@
 """Marker-free tilt-series alignment by projection matching."""
 
 import math
+import warnings
 from dataclasses import dataclass
 
 import torch
@@ -102,10 +103,11 @@ def align_by_projection_matching(
         Stop when the largest update is below this many pixels.
     fit_slab : bool
         At every sweep, find the specimen within `thickness` with the current
-        geometry (where the band-passed variance along z rises
-        above half-way from background to peak, plus a 10 nm margin) and
-        match within that slab only. A slab much thicker than the specimen
-        weakens the 3D constraint; one thinner than the specimen biases it.
+        geometry (the depths at which the images agree, plus a 10 nm margin)
+        and match within that slab only. `thickness` only bounds the search; a
+        warning is given if the slab found at the end reaches its edge. A slab
+        much thicker than the specimen weakens the 3D constraint; one thinner
+        than the specimen biases it.
     preprocess : bool
         Subtract a background plane, band-pass filter and normalize the
         images first (`torch_tilt_series.preprocess_tilt_series_images`).
@@ -165,6 +167,13 @@ def align_by_projection_matching(
         updates.append(shifts)
         if shifts.abs().max() < tolerance * spacing:
             break
+    z_center, slab_thickness = slab
+    if fit_slab and abs(z_center) + slab_thickness / 2 >= thickness / 2:
+        warnings.warn(
+            f"the specimen reaches the edge of the {thickness:.0f} A searched for it:"
+            " increase thickness",
+            stacklevel=2,
+        )
     return ProjectionMatchingResult(
         tilt_series=geometry,
         slab=slab,
@@ -181,17 +190,23 @@ def _fit_slab(
 ) -> tuple[float, float]:
     """Z center and thickness of the specimen in the central `thickness` Angstroms.
 
-    The slab is where the standard deviation over each z slice of the
-    band-passed tomogram, in the central region and in three strips across the
-    tilt axis and smoothed over 100 A in z, rises above background + 50% of
-    (peak - background); background is the median of the top and bottom 10%
-    of slices. The union of the strips plus `margin` on each side is
-    returned.
+    Where there is specimen, the images agree: their backprojections add up in
+    phase, and the tomogram has more power than the images it sums have
+    together. Where there is none they are unrelated and the two are equal, so
+    this excess is 0 outside the specimen however many images reach that depth.
+    The power of the tomogram alone is not: it follows the number of images that
+    reach a point, which falls with depth and across the tilt axis.
 
-    A standard deviation needs a sample of a slice, not all of it, so the
-    tomogram is only backprojected at points 40 A apart (closer in small
-    images) in slices 20 A apart, from the images of `_specimen_band`. Every length is in Angstroms, so the
-    measurement is the same at any pixel spacing.
+    The slab is where the excess is above half the specimen's level, in any of
+    three strips across the tilt axis of the central region, plus `margin` on
+    each side. The level is the peak along z of the median over blocks along the
+    axis: single strong objects such as gold beads do not set it, but the slab
+    includes them.
+
+    This needs a sample of a slice, not all of it, so the tomogram is only
+    backprojected at points 40 A apart (closer in small images) in slices 20 A
+    apart, from the images of `_specimen_band`. Every length is in Angstroms, so
+    the measurement is the same at any pixel spacing.
     """
     spacing = tilt_series.pixel_spacing
     h, w = band_passed.shape[-2:]
@@ -215,23 +230,29 @@ def _fit_slab(
     points = torch.stack(torch.meshgrid(z, y, x, indexing="ij"), dim=-1)
     center = torch.tensor([h // 2, w // 2], device=device)
     tomogram = torch.zeros(points.shape[:3], device=device)
+    image_power = torch.zeros_like(tomogram)
     for image, matrix, offset in zip(band_passed, matrices, offsets, strict=True):
         positions = (points @ matrix.T + offset) / spacing + center
-        tomogram += backproject(image, positions)
+        values = backproject(image, positions)
+        tomogram += values
+        image_power += values**2
 
     d = len(z)
     smooth = 2 * round(50.0 / slice_step) + 1  # slices over 100 A
-    edge = max(1, d // 10)
+    excess_power = tomogram**2 - image_power
     lows, highs = [], []
-    for strip in torch.tensor_split(tomogram, 3, dim=2):
-        profile = strip.reshape(d, -1).std(dim=1)
-        profile = F.avg_pool1d(
-            profile[None, None], smooth, stride=1, padding=smooth // 2
-        )[0, 0]
-        background = torch.cat([profile[:edge], profile[-edge:]]).median()
-        above = torch.nonzero(
-            profile > background + 0.5 * (profile.max() - background)
-        )[:, 0]
+    for strip in torch.tensor_split(excess_power, 3, dim=2):
+        blocks = torch.tensor_split(strip, 9, dim=1)
+        excess = F.avg_pool1d(
+            torch.stack([block.mean(dim=(1, 2)) for block in blocks]),
+            smooth,
+            stride=1,
+            padding=smooth // 2,
+            count_include_pad=False,
+        )
+        threshold = 0.5 * excess.median(dim=0).values.max()
+        profile = excess.mean(dim=0)
+        above = torch.nonzero(profile >= threshold.minimum(profile.max()))[:, 0]
         lows.append(int(above.min()))
         highs.append(int(above.max()))
     half = thickness / 2

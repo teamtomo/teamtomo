@@ -167,16 +167,19 @@ def test_highpass_removes_the_mean_at_any_pixel_spacing(monkeypatch, spacing):
     geometry = geometry_with(torch.zeros(len(TILT_ANGLES), 2))
     geometry.pixel_spacing = spacing
     images = torch.randn(len(TILT_ANGLES), 32, 32)
-    align_by_projection_matching(images, geometry, thickness=200.0, n_iterations=1)
+    align_by_projection_matching(
+        images, geometry, thickness=200.0, n_iterations=1, fit_slab=False
+    )
     assert filters  # called once per batch of images, with the same filter
     for low, _, falloff in filters:
         assert low == pytest.approx(spacing / 800.0)
         assert 0 < falloff <= low
 
 
+@pytest.mark.parametrize("search", [4000.0, 8000.0])
 @pytest.mark.parametrize("spacing", [20.0, 10.0])
-def test_slab_is_found_at_any_pixel_spacing(monkeypatch, spacing):
-    """Noise at fine detail must not stretch the slab when the pixels are small."""
+def test_slab_does_not_depend_on_pixel_spacing_or_search(monkeypatch, spacing, search):
+    """Neither noise nor the images that reach each depth may stretch the slab."""
     g = torch.Generator().manual_seed(0)
     n_points = 4000
     points = torch.empty(n_points, 3)
@@ -185,7 +188,7 @@ def test_slab_is_found_at_any_pixel_spacing(monkeypatch, spacing):
     geometry = geometry_with(torch.zeros(len(TILT_ANGLES), 2), spacing)
     amplitudes = torch.randn(n_points, generator=g)
     images = render(geometry, points, amplitudes, 30.0 / spacing, spacing)
-    images = images / images.std() + 5.0 * torch.randn(images.shape, generator=g)
+    images = images / images.std() + 8.0 * torch.randn(images.shape, generator=g)
     slabs = []
     fit_slab = pm._fit_slab
 
@@ -194,8 +197,11 @@ def test_slab_is_found_at_any_pixel_spacing(monkeypatch, spacing):
         return slabs[-1]
 
     monkeypatch.setattr(pm, "_fit_slab", record)
-    align_by_projection_matching(images, geometry, thickness=4000.0, n_iterations=1)
+    align_by_projection_matching(images, geometry, thickness=search, n_iterations=1)
     [(center, thickness)] = slabs
     # the specimen spans z = 0-600 A and the slab adds a 100 A margin
     assert center - thickness / 2 == pytest.approx(-100.0, abs=150.0)
     assert center + thickness / 2 == pytest.approx(700.0, abs=150.0)
+    if search == 4000.0:
+        with pytest.warns(UserWarning, match="increase thickness"):
+            align_by_projection_matching(images, geometry, 400.0, n_iterations=1)
