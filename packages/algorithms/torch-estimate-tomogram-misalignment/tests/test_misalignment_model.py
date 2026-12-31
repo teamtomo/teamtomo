@@ -1,8 +1,11 @@
+import warnings
+
 import _misalignment_spec as spec
 import pytest
 import torch
 import torch.nn.functional as F
 from teamtomo_mojo_utils.testing import MojoDevices
+from torch._subclasses.fake_tensor import FakeTensorMode
 
 from torch_estimate_tomogram_misalignment import MisalignmentScorer, _fused
 from torch_estimate_tomogram_misalignment.model import conv3d_as_conv2d
@@ -120,3 +123,26 @@ def test_weights_that_need_gradients_get_them(device):
     assert model.blocks[0].conv.weight.grad.abs().max() > 0
     with torch.no_grad():
         assert _fused.use_fused_blocks(patches(1).to(device), model.blocks)
+
+
+@pytest.mark.parametrize("device", GPUS)
+def test_kernels_can_be_switched_off(device, monkeypatch):
+    model, x = frozen_model().to(device), patches(1).to(device)
+    assert _fused.use_fused_blocks(x, model.blocks)
+    monkeypatch.setenv(_fused.KERNELS_ENV, "off")
+    assert not _fused.use_fused_blocks(x, model.blocks)
+
+
+def test_kernels_warn_on_cuda_unless_switched_off(monkeypatch):
+    monkeypatch.setattr(type(_fused.KERNELS), "load_error", lambda *_: None)
+    model = frozen_model()
+    with FakeTensorMode():
+        x = torch.empty(1, 1, 96, 96, 96, device="cuda")
+    _fused._warn_untested_on_cuda.cache_clear()
+    with pytest.warns(UserWarning, match=f"{_fused.KERNELS_ENV}=off"):
+        assert _fused.use_fused_blocks(x, model.blocks)
+    monkeypatch.setenv(_fused.KERNELS_ENV, "off")
+    _fused._warn_untested_on_cuda.cache_clear()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert not _fused.use_fused_blocks(x, model.blocks)

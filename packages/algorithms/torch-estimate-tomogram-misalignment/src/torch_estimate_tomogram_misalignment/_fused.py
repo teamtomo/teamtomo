@@ -7,7 +7,10 @@ teamtomo-mojo-utils.
 
 from __future__ import annotations
 
+import os
 import pathlib
+import warnings
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 import torch
@@ -25,6 +28,7 @@ KERNELS = KernelLoader(
     package="torch-estimate-tomogram-misalignment",
 )
 
+KERNELS_ENV = "TORCH_ESTIMATE_TOMOGRAM_MISALIGNMENT_KERNELS"  # "off": torch only
 PATCH_SIZE = 96  # the size the kernels are compiled for
 N_NORM_FIELDS = 7  # `FIELDS` in _blocks.mojo
 # floats per patch for the sums of one level's threadgroups: at most 12^3
@@ -32,12 +36,24 @@ N_NORM_FIELDS = 7  # `FIELDS` in _blocks.mojo
 N_PARTIALS = 12**3 * 2 * 16
 
 
+@cache
+def _warn_untested_on_cuda() -> None:
+    warnings.warn(
+        "torch-estimate-tomogram-misalignment runs its network on Mojo kernels that "
+        "have not been tested on CUDA. If the scores look wrong or it fails, set the "
+        f"environment variable {KERNELS_ENV}=off to run it in plain PyTorch, and "
+        "please report it at https://github.com/teamtomo/teamtomo/issues",
+        stacklevel=2,
+    )
+
+
 def use_fused_blocks(x: torch.Tensor, blocks: nn.ModuleList) -> bool:
     """Whether the kernels can run the blocks on ``x``.
 
     They run on GPUs, for float32 patches of the size they are compiled for, and give
-    no weight gradients. Warns (once per process) if they could serve the input but
-    failed to build or load.
+    no weight gradients. The environment variable `KERNELS_ENV` set to "off" turns them
+    off. Warns (once per process) if they could serve the input but failed to build or
+    load, and if they run on CUDA, where they are untested.
     """
     weight = blocks[0].conv.weight
     trains = torch.is_grad_enabled() and any(
@@ -50,11 +66,14 @@ def use_fused_blocks(x: torch.Tensor, blocks: nn.ModuleList) -> bool:
         or x.shape[1:] != (1, PATCH_SIZE, PATCH_SIZE, PATCH_SIZE)
         or len(x) == 0
         or trains
+        or os.environ.get(KERNELS_ENV, "").lower() == "off"
     ):
         return False
     error = KERNELS.load_error("gpu")
     if error is not None:
         KERNELS.report_fallback("gpu", error)
+    elif x.device.type == "cuda":
+        _warn_untested_on_cuda()
     return error is None
 
 
