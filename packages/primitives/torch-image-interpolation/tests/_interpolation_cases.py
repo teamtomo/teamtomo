@@ -115,6 +115,50 @@ def spoil(coords, ndim, bad):
     )
 
 
+# The non-contiguous layouts of `laid_out`.
+STRIDED_LAYOUTS = ["permuted", "stepped", "offset", "expanded"]
+
+
+def laid_out(x, layout):
+    """``x``'s values (``expanded``: its first entry along axis 0) in ``layout``.
+
+    Returns the view and, for comparison, the same values contiguous.
+    """
+    if layout == "permuted":  # e.g. channels-last: the axes' order in memory reversed
+        order = tuple(reversed(range(x.dim())))
+        view = x.permute(order).contiguous().permute(order)
+    elif layout == "stepped":  # every other element of a larger tensor, offset by 1
+        big = torch.zeros(tuple(2 * s + 1 for s in x.shape), dtype=x.dtype)
+        index = (slice(1, None, 2),) * x.dim()
+        big[index] = x
+        view = big[index]
+    elif layout == "offset":  # a contiguous view at a storage offset
+        big = torch.zeros(x.numel() + 5, dtype=x.dtype)
+        big[5:] = x.flatten()
+        view = big[5:].view(x.shape)
+    else:  # "expanded": stride 0 along axis 0
+        view = x[:1].expand(x.shape)
+    return view, view.contiguous()
+
+
+def on_device(t, device):
+    """``t`` on ``device`` with its strides and storage offset kept."""
+    if device == "cpu":
+        return t
+    base = t.as_strided((t.untyped_storage().nbytes() // t.element_size(),), (1,), 0)
+    return base.to(device).as_strided(t.shape, t.stride(), t.storage_offset())
+
+
+def grid_first(coords):
+    """``(..., ndim)`` coordinates stored axis-first, as ``(ndim, ...)``."""
+    return coords.movedim(-1, 0).contiguous() if coords.dim() == 3 else coords
+
+
+def grid_last(coords_first):
+    """The ``(..., ndim)`` view of axis-first coordinates."""
+    return coords_first.movedim(0, -1) if coords_first.dim() == 3 else coords_first
+
+
 def ramp(t):
     """A tensor of `t`'s shape running from -1 to 1: a loss weight per element."""
     return torch.linspace(-1, 1, t.numel(), device=t.device).reshape(t.shape)

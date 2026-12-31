@@ -23,14 +23,26 @@ same registers and occupancy but a lower L1 hit rate and ran slower on every
 multi-tap gather: ptxas schedules the tap loads differently for the smaller
 body. The uniform runtime
 branch on `p.inner` is free, so the cores take it.
+
+The kernels are also specialised on the layout types of their input
+`TileTensor`s (a launch's `DENSE`, `UNIT_X` or `STRIDED` combination: see
+`_common.mojo`), which are kernel arguments like any other: a few words each.
 """
 
 from max.gpu import global_idx
 from std.math import ceildiv
 
+from layout.layout import TensorLayout
 from max.gpu.host import DeviceContext, DeviceStream
 
-from _common import BLOCK, DeviceParams, F32Ptr, InterpParams
+from _common import (
+    BLOCK,
+    DenseImage,
+    DeviceParams,
+    F32Ptr,
+    InterpParams,
+    Tensor,
+)
 from _interp import (
     _insert_backward_impl,
     _insert_one,
@@ -53,22 +65,29 @@ def _fill_zero_kernel(dst: F32Ptr, dp: DeviceParams):
 
 
 def _sample_forward_kernel[
-    ndim: Int, interp: Int
-](img: F32Ptr, coords: F32Ptr, dst: F32Ptr, dp: DeviceParams):
+    ndim: Int, interp: Int, runs: Bool, IL: TensorLayout, CL: TensorLayout
+](img: Tensor[IL], coords: Tensor[CL], dst: F32Ptr, dp: DeviceParams):
     var s = global_idx.x
     if s >= Int(dp.total):
         return
     var p = dp.to_params(ndim, interp)
-    _sample_one[ndim, interp](img, coords, dst, s, p)
+    _sample_one[ndim, interp, runs=runs](img, coords, dst, s, p)
 
 
 def _sample_backward_kernel[
-    ndim: Int, interp: Int, grad_image: Bool, grad_coords: Bool
+    ndim: Int,
+    interp: Int,
+    grad_image: Bool,
+    grad_coords: Bool,
+    runs: Bool,
+    IL: TensorLayout,
+    CL: TensorLayout,
+    SL: TensorLayout,
 ](
-    img: F32Ptr,
-    coords: F32Ptr,
-    gout: F32Ptr,
-    gimg: F32Ptr,
+    img: Tensor[IL],
+    coords: Tensor[CL],
+    gout: Tensor[SL],
+    gimg: Tensor[IL],
     gcoords: F32Ptr,
     dp: DeviceParams,
 ):
@@ -76,14 +95,20 @@ def _sample_backward_kernel[
     if s >= Int(dp.total):
         return
     var p = dp.to_params(ndim, interp)
-    _sample_backward_impl[ndim, interp, True, grad_image, grad_coords](
+    _sample_backward_impl[ndim, interp, True, grad_image, grad_coords, runs=runs](
         img, coords, gout, gimg, gcoords, s, p
     )
 
 
 def _insert_forward_kernel[
-    ndim: Int, interp: Int
-](values: F32Ptr, coords: F32Ptr, img: F32Ptr, wimg: F32Ptr, dp: DeviceParams):
+    ndim: Int, interp: Int, SL: TensorLayout, CL: TensorLayout
+](
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    img: Tensor[DenseImage],
+    wimg: F32Ptr,
+    dp: DeviceParams,
+):
     var s = global_idx.x
     if s >= Int(dp.total):
         return
@@ -92,11 +117,16 @@ def _insert_forward_kernel[
 
 
 def _insert_backward_kernel[
-    ndim: Int, interp: Int, grad_values: Bool, grad_coords: Bool
+    ndim: Int,
+    interp: Int,
+    grad_values: Bool,
+    grad_coords: Bool,
+    SL: TensorLayout,
+    CL: TensorLayout,
 ](
-    values: F32Ptr,
-    coords: F32Ptr,
-    gimg: F32Ptr,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    gimg: Tensor[DenseImage],
     gwimg: F32Ptr,
     gvalues: F32Ptr,
     gcoords: F32Ptr,
@@ -140,17 +170,19 @@ def _launch_fill_zero(
 
 @always_inline
 def _launch_sample_forward[
-    ndim: Int, interp: Int
+    IL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int, runs: Bool
 ](
     ctx: DeviceContext[],
     stream: Optional[DeviceStream[]],
-    img: F32Ptr,
-    coords: F32Ptr,
+    img: Tensor[IL],
+    coords: Tensor[CL],
     dst: F32Ptr,
     p: InterpParams,
 ) raises:
     var dp = p.to_device(p.n)
-    var compiled = ctx.compile_function[_sample_forward_kernel[ndim, interp]]()
+    var compiled = ctx.compile_function[
+        _sample_forward_kernel[ndim, interp, runs, IL, CL]
+    ]()
     if stream:
         stream.value().enqueue_function(
             compiled,
@@ -175,19 +207,29 @@ def _launch_sample_forward[
 
 @always_inline
 def _enqueue_sample_backward[
-    ndim: Int, interp: Int, grad_image: Bool, grad_coords: Bool
+    IL: TensorLayout,
+    CL: TensorLayout,
+    SL: TensorLayout,
+    //,
+    ndim: Int,
+    interp: Int,
+    grad_image: Bool,
+    grad_coords: Bool,
+    runs: Bool,
 ](
     ctx: DeviceContext[],
     stream: Optional[DeviceStream[]],
-    img: F32Ptr,
-    coords: F32Ptr,
-    gout: F32Ptr,
-    gimg: F32Ptr,
+    img: Tensor[IL],
+    coords: Tensor[CL],
+    gout: Tensor[SL],
+    gimg: Tensor[IL],
     gcoords: F32Ptr,
     dp: DeviceParams,
 ) raises:
     var compiled = ctx.compile_function[
-        _sample_backward_kernel[ndim, interp, grad_image, grad_coords]
+        _sample_backward_kernel[
+            ndim, interp, grad_image, grad_coords, runs, IL, CL, SL
+        ]
     ]()
     if stream:
         stream.value().enqueue_function(
@@ -217,47 +259,61 @@ def _enqueue_sample_backward[
 
 @always_inline
 def _launch_sample_backward[
-    ndim: Int, interp: Int
+    IL: TensorLayout,
+    CL: TensorLayout,
+    SL: TensorLayout,
+    //,
+    ndim: Int,
+    interp: Int,
+    runs: Bool,
 ](
     ctx: DeviceContext[],
     stream: Optional[DeviceStream[]],
-    img: F32Ptr,
-    coords: F32Ptr,
-    gout: F32Ptr,
-    gimg: F32Ptr,
+    img: Tensor[IL],
+    coords: Tensor[CL],
+    gout: Tensor[SL],
+    gimg_p: F32Ptr,
     gcoords: F32Ptr,
     p: InterpParams,
 ) raises:
+    """`gimg_p` is the image gradient, laid out like `img`."""
+    if p.need_grad_image != 0 and p.zero_grad_image != 0:
+        _launch_fill_zero(
+            ctx, stream, gimg_p, p.c * p.spatial_size() * p.inner, p
+        )
+    var gimg = Tensor[IL](gimg_p, img.layout)
     var dp = p.to_device(p.n)
     if p.need_grad_coords != 0:
         if p.need_grad_image != 0:
-            _enqueue_sample_backward[ndim, interp, True, True](
+            _enqueue_sample_backward[ndim, interp, True, True, runs](
                 ctx, stream, img, coords, gout, gimg, gcoords, dp
             )
         else:
-            _enqueue_sample_backward[ndim, interp, False, True](
+            _enqueue_sample_backward[ndim, interp, False, True, runs](
                 ctx, stream, img, coords, gout, gimg, gcoords, dp
             )
     else:
-        _enqueue_sample_backward[ndim, interp, True, False](
+        _enqueue_sample_backward[ndim, interp, True, False, runs](
             ctx, stream, img, coords, gout, gimg, gcoords, dp
         )
 
 
 @always_inline
 def _launch_insert_forward[
-    ndim: Int, interp: Int
+    SL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int
 ](
     ctx: DeviceContext[],
     stream: Optional[DeviceStream[]],
-    values: F32Ptr,
-    coords: F32Ptr,
-    img: F32Ptr,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    img: Tensor[DenseImage],
     wimg: F32Ptr,
     p: InterpParams,
 ) raises:
     var dp = p.to_device(p.n)
-    var compiled = ctx.compile_function[_insert_forward_kernel[ndim, interp]]()
+    var compiled = ctx.compile_function[
+        _insert_forward_kernel[ndim, interp, SL, CL]
+    ]()
     if stream:
         stream.value().enqueue_function(
             compiled,
@@ -284,20 +340,26 @@ def _launch_insert_forward[
 
 @always_inline
 def _enqueue_insert_backward[
-    ndim: Int, interp: Int, grad_values: Bool, grad_coords: Bool
+    SL: TensorLayout,
+    CL: TensorLayout,
+    //,
+    ndim: Int,
+    interp: Int,
+    grad_values: Bool,
+    grad_coords: Bool,
 ](
     ctx: DeviceContext[],
     stream: Optional[DeviceStream[]],
-    values: F32Ptr,
-    coords: F32Ptr,
-    gimg: F32Ptr,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    gimg: Tensor[DenseImage],
     gwimg: F32Ptr,
     gvalues: F32Ptr,
     gcoords: F32Ptr,
     dp: DeviceParams,
 ) raises:
     var compiled = ctx.compile_function[
-        _insert_backward_kernel[ndim, interp, grad_values, grad_coords]
+        _insert_backward_kernel[ndim, interp, grad_values, grad_coords, SL, CL]
     ]()
     if stream:
         stream.value().enqueue_function(
@@ -329,13 +391,13 @@ def _enqueue_insert_backward[
 
 @always_inline
 def _launch_insert_backward[
-    ndim: Int, interp: Int
+    SL: TensorLayout, CL: TensorLayout, //, ndim: Int, interp: Int
 ](
     ctx: DeviceContext[],
     stream: Optional[DeviceStream[]],
-    values: F32Ptr,
-    coords: F32Ptr,
-    gimg: F32Ptr,
+    values: Tensor[SL],
+    coords: Tensor[CL],
+    gimg: Tensor[DenseImage],
     gwimg: F32Ptr,
     gvalues: F32Ptr,
     gcoords: F32Ptr,

@@ -6,6 +6,12 @@ Mojo kernels on the CPU, CUDA and MPS, and from the reference backend on CUDA, w
 don't take, or GPU kernels that failed to build). Not the reference backend on MPS,
 where torch's own sampling doesn't run. About 15% of the coordinates are out of
 bounds, so that the masking is exercised too.
+
+Non-contiguous inputs too (permuted, stepped with a storage offset, offset,
+expanded), which the kernels read in place: what each launch is handed is
+tested in ``test_strided_inputs.py``. The kernels index the coordinates and the
+samples with ONE batch axis, so these layouts are applied to ``(n, ndim)``
+coordinates and ``(n, c)`` values.
 """
 
 import pytest
@@ -16,7 +22,12 @@ from _interpolation_cases import (
     MOJO,
     SAMPLE,
     SAMPLE_MODES,
+    STRIDED_LAYOUTS,
     close,
+    grid_first,
+    grid_last,
+    laid_out,
+    on_device,
     random_image,
     requires_mojo,
     spilling_coords,
@@ -179,6 +190,176 @@ def test_insert_gradients_match_torch(implementation, ndim, dtype):
             assert grads["expected"][2] is None and grads["actual"][2] is None
         else:
             close(grads["expected"][2], grads["actual"][2], rtol=1e-3, atol=1e-3)
+
+
+# ---------------------------------------------------------------------------
+# non-contiguous inputs
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+@pytest.mark.parametrize("layout", STRIDED_LAYOUTS)
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.complex64])
+def test_strided_image_sample_matches_torch(implementation, layout, ndim, dtype):
+    backend, device = implementation
+    image, dense = laid_out(_image(ndim, dtype, 2), layout)
+    coords = _coords(ndim)
+    for mode in SAMPLE_MODES[ndim]:
+        with use_backend("reference"):
+            ref = SAMPLE[ndim](dense, coords, interpolation=mode)
+        with use_backend(backend):
+            out = SAMPLE[ndim](
+                on_device(image, device), coords.to(device), interpolation=mode
+            )
+        close(ref, out.cpu(), **_tolerance(implementation))
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+@pytest.mark.parametrize("layout", STRIDED_LAYOUTS)
+@pytest.mark.parametrize("ndim", [2, 3])
+def test_strided_coordinates_sample_matches_torch(implementation, layout, ndim):
+    backend, device = implementation
+    image = _image(ndim)
+    coords, dense = laid_out(_coords(ndim).reshape(-1, ndim), layout)
+    for mode in SAMPLE_MODES[ndim]:
+        with use_backend("reference"):
+            ref = SAMPLE[ndim](image, dense, interpolation=mode)
+        with use_backend(backend):
+            out = SAMPLE[ndim](
+                image.to(device), on_device(coords, device), interpolation=mode
+            )
+        close(ref, out.cpu(), **_tolerance(implementation))
+
+
+def _strided_sample_gradients(backend, device, image, coords, ndim, mode, conj_loss):
+    """The samples, and the gradients of a loss on them w.r.t. the BASE tensors.
+
+    ``image`` and ``coords`` are stored permuted; the functions get the views.
+    """
+    image_base = image.detach().to(device).requires_grad_(True)
+    coords_base = coords.detach().to(device).requires_grad_(True)
+    img = image_base.permute(tuple(reversed(range(image.dim()))))
+    crd = grid_last(coords_base)
+    with use_backend(backend):
+        out = SAMPLE[ndim](img, crd, interpolation=mode)
+    if conj_loss:  # a lazy-conjugate gradient of the samples
+        weight = torch.linspace(-1, 1, out.numel(), device=device).reshape(out.shape)
+        loss = (out.conj() * weight).imag.sum()
+    else:  # an expanded (stride 0) gradient of the samples
+        loss = out.real.sum() + 2 * out.imag.sum() if out.is_complex() else out.sum()
+    loss.backward()
+    return out.detach().cpu(), image_base.grad.cpu(), _cpu(coords_base.grad)
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize(
+    ("dtype", "conj_loss"),
+    [(torch.float32, False), (torch.complex64, False), (torch.complex64, True)],
+)
+# a channels-last pixel is one run of `c * inner` floats, moved in chunks of
+# four pieces of 4, 2 or 1 floats (`_interp.mojo`): runs of 2-24 floats, in
+# pieces of each width, within one chunk and over two
+@pytest.mark.parametrize("channels", [2, 3, 5, 12])
+def test_strided_sample_gradients_match_torch(
+    implementation, ndim, dtype, conj_loss, channels
+):
+    """Permuted image and coordinates; an expanded or a conjugated grad_samples."""
+    # stored permuted: the views the functions get are channels-last
+    order = tuple(reversed(range(ndim + 1)))
+    image = _image(ndim, dtype, channels).permute(order).contiguous()
+    coords = grid_first(_coords(ndim))
+    for mode in SAMPLE_MODES[ndim]:
+        grads = {
+            key: _strided_sample_gradients(
+                backend, dev, image, coords, ndim, mode, conj_loss
+            )
+            for key, (backend, dev) in _runs(implementation)
+        }
+        for i in (0, 1):  # the samples, the image gradient
+            close(
+                grads["expected"][i], grads["actual"][i], **_tolerance(implementation)
+            )
+        if mode != "nearest":
+            close(grads["expected"][2], grads["actual"][2], rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+@pytest.mark.parametrize("layout", ["stepped", "expanded"])
+def test_non_dense_image_gradient_matches_torch(implementation, layout):
+    """An image whose gradient can't share its strides (copied for the backward)."""
+    base = _image(2, torch.float32, 2)
+    coords = _coords(2)
+    grads = {}
+    for key, (backend, dev) in _runs(implementation):
+        leaf = base.detach().to(dev).requires_grad_(True)
+        image = (
+            leaf[:, ::2, 1::2] if layout == "stepped" else leaf[:1].expand(base.shape)
+        )
+        with use_backend(backend):
+            out = SAMPLE[2](image, coords.to(dev), interpolation="bicubic")
+        (
+            out * torch.linspace(-1, 1, out.numel(), device=dev).reshape(out.shape)
+        ).sum().backward()
+        grads[key] = leaf.grad.cpu()
+    close(grads["expected"], grads["actual"], **_tolerance(implementation))
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+@pytest.mark.parametrize("layout", STRIDED_LAYOUTS)
+@pytest.mark.parametrize("ndim", [1, 2, 3])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.complex64])
+def test_strided_values_and_coordinates_insert_matches_torch(
+    implementation, layout, ndim, dtype
+):
+    flat = _coords(ndim)
+    coords, dense_coords = laid_out(
+        flat.reshape(-1, ndim) if ndim > 1 else flat.flatten(), layout
+    )
+    values, dense_values = laid_out(
+        random_image(1, dtype, None, shape=(N[0] * N[1], 2)), layout
+    )
+    for mode in INSERT_MODES[ndim]:
+        results = {}
+        for key, (backend, dev) in _runs(implementation):
+            given = key == "actual"
+            v = on_device(values, dev) if given else dense_values
+            c = on_device(coords, dev) if given else dense_coords
+            image = torch.zeros((2, *SHAPES[ndim]), dtype=dtype, device=dev)
+            with use_backend(backend):
+                out, weights = INSERT[ndim](v, c, image, interpolation=mode)
+            results[key] = (out.cpu(), weights.cpu())
+        close(
+            results["expected"][0], results["actual"][0], **_tolerance(implementation)
+        )
+        close(
+            results["expected"][1], results["actual"][1], **_tolerance(implementation)
+        )
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+@pytest.mark.parametrize("dtype", [torch.float32, torch.complex64])
+def test_strided_insert_gradients_match_torch(implementation, dtype):
+    """Values given channel-first (transposed), permuted coordinates."""
+    ndim = 2
+    values_cf = random_image(1, dtype, None, shape=(2, N[0] * N[1]))  # (c, n)
+    coords = grid_first(_coords(ndim))
+    grads = {}
+    for key, (backend, dev) in _runs(implementation):
+        v_leaf = values_cf.detach().to(dev).requires_grad_(True)
+        c_leaf = coords.detach().to(dev).requires_grad_(True)
+        crd = grid_last(c_leaf)  # (n0, n1, 2) view of axis-first coordinates
+        values = v_leaf.T.reshape(*crd.shape[:-1], 2)  # a view: (n0, n1, c)
+        image = torch.zeros((2, *SHAPES[ndim]), dtype=dtype, device=dev)
+        with use_backend(backend):
+            out, weights = INSERT[ndim](values, crd, image, interpolation="bilinear")
+        w = torch.linspace(-1, 1, out.numel(), device=dev).reshape(out.shape)
+        loss = (out * w).real.sum() + (weights * w[0].real).sum()
+        loss.backward()
+        grads[key] = (v_leaf.grad.cpu(), c_leaf.grad.cpu())
+    close(grads["expected"][0], grads["actual"][0], **_tolerance(implementation))
+    close(grads["expected"][1], grads["actual"][1], rtol=1e-3, atol=1e-3)
 
 
 # ---------------------------------------------------------------------------

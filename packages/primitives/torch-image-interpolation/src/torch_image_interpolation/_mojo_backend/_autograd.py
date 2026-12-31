@@ -30,7 +30,7 @@ from typing import Any
 
 import torch
 
-from . import _ops
+from . import _layouts, _ops
 
 _ONCE_DIFFERENTIABLE = (
     b"torch-image-interpolation: the Mojo kernels are differentiable only once. "
@@ -92,10 +92,22 @@ class SampleFunction(torch.autograd.Function):
         interp: int,
         out_shape: tuple[int, ...],
     ) -> torch.Tensor:
-        ctx.save_for_backward(image, coords)
+        out, read = _ops.sample_forward(image, coords, ndim, interp, out_shape)
+        # The backward pass reads the image the forward did, copy or not --
+        # unless it scatters an image gradient into the image's own layout, which
+        # the forward may have copied out of (see `_layouts.copies`).
+        in_place = ctx.needs_input_grad[0] and not _layouts.copies(
+            image,
+            coords.shape[0],
+            ndim,
+            interp,
+            grad_image=True,
+            grad_coords=ctx.needs_input_grad[1],
+        )
+        ctx.save_for_backward(image if in_place else read, coords)
         ctx.ndim = ndim
         ctx.interp = interp
-        return _ops.sample_forward(image, coords, ndim, interp, out_shape)
+        return out
 
     @staticmethod
     def backward(  # type: ignore[override]
