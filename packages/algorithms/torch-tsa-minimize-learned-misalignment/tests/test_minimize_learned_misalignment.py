@@ -393,7 +393,7 @@ def test_fast_lbfgs_step_starts_from_the_curvature_of_the_previous_problem():
     assert warm[-1] < 0.5 * cold[-1]
 
 
-def test_minimize_fast_improves_the_loss_and_leaves_anchoring_unchanged(monkeypatch):
+def test_minimize_fast_improves_the_loss_with_fresh_curvature_per_round(monkeypatch):
     memories = []
     optimize_global = minimize_module.optimize_global
 
@@ -416,9 +416,10 @@ def test_minimize_fast_improves_the_loss_and_leaves_anchoring_unchanged(monkeypa
         models={i: make_model(i) for i in (1, 3, 5, 6)},
         fast=True,
     )
-    # every anchoring round optimises as upstream does; the global step is fast
-    assert len(memories) > 2 and memories[:-1] == [None] * (len(memories) - 1)
-    assert isinstance(memories[-1], CurvatureMemory)
+    # every anchoring round and the global step are fast, each from no curvature
+    assert len(memories) > 2
+    assert all(isinstance(m, CurvatureMemory) for m in memories)
+    assert len({id(m) for m in memories}) == len(memories)
     assert result.movement_nodes.shape == (7, 2, 3, 3)
     assert all(losses[-1] <= losses[0] for losses in result.losses[1:])
     # 15 evaluations per grid step; the returned loss may be repeated
