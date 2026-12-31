@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import torch
@@ -138,8 +139,14 @@ def refine_sample_slab(
     low local contrast: the one with the largest between-class variance of the
     log contrast, measured relative to the mean of each `(y, x)` column so that
     lateral differences (thin areas, holes, vitreous ice next to a cell) do not
-    matter. Slopes are searched around those of `slab`; the two surfaces are
-    searched over the whole depth.
+    matter.
+
+    The search stays near `slab`, because other parts of a tomogram, such as its
+    top and bottom, can have more contrast than the sample. Slopes are searched
+    around those of `slab`, and each surface up to the thickness of `slab` to
+    either side of where it starts. If no slab in that range has more contrast
+    than its surroundings, `slab` is returned. Both that and a surface that ends
+    up at the limit of its range give a warning.
 
     Parameters
     ----------
@@ -160,18 +167,39 @@ def refine_sample_slab(
     contrast, positions = _local_contrast(tomogram, pixel_spacing)
     z, y, x = slab.normal_zyx.tolist()
     start = (y / z, x / z)
-    best, best_slopes = _best_slab(contrast, positions, start, pixel_spacing), start
+    best, best_slopes = (0.0, slab), start
     n_steps = int(max_slope_change / _SLOPE_STEPS[0] + 1e-6)
     for step in _SLOPE_STEPS:
         centre = best_slopes
         for i in range(-n_steps, n_steps + 1):
             for j in range(-n_steps, n_steps + 1):
                 slopes = (centre[0] + i * step, centre[1] + j * step)
-                candidate = _best_slab(contrast, positions, slopes, pixel_spacing)
+                candidate = _best_slab(contrast, positions, slopes, slab, pixel_spacing)
                 if candidate[0] > best[0]:
                     best, best_slopes = candidate, slopes
         n_steps = 2
-    return best[1]
+    variance, refined = best
+    bottom, top = _start_surfaces(slab, refined.normal_zyx)
+    shift = max(
+        abs(refined.offset - refined.thickness / 2 - bottom),
+        abs(refined.offset + refined.thickness / 2 - top),
+    )
+    if variance == 0 or shift > slab.thickness - pixel_spacing:
+        warnings.warn(
+            "no slab was found well inside the search range, one thickness around the "
+            f"starting slab (offset {slab.offset:.0f} Å, thickness "
+            f"{slab.thickness:.0f} Å): check the starting slab, and the tomogram for "
+            "contrast outside the sample",
+            stacklevel=2,
+        )
+    return refined
+
+
+def _start_surfaces(start: SampleSlab, normal: torch.Tensor) -> tuple[float, float]:
+    """Heights along `normal` of the surfaces of `start` tilted to that normal."""
+    # tilted about the point where the mid-plane crosses the z axis
+    offset = start.offset * float(normal[0] / start.normal_zyx[0])
+    return offset - start.thickness / 2, offset + start.thickness / 2
 
 
 def _local_contrast(
@@ -216,9 +244,10 @@ def _best_slab(
     contrast: torch.Tensor,
     positions: torch.Tensor,
     slopes: tuple[float, float],
+    start: SampleSlab,
     bin_width: float,
 ) -> tuple[float, SampleSlab]:
-    """Best pair of surfaces for one normal, and their between-class variance."""
+    """Best surfaces near those of `start` for one normal, and their variance."""
     normal = F.normalize(torch.tensor([1.0, *slopes]), dim=0)
     height = positions @ normal
     lowest = float(height.min())
@@ -232,6 +261,10 @@ def _best_slab(
     inside, inside_total = count - count[:, None], total - total[:, None]
     fraction = inside / count[-1]
     valid = (fraction > 0.05) & (fraction < 0.95) & (inside_total > 0)
+    surface = lowest + (torch.arange(n_bins + 1) - 0.5) * bin_width
+    start_bottom, start_top = _start_surfaces(start, normal)
+    valid &= (surface - start_bottom).abs()[:, None] <= start.thickness
+    valid &= (surface - start_top).abs() <= start.thickness
     variance = inside_total**2 / (inside * (1 - fraction))
     variance = torch.where(valid, variance, 0.0)
     bottom, top = divmod(int(variance.argmax()), n_bins + 1)

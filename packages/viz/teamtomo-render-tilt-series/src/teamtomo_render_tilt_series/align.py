@@ -29,7 +29,7 @@ def align_tilt_images(
         `(t, 4, 4)` matrices that act on zyxw column vectors, from the tomogram to the
         detector, both in Angstroms from their centres, such as
         `TiltSeries.projection_matrices @ TiltSeries.tomo2stage` of
-        `torch_tilt_series`.
+        `torch_cryo_image_models`.
     tilt_axis_angle : torch.Tensor or float
         In-plane rotation of the tilt axis in degrees, one for the series or `(t,)`:
         the `Rz` that the projection matrices apply last.

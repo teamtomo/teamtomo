@@ -26,7 +26,7 @@ sources = ["src"]
 [project]
 name = "torch-tilt-series"
 dynamic = ["version"]
-description = "Tilt series data structure, projection and subtilt extraction for cryo-ET."
+description = "Deprecated: moved to torch-cryo-image-models, which this package re-exports."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
@@ -36,7 +36,7 @@ authors = [
 ]
 # https://pypi.org/classifiers/
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 7 - Inactive",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
@@ -45,20 +45,12 @@ classifiers = [
     "Typing :: Typed",
 ]
 # add your package dependencies here
-dependencies = [
-    "numpy>=2.3",
-    "einops",
-    "torch",
-    "torch-affine-utils>=0.7.0",
-    "torch-grid-utils",
-    "torch-fourier-filter",
-    "torch-cubic-spline-grids",
-]
+dependencies = ["torch-cryo-image-models"]
 
 # https://peps.python.org/pep-0621/#dependencies-optional-dependencies
 # add dependencies for "extra" features here.  Not dev dependencies.
 [project.optional-dependencies]
-io = ["alnfile", "etomofiles", "mrcfile", "warpxmlfile"]
+io = ["torch-cryo-image-models[io]"]
 
 [project.urls]
 homepage = "https://github.com/teamtomo/teamtomo"
@@ -80,7 +72,7 @@ changelog = "https://github.com/teamtomo/teamtomo#changelog"
 # https://peps.python.org/pep-0735/
 # setup with `uv sync` or `pip install -e . --group dev`
 [dependency-groups]
-test = ["pytest", "pytest-cov", "mrcfile", "alnfile", "etomofiles", "warpxmlfile"]
+test = ["pytest", "pytest-cov"]
 dev = [
     { include-group = "test" },
     "ipython",
@@ -92,10 +84,7 @@ dev = [
 ]
 
 [tool.uv.sources]
-torch-affine-utils = { workspace = true }
-torch-grid-utils = { workspace = true }
-torch-fourier-filter = { workspace = true }
-torch-cubic-spline-grids = { workspace = true }
+torch-cryo-image-models = { workspace = true }
 
 # https://docs.astral.sh/ruff
 [tool.ruff]

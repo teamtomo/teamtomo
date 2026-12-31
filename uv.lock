@@ -26,6 +26,7 @@ members = [
     "torch-2dtm",
     "torch-affine-utils",
     "torch-calculate-electrostatic-potential",
+    "torch-cryo-image-models",
     "torch-cryoeraser",
     "torch-ctf",
     "torch-ctf-estimation",
@@ -61,6 +62,7 @@ members = [
     "torch-tsa-minimize-learned-misalignment",
     "torch-tsa-projection-matching",
     "ttts-level-sample",
+    "ttts-pick-from-segmentation",
 ]
 overrides = [{ name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" }]
 
@@ -4157,11 +4159,10 @@ dependencies = [
     { name = "teamtomo-basemodel" },
     { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "teamtomo-orientation-distribution" },
-    { name = "teamtomo-render-map" },
-    { name = "teamtomo-render-tilt-series" },
     { name = "torch-2dtm" },
     { name = "torch-affine-utils" },
     { name = "torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models" },
     { name = "torch-cryoeraser" },
     { name = "torch-ctf" },
     { name = "torch-ctf-estimation" },
@@ -4187,15 +4188,13 @@ dependencies = [
     { name = "torch-so3" },
     { name = "torch-structure-manipulation" },
     { name = "torch-subpixel-crop" },
-    { name = "torch-tilt-selection" },
-    { name = "torch-tilt-series" },
     { name = "torch-tiltxcorr" },
     { name = "torch-transform-image" },
     { name = "torch-tsa-fiducial-tracking" },
     { name = "torch-tsa-fit-to-tracks" },
-    { name = "torch-tsa-minimize-learned-misalignment" },
     { name = "torch-tsa-projection-matching" },
     { name = "ttts-level-sample" },
+    { name = "ttts-pick-from-segmentation" },
 ]
 
 [package.dev-dependencies]
@@ -4246,11 +4245,10 @@ requires-dist = [
     { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
     { name = "teamtomo-mojo-utils", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'", editable = "packages/utils/teamtomo-mojo-utils" },
     { name = "teamtomo-orientation-distribution", editable = "packages/viz/teamtomo-orientation-distribution" },
-    { name = "teamtomo-render-map", editable = "packages/viz/teamtomo-render-map" },
-    { name = "teamtomo-render-tilt-series", editable = "packages/viz/teamtomo-render-tilt-series" },
     { name = "torch-2dtm", editable = "packages/algorithms/torch-2dtm" },
     { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-cryoeraser", editable = "packages/algorithms/torch-cryoeraser" },
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
@@ -4276,15 +4274,13 @@ requires-dist = [
     { name = "torch-so3", editable = "packages/primitives/torch-so3" },
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
     { name = "torch-subpixel-crop", editable = "packages/primitives/torch-subpixel-crop" },
-    { name = "torch-tilt-selection", editable = "packages/algorithms/torch-tilt-selection" },
-    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
     { name = "torch-tiltxcorr", editable = "packages/algorithms/torch-tiltxcorr" },
     { name = "torch-transform-image", editable = "packages/primitives/torch-transform-image" },
     { name = "torch-tsa-fiducial-tracking", editable = "packages/algorithms/torch-tsa-fiducial-tracking" },
     { name = "torch-tsa-fit-to-tracks", editable = "packages/algorithms/torch-tsa-fit-to-tracks" },
-    { name = "torch-tsa-minimize-learned-misalignment", editable = "packages/algorithms/torch-tsa-minimize-learned-misalignment" },
     { name = "torch-tsa-projection-matching", editable = "packages/algorithms/torch-tsa-projection-matching" },
     { name = "ttts-level-sample", editable = "packages/algorithms/ttts-level-sample" },
+    { name = "ttts-pick-from-segmentation", editable = "packages/algorithms/ttts-pick-from-segmentation" },
 ]
 
 [package.metadata.requires-dev]
@@ -4898,6 +4894,93 @@ test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
+]
+
+[[package]]
+name = "torch-cryo-image-models"
+source = { editable = "packages/primitives/torch-cryo-image-models" }
+dependencies = [
+    { name = "einops" },
+    { name = "numpy" },
+    { name = "torch" },
+    { name = "torch-affine-utils" },
+    { name = "torch-ctf" },
+    { name = "torch-cubic-spline-grids" },
+    { name = "torch-fourier-filter" },
+    { name = "torch-grid-utils" },
+]
+
+[package.optional-dependencies]
+io = [
+    { name = "alnfile" },
+    { name = "etomofiles" },
+    { name = "mrcfile" },
+    { name = "warpxmlfile" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "alnfile" },
+    { name = "etomofiles" },
+    { name = "ipython" },
+    { name = "mrcfile" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit-uv" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "warpxmlfile" },
+]
+test = [
+    { name = "alnfile" },
+    { name = "etomofiles" },
+    { name = "mrcfile" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "warpxmlfile" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alnfile", marker = "extra == 'io'", editable = "packages/io/alnfile" },
+    { name = "einops" },
+    { name = "etomofiles", marker = "extra == 'io'", editable = "packages/io/etomofiles" },
+    { name = "mrcfile", marker = "extra == 'io'" },
+    { name = "numpy", specifier = ">=2.3" },
+    { name = "torch" },
+    { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
+    { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
+    { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+    { name = "warpxmlfile", marker = "extra == 'io'" },
+]
+provides-extras = ["io"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "alnfile", editable = "packages/io/alnfile" },
+    { name = "etomofiles", editable = "packages/io/etomofiles" },
+    { name = "ipython" },
+    { name = "mrcfile" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit-uv" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "warpxmlfile" },
+]
+test = [
+    { name = "alnfile", editable = "packages/io/alnfile" },
+    { name = "etomofiles", editable = "packages/io/etomofiles" },
+    { name = "mrcfile" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "warpxmlfile" },
 ]
 
 [[package]]
@@ -5833,12 +5916,13 @@ source = { editable = "packages/algorithms/torch-reconstruct-tomogram" }
 dependencies = [
     { name = "einops" },
     { name = "torch" },
+    { name = "torch-cryo-image-models", extra = ["io"] },
     { name = "torch-ctf" },
     { name = "torch-fourier-rescale" },
+    { name = "torch-fourier-shift" },
     { name = "torch-fourier-slice" },
     { name = "torch-grid-utils" },
     { name = "torch-subpixel-crop" },
-    { name = "torch-tilt-series", extra = ["io"] },
 ]
 
 [package.dev-dependencies]
@@ -5861,12 +5945,13 @@ test = [
 requires-dist = [
     { name = "einops" },
     { name = "torch" },
+    { name = "torch-cryo-image-models", extras = ["io"], editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
+    { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
     { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
     { name = "torch-subpixel-crop", editable = "packages/primitives/torch-subpixel-crop" },
-    { name = "torch-tilt-series", extras = ["io"], editable = "packages/primitives/torch-tilt-series" },
 ]
 
 [package.metadata.requires-dev]
@@ -5890,7 +5975,7 @@ name = "torch-refine-tilt-axis-angle"
 source = { editable = "packages/algorithms/torch-refine-tilt-axis-angle" }
 dependencies = [
     { name = "torch" },
-    { name = "torch-tilt-series" },
+    { name = "torch-cryo-image-models" },
 ]
 
 [package.dev-dependencies]
@@ -5912,7 +5997,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "torch" },
-    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
 ]
 
 [package.metadata.requires-dev]
@@ -6149,6 +6234,7 @@ dev = [
     { name = "roma" },
     { name = "ruff" },
     { name = "torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models" },
     { name = "torch-ctf-estimation" },
     { name = "torch-fourier-shell-correlation" },
     { name = "torch-fourier-shift" },
@@ -6157,7 +6243,6 @@ dev = [
     { name = "torch-refine-tilt-axis-angle" },
     { name = "torch-scattering" },
     { name = "torch-structure-manipulation" },
-    { name = "torch-tilt-series" },
     { name = "torch-tiltxcorr" },
     { name = "tqdm" },
 ]
@@ -6168,6 +6253,7 @@ examples = [
     { name = "mrcfile" },
     { name = "roma" },
     { name = "torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models" },
     { name = "torch-ctf-estimation" },
     { name = "torch-fourier-shell-correlation" },
     { name = "torch-fourier-shift" },
@@ -6176,7 +6262,6 @@ examples = [
     { name = "torch-refine-tilt-axis-angle" },
     { name = "torch-scattering" },
     { name = "torch-structure-manipulation" },
-    { name = "torch-tilt-series" },
     { name = "torch-tiltxcorr" },
     { name = "tqdm" },
 ]
@@ -6216,6 +6301,7 @@ dev = [
     { name = "roma" },
     { name = "ruff" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
     { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
@@ -6224,7 +6310,6 @@ dev = [
     { name = "torch-refine-tilt-axis-angle", editable = "packages/algorithms/torch-refine-tilt-axis-angle" },
     { name = "torch-scattering", editable = "packages/primitives/torch-scattering" },
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
-    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
     { name = "torch-tiltxcorr", editable = "packages/algorithms/torch-tiltxcorr" },
     { name = "tqdm" },
 ]
@@ -6235,6 +6320,7 @@ examples = [
     { name = "mrcfile" },
     { name = "roma" },
     { name = "torch-calculate-electrostatic-potential", editable = "packages/primitives/torch-calculate-electrostatic-potential" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-ctf-estimation", editable = "packages/algorithms/torch-ctf-estimation" },
     { name = "torch-fourier-shell-correlation", editable = "packages/primitives/torch-fourier-shell-correlation" },
     { name = "torch-fourier-shift", editable = "packages/primitives/torch-fourier-shift" },
@@ -6243,7 +6329,6 @@ examples = [
     { name = "torch-refine-tilt-axis-angle", editable = "packages/algorithms/torch-refine-tilt-axis-angle" },
     { name = "torch-scattering", editable = "packages/primitives/torch-scattering" },
     { name = "torch-structure-manipulation", editable = "packages/primitives/torch-structure-manipulation" },
-    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
     { name = "torch-tiltxcorr", editable = "packages/algorithms/torch-tiltxcorr" },
     { name = "tqdm" },
 ]
@@ -6414,8 +6499,8 @@ dependencies = [
     { name = "numpy" },
     { name = "scipy" },
     { name = "torch" },
+    { name = "torch-cryo-image-models" },
     { name = "torch-cubic-spline-grids" },
-    { name = "torch-tilt-series" },
 ]
 
 [package.dev-dependencies]
@@ -6439,8 +6524,8 @@ requires-dist = [
     { name = "numpy" },
     { name = "scipy" },
     { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
-    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
 ]
 
 [package.metadata.requires-dev]
@@ -6515,29 +6600,17 @@ test = [
 name = "torch-tilt-series"
 source = { editable = "packages/primitives/torch-tilt-series" }
 dependencies = [
-    { name = "einops" },
-    { name = "numpy" },
-    { name = "torch" },
-    { name = "torch-affine-utils" },
-    { name = "torch-cubic-spline-grids" },
-    { name = "torch-fourier-filter" },
-    { name = "torch-grid-utils" },
+    { name = "torch-cryo-image-models" },
 ]
 
 [package.optional-dependencies]
 io = [
-    { name = "alnfile" },
-    { name = "etomofiles" },
-    { name = "mrcfile" },
-    { name = "warpxmlfile" },
+    { name = "torch-cryo-image-models", extra = ["io"] },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "alnfile" },
-    { name = "etomofiles" },
     { name = "ipython" },
-    { name = "mrcfile" },
     { name = "mypy" },
     { name = "pdbpp" },
     { name = "pre-commit-uv" },
@@ -6545,39 +6618,22 @@ dev = [
     { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
-    { name = "warpxmlfile" },
 ]
 test = [
-    { name = "alnfile" },
-    { name = "etomofiles" },
-    { name = "mrcfile" },
     { name = "pytest" },
     { name = "pytest-cov" },
-    { name = "warpxmlfile" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "alnfile", marker = "extra == 'io'", editable = "packages/io/alnfile" },
-    { name = "einops" },
-    { name = "etomofiles", marker = "extra == 'io'", editable = "packages/io/etomofiles" },
-    { name = "mrcfile", marker = "extra == 'io'" },
-    { name = "numpy", specifier = ">=2.3" },
-    { name = "torch" },
-    { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
-    { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
-    { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
-    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
-    { name = "warpxmlfile", marker = "extra == 'io'" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-cryo-image-models", extras = ["io"], marker = "extra == 'io'", editable = "packages/primitives/torch-cryo-image-models" },
 ]
 provides-extras = ["io"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "alnfile", editable = "packages/io/alnfile" },
-    { name = "etomofiles", editable = "packages/io/etomofiles" },
     { name = "ipython" },
-    { name = "mrcfile" },
     { name = "mypy" },
     { name = "pdbpp" },
     { name = "pre-commit-uv" },
@@ -6585,15 +6641,10 @@ dev = [
     { name = "pytest-cov" },
     { name = "rich" },
     { name = "ruff" },
-    { name = "warpxmlfile" },
 ]
 test = [
-    { name = "alnfile", editable = "packages/io/alnfile" },
-    { name = "etomofiles", editable = "packages/io/etomofiles" },
-    { name = "mrcfile" },
     { name = "pytest" },
     { name = "pytest-cov" },
-    { name = "warpxmlfile" },
 ]
 
 [[package]]
@@ -6605,10 +6656,10 @@ dependencies = [
     { name = "scipy" },
     { name = "torch" },
     { name = "torch-affine-utils" },
+    { name = "torch-cryo-image-models" },
     { name = "torch-fourier-rescale" },
     { name = "torch-grid-utils" },
     { name = "torch-subpixel-crop" },
-    { name = "torch-tilt-series" },
     { name = "torch-transform-image" },
 ]
 
@@ -6636,10 +6687,10 @@ requires-dist = [
     { name = "scipy" },
     { name = "torch" },
     { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
     { name = "torch-subpixel-crop", editable = "packages/primitives/torch-subpixel-crop" },
-    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
     { name = "torch-transform-image", editable = "packages/primitives/torch-transform-image" },
 ]
 
@@ -6709,9 +6760,9 @@ name = "torch-tsa-fiducial-tracking"
 source = { editable = "packages/algorithms/torch-tsa-fiducial-tracking" }
 dependencies = [
     { name = "torch" },
+    { name = "torch-cryo-image-models" },
     { name = "torch-find-peaks" },
     { name = "torch-subpixel-crop" },
-    { name = "torch-tilt-series" },
     { name = "torch-tsa-fit-to-tracks" },
 ]
 
@@ -6733,9 +6784,9 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-find-peaks", editable = "packages/primitives/torch-find-peaks" },
     { name = "torch-subpixel-crop", editable = "packages/primitives/torch-subpixel-crop" },
-    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
     { name = "torch-tsa-fit-to-tracks", editable = "packages/algorithms/torch-tsa-fit-to-tracks" },
 ]
 
@@ -6759,7 +6810,7 @@ name = "torch-tsa-fit-to-tracks"
 source = { editable = "packages/algorithms/torch-tsa-fit-to-tracks" }
 dependencies = [
     { name = "torch" },
-    { name = "torch-tilt-series" },
+    { name = "torch-cryo-image-models" },
 ]
 
 [package.dev-dependencies]
@@ -6778,7 +6829,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "torch" },
-    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
 ]
 
 [package.metadata.requires-dev]
@@ -6801,11 +6852,11 @@ dependencies = [
     { name = "einops" },
     { name = "numpy" },
     { name = "torch" },
+    { name = "torch-cryo-image-models" },
     { name = "torch-cubic-spline-grids" },
     { name = "torch-estimate-tomogram-misalignment" },
     { name = "torch-fourier-filter" },
     { name = "torch-reconstruct-tomogram" },
-    { name = "torch-tilt-series" },
 ]
 
 [package.dev-dependencies]
@@ -6829,11 +6880,11 @@ requires-dist = [
     { name = "einops" },
     { name = "numpy", specifier = ">=2.3" },
     { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-cubic-spline-grids", editable = "packages/primitives/torch-cubic-spline-grids" },
     { name = "torch-estimate-tomogram-misalignment", editable = "packages/algorithms/torch-estimate-tomogram-misalignment" },
     { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
     { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
-    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
 ]
 
 [package.metadata.requires-dev]
@@ -6857,8 +6908,8 @@ name = "torch-tsa-projection-matching"
 source = { editable = "packages/algorithms/torch-tsa-projection-matching" }
 dependencies = [
     { name = "torch" },
+    { name = "torch-cryo-image-models" },
     { name = "torch-grid-utils" },
-    { name = "torch-tilt-series" },
 ]
 
 [package.dev-dependencies]
@@ -6879,8 +6930,8 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
-    { name = "torch-tilt-series", editable = "packages/primitives/torch-tilt-series" },
 ]
 
 [package.metadata.requires-dev]
@@ -7027,10 +7078,10 @@ name = "ttts-level-sample"
 source = { editable = "packages/algorithms/ttts-level-sample" }
 dependencies = [
     { name = "torch" },
+    { name = "torch-cryo-image-models", extra = ["io"] },
     { name = "torch-fourier-rescale" },
     { name = "torch-reconstruct-tomogram" },
     { name = "torch-segment-tomogram" },
-    { name = "torch-tilt-series", extra = ["io"] },
 ]
 
 [package.dev-dependencies]
@@ -7052,10 +7103,10 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "torch" },
+    { name = "torch-cryo-image-models", extras = ["io"], editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-fourier-rescale", editable = "packages/primitives/torch-fourier-rescale" },
     { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
     { name = "torch-segment-tomogram", editable = "packages/algorithms/torch-segment-tomogram" },
-    { name = "torch-tilt-series", extras = ["io"], editable = "packages/primitives/torch-tilt-series" },
 ]
 
 [package.metadata.requires-dev]
@@ -7072,6 +7123,64 @@ dev = [
 test = [
     { name = "pytest" },
     { name = "pytest-cov" },
+]
+
+[[package]]
+name = "ttts-pick-from-segmentation"
+source = { editable = "packages/algorithms/ttts-pick-from-segmentation" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "scipy" },
+    { name = "torch" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-find-peaks" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-segment-tomogram" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-segment-tomogram" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "scipy" },
+    { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-find-peaks", editable = "packages/primitives/torch-find-peaks" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-segment-tomogram", editable = "packages/algorithms/torch-segment-tomogram" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-segment-tomogram", editable = "packages/algorithms/torch-segment-tomogram" },
 ]
 
 [[package]]

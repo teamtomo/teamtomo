@@ -25,7 +25,7 @@ def _teamtomo_package_versions() -> dict[str, str]:
 
 @functools.cache
 def _source_checkout_commit() -> tuple[str, bool] | None:
-    """`(commit, dirty)` of the git checkout torch_tilt_series runs from.
+    """`(commit, dirty)` of the git checkout torch_cryo_image_models runs from.
 
     None when it is installed rather than run from a source checkout, i.e. when
     the package's pyproject.toml (two levels above this module, in a checkout)
@@ -68,7 +68,7 @@ def loader_provenance(loader: str, source: Path | str | None) -> dict[str, Any]:
     -------
     provenance : dict
         `loader`, `source` (absolute path, as a string), `packages` (version of
-        each installed teamtomo package) and, when torch-tilt-series runs from
+        each installed teamtomo package) and, when torch-cryo-image-models runs from
         a git checkout, `git_commit` and `git_dirty` (uncommitted changes to
         tracked files).
     """
