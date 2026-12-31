@@ -39,6 +39,16 @@ for (`PRETRAINED_SCHEDULE`). Step *k* uses network `iter<k>`:
 | 3, 4 | 10 Å | per-tilt translations |
 | 5-8 | 10 Å | 3x3 per-tilt movement grid |
 
+`SHORT_SCHEDULE` runs steps 1, 2, 3, 5 and 6 only. On one 41-tilt series
+(EMPIAR-10499 TS_01, M4 Pro, `chunk_size=8`) it took 255 s instead of 395 s, and
+the ribosome average from its alignment (455 ribosomes) matched the full
+schedule's: mean FSC with EMD-11650 over 16-8 Å of 0.228 against 0.230, paired
+difference -0.002 ± 0.003 (jackknife over ten groups of ribosomes; two runs of
+the full schedule differ by 0.000 ± 0.001). Along the full schedule the average
+scored 0.122 after step 2, 0.142 after step 4, 0.227 after step 5 and 0.229 after
+step 6: the first movement-grid step does most of the work, and steps 7 and 8
+change the alignment but not the average.
+
 ## Fidelity to MissAlignment
 
 The input to the networks matches upstream:

@@ -338,3 +338,8 @@ def test_minimize_with_full_sample_mask_matches_no_mask():
         minimize_learned_misalignment(
             ts, images, sample_mask=torch.zeros(4, 6, 6), **kwargs
         )
+
+
+def test_short_schedule_is_the_pretrained_one_without_steps_4_7_and_8():
+    assert [s.iteration for s in tmlm.SHORT_SCHEDULE] == [1, 2, 3, 5, 6]
+    assert set(tmlm.SHORT_SCHEDULE) <= set(tmlm.PRETRAINED_SCHEDULE)
