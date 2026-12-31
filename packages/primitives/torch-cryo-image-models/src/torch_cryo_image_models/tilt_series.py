@@ -1,7 +1,7 @@
 """Tilt series geometry and point projection for cryo-ET."""
 
 import copy
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
@@ -14,9 +14,11 @@ from torch_affine_utils import homogenise_coordinates
 from torch_affine_utils.transforms_3d import Rx, Ry, Rz, S, T
 from torch_ctf import CTF
 
-from torch_cryo_image_models.exposure import Exposure
-
-LocalShiftFn = Callable[[torch.Tensor], torch.Tensor]
+from torch_cryo_image_models.exposure import (
+    Exposure,
+    LocalShiftFn,
+    shifts_to_device,
+)
 
 
 def _writable(data):
@@ -26,7 +28,8 @@ def _writable(data):
 
 
 def _as_tensor(data, device: torch.device | str) -> torch.Tensor:
-    return torch.as_tensor(_writable(data), device=device).float()
+    # dtype and device in one call: MPS has no float64 to convert from
+    return torch.as_tensor(_writable(data), dtype=torch.float32, device=device)
 
 
 def _check_ctf(ctf: CTF, n_tilts: int) -> None:
@@ -152,9 +155,9 @@ class TiltSeries:
         return an additive correction of the same shape, in Angstroms.
     local_shifts_2d : Callable[[torch.Tensor], torch.Tensor] | None
         Optional per-tilt 2D correction. Called in `project_points` with the
-        projected points `(n_points, n_tilts, 2)` (yx), or
-        `(n_points, n_tilts, 4)` (zyxw) when `output_zyxw=True`, in
-        Angstroms, and must return an additive correction of the same shape.
+        projected points `(n_points, n_tilts, 2)` (yx) in Angstroms, and must
+        return an additive correction of the same shape. With
+        `output_zyxw=True` it is applied to the y and x columns only.
     image_path : Path | str | None
         Path to the MRC stack holding the raw tilt images. Only used by
         `load_tilt_series_images`; no image data is read on construction.
@@ -187,8 +190,8 @@ class TiltSeries:
         translation in `stage2tomo` changes it; see `ctf_from_exposures`.
     exposures : Sequence[torch_cryo_image_models.Exposure] | None
         The exposure of each tilt, in the order of `tilt_angles`, usually
-        without frames. Shared, not copied, by `copy`, and left where they are
-        by `to`. Default None.
+        without frames. Shared, not copied, by `copy`; `to` replaces them with
+        moved copies. Default None.
     device : torch.device | str
         Device on which the geometry tensors are stored. Default `"cpu"`.
     """
@@ -484,12 +487,18 @@ class TiltSeries:
         return (self.projection_matrices @ self.tomo2stage)[:, 1:3, 3]
 
     def to(self, device: torch.device | str) -> None:
-        """Move the geometry tensors of the tilt series to `device`, in place.
+        """Move the tilt series to `device`, in place.
 
         Moves `tilt_angles`, `tilt_axis_angle`, `sample_translations`,
-        `x_tilts`, `scales`, `stage2tomo` and `ctf`, and updates `self.device`.
-        `image_indices` stays on the CPU, and the `local_shifts`/
-        `local_shifts_2d` callables and the `exposures` are left untouched.
+        `x_tilts`, `scales`, `stage2tomo`, `ctf`, `local_shifts`,
+        `local_shifts_2d` and the `exposures` (with their frames, if loaded),
+        and updates `self.device`. `image_indices` stays on the CPU.
+
+        `local_shifts` and `local_shifts_2d` are replaced by the result of their
+        `to(device)`; a callable without a `to` method, such as a plain function,
+        is kept as it is. A `MovementGrid` returns a moved copy, so a series
+        sharing it (see `copy`) is unaffected, but a `torch.nn.Module` moves in
+        place, for every series that shares it.
 
         Parameters
         ----------
@@ -505,6 +514,10 @@ class TiltSeries:
         self.stage2tomo = self.stage2tomo.to(device)
         if self._ctf is not None:
             self._ctf = self._ctf.to(device)
+        self.local_shifts = shifts_to_device(self.local_shifts, device)
+        self.local_shifts_2d = shifts_to_device(self.local_shifts_2d, device)
+        if self.exposures is not None:
+            self.exposures = [exposure.to(device) for exposure in self.exposures]
 
     def tomo2stage_points(self, points_zyx: torch.Tensor) -> torch.Tensor:
         """Map tomogram-space points to (deformed) stage space, in Angstroms.
@@ -523,7 +536,7 @@ class TiltSeries:
         torch.Tensor
             `(n_points, 3)` zyx positions in stage space, in Angstroms.
         """
-        points_zyx = torch.as_tensor(_writable(points_zyx), device=self.device).float()
+        points_zyx = _as_tensor(points_zyx, self.device)
 
         # tomogram space -> stage space (identity by default: no-op)
         points_zyxw = homogenise_coordinates(points_zyx)  # (n_points, 4)
@@ -643,7 +656,7 @@ class TiltSeries:
           tilt-independent, applied once, before projection (e.g. for local
           specimen deformation/warping)
         - if `self.local_shifts_2d` is set, it is called with the projected
-          points (n_points, n_tilts, 2 or 4), in Angstroms, after
+          yx points (n_points, n_tilts, 2), in Angstroms, after
           projection: per-tilt, applied once per tilt (e.g. for per-tilt
           image alignment refinement)
         - output_zyxw, if True, skips dropping the z row: returns
@@ -684,5 +697,9 @@ class TiltSeries:
             projected, "nparticles ntilts c 1 -> nparticles ntilts c"
         )
         if self.local_shifts_2d is not None:
-            projected = projected + self.local_shifts_2d(projected)
+            yx = projected[..., 1:3] if output_zyxw else projected
+            shifts = self.local_shifts_2d(yx)
+            if output_zyxw:
+                shifts = F.pad(shifts, (1, 1), value=0.0)  # z and w stay put
+            projected = projected + shifts
         return projected  # (points, tilts, yx) or (points, tilts, zyxw)

@@ -1,5 +1,6 @@
 """An exposure: the dose-fractionated frames of one exposure and their metadata."""
 
+import copy
 from collections.abc import Callable
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -9,6 +10,15 @@ import torch
 from torch_ctf import CTF
 
 LocalShiftFn = Callable[[torch.Tensor], torch.Tensor]
+
+
+def shifts_to_device(
+    shifts: LocalShiftFn | None, device: torch.device | str
+) -> LocalShiftFn | None:
+    """`shifts.to(device)` for a shift model that has `to`, else `shifts` itself."""
+    if shifts is not None and hasattr(shifts, "to"):
+        return cast("LocalShiftFn", shifts.to(device))
+    return shifts
 
 
 @dataclass(kw_only=True)
@@ -55,7 +65,8 @@ class Exposure:
         Optional local motion on top of `frame_shifts`, as
         `TiltSeries.local_shifts_2d`: called in `frame_positions` with the
         aligned positions ``(n_points, t, 2)`` (``(y, x)``, Angstroms) and
-        returns an additive correction of the same shape. Default None.
+        returns an additive correction of the same shape. Moved by `to` if it
+        has a `to` method itself. Default None.
     """
 
     frames: torch.Tensor | None = None
@@ -143,6 +154,30 @@ class Exposure:
             return self.pre_exposure + float(self.dose_per_frame.sum())
         n_frames = cast("int", self.n_frames)  # resolved in __post_init__
         return self.pre_exposure + n_frames * self.dose_per_frame
+
+    def to(self, device: torch.device | str) -> "Exposure":
+        """A new Exposure with every tensor on the device.
+
+        Parameters
+        ----------
+        device : torch.device | str
+            Device to move `frames`, a per-frame `dose_per_frame`, `ctf`,
+            `frame_shifts` and `local_shifts_2d` to. A `local_shifts_2d` without
+            a `to` method is kept as it is.
+
+        Returns
+        -------
+        Exposure
+            A copy of this exposure on `device`; this one is unchanged, except
+            that a `torch.nn.Module` as `local_shifts_2d` moves in place.
+        """
+        moved = copy.copy(self)
+        for name in ("frames", "dose_per_frame", "ctf", "frame_shifts"):
+            value = getattr(self, name)
+            if isinstance(value, torch.Tensor | CTF):
+                setattr(moved, name, value.to(device))
+        moved.local_shifts_2d = shifts_to_device(self.local_shifts_2d, device)
+        return moved
 
     def frame_positions(self, points_yx: torch.Tensor) -> torch.Tensor:
         """Positions of points of the aligned exposure in every frame.

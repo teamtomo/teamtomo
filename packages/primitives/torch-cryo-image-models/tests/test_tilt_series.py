@@ -2,8 +2,26 @@ import numpy as np
 import pytest
 import torch
 from torch_affine_utils.transforms_3d import Rx, Rz, T
+from torch_ctf import CTF
 
-from torch_cryo_image_models import MovementGrid, TiltSeries
+from torch_cryo_image_models import Exposure, MovementGrid, TiltSeries
+
+needs_mps = pytest.mark.skipif(
+    not torch.backends.mps.is_available(), reason="needs an Apple GPU"
+)
+
+
+def make_ctf():
+    return CTF(
+        defocus_um=torch.tensor(3.0),
+        voltage_kev=torch.tensor(300.0),
+        spherical_aberration_mm=torch.tensor(2.7),
+        amplitude_contrast_fraction=torch.tensor(0.07),
+        phase_shift_degrees=torch.tensor(0.0),
+        astigmatism_um=torch.tensor(0.0),
+        astigmatism_angle_degrees=torch.tensor(0.0),
+    )
+
 
 DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
 
@@ -263,6 +281,16 @@ def test_project_points_local_shifts_2d_applied_per_tilt():
     assert torch.allclose(shifted, unshifted + shift, atol=1e-5)
 
 
+def test_project_points_output_zyxw_applies_the_2d_shifts_to_yx():
+    ts = make_tilt_series()
+    points = torch.tensor([[0.0, 7.0, -4.0], [50.0, 300.0, -200.0]])
+    unshifted = ts.project_points(points, output_zyxw=True)
+    ts.local_shifts_2d = MovementGrid(torch.randn(3, 2, 3, 3) * 20, (3000.0, 4000.0))
+    zyxw = ts.project_points(points, output_zyxw=True)
+    assert torch.allclose(zyxw[..., 1:3], ts.project_points(points), atol=1e-4)
+    assert torch.equal(zyxw[..., [0, 3]], unshifted[..., [0, 3]])
+
+
 def test_pixel_spacing_setter():
     ts = make_tilt_series()
     with pytest.raises(ValueError, match="pixel_spacing is not set"):
@@ -286,6 +314,59 @@ def test_device_move():
         "stage2tomo",
     ):
         assert getattr(ts, name).device.type == "meta", name
+
+
+def test_device_move_takes_the_shift_fields_and_exposures():
+    def field(base=None):
+        return MovementGrid(torch.randn(3, 2, 3, 3), (3000.0, 4000.0), base)
+
+    ts = make_tilt_series()
+    ts.local_shifts = torch.nn.Linear(3, 3)
+    ts.local_shifts_2d = field(base=field())
+    ts.exposures = [
+        Exposure(
+            pixel_spacing=1.0,
+            dose_per_frame=torch.ones(3),
+            ctf=make_ctf(),
+            frame_shifts=torch.zeros(3, 2),
+            local_shifts_2d=field(),
+        )
+        for _ in range(3)
+    ]
+    original = ts.copy()  # shares the 2D field and the exposures
+    ts.to("meta")
+    assert ts.local_shifts.weight.device.type == "meta"
+    assert ts.local_shifts_2d.nodes.device.type == "meta"
+    assert ts.local_shifts_2d.base.nodes.device.type == "meta"
+    for exposure in ts.exposures:
+        assert exposure.dose_per_frame.device.type == "meta"
+        assert exposure.ctf.defocus_um.device.type == "meta"
+        assert exposure.frame_shifts.device.type == "meta"
+        assert exposure.local_shifts_2d.nodes.device.type == "meta"
+    # moving one series leaves the other usable
+    assert original.local_shifts_2d.nodes.device.type == "cpu"
+    assert original.local_shifts_2d.base.nodes.device.type == "cpu"
+    assert original.exposures[0].ctf.defocus_um.device.type == "cpu"
+
+
+def test_device_move_leaves_plain_functions_as_they_are():
+    ts = make_tilt_series()
+    ts.local_shifts = ts.local_shifts_2d = shift = torch.zeros_like
+    ts.to("meta")
+    assert ts.local_shifts is shift and ts.local_shifts_2d is shift
+
+
+@needs_mps
+def test_float64_input_on_mps():
+    ts = TiltSeries(
+        tilt_angles=np.array([-30.0, 0.0, 30.0]),
+        tilt_axis_angle=np.array(85.0),
+        sample_translations=np.zeros((3, 2)),
+        device="mps",
+    )
+    ts.tomo2stage = torch.eye(4, dtype=torch.float64)
+    projected = ts.project_points(np.array([[10.0, 20.0, 30.0]]))
+    assert projected.device.type == "mps" and projected.dtype == torch.float32
 
 
 @pytest.mark.parametrize(
