@@ -14,7 +14,8 @@ import pytest
 import torch
 import torch_fourier_slice as tfs
 from torch_affine_utils.transforms_3d import Rz
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
+from torch_ctf import CTF
 
 import torch_reconstruct_tomogram as trt
 from torch_reconstruct_tomogram import reconstruct
@@ -63,6 +64,17 @@ CASES = {
     "no-edge-taper": {"sidelength": 16, "edge_taper": 0},
     "no-gridding-correction": {"sidelength": 16, "gridding_correction": False},
     "equal-tilts": {"sidelength": 16, "cos_tilt_weighting": False, "weight_floor": 1.0},
+    "ctf": {"sidelength": 16, "ctf_weighting": True},
+    "ctf-odd-stage2tomo": {
+        "sidelength": 15,
+        "stage2tomo_deg": 37.0,
+        "ctf_weighting": True,
+    },
+    "ctf-rescaled": {
+        "sidelength": 16,
+        "output_pixel_spacing": 13.0,
+        "ctf_weighting": True,
+    },
 }
 
 
@@ -87,6 +99,15 @@ def make_case(case: dict, device: str = "cpu", seed: int = 0):
         ),
         local_shifts=local,
         pixel_spacing=10.0,
+        ctf=CTF(  # only read with ctf_weighting
+            defocus_um=torch.linspace(2.0, 4.0, n_tilts),
+            astigmatism_um=0.3,
+            astigmatism_angle_degrees=25.0,
+            voltage_kev=300.0,
+            spherical_aberration_mm=2.7,
+            amplitude_contrast_fraction=0.07,
+            phase_shift_degrees=0.0,
+        ),
         device=device,
     )
     # not zero-mean: the edge taper fades to the mean, not to zero
@@ -110,6 +131,7 @@ def ground_truth_subvolume(case):
             gridding_correction=case.get("gridding_correction", True),
             cos_tilt_weighting=case.get("cos_tilt_weighting", True),
             weight_floor=case.get("weight_floor", 2.0),
+            ctf_weighting=case.get("ctf_weighting", False),
         )
 
 
@@ -138,6 +160,7 @@ def test_subvolume_matches_spec(case_name, device, tfs_backend):
             gridding_correction=case.get("gridding_correction", True),
             cos_tilt_weighting=case.get("cos_tilt_weighting", True),
             weight_floor=case.get("weight_floor", 2.0),
+            ctf_weighting=case.get("ctf_weighting", False),
             images=images,
             preprocess=False,
         )
@@ -169,6 +192,12 @@ TOMOGRAM_CASES = {
         "cos_tilt_weighting": False,
         "weight_floor": 1.0,
     },
+    "ctf-chunked": {
+        "volume_shape": (20, 48, 56),
+        "sidelength": 16,
+        "ctf_weighting": True,
+        "max_memory_gb": 5 * 16 * 48**2 * 25 / 1024**3,
+    },
     # a budget of ~5 patches of 16 + 2 * 4 voxels, so they are done in chunks
     "chunked": {
         "volume_shape": (20, 48, 56),
@@ -195,7 +224,9 @@ def test_tomogram_matches_spec(case_name, device):
 
 
 @pytest.mark.parametrize("tfs_backend", TFS_BACKENDS)
-@pytest.mark.parametrize("case_name", ["even", "odd", "rescaled"])
+@pytest.mark.parametrize(
+    "case_name", ["even", "odd", "rescaled", "ctf", "ctf-rescaled"]
+)
 def test_image_gradients_match_spec(case_name, tfs_backend):
     """d(loss)/d(images) agrees: the package is differentiable like the spec."""
     case = CASES[case_name]
@@ -215,6 +246,7 @@ def test_image_gradients_match_spec(case_name, tfs_backend):
                     gridding_correction=case.get("gridding_correction", True),
                     cos_tilt_weighting=case.get("cos_tilt_weighting", True),
                     weight_floor=case.get("weight_floor", 2.0),
+                    ctf_weighting=case.get("ctf_weighting", False),
                 )
         else:
             with tfs.use_backend(tfs_backend):
@@ -227,6 +259,7 @@ def test_image_gradients_match_spec(case_name, tfs_backend):
                     gridding_correction=case.get("gridding_correction", True),
                     cos_tilt_weighting=case.get("cos_tilt_weighting", True),
                     weight_floor=case.get("weight_floor", 2.0),
+                    ctf_weighting=case.get("ctf_weighting", False),
                     images=images,
                     preprocess=False,
                 )

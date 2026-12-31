@@ -3,7 +3,7 @@
 import time
 
 import torch
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 from torch_subtract_membranes_tilt_series.fit import (
     apply_transfer,

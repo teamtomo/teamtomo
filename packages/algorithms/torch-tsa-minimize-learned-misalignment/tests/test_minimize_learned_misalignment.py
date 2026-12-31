@@ -2,8 +2,8 @@ import dataclasses
 
 import pytest
 import torch
+from torch_cryo_image_models import TiltSeries
 from torch_estimate_tomogram_misalignment import MisalignmentScorer
-from torch_tilt_series import TiltSeries
 
 import torch_tsa_minimize_learned_misalignment as tmlm
 import torch_tsa_minimize_learned_misalignment.minimize as minimize_module

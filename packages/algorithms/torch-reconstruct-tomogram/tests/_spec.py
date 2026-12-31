@@ -11,10 +11,10 @@ Takes already-loaded, already-preprocessed images.
 
 import einops
 import torch
+from torch_cryo_image_models import TiltSeries, calculate_ctf_at_points
 from torch_fourier_rescale import fourier_rescale_rfft_2d
 from torch_fourier_slice import gridding_correction as _gridding_correction
 from torch_fourier_slice import insert_central_slices_rfft_3d_multichannel
-from torch_tilt_series import TiltSeries
 
 from torch_reconstruct_tomogram.projection import _extract_particle_tilt_series
 from torch_reconstruct_tomogram.reconstruct import (
@@ -52,6 +52,7 @@ def reconstruct_subvolume(
     gridding_correction: bool = True,
     cos_tilt_weighting: bool = True,
     weight_floor: float = 2.0,
+    ctf_weighting: bool = False,
 ) -> torch.Tensor:
     """Subvolume(s) from already-loaded (and preprocessed) images."""
     spacing = tilt_series.pixel_spacing
@@ -65,6 +66,7 @@ def reconstruct_subvolume(
         gridding_correction,
         cos_tilt_weighting,
         weight_floor,
+        ctf_weighting,
     )
 
 
@@ -77,6 +79,7 @@ def _reconstruct_subvolume(
     gridding_correction: bool = True,
     cos_tilt_weighting: bool = True,
     weight_floor: float = 2.0,
+    ctf_weighting: bool = False,
 ) -> torch.Tensor:
     """Subvolume(s) from images whose borders are already tapered."""
     device = images.device
@@ -138,7 +141,27 @@ def _reconstruct_subvolume(
     # one weight volume per position, clamped so that frequencies sampled by
     # fewer than `weight_floor` tilts are not amplified into noise. Out of
     # place: the Mojo insertion's outputs may not be modified in place
-    patches_rfft = patches_rfft / weights.clamp(min=weight_floor)
+    if not ctf_weighting:
+        patches_rfft = patches_rfft / weights.clamp(min=weight_floor)
+    else:
+        # the |CTF|-weighted average of the phase-flipped tilts, with the same
+        # damping of the frequencies sampled by fewer than `weight_floor` tilts
+        ctfs = calculate_ctf_at_points(
+            tilt_series,
+            points_zyx,
+            image_shape=(sidelength_padded_output, sidelength_padded_output),
+            pixel_spacing=output_pixel_spacing,
+        ).transpose(0, 1)
+        patches_rfft, ctf_weights = insert_central_slices_rfft_3d_multichannel(
+            image_rfft=particle_tilt_series_rfft * ctfs,
+            weights=ctfs.abs(),
+            volume_shape=(sidelength_padded_output,) * 3,
+            rotation_matrices=rotation_matrices,
+            fftfreq_max=0.5,
+            interpolation=_INTERPOLATION,
+        )
+        average = patches_rfft / ctf_weights.clamp(min=1e-6)
+        patches_rfft = average * weights.clamp(max=weight_floor) / weight_floor
 
     patches = torch.fft.irfftn(
         patches_rfft,
@@ -176,6 +199,7 @@ def reconstruct_tomogram(
     gridding_correction: bool = True,
     cos_tilt_weighting: bool = True,
     weight_floor: float = 2.0,
+    ctf_weighting: bool = False,
 ) -> torch.Tensor:
     """Tomogram from already-loaded (and preprocessed) images.
 
@@ -235,6 +259,7 @@ def reconstruct_tomogram(
             gridding_correction=gridding_correction,
             cos_tilt_weighting=cos_tilt_weighting,
             weight_floor=weight_floor,
+            ctf_weighting=ctf_weighting,
         )
         patches = patches * window_3d
         for patch, (cz, cy, cx) in zip(

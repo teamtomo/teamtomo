@@ -178,6 +178,24 @@ def ezm_2d(in_channels: int = 16) -> EzmUNet:
     )
 
 
+def ezm_2d_centre() -> EzmUNet:
+    """Build an (untrained) ``ezm-2d-centre`` network.
+
+    A smaller ``ezm-2d``: five Z slabs in as channels (the slab being searched
+    and two neighbours on either side), levels of 32 ... 512 filters with two
+    convolutions each, and one map out that peaks at the centre of each
+    complex. Not an Ais architecture; its weights are a torch state dict.
+    """
+    return EzmUNet(
+        ndim=2,
+        in_channels=5,
+        filters=(32, 64, 128, 256, 512),
+        encoder_convs=2,
+        decoder_convs=2,
+        pools=[((2, 2), "valid")] * 4,
+    )
+
+
 _SKIPPED = {"InputLayer", "Dropout", "Concatenate"}
 
 

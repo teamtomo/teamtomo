@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import torch
 import torch.nn.functional as F
-from torch_tilt_series.utils import subtract_plane
+from torch_cryo_image_models.utils import subtract_plane
 
 # mirror padding and soft-edge width (px)
 _EDGE = 128

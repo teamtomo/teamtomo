@@ -16,7 +16,7 @@ back to the alignment parameters.
 ```python
 import mrcfile
 import torch
-from torch_tilt_series import from_aretomo_output
+from torch_cryo_image_models import from_aretomo_output
 from torch_tsa_minimize_learned_misalignment import minimize_learned_misalignment
 
 tilt_series = from_aretomo_output("TS_01.aln", pixel_spacing=10.0)

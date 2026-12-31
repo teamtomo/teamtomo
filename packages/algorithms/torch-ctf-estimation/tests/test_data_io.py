@@ -4,10 +4,12 @@ import json
 
 import pytest
 import torch
+from torch_ctf import CTF
 from torch_cubic_spline_grids import CubicCatmullRomGrid3d
 
 from torch_ctf_estimation.models import (
     CTFResultsOutput,
+    Defocus1DResults,
     Defocus2DResults,
     LinearDefocusModel,
     QuadraticPhaseShiftModel,
@@ -122,3 +124,29 @@ def test_write_results_json_and_read_results_json(tmp_path, envelope_B):
     loaded = read_results_json(path)
     assert isinstance(loaded, CTFResultsOutput)
     assert loaded == results_to_output_model(result2d)
+
+
+def test_defocus_1d_results_serialize_ctf_model():
+    """The `torch_ctf.CTF` of the 1D results serializes to plain values."""
+    result1d = Defocus1DResults(
+        frequencies_1d=torch.zeros(2),
+        ctf_model=CTF(
+            defocus_um=torch.tensor(2.0),
+            voltage_kev=torch.tensor(300.0),
+            spherical_aberration_mm=torch.tensor(2.5),
+            amplitude_contrast_fraction=torch.tensor(0.25),
+            phase_shift_degrees=torch.tensor([0.0, 90.0]),
+        ),
+    )
+    expected = {
+        "defocus_um": 2.0,
+        "voltage_kev": 300.0,
+        "spherical_aberration_mm": 2.5,
+        "amplitude_contrast_fraction": 0.25,
+        "phase_shift_degrees": [0.0, 90.0],
+        "envelope_B": None,
+        "astigmatism_um": 0.0,
+        "astigmatism_angle_degrees": 0.0,
+    }
+    assert result1d.model_dump()["ctf_model"] == expected
+    assert json.loads(result1d.model_dump_json())["ctf_model"] == expected

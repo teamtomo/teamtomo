@@ -9,7 +9,7 @@ microscope-space height (which sets its defocus), so projection and CTF agree.
 import torch
 from torch_affine_utils.transforms_3d import Rx, Ry, Rz, T
 
-from torch_tilt_series import TiltSeries
+from torch_cryo_image_models import TiltSeries
 
 torch.manual_seed(0)
 N_TILTS = 9

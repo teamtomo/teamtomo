@@ -26,7 +26,7 @@ from torch_tsa_minimize_learned_misalignment._objective import ScoringProblem, _
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from torch_tilt_series import TiltSeries
+    from torch_cryo_image_models import TiltSeries
 
 MAX_RETRIES = 3
 
