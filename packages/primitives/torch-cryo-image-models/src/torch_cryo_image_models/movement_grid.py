@@ -7,6 +7,8 @@ import functools
 import torch
 from torch_cubic_spline_grids import CubicBSplineGrid1d
 
+from torch_cryo_image_models.exposure import shifts_to_device
+
 
 @functools.cache
 def _cardinal_grids(n: int) -> tuple[CubicBSplineGrid1d, ...]:
@@ -63,6 +65,22 @@ class MovementGrid:
         self.nodes = nodes
         self.image_shape = tuple(float(s) for s in image_shape)
         self.base = base
+
+    def to(self, device: torch.device | str) -> MovementGrid:
+        """A new MovementGrid on the device; this one is unchanged.
+
+        Parameters
+        ----------
+        device: torch.device | str
+            Device to move the nodes, and `base` if it has a ``to`` method, to.
+
+        Returns
+        -------
+        MovementGrid
+            A grid with the same movement, on ``device``.
+        """
+        base = shifts_to_device(self.base, device)
+        return MovementGrid(self.nodes.to(device), self.image_shape, base)
 
     def __call__(self, projected_yx: torch.Tensor) -> torch.Tensor:
         """Shifts in Å at `(n_points, n_tilts, 2)` yx positions from the centre."""

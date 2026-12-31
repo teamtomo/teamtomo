@@ -14,8 +14,9 @@ import numpy as np
 import torch
 from torch_affine_utils.transforms_3d import Rx, Ry
 from torch_ctf import CTF
-from torch_cubic_spline_grids import CubicBSplineGrid2d, CubicBSplineGrid3d
+from torch_cubic_spline_grids import CubicBSplineGrid3d
 
+from torch_cryo_image_models.movement_grid import MovementGrid
 from torch_cryo_image_models.provenance import loader_provenance
 from torch_cryo_image_models.tilt_series import LocalShiftFn, TiltSeries, _writable
 
@@ -201,7 +202,7 @@ def from_etomo_directory(
     xaxistilt = df["xaxistilt"].iloc[0] or 0.0
     x_tilts = np.nan_to_num(df["xtilt"].to_numpy(), nan=0.0) - xaxistilt
     mean_x_tilt = float(x_tilts.mean())
-    tomo2stage = Rx(torch.tensor(mean_x_tilt))
+    tomo2stage = Rx(torch.tensor(mean_x_tilt, dtype=torch.float32))
 
     # Resolve the raw tilt stack path and the tilt selection/order.
     tilt_stack_name = df["image_path"][0].split("[")[0]
@@ -251,13 +252,13 @@ def from_warp_xml(
 
     Warp's per-tilt local deformation grids (`GridMovementX/Y`, cubic
     B-splines through the node values) are applied by default: each tilt
-    becomes a `CubicBSplineGrid2d` passing through its nodes, evaluated at the
-    projected position and subtracted, as Warp does. The position is
-    normalised by `ImageDimensionsAngstrom`, or, when the XML has none, by the
-    image size in pixels from the header of `image_path` times
-    `pixel_spacing`. Points whose projected position (before the shift) lies
-    inside the image match Warp. Outside it the position is clamped to the
-    image edge, whereas Warp extrapolates the spline's edge cell, and the
+    becomes one lattice of a `MovementGrid`, evaluated at the projected position
+    and subtracted, as Warp does. The position is normalised by
+    `ImageDimensionsAngstrom`, or, when the XML has none, by the image size in
+    pixels from the header of `image_path` times `pixel_spacing`. Points
+    whose projected position (before the shift) lies inside the image
+    match Warp. Outside it the position is clamped to the image edge, whereas
+    Warp extrapolates the spline's edge cell, and the
     difference grows with the distance from the edge: on a 31-tilt series
     with 4x4 grids, up to 14 Angstroms within 100 Angstroms of the edge and
     about 70 Angstroms at 800 Angstroms. Set `apply_local_shifts=False`
@@ -313,15 +314,12 @@ def from_warp_xml(
         grid_x, grid_y = xml.grids.get("GridMovementX"), xml.grids.get("GridMovementY")
         if grid_x is not None and grid_y is not None:
             if np.any(grid_x.values) or np.any(grid_y.values):
-                local_shifts_2d = _warp_local_shifts_2d(
-                    grid_x.values,
-                    grid_y.values,
-                    idx_valid,
-                    _warp_image_dimensions_angstrom(
-                        xml, xml_path, image_path, pixel_spacing
-                    ),
-                    device,
+                width, height = _warp_image_dimensions_angstrom(
+                    xml, xml_path, image_path, pixel_spacing
                 )
+                local_shifts_2d = _movement_grid_from_node_values(
+                    grid_x.values, grid_y.values, idx_valid, (height, width)
+                ).to(device)
 
     has_ctf = xml.ctf is not None and (
         "Defocus" in xml.ctf or xml.grids.get("GridCTF") is not None
@@ -351,7 +349,11 @@ def from_warp_xml(
         tilt_angles = -tilt_angles
         level_x, level_y = -level_x, -level_y
         z_flip = torch.eye(4)
-    tomo2stage = Ry(torch.tensor(level_y)) @ Rx(torch.tensor(-level_x)) @ z_flip
+    tomo2stage = (
+        Ry(torch.tensor(level_y, dtype=torch.float32))
+        @ Rx(torch.tensor(-level_x, dtype=torch.float32))
+        @ z_flip
+    )
     return TiltSeries(
         tilt_angles=tilt_angles[idx_valid],
         tilt_axis_angle=tilt_axis_angle[idx_valid],
@@ -446,44 +448,25 @@ def _warp_image_dimensions_angstrom(
     return width_px * pixel_spacing, height_px * pixel_spacing
 
 
-def _warp_local_shifts_2d(
+def _movement_grid_from_node_values(
     grid_x: np.ndarray,
     grid_y: np.ndarray,
     tilt_indices: np.ndarray,
-    image_dimensions_angstrom: tuple[float, float],
-    device: torch.device | str,
-) -> LocalShiftFn:
-    """Warp `GridMovementX/Y` node values -> a `local_shifts_2d` callable.
+    image_shape: tuple[float, float],
+) -> MovementGrid:
+    """Per-tilt cubic B-spline shift field through node values, on the CPU.
 
-    `grid_x`/`grid_y` are `(n_tilts_in_file, h, w)` node values in Angstroms,
-    one lattice per tilt over the image (x along `w`, y along `h`); Warp
-    evaluates them as interpolating cubic B-splines at the projected position
-    and subtracts the result. `tilt_indices` selects and orders the tilts kept
-    in the `TiltSeries`. A grid of ones (`1x1`) is a constant per tilt.
+    `grid_x`/`grid_y` are the `(n_tilts_in_file, gh, gw)` x and y movements in
+    Angstroms at the nodes, one lattice per tilt over an image of `image_shape`
+    `(h, w)` Angstroms. `tilt_indices` selects and orders the tilts kept in the
+    `TiltSeries`.
     """
-    width, height = image_dimensions_angstrom
-    grids = []
-    for t in tilt_indices:
-        nodes = torch.as_tensor(np.stack([grid_x[t], grid_y[t]]), dtype=torch.float32)
-        if nodes.shape[-2:] == (1, 1):  # a constant: no spline needed
-            nodes = nodes.expand(2, 2, 2)
-        grid = CubicBSplineGrid2d.from_interpolants_at_control_points(nodes).to(device)
-        grid.requires_grad_(False)  # loaded data; call .requires_grad_(True) to refine
-        grids.append(grid)
-
-    def local_shifts_2d(projected_yx: torch.Tensor) -> torch.Tensor:
-        # projected_yx: (n_points, n_tilts, 2) in Angstroms relative to the image centre
-        u = ((projected_yx[..., 1] + width / 2) / width).clamp(0, 1)  # x -> [0, 1]
-        v = ((projected_yx[..., 0] + height / 2) / height).clamp(0, 1)  # y -> [0, 1]
-        shifts = torch.empty_like(projected_yx)
-        for t, grid in enumerate(grids):
-            movement_xy = grid(torch.stack([v[:, t], u[:, t]], dim=-1))  # (n_points, 2)
-            shifts[:, t, 0] = -movement_xy[:, 1]
-            shifts[:, t, 1] = -movement_xy[:, 0]
-        return shifts
-
-    local_shifts_2d.grids = grids  # type: ignore[attr-defined]  # one CubicBSplineGrid2d per tilt
-    return local_shifts_2d
+    nodes = np.stack([grid_x[tilt_indices], grid_y[tilt_indices]], axis=1)
+    nodes = torch.as_tensor(nodes, dtype=torch.float32)  # (t, 2, gh, gw)
+    # torch-cubic-spline-grids needs >= 2 nodes per axis: repeat singleton axes
+    gh, gw = nodes.shape[-2:]
+    nodes = nodes.expand(-1, -1, max(gh, 2), max(gw, 2)).clone()
+    return MovementGrid(nodes, image_shape)
 
 
 def load_tilt_series_images(
@@ -534,4 +517,4 @@ def load_tilt_series_images(
 
     if device is None:
         device = tilt_series.device
-    return torch.as_tensor(_writable(images), device=device).float()
+    return torch.as_tensor(_writable(images), dtype=torch.float32, device=device)

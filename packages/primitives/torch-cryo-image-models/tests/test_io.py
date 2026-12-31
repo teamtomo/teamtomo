@@ -353,6 +353,29 @@ def test_from_warp_xml_non_square_grid_orientation(tmp_path):
     assert torch.allclose(shifts, expected, atol=1e-3)
 
 
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs an Apple GPU")
+def test_from_warp_xml_projects_the_same_on_mps(tmp_path):
+    pytest.importorskip("warpxmlfile")
+    path = tmp_path / "TS_1.xml"
+    path.write_text(
+        _warp_xml(
+            level_x="2",
+            grid_size=(3, 2),
+            grid_values=lambda x, y, z: (10 * y + x + z, x - 10 * y),
+            ctf=WARP_CTF,
+        )
+    )
+    points = torch.tensor([[0.0, 0.0, 0.0], [100.0, 700.0, -1200.0]])
+    expected = from_warp_xml(path).project_points(points)
+    loaded = from_warp_xml(path, device="mps")
+    moved = from_warp_xml(path)
+    moved.to("mps")
+    for tilt_series in (loaded, moved):
+        projected = tilt_series.project_points(points)
+        assert projected.device.type == "mps"
+        assert torch.allclose(projected.cpu(), expected, atol=1e-2)
+
+
 def test_from_warp_xml_loads_ctf_grids(tmp_path):
     pytest.importorskip("warpxmlfile")
     path = tmp_path / "TS_1.xml"
