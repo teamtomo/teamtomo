@@ -15,8 +15,9 @@ except PackageNotFoundError:
 __author__ = "Alister Burt"
 __email__ = "alisterburt@gmail.com"
 
+from torch_cryo_image_models import MovementGrid
+
 from torch_tsa_minimize_learned_misalignment._geometry import (
-    MovementGrid,
     alignment_error,
     patch_positions,
     patch_sample_fractions,

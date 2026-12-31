@@ -15,12 +15,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import torch
+from torch_cryo_image_models import MovementGrid
+from torch_cryo_image_models.movement_grid import cardinal_basis
 
-from torch_tsa_minimize_learned_misalignment._geometry import (
-    MovementGrid,
-    _cardinal_basis,
-    recentre,
-)
+from torch_tsa_minimize_learned_misalignment._geometry import recentre
 from torch_tsa_minimize_learned_misalignment._objective import ScoringProblem, _evaluate
 
 if TYPE_CHECKING:
@@ -252,8 +250,8 @@ def resample_movement_nodes(
     if tuple(nodes.shape[-2:]) == tuple(shape):
         return nodes.detach().clone()
     gh, gw = nodes.shape[-2:]
-    by = _cardinal_basis(torch.linspace(0, 1, shape[0]), gh)  # (h', gh)
-    bx = _cardinal_basis(torch.linspace(0, 1, shape[1]), gw)  # (w', gw)
+    by = cardinal_basis(torch.linspace(0, 1, shape[0]), gh)  # (h', gh)
+    bx = cardinal_basis(torch.linspace(0, 1, shape[1]), gw)  # (w', gw)
     return torch.einsum("ai,bj,tcij->tcab", by, bx, nodes.detach())
 
 

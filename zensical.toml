@@ -206,6 +206,10 @@ nav = [
       { "Overview" = "algorithms/ttts-particle-averaging/index.md" },
       { "API reference" = "algorithms/ttts-particle-averaging/api.md" },
     ] },
+    { "ttts-reference-based-tilt-series-alignment" = [
+      { "Overview" = "algorithms/ttts-reference-based-tilt-series-alignment/index.md" },
+      { "API reference" = "algorithms/ttts-reference-based-tilt-series-alignment/api.md" },
+    ] },
     { "ttts-template-matching" = [
       { "Overview" = "algorithms/ttts-template-matching/index.md" },
       { "API reference" = "algorithms/ttts-template-matching/api.md" },

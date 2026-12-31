@@ -132,6 +132,7 @@ package loads and preprocesses the raw tilt images it describes:
 * `extract_particle_images()`: particles cut out of every tilt image, with the
   transfer function of each: the CTF at the particle's own height, dose and
   whitening. `whiten_tilt_images()` whitens the images for it
+* `MovementGrid`: a smooth 2D movement of every tilt image, to use as `local_shifts_2d`
 
 All 3D/2D positions are in `zyx`/`yx` coordinates, in Angstroms, relative to the
 tomogram/detector center. Translations are stored in Angstroms as `(y, x)`.
