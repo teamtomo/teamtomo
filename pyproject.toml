@@ -113,6 +113,7 @@ torch-tsa-fiducial-tracking = { workspace = true }
 torch-tsa-projection-matching = { workspace = true }
 eerfile = { workspace = true }
 emfile = { workspace = true }
+mrcio = { workspace = true }
 dynamotable = { workspace = true }
 mmdf = { workspace = true }
 etomofiles = { workspace = true }

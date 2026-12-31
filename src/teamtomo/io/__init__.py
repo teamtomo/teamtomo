@@ -42,6 +42,11 @@ except ImportError:
     mmdf = None  # type: ignore[assignment]
 
 try:
+    import mrcio
+except ImportError:
+    mrcio = None  # type: ignore[assignment]
+
+try:
     import starfile
 except ImportError:
     starfile = None  # type: ignore[assignment]
@@ -55,5 +60,6 @@ __all__ = [
     "imodmodel",
     "mdocfile",
     "mmdf",
+    "mrcio",
     "starfile",
 ]
