@@ -75,9 +75,9 @@ for _ in eerfile.render_groups("movie.eer", 20, out=images):
 groups = eerfile.render_frame_groups("movie.eer", [[0, 1, 2], [3, 4], [7]])
 ```
 
-Each kernel launch decodes `batch_size` groups at once into a new tensor, and
-the iterator yields views of it. A group you keep stays valid after later
-launches (no buffer is reused), and a launch's memory is freed once you hold
+Each kernel launch decodes `batch_size` groups at once into a tensor, and the
+iterator yields views of it. A group you keep stays valid after later launches.
+On the CPU, a launch's memory is used again by later ones, once you hold
 none of its groups. The iterator has a `len()` and the `shape` of the whole
 stack.
 
@@ -95,7 +95,7 @@ twice the memory, and copies them.
 | `super_resolution` | `1` | `1`, `2`, `4` (each axis capped at the file's sub-pixel resolution, as in tifffile) |
 | `start`, `stop` | all | range of EER frames |
 | `drop_incomplete` | `True` | drop a last, short group |
-| `batch_size` | `8` | groups decoded per launch; `None` for all at once (see [Batch size](#batch-size)) |
+| `batch_size` | `"auto"` | groups decoded per launch: 8 on a GPU, 2 to 8 on the CPU; `None` for all at once (see [Batch size](#batch-size)) |
 | `dtype` | `float32` | `float32`, `float16`, `int32`, `int16`, `uint16`, `uint8` or any other torch dtype; integer outputs wrap on overflow, as numpy does; `float16` rounds above 2048 counts |
 | `device` | `"cpu"` | output device; on a GPU the frames are decoded there |
 | `backend` | `None` | `"auto"`, `"mojo"` or `"reference"` (see below), fixed when you call `render_groups` |
@@ -219,6 +219,22 @@ mapping it, after walking the IFD chain on disk.
 
 ### Batch size
 
+By default a launch on a GPU renders 8 groups, and one on the CPU about 32 frames, but
+at least 2 groups and at most 8. On the CPU, a loop that keeps no group needs the memory
+of two launches, which they use in turn: setting up new memory takes longer than decoding
+into it, so small launches are faster. Milliseconds for the whole movie in the page
+cache, float32, 24 threads of a 48-core Linux machine that was in use, medians, by
+`batch_size` (groups of 20 frames, for which the default is 2):
+
+| movie | factor | 1 | 2 \* | 4 | 8 | 8, new memory for each launch |
+|---|---|---:|---:|---:|---:|---:|
+| 371 frames, 145 MB | 1x | 176 | 182 | 219 | 267 | 301 |
+| 371 frames, 145 MB | 2x | 261 | 310 | 444 | 672 | 740 |
+| 819 frames, 177 MB | 1x | 256 | 245 | 328 | 380 | 609 |
+
+The rest of this section was measured on an M4 Pro before memory was used again, when
+the default was 8 everywhere.
+
 The same movie streamed in groups of 9 frames (41 groups, float32, 67 MB a
 group at 1x), each group dropped once the loop has it. Best of 10 warm runs
 (5 at 4x). Peak memory is above what the process held before the first run.
@@ -256,7 +272,7 @@ again); its GPU memory is from a later run.
   and macOS does that more slowly for some sizes (`batch_size` 3 to 8 at 1x).
 - On an Apple GPU at 1x, larger batches are up to 1.4x faster (fewer launches
   and uploads). At 4x the work per group hides that, and they gain under 10%.
-- The default, 8, holds 0.5 GB per launch at 1x (about 1 GB at the peak) and
+- A batch of 8 holds 0.5 GB per launch at 1x (about 1 GB at the peak) and
   gets most of the GPU's gain from batching. At 4x a launch of 8 is 8.6 GB:
   pass `batch_size=1` there to keep memory to about two groups.
 
@@ -297,11 +313,14 @@ The metadata XML is parsed by tifffile's `eer_xml_metadata`.
 
 **I/O.** There is one way to read, tuned for a movie that is read once. When a
 call uses every frame, the whole file is read into memory in parallel 8 MB
-chunks and its TIFF structure is parsed from there. Walking the IFD chain on
+chunks and its TIFF structure is parsed from there. `render_groups` doesn't wait for all
+of it: it walks the IFD chain on disk meanwhile, and each launch waits for the chunks
+with its own frames. Walking the IFD chain on
 disk instead takes one small read per frame, each waiting for the last: 16 to 46
 ms on a cold file, against about 1 ms in memory. For some of the frames
 (`start`, `stop`, `read_frames`, `render_frame_groups`), and for files over 1 GiB,
-the chain is walked on disk and each launch reads the span of its frames. The
+the chain is walked on disk and the span of a launch's frames is read, for
+`render_groups` while the launch before it is rendered. The
 compressed bytes are held until the last launch. The file is read whole only
 if the Mojo CPU kernels load, and is dropped as soon as its frames turn out to
 need the reference decoder (several strips per frame), which reads the file

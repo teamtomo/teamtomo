@@ -18,8 +18,12 @@ import mmap
 import os
 import struct
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from ._io import Span
 
 EER_COMPRESSIONS = (65000, 65001, 65002)
 
@@ -66,8 +70,8 @@ class EERLayout:
     single_strip: bool
     orientation: int = 1  # of the first frame, as in `EERHeader`
     metadata_xml: list[bytes] = field(default_factory=list)
-    # the file's bytes (and padding), if it was read whole (`_io.load_layout`)
-    data: np.ndarray | None = field(default=None, repr=False)
+    # the file's bytes, if it is read whole (`_io.load_layout`)
+    data: Span | None = field(default=None, repr=False)
 
     @property
     def n_frames(self) -> int:
@@ -171,7 +175,7 @@ def read_layout(path: str | os.PathLike, data: np.ndarray | None = None) -> EERL
     """Parse the IFD chain of an EER file into an `EERLayout`.
 
     ``data`` is the whole file, if it is in memory already, followed by the
-    padding of ``_io``; it is kept in the layout.
+    padding of ``_io``.
     """
     path = os.fspath(path)
     if data is not None:
@@ -180,9 +184,7 @@ def read_layout(path: str | os.PathLike, data: np.ndarray | None = None) -> EERL
         size = len(data) - PAD
         if size < 16:
             raise EERFormatError(f"{path} is too small to be a TIFF file")
-        layout = _read_layout(path, size, _Reader(memoryview(data)[:size]))
-        layout.data = data
-        return layout
+        return _read_layout(path, size, _Reader(memoryview(data)[:size]))
     with open(path, "rb") as fh:
         size = os.fstat(fh.fileno()).st_size
         if size < 16:
