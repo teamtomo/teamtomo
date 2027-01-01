@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
+#
+#   rattler-build build --recipe packages/mojo/mmdf/conda.recipe \
+#     -c https://conda.modular.com/max -c conda-forge
+schema_version: 1
+
+context:
+  version: "0.1.0"
+
+package:
+  name: mmdf
+  version: ${{ version }}
+
+source:
+  - path: ../src
+    target_directory: src
+  - path: ../tests
+    target_directory: tests
+  - path: ../examples
+    target_directory: examples
+  - path: ../LICENSE
+  - path: ../README.md
+
+build:
+  number: 0
+  # source, not .mojoc: a precompiled module only loads in the compiler build
+  # that made it, and needs one package per platform
+  noarch: generic
+  script:
+    - mkdir -p $PREFIX/lib/mojo
+    - cp -R src/mmdf $PREFIX/lib/mojo/
+
+requirements:
+  run:
+    # Mojo source can break between minor versions. 1.4 nightlies sort below
+    # 1.4, hence the .dev0
+    - mojo >=1.3.0,<1.4.0.dev0
+    # the `max` Mojo package: parallelize
+    - max-core
+
+tests:
+  - package_contents:
+      strict: true
+      files:
+        - lib/mojo/mmdf/__init__.mojo
+        - lib/mojo/mmdf/assembly.mojo
+        - lib/mojo/mmdf/atoms.mojo
+        - lib/mojo/mmdf/cif.mojo
+        - lib/mojo/mmdf/elements.mojo
+        - lib/mojo/mmdf/files.mojo
+        - lib/mojo/mmdf/names.mojo
+        - lib/mojo/mmdf/parts.mojo
+        - lib/mojo/mmdf/pdb.mojo
+        - lib/mojo/mmdf/structure.mojo
+        - lib/mojo/mmdf/tokens.mojo
+        - lib/mojo/mmdf/writer.mojo
+  - files:
+      source:
+        - tests/
+        - examples/
+    script:
+      - mojo run tests/test_structures.mojo
+      - mojo run examples/center_of_mass.mojo
+
+about:
+  homepage: https://github.com/teamtomo/teamtomo
+  repository: https://github.com/teamtomo/teamtomo
+  license: BSD-3-Clause
+  license_file: LICENSE
+  summary: Read and write macromolecular structures (mmCIF, PDB) as columns.
