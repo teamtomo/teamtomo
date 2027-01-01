@@ -68,7 +68,7 @@ struct TIFFFile(Copyable, Movable, Writable):
         try:
             with open(path, "r") as file:
                 var size = Int(file.seek(0, SEEK_END))
-                var found = read_structure(_descriptor(file), size)
+                var found = read_structure(descriptor(file), size)
                 self.header = found[0].copy()
                 self._table = found[1].copy()
         except error:
@@ -157,7 +157,7 @@ struct TIFFFile(Copyable, Movable, Writable):
             var results = List[Int](length=n_chunks, fill=-1)
             var damaged = results.unsafe_ptr()
             with open(self.path, "r") as file:
-                var fd = _descriptor(file)
+                var fd = descriptor(file)
 
                 def read_chunk(
                     i: Int,
@@ -210,6 +210,6 @@ struct TIFFFile(Copyable, Movable, Writable):
         )
 
 
-def _descriptor(file: FileHandle) -> Int:
+def descriptor(file: FileHandle) -> Int:
     """The number by which the system knows an open file."""
     return Int(file._get_raw_fd()._value)

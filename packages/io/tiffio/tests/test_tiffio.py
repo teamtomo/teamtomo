@@ -1,4 +1,4 @@
-"""TIFF files are read to what tifffile writes into them, with and without Mojo."""
+"""TIFF files are read and written as tifffile does, with and without Mojo."""
 
 import struct
 import zlib
@@ -8,7 +8,7 @@ import pytest
 import tifffile
 
 import tiffio
-from tiffio import _mojo_backend, _strips
+from tiffio import _mojo_backend, _strips, _write
 
 mojo_error = _mojo_backend.KERNELS.load_error("cpu")
 DTYPES = ["uint8", "int8", "uint16", "int16", "uint32", "int32",
@@ -24,7 +24,10 @@ def backend(request, monkeypatch):
             pytest.skip(f"needs mojo: {mojo_error}")
     else:
         monkeypatch.setattr(_strips, "read_kernel", lambda: None)
+        monkeypatch.setattr(_write, "pack_kernel", lambda: None)
     monkeypatch.setattr(_strips, "_CHUNK", 1000)
+    monkeypatch.setattr(_write, "_CHUNK", 1000)
+    monkeypatch.setattr(_write, "_STRIP", 300)
     return request.param
 
 
@@ -310,3 +313,92 @@ def test_damaged_strips(tmp_path, compression):
             assert "image 0 is damaged" in str(error)
     if compression == "deflate":
         assert n_read <= 2  # by its checksum
+
+
+@pytest.mark.parametrize("big", [False, True])
+@pytest.mark.parametrize("compression", COMPRESSIONS)
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_tifffile_reads_what_is_written(tmp_path, monkeypatch, dtype, compression, big):
+    if big:
+        monkeypatch.setattr(_write, "_LARGEST_CLASSIC", 1000)
+    data = counts((3, 37, 53), dtype)
+    path = tmp_path / "movie.tif"
+    tiffio.write(path, data, compression=compression, pixel_size=(1, 0.5),
+                 description="Å, 300 kV")  # fmt: skip
+    with tifffile.TiffFile(path) as tif:
+        assert tif.is_bigtiff == big
+        assert_same(tif.asarray(), data)
+        assert tif.pages[0].description == "Å, 300 kV"
+        assert tif.pages[0].get_resolution("CENTIMETER") == pytest.approx((2e8, 1e8))
+    assert_same(tiffio.read(path), data)
+    header = tiffio.read_header(path)
+    assert header.compression == (compression or "none")
+    assert header.pixel_size == pytest.approx((1, 0.5), rel=1e-8)
+    assert header.description == "Å, 300 kV"
+
+
+@pytest.mark.parametrize("compression", ["lzw", "deflate"])
+@pytest.mark.parametrize("content", contents())
+def test_contents_written(tmp_path, monkeypatch, content, compression):
+    data = contents()[content].reshape(300, 300)
+    for strip in (700, 1 << 18):
+        monkeypatch.setattr(_write, "_STRIP", strip)
+        path = tmp_path / "image.tif"
+        tiffio.write(path, data, compression=compression, overwrite=True)
+        assert_same(tifffile.imread(path), data)
+        assert_same(tiffio.read(path), data)
+    # LZW doesn't look back far enough for the one, and nothing can pack the other
+    if content != "noise" and (content, compression) != ("far", "lzw"):
+        assert path.stat().st_size < 0.8 * data.nbytes
+
+
+@pytest.mark.parametrize("compression", ["lzw", "deflate"])
+def test_strips_of_any_length_written(tmp_path, compression):
+    """Also where the table of LZW gets full, and its codes wider, at the end."""
+    noise = np.random.default_rng(0).integers(0, 256, 9000, np.uint8)
+    sizes = [*range(1, 20), *range(250, 260), *range(760, 770), *range(1780, 1800),
+             *range(3825, 3850), *range(7665, 7685)]  # fmt: skip
+    path = tmp_path / "image.tif"
+    for size in sizes:
+        tiffio.write(path, noise[None, :size], compression=compression, overwrite=True)
+        assert_same(tifffile.imread(path).reshape(1, -1), noise[None, :size])
+
+
+def test_arrays_of_any_kind_written(tmp_path):
+    path = tmp_path / "image.tif"
+    data = counts((6, 37, 53), "int16")
+    others = [data[::2, ::-1], data.astype(">i2"), data.transpose(2, 0, 1), data[0]]
+    for array in others:
+        tiffio.write(path, array, overwrite=True)
+        assert_same(tiffio.read(path), array.astype("int16"))
+    tiffio.write(path, data > 0, overwrite=True)
+    assert_same(tiffio.read(path), (data > 0).astype("uint8"))
+    tiffio.write(path, tiffio.read(path), overwrite=True, threads=1)
+    assert [file.name for file in tmp_path.iterdir()] == ["image.tif"]
+
+
+def test_what_is_not_written(tmp_path):
+    path = tmp_path / "image.tif"
+    image = np.zeros((4, 4), "float32")
+    for shape in [(4,), (0, 4), (1, 1, 4, 4)]:
+        with pytest.raises(ValueError, match="shape"):
+            tiffio.write(path, np.zeros(shape, "float32"))
+    with pytest.raises(TypeError, match="complex64"):
+        tiffio.write(path, image.astype("complex64"))
+    with pytest.raises(ValueError, match="compression"):
+        tiffio.write(path, image, compression="zip")
+    for size in (0, -1, float("nan"), 1e-3):
+        with pytest.raises(ValueError, match="size"):
+            tiffio.write(path, image, pixel_size=size)
+    assert list(tmp_path.iterdir()) == []
+    tiffio.write(path, image)
+    with pytest.raises(FileExistsError):
+        tiffio.write(path, image + 1)
+    assert tiffio.read(path).max() == 0
+
+
+@pytest.mark.parametrize("size", [0.0233, 0.5, 1.0721, 13.333, 9.9e4])
+def test_pixel_sizes_are_kept(tmp_path, size):
+    tiffio.write(tmp_path / "image.tif", np.zeros((4, 4), "uint8"), pixel_size=size)
+    found = tiffio.read_header(tmp_path / "image.tif").pixel_size
+    assert found == pytest.approx((size, size), rel=1e-5)

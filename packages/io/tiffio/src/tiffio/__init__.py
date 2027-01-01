@@ -1,4 +1,4 @@
-"""Read TIFF movies and gain references, quickly."""
+"""Read and write TIFF movies and gain references, quickly."""
 
 from importlib.metadata import PackageNotFoundError, version
 
@@ -7,7 +7,7 @@ try:
 except PackageNotFoundError:
     __version__ = "uninstalled"
 
-from .functions import read, read_header
+from .functions import read, read_header, write
 from .header import TIFFHeader
 
-__all__ = ["TIFFHeader", "read", "read_header"]
+__all__ = ["TIFFHeader", "read", "read_header", "write"]

@@ -342,7 +342,7 @@ struct Inflater(Movable):
         var expected = UInt32(0)
         for i in range(4):
             expected = expected << 8 | UInt32(source[unsafe_offset=end + i])
-        return at if _adler32(into, at) == expected else -1
+        return at if adler32(into, at) == expected else -1
 
     def _stored(
         mut self, mut bits: _Bits, into: BytePtr, at: Int, limit: Int
@@ -465,7 +465,7 @@ struct Inflater(Movable):
         )
 
 
-def _adler32(bytes: BytePtr, n: Int) -> UInt32:
+def adler32(bytes: BytePtr, n: Int) -> UInt32:
     """The checksum at the end of zlib's data."""
     var a = UInt32(1)
     var b = UInt32(0)

@@ -47,8 +47,10 @@ tests:
         - lib/mojo/tiffio/file.mojo
         - lib/mojo/tiffio/header.mojo
         - lib/mojo/tiffio/lzw.mojo
+        - lib/mojo/tiffio/pack_deflate.mojo
         - lib/mojo/tiffio/strings.mojo
         - lib/mojo/tiffio/strips.mojo
+        - lib/mojo/tiffio/write.mojo
   - files:
       source:
         - tests/
@@ -62,4 +64,4 @@ about:
   repository: https://github.com/teamtomo/teamtomo
   license: BSD-3-Clause
   license_file: LICENSE
-  summary: Read TIFF movies and gain references, on several threads.
+  summary: Read and write TIFF movies and gain references, on several threads.

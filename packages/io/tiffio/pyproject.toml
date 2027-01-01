@@ -29,7 +29,7 @@ exclude = ["**/__mojocache__"]
 [project]
 name = "tiffio"
 dynamic = ["version"]
-description = "Read TIFF movies and gain references, quickly."
+description = "Read and write TIFF movies and gain references, quickly."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "BSD-3-Clause" }
@@ -48,9 +48,9 @@ classifiers = [
 # add your package dependencies here
 dependencies = [
     "numpy>=2.3",
-    # unpacks LZW where the Mojo kernels cannot be had
+    # packs and unpacks LZW where the Mojo kernels cannot be had
     "imagecodecs",
-    # the kernels that unpack strips, wherever wheels exist; elsewhere
+    # the kernels that pack and unpack strips, wherever wheels exist; elsewhere
     # (Windows, Intel macOS) imagecodecs, zlib and numpy do it
     "mojo==1.3.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     # builds and loads the kernels, and says why when it cannot be used;

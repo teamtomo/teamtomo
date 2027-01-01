@@ -26,7 +26,7 @@ _PREDICTOR, _TILE_WIDTH, _FORMAT = 317, 322, 339
 _TYPES = {1: "u1", 2: "S1", 3: "u2", 4: "u4", 5: "2u4", 6: "i1", 7: "u1", 8: "i2",
           9: "i4", 10: "2i4", 11: "f4", 12: "f8", 13: "u4", 16: "u8", 17: "i8",
           18: "u8"}  # fmt: skip
-_DTYPES = {(1, 8): "uint8", (1, 16): "uint16", (1, 32): "uint32",
+DTYPES = {(1, 8): "uint8", (1, 16): "uint16", (1, 32): "uint32",
            (2, 8): "int8", (2, 16): "int16", (2, 32): "int32",
            (3, 16): "float16", (3, 32): "float32", (3, 64): "float64"}  # fmt: skip
 #: Angstroms in the units of a resolution: an inch and a centimetre.
@@ -226,7 +226,7 @@ def _form(page: _Tags) -> tuple[int, int, str, int, int, int]:
     if height < 1 or width < 1:
         raise ValueError(f"damaged: an image has the shape {(height, width)}")
     kind = (page.integer(_FORMAT, 1), page.integer(_BITS, 1))
-    if kind not in _DTYPES:
+    if kind not in DTYPES:
         names = {1: "unsigned integers", 2: "integers", 3: "floating point numbers"}
         what = names.get(kind[0], f"values of format {kind[0]}")
         raise ValueError(f"{what} of {kind[1]} bits can't be read")
@@ -242,7 +242,7 @@ def _form(page: _Tags) -> tuple[int, int, str, int, int, int]:
     rows = min(page.integer(_ROWS, height), height)
     if rows < 1:
         raise ValueError("damaged: its strips have no rows")
-    return height, width, _DTYPES[kind], compression, predictor, rows
+    return height, width, DTYPES[kind], compression, predictor, rows
 
 
 def _check_all_have_pages(description: str, n_pages: int) -> None:

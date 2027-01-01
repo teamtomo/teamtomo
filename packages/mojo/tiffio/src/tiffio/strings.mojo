@@ -35,3 +35,17 @@ def _copy(into: BytePtr, source: Int, to: Int):
     into.unsafe_offset(to).unsafe_store(
         into.unsafe_offset(source).unsafe_load[width=WIDE]()
     )
+
+
+trait Packer(Movable):
+    """A way to pack bytes."""
+
+    def pack(mut self, source: BytePtr, size: Int, into: BytePtr) -> Int:
+        """Pack `size` bytes, and return into how many."""
+        ...
+
+
+def most_packed(size: Int) -> Int:
+    """The most bytes that a `Packer` makes of `size` bytes, whatever they are.
+    """
+    return 2 * size + 512

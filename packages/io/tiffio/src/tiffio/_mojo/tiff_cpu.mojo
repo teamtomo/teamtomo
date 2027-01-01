@@ -1,7 +1,7 @@
-"""Read the strips of TIFF files (Python module `tiff_cpu`).
+"""Read and pack the strips of TIFF files (Python module `tiff_cpu`).
 
 Compiled on first use (see `tiffio/_mojo_backend.py`). `read` unpacks a range of
-strips with the GIL released, so that Python threads can run several calls at once
+strips, and `pack` packs some, with the GIL released, so that Python threads can run several calls at once
 (the module needs only `mojo`, not `max`). The work is done by the Mojo package
 `tiffio`, a link to `packages/mojo/tiffio`.
 """
@@ -10,7 +10,10 @@ from std.os import abort
 from std.python import Python, PythonObject
 from std.python.bindings import PythonModuleBuilder
 
-from tiffio.strips import I64Ptr, Packing, Ptr, read_strips
+from tiffio.lzw import LZWPacker
+from tiffio.strings import BytePtr
+from tiffio.pack_deflate import Deflater
+from tiffio.strips import LZW, I64Ptr, Packing, Ptr, pack_strips, read_strips
 
 
 def _read[
@@ -102,11 +105,38 @@ def read(a: PythonObject) raises -> PythonObject:
     return PythonObject(damaged)
 
 
+def pack(a: PythonObject) raises -> PythonObject:
+    """Pack strips, one after the other; the bytes of all.
+
+    a = (address of the strips, bytes of all, of each but the last, address of the
+    output, which has `most_packed` of each, address of the int64 size of each,
+    compression: 5 for LZW, else deflate).
+    """
+    var source = BytePtr(unsafe_from_address=Int(py=a[0]))
+    var size = Int(py=a[1])
+    var strip_size = Int(py=a[2])
+    var into = BytePtr(unsafe_from_address=Int(py=a[3]))
+    var sizes = I64Ptr(unsafe_from_address=Int(py=a[4]))
+    var is_lzw = Int(py=a[5]) == LZW
+    var at: Int
+    var py = Python()
+    var gil = py.cpython().PyEval_SaveThread()  # no Python calls until restored
+    if is_lzw:
+        var packer = LZWPacker()
+        at = pack_strips(packer, source, size, strip_size, into, sizes)
+    else:
+        var packer = Deflater()
+        at = pack_strips(packer, source, size, strip_size, into, sizes)
+    py.cpython().PyEval_RestoreThread(gil)
+    return PythonObject(at)
+
+
 @export
 def PyInit_tiff_cpu() abi("C") -> PythonObject:
     try:
         var m = PythonModuleBuilder("tiff_cpu")
         m.def_function[read]("read", docstring="Read a range of strips.")
+        m.def_function[pack]("pack", docstring="Pack strips.")
         return m.finalize()
     except e:
         abort(String("failed to create tiff_cpu module: ", e))

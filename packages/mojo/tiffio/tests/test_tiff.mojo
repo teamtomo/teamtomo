@@ -13,7 +13,7 @@ from std.testing import (
     assert_true,
 )
 
-from tiffio import TIFFFile
+from tiffio import TIFFFile, write_tiff
 
 
 def check(path: String, dtype: DType, compression: Int) raises:
@@ -42,6 +42,20 @@ def test_lzw() raises:
 
 def test_big_endian_deflate_of_differences() raises:
     check("examples/tiny_deflate.tif", DType.int16, 32946)
+
+
+def test_written_files_are_read() raises:
+    var frames = TIFFFile("examples/tiny.tif").read[DType.uint8]()
+    with TemporaryDirectory() as directory:
+        var path = join(directory, "written.tif")
+        for compression in ["lzw", "deflate", "none"]:
+            write_tiff(path, frames, compression=compression, pixel_size=1.25)
+            var number = 5 if compression == "lzw" else (
+                8 if compression == "deflate" else 1
+            )
+            check(path, DType.uint8, number)
+        with assert_raises(contains="compression is"):
+            write_tiff(path, frames, compression="zip")
 
 
 def test_what_is_refused() raises:

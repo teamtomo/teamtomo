@@ -4,6 +4,7 @@ import pathlib
 
 import numpy as np
 import pytest
+import tifffile
 from teamtomo_mojo_utils import build
 from test_tiffio import COMPRESSIONS, DTYPES, counts, mojo_error, write
 
@@ -41,6 +42,24 @@ def test_reads_as_tiffio(mojo, tmp_path, dtype, compression, byteorder):
     )
     np.testing.assert_array_equal(mojo.read(str(path), 0), data.astype("float32"))
     np.testing.assert_array_equal(mojo.read(str(path), 2), data[2:].astype("float32"))
+
+
+@pytest.mark.parametrize("compression", ["lzw", "deflate", "none"])
+@pytest.mark.parametrize("dtype", ["uint8", "int16", "float32"])
+@pytest.mark.parametrize("shape", [(3, 37, 53), (24, 1100, 700)])
+def test_tifffile_reads_what_mojo_writes(mojo, tmp_path, shape, dtype, compression):
+    path, written = tmp_path / "movie.tif", tmp_path / "written.tif"
+    data = counts(shape, dtype)
+    tiffio.write(path, data)
+    mojo.rewrite(str(path), str(written), compression)
+    for read in (tifffile.imread, tiffio.read):
+        found = read(written)
+        assert found.dtype == data.dtype
+        np.testing.assert_array_equal(found, data)
+    header = tiffio.read_header(written)
+    assert header.compression == compression
+    expected = (1.25, 1.25) if dtype == "uint8" else None
+    assert header.pixel_size == (expected and pytest.approx(expected, rel=1e-8))
 
 
 def test_damaged_files(mojo, tmp_path):

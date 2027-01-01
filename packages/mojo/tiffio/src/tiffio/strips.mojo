@@ -11,7 +11,7 @@ from std.sys import size_of
 
 from .deflate import Inflater
 from .lzw import LZWTable, unpack_lzw
-from .strings import BytePtr
+from .strings import BytePtr, Packer
 
 comptime I64Ptr = Pointer[Int64, UntrackedOrigin[mut=True]]
 comptime Ptr[dtype: DType] = Pointer[Scalar[dtype], UntrackedOrigin[mut=True]]
@@ -117,6 +117,35 @@ def read_strips[
     return -1
 
 
+def pack_strips[
+    P: Packer
+](
+    mut packer: P,
+    source: BytePtr,
+    size: Int,
+    strip_size: Int,
+    into: BytePtr,
+    sizes: I64Ptr,
+) -> Int:
+    """Pack `size` bytes as strips of `strip_size`, of which the last may be less.
+
+    They follow each other in `into`. Returns the bytes of all; `sizes` gets those
+    of each.
+    """
+    var at = 0
+    var strip = 0
+    for first in range(0, size, strip_size):
+        var n = packer.pack(
+            source.unsafe_offset(first),
+            min(strip_size, size - first),
+            into.unsafe_offset(at),
+        )
+        sizes[unsafe_offset=strip] = Int64(n)
+        strip += 1
+        at += n
+    return at
+
+
 def read_bytes(fd: Int, offset: Int, count: Int, into: BytePtr) -> Bool:
     """Read `count` bytes from `offset` of a file; False if they aren't there.
     """
@@ -124,6 +153,19 @@ def read_bytes(fd: Int, offset: Int, count: Int, into: BytePtr) -> Bool:
     while done < count:
         var n = external_call["pread", Int](
             Int32(fd), into.unsafe_offset(done), count - done, offset + done
+        )
+        if n <= 0:
+            return False
+        done += n
+    return True
+
+
+def write_bytes(fd: Int, offset: Int, count: Int, source: BytePtr) -> Bool:
+    """Write `count` bytes at `offset` of a file; False if that failed."""
+    var done = 0
+    while done < count:
+        var n = external_call["pwrite", Int](
+            Int32(fd), source.unsafe_offset(done), count - done, offset + done
         )
         if n <= 0:
             return False

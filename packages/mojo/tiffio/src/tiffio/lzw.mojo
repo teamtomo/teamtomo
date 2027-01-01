@@ -8,7 +8,7 @@ code before the one which added it, and one byte more.
 
 from std.bit import byte_swap
 
-from .strings import WIDE, BytePtr, repeat
+from .strings import WIDE, BytePtr, Packer, repeat
 
 comptime I64Ptr = Pointer[Int64, UntrackedOrigin[mut=True]]
 comptime CODES = 4096
@@ -101,3 +101,109 @@ def unpack_lzw(
             repeat(into, at, place - start, length, limit)
             at += length
     return at
+
+
+comptime U32Ptr = Pointer[UInt32, UntrackedOrigin[mut=True]]
+comptime SLOT_BITS = 13
+comptime SLOTS = 1 << SLOT_BITS  # at most half of them are used
+comptime EMPTY = UInt32(0xFFFFFFFF)
+comptime LAST = 4094  # the last code that is added before the table is emptied
+
+
+struct LZWPacker(Movable, Packer):
+    """The codes by their strings: memory for `pack`, to use for every strip.
+
+    A string is the code of all but its last byte, and that byte. Each slot holds
+    these 20 bits and the 12 of the string's own code. It is the first free one
+    from where the string's hash points to.
+    """
+
+    var _slots: List[UInt32]
+
+    def __init__(out self):
+        self._slots = List[UInt32](length=SLOTS, fill=EMPTY)
+
+    def pack(mut self, source: BytePtr, size: Int, into: BytePtr) -> Int:
+        """Pack `size` bytes, at least 1, into at most `most_packed(size)`.
+
+        Returns how many there are.
+        """
+        var slots = U32Ptr(unsafe_from_address=Int(self._slots.unsafe_ptr()))
+        var bits = _BitWriter(into)
+        bits.write(CLEAR, 9)
+        self._empty(slots)
+        var width = 9
+        var next = END + 1  # the code to add
+        var code = UInt32(source[unsafe_offset=0])  # of the string so far
+        for i in range(1, size):
+            var string = code << 8 | UInt32(source[unsafe_offset=i])
+            var slot = Int((string * 0x9E3779B1) >> (32 - SLOT_BITS))
+            var held = slots[unsafe_offset=slot]
+            while held >> 12 != string and held != EMPTY:
+                slot = (slot + 1) & (SLOTS - 1)
+                held = slots[unsafe_offset=slot]
+            if held != EMPTY:
+                code = held & 4095
+                continue
+            bits.write(Int(code), width)
+            code = string & 255
+            slots[unsafe_offset=slot] = string << 12 | UInt32(next)
+            next += 1
+            # codes get wider one before they have to, as TIFF has it
+            if next >> width != 0:
+                width += 1
+            if next > LAST:
+                bits.write(CLEAR, width)
+                self._empty(slots)
+                width = 9
+                next = END + 1
+        bits.write(Int(code), width)
+        # readers add a code here too
+        if (next + 1) >> width != 0 and width < 12:
+            width += 1
+        bits.write(END, width)
+        return bits.finish()
+
+    @staticmethod
+    def _empty(slots: U32Ptr):
+        for i in range(0, SLOTS, 16):
+            slots.unsafe_offset(i).unsafe_store(SIMD[DType.uint32, 16](EMPTY))
+
+
+struct _BitWriter(Movable):
+    """Writes numbers of some bits, the highest bit first."""
+
+    var into: BytePtr
+    var at: Int
+    var held: UInt64  # the last `n_held` bits are yet to be written
+    var n_held: Int
+
+    def __init__(out self, into: BytePtr):
+        self.into = into
+        self.at = 0
+        self.held = 0
+        self.n_held = 0
+
+    @always_inline
+    def write(mut self, value: Int, n: Int):
+        self.held = self.held << UInt64(n) | UInt64(value)
+        self.n_held += n
+        if self.n_held >= 32:
+            self.n_held -= 32
+            var word = UInt32((self.held >> UInt64(self.n_held)) & 0xFFFFFFFF)
+            self.into.unsafe_offset(self.at).unsafe_bitcast[
+                UInt32
+            ]().unsafe_store[alignment=1](byte_swap(word))
+            self.at += 4
+
+    def finish(mut self) -> Int:
+        """Write the bits that are left; how many bytes there are in all."""
+        while self.n_held > 0:
+            var shift = self.n_held - 8
+            var byte = self.held >> UInt64(
+                shift
+            ) if shift >= 0 else self.held << UInt64(-shift)
+            self.into[unsafe_offset=self.at] = UInt8(byte & 255)
+            self.at += 1
+            self.n_held -= 8
+        return self.at
