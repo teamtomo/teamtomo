@@ -162,6 +162,7 @@ jobs:
               io_package = pathlib.Path("packages/io", package)
               sources = io_package / "src" / package / "_mojo"
               load_extension(name, io_package / "tests/_mojo", [sources.resolve()])
+          load_extension("mmdf_test", pathlib.Path("packages/io/mmdf/tests/_mojo"), [pathlib.Path("packages/mojo/mmdf/src").resolve()])
           print("Mojo kernels loaded")
           EOF
 
