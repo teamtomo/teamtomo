@@ -16,7 +16,9 @@ from std.sys import size_of
 comptime BytePtr = Pointer[UInt8, UntrackedOrigin[mut=True]]
 comptime Ptr[dtype: DType] = Pointer[Scalar[dtype], UntrackedOrigin[mut=True]]
 
-comptime BUFFER = 128 * 1024  # bytes
+comptime BUFFER = 128 * 1024  # bytes written at a time
+# Each read from a network disk is a request: smaller ones take longer there.
+comptime READ_BUFFER = 1024 * 1024  # bytes
 comptime WIDTH = 16
 
 
@@ -68,14 +70,14 @@ def read_values[
             var bytes = BytePtr(unsafe_from_address=Int(into))
             return read_bytes(fd, offset, count * size, bytes)
     var buffer = List[Scalar[stored]](
-        unsafe_uninit_length=min(count, BUFFER // size)
+        unsafe_uninit_length=min(count, READ_BUFFER // size)
     )
     var values = Ptr[stored](unsafe_from_address=Int(buffer.unsafe_ptr()))
     var bytes = BytePtr(unsafe_from_address=Int(values))
     var done = 0
     var complete = True
     while done < count:
-        var n = min(count - done, BUFFER // size)
+        var n = min(count - done, READ_BUFFER // size)
         if not read_bytes(fd, offset + done * size, n * size, bytes):
             complete = False
             break
