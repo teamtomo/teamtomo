@@ -120,6 +120,7 @@ alnfile = { workspace = true }
 imodmodel = { workspace = true }
 mdocfile = { workspace = true }
 starfile = { workspace = true }
+tiffio = { workspace = true }
 teamtomo-orientation-distribution = { workspace = true }
 teamtomo-render-map = { workspace = true }
 teamtomo-render-tilt-series = { workspace = true }

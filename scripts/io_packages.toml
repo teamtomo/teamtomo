@@ -44,6 +44,11 @@ group = "Images and models"
 description = "Read and write EM image files."
 
 [[package]]
+name = "tiffio"
+group = "Images and models"
+description = "Read TIFF movies and gain references, on several threads."
+
+[[package]]
 name = "mmdf"
 group = "Images and models"
 description = "Read and write macromolecular structure files (PDB, mmCIF) as DataFrames."

@@ -46,6 +46,11 @@ try:
 except ImportError:
     starfile = None  # type: ignore[assignment]
 
+try:
+    import tiffio
+except ImportError:
+    tiffio = None  # type: ignore[assignment]
+
 __all__ = [
     "alnfile",
     "dynamotable",
@@ -56,4 +61,5 @@ __all__ = [
     "mdocfile",
     "mmdf",
     "starfile",
+    "tiffio",
 ]

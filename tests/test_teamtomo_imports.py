@@ -92,6 +92,7 @@ IO_PACKAGES = [
     "mdocfile",
     "mmdf",
     "starfile",
+    "tiffio",
 ]
 
 

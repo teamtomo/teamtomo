@@ -267,6 +267,10 @@ nav = [
       { "API reference" = "io/starfile/api.md" },
       { "Examples" = [{ "merging data across tables" = "io/starfile/examples/merging.md" }, { "multiple data block example" = "io/starfile/examples/multi_block.md" }, { "single data block example" = "io/starfile/examples/single_block.md" }] },
     ] },
+    { "tiffio" = [
+      { "Overview" = "io/tiffio/index.md" },
+      { "API reference" = "io/tiffio/api.md" },
+    ] },
   ] },
   { "Utilities" = [
     "utils/index.md",
