@@ -262,6 +262,10 @@ nav = [
       { "Overview" = "io/mmdf/index.md" },
       { "API reference" = "io/mmdf/api.md" },
     ] },
+    { "mrcio" = [
+      { "Overview" = "io/mrcio/index.md" },
+      { "API reference" = "io/mrcio/api.md" },
+    ] },
     { "starfile" = [
       { "Overview" = "io/starfile/index.md" },
       { "API reference" = "io/starfile/api.md" },

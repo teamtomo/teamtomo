@@ -39,6 +39,11 @@ group = "Images and models"
 description = "Read electron event representation (EER) files."
 
 [[package]]
+name = "mrcio"
+group = "Images and models"
+description = "Read and write MRC files, on several threads."
+
+[[package]]
 name = "emfile"
 group = "Images and models"
 description = "Read and write EM image files."

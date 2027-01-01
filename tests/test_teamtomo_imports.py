@@ -91,6 +91,7 @@ IO_PACKAGES = [
     "imodmodel",
     "mdocfile",
     "mmdf",
+    "mrcio",
     "starfile",
 ]
 
