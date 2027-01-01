@@ -70,6 +70,7 @@ members = [
     "ttts-refine-particle-poses",
     "ttts-signal-subtraction",
     "ttts-template-matching",
+    "ttviz-tilt-series-alignment",
 ]
 overrides = [{ name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" }]
 
@@ -4208,6 +4209,7 @@ dependencies = [
     { name = "ttts-reference-based-tilt-series-alignment" },
     { name = "ttts-refine-particle-poses" },
     { name = "ttts-template-matching" },
+    { name = "ttviz-tilt-series-alignment" },
 ]
 
 [package.dev-dependencies]
@@ -4300,6 +4302,7 @@ requires-dist = [
     { name = "ttts-reference-based-tilt-series-alignment", editable = "packages/algorithms/ttts-reference-based-tilt-series-alignment" },
     { name = "ttts-refine-particle-poses", editable = "packages/algorithms/ttts-refine-particle-poses" },
     { name = "ttts-template-matching", editable = "packages/algorithms/ttts-template-matching" },
+    { name = "ttviz-tilt-series-alignment", editable = "packages/viz/ttviz-tilt-series-alignment" },
 ]
 
 [package.metadata.requires-dev]
@@ -7624,6 +7627,60 @@ test = [
     { name = "pytest-cov" },
     { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-so3", editable = "packages/primitives/torch-so3" },
+]
+
+[[package]]
+name = "ttviz-tilt-series-alignment"
+source = { editable = "packages/viz/ttviz-tilt-series-alignment" }
+dependencies = [
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "torch" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-fourier-filter" },
+    { name = "torch-tsa-fit-to-tracks" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "matplotlib" },
+    { name = "numpy", specifier = ">=2.3" },
+    { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-fourier-filter", editable = "packages/primitives/torch-fourier-filter" },
+    { name = "torch-tsa-fit-to-tracks", editable = "packages/algorithms/torch-tsa-fit-to-tracks" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
 ]
 
 [[package]]
