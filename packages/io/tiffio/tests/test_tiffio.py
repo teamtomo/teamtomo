@@ -179,6 +179,152 @@ def test_frames(tmp_path, compression):
         tiffio.read(path, frames=slice(None, None, 2))
 
 
+@pytest.mark.parametrize("compression", COMPRESSIONS)
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_reads_into_an_array(tmp_path, dtype, compression):
+    data = counts((3, 37, 53), dtype)
+    path = write(tmp_path / "movie.tif", data, compression)
+    for into in (dtype, "float32", "float64"):
+        out = np.empty(data.shape, into)
+        assert tiffio.read(path, dtype=into, out=out) is out
+        assert_same(out, data.astype(into))
+    # the array may be part of another, of which the rest stays as it is
+    stack = np.full((5, 37, 53), 7, dtype)
+    tiffio.read(path, frames=slice(1, 3), out=stack[1:3])
+    tiffio.read(path, frames=0, out=stack[3])
+    assert_same(stack[1:4], data[[1, 2, 0]])
+    assert (stack[[0, 4]] == 7).all()
+
+
+def test_arrays_that_cant_be_read_into(tmp_path):
+    data = counts((37, 53), "float32")
+    path = write(tmp_path / "gain.tif", data)
+    read_only = np.empty(data.shape, "float32")
+    read_only.setflags(write=False)
+    for out, message in (
+        (np.empty((53, 37), "float32"), "shape"),
+        (np.empty(data.shape, "float32", order="F"), "C-contiguous"),
+        (np.empty(data.shape, np.dtype("float32").newbyteorder()), "byte order"),
+        (read_only, "writable"),
+        (np.empty(data.shape, "int16"), "can't hold all float32"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            tiffio.read(path, out=out)
+    out = np.empty(data.shape, "float16")
+    with pytest.raises(ValueError, match="out is float16, and dtype float32"):
+        tiffio.read(path, dtype="float32", out=out)
+    assert tiffio.read(path, dtype="float16", out=out) is out
+    assert_same(out, data.astype("float16"))
+
+
+@pytest.fixture
+def unpacked_in_pieces(backend, monkeypatch):
+    """Whether each strip was, for strips that are taken as large from 1000 bytes."""
+    if backend != "mojo":
+        pytest.skip("only the kernels do it")
+    found = []
+    unpack = _strips._unpack_pieces
+
+    def spy(*args):
+        found.append(unpack(*args))
+        return found[-1]
+
+    monkeypatch.setattr(_strips, "_unpack_pieces", spy)
+    monkeypatch.setattr(_strips, "_LARGE_STRIP", 1000)
+    monkeypatch.setattr(_strips, "_BLOCK", 3000)
+    return found
+
+
+@pytest.mark.parametrize("predictor", [1, 2])
+@pytest.mark.parametrize("byteorder", "<>")
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_large_strips(tmp_path, unpacked_in_pieces, dtype, byteorder, predictor):
+    data = counts((2, 211, 307), dtype, 20)
+    if data.dtype.kind == "f":
+        if predictor == 2:
+            pytest.skip("differences are of integers")
+        data += np.random.default_rng(1).normal(size=data.shape).astype(dtype)
+    path = tmp_path / "movie.tif"
+    stored = data.astype(data.dtype.newbyteorder(byteorder))
+    write(path, stored, rows=211, byteorder=byteorder, predictor=predictor)
+    assert_same(tiffio.read(path, threads=4), data)
+    assert_same(tiffio.read(path, threads=4, frames=1), data[1])
+    as_float = tiffio.read(path, threads=4, dtype="float32")
+    assert_same(as_float, data.astype("float32"))
+    assert unpacked_in_pieces == [True] * 5
+
+
+def lzw_of_bytes(data, lengths):
+    """LZW that never uses the strings it adds, and empties the table after as many
+    bytes as `lengths` says."""
+    bits = []
+    at, width = 0, 9
+    for length in lengths:
+        bits.append(f"{256:0{width}b}")
+        width = 9
+        for i, value in enumerate(data[at : at + length]):
+            bits.append(f"{value:0{width}b}")
+            next_ = 258 + i
+            width = 9 + (next_ >= 511) + (next_ >= 1023) + (next_ >= 2047)
+        at += length
+    bits.append(f"{257:0{width}b}")
+    joined = "".join(bits)
+    joined += "0" * (-len(joined) % 8)
+    return int(joined, 2).to_bytes(len(joined) // 8, "big")
+
+
+@pytest.mark.parametrize(
+    "lengths, in_pieces",
+    [
+        ([1000] * 5 + [500], True),
+        ([2400] * 4 + [2000], True),
+        ([1000] * 6, False),  # the end is taken for the start of a seventh
+        ([1000] * 5 + [1], True),
+        ([1000, 1000, 1000, 400, 1600, 1000], False),
+        ([1000, 999, 1001] * 2, False),
+        ([1000, 1000, 1000, 1001, 999, 1000], False),
+        ([1900], False),
+    ],
+)
+def test_pieces_of_any_length(tmp_path, unpacked_in_pieces, lengths, in_pieces):
+    size = sum(lengths) // 20 * 20
+    data = counts(sum(lengths), "uint8", 50)
+    strip = lzw_of_bytes(data, lengths)
+    path = tmp_path / "image.tif"
+    path.write_bytes(handmade(strip, 5, (size // 20, 20)))
+    image = data[:size].reshape(-1, 20)
+    assert_same(tiffio.read(path, threads=4), image)
+    assert_same(tiffio.read(path, threads=1), image)
+    assert unpacked_in_pieces == [in_pieces and size == len(data)]
+
+
+def test_damaged_large_strips(tmp_path, unpacked_in_pieces):
+    """Several threads find the same pixels, or the same error, as one."""
+    rng = np.random.default_rng(0)
+    data = rng.poisson(2, (300, 200)).astype("uint8")
+    path = write(tmp_path / "image.tif", data, rows=300)
+    with tifffile.TiffFile(path) as tif:
+        page = tif.pages[0]
+        start, size = page.dataoffsets[0], page.databytecounts[0]
+    strip = path.read_bytes()[start : start + size]
+    for i in range(300):
+        changed = bytearray(strip)
+        for _ in range(rng.integers(1, 4)):
+            changed[rng.integers(size)] = rng.integers(256)
+        if i % 4 == 0:
+            del changed[rng.integers(1000, size) :]
+        path.write_bytes(handmade(bytes(changed), 5, (300, 200)))
+        results = []
+        for threads in (1, 4):
+            try:
+                results.append(tiffio.read(path, threads=threads).tobytes())
+            except ValueError as error:
+                results.append(str(error))
+        assert results[0] == results[1]
+    assert True in unpacked_in_pieces
+    assert False in unpacked_in_pieces
+
+
 def test_a_single_image(tmp_path):
     data = counts((37, 53), "float32")
     path = write(tmp_path / "gain.tif", data, rows=37)

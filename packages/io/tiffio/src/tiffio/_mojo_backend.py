@@ -22,7 +22,7 @@ _MOJO_DIR = pathlib.Path(__file__).resolve().parent / "_mojo"
 KERNELS = KernelLoader(_MOJO_DIR, {"cpu": "tiff_cpu"}, package="tiffio")
 
 
-def _kernels() -> ModuleType | None:
+def kernels() -> ModuleType | None:
     """The loaded ``tiff_cpu`` module, or None after warning why it isn't."""
     error = KERNELS.load_error("cpu")
     if error is None:
@@ -33,11 +33,11 @@ def _kernels() -> ModuleType | None:
 
 def read_kernel() -> Callable[..., Any] | None:
     """The kernel that reads a range of strips, or None."""
-    module = _kernels()
+    module = kernels()
     return None if module is None else module.read
 
 
 def pack_kernel() -> Callable[..., Any] | None:
     """The kernel that packs a range of strips, or None."""
-    module = _kernels()
+    module = kernels()
     return None if module is None else module.pack

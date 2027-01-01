@@ -22,6 +22,14 @@ tiffio.write("copy.tif", movie, pixel_size=0.83)  # packed with LZW
 tiffio.write("gain.tif", gain, compression="deflate", overwrite=True)
 ```
 
+To read many movies of one shape, read them into one array, which is faster:
+
+```python
+movie = tiffio.read(paths[0], dtype="float32")
+for path in paths:
+    tiffio.read(path, dtype="float32", out=movie)
+```
+
 ## What it reads and writes
 
 - Movies and images of 8, 16 and 32-bit integers, and of 16, 32 and 64-bit floating
@@ -49,9 +57,9 @@ machine that was in use (`benchmarks/bench_tiffio.py`):
 
 | | tifffile, at its best | tiffio |
 | --- | ---: | ---: |
-| K3 movie of SerialEM, 11520 x 8184 uint8, LZW, 2 rows per strip | 841 | 110 |
-| K3 movie from EMPIAR, 5760 x 4092 uint8, LZW, 341 rows per strip | 68 | 35 |
-| EER gain reference, 4096 x 4096 float32, LZW, one strip | 203 | 194 |
+| K3 movie of SerialEM, 11520 x 8184 uint8, LZW, 2 rows per strip | 699 | 108 |
+| K3 movie of SerialEM, 5760 x 4092 uint8, LZW, 3 rows per strip | 263 | 53 |
+| EER gain reference, 4096 x 4096 float32, LZW, one strip | 183 | 57 |
 
 And for writing to memory (`benchmarks/bench_tiffio.py --write`):
 
@@ -62,9 +70,11 @@ And for writing to memory (`benchmarks/bench_tiffio.py --write`):
 | the gain reference, LZW | 116 | 88 |
 | the gain reference, deflate | 199 | 56 |
 
-Each strip is unpacked by one thread. Files of many small strips gain the most, as
-tifffile handles each of them in Python, and an image of one strip nothing. Files that
-tiffio writes have strips that suit it.
+Files of many small strips gain the most, as tifffile handles each of them in Python.
+An image that is one large strip, as EER gain references are, is unpacked by several
+threads as well if it is packed with LZW: the data has points, evenly spaced in most
+files, from which it can be unpacked without what is before. Without Mojo, each strip is
+unpacked by one thread.
 
 Strips are packed and unpacked by [Mojo](https://mojolang.org) kernels on Linux and Apple Silicon,
 compiled when they are first needed. Elsewhere imagecodecs, zlib and numpy do the same,

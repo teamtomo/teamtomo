@@ -11,6 +11,7 @@ from std.bit import byte_swap
 from .strings import WIDE, BytePtr, Packer, repeat
 
 comptime I64Ptr = Pointer[Int64, UntrackedOrigin[mut=True]]
+comptime U16Ptr = Pointer[UInt16, UntrackedOrigin[mut=True]]
 comptime CODES = 4096
 comptime CLEAR = 256
 comptime END = 257
@@ -43,15 +44,43 @@ struct LZWTable(Movable):
         return self.places().unsafe_offset(CODES)
 
 
+@always_inline
+def _code(source: BytePtr, bit: Int, width: Int) -> Int:
+    """The code of `width` bits that starts at a bit."""
+    var word = byte_swap(
+        source.unsafe_offset(bit >> 3)
+        .unsafe_bitcast[UInt64]()
+        .unsafe_load[width=1, alignment=1]()
+    )
+    return Int((word << UInt64(bit & 7)) >> UInt64(64 - width))
+
+
+@always_inline
+def _width(next: Int) -> Int:
+    """The bits of a code, when `next` is to be added. Codes get wider one before
+    they have to."""
+    return 9 if next < 511 else (
+        10 if next < 1023 else (11 if next < 2047 else 12)
+    )
+
+
 def unpack_lzw(
-    source: BytePtr, size: Int, into: BytePtr, limit: Int, mut table: LZWTable
+    source: BytePtr,
+    size: Int,
+    into: BytePtr,
+    limit: Int,
+    mut table: LZWTable,
+    first_bit: Int = 0,
 ) -> Int:
     """Unpack `size` bytes, that are readable 8 bytes further, until `into` has
-    `limit`. Returns how many it has, or -1 if the data is damaged."""
+    `limit`. Returns how many it has, or -1 if the data is damaged.
+
+    `first_bit` is where to start: at 0, or after a code that empties the table.
+    """
     var places = table.places()
     var lengths = table.lengths()
     var start = Int(into)
-    var bit = 0
+    var bit = first_bit
     var end = size * 8
     var width = 9
     var next = END + 1  # the code to add
@@ -59,12 +88,7 @@ def unpack_lzw(
     var before = Int64(0)  # where the last string is, and its length
     var before_length = Int64(0)
     while bit + width <= end and at < limit:
-        var word = byte_swap(
-            source.unsafe_offset(bit >> 3)
-            .unsafe_bitcast[UInt64]()
-            .unsafe_load[width=1, alignment=1]()
-        )
-        var code = Int((word << UInt64(bit & 7)) >> UInt64(64 - width))
+        var code = _code(source, bit, width)
         bit += width
         if code == CLEAR:
             width = 9
@@ -80,8 +104,8 @@ def unpack_lzw(
             lengths[unsafe_offset=next] = before_length + 1
             is_new = code == next
             next += 1
-            if next >= 511:  # codes get wider one before they have to
-                width = 10 if next < 1023 else (11 if next < 2047 else 12)
+            if next >= 511:
+                width = _width(next)
         if code >= next:
             return -1
         var place = Int(places[unsafe_offset=code])
@@ -101,6 +125,118 @@ def unpack_lzw(
             repeat(into, at, place - start, length, limit)
             at += length
     return at
+
+
+# Every code that empties the table starts a piece of the data that can be unpacked
+# without what is before it. Programs empty the table when it is full, so that all
+# pieces have as many codes, and thus bits: where they start is known from the
+# length of the first. What they unpack to is not, and has to be measured. If each
+# piece ends right where the next is thought to start, all of them do start there.
+
+comptime FIRST_PIECE = 9  # the bit after the code that the data starts with
+
+
+def _measure(
+    source: BytePtr, size: Int, first_bit: Int, lengths: U16Ptr
+) -> Tuple[Int, Int, Int]:
+    """The bytes that the codes from a bit stand for, until the table is emptied or
+    the data ends; the bit after them, and the last code: -1 if it is damaged."""
+    var bit = first_bit
+    var end = size * 8
+    var width = 9
+    var next = END + 1
+    var total = 0
+    var before = 0
+    while bit + width <= end:
+        var code = _code(source, bit, width)
+        bit += width
+        if code == CLEAR or code == END:
+            return total, bit, code
+        if before > 0 and next < CODES:
+            lengths[unsafe_offset=next] = UInt16(before + 1)
+            next += 1
+            if next >= 511:
+                width = _width(next)
+        if code >= next:
+            return total, bit, -1
+        before = Int(lengths[unsafe_offset=code])
+        total += before
+    return total, bit, END
+
+
+def piece_bits(source: BytePtr, size: Int) -> Int:
+    """The bits of each piece, or 0 if the data doesn't seem to have equal ones.
+
+    There are `ceildiv(size * 8 - FIRST_PIECE, bits)` of them.
+    """
+    if size < 8 or _code(source, 0, 9) != CLEAR:
+        return 0
+    var memory = _single_bytes()
+    var lengths = U16Ptr(unsafe_from_address=Int(memory.unsafe_ptr()))
+    var first = _measure(source, size, FIRST_PIECE, lengths)
+    var second = _measure(source, size, first[1], lengths)
+    _ = memory^  # used by address only: keep it alive until here
+    var bits = first[1] - FIRST_PIECE
+    if first[2] != CLEAR or second[2] != CLEAR or second[1] - first[1] != bits:
+        return 0
+    return bits
+
+
+def measure_pieces(
+    source: BytePtr, size: Int, bits: Int, first: Int, stop: Int, sizes: I64Ptr
+) -> Bool:
+    """Set the bytes that pieces `first` to `stop` unpack to.
+
+    False if one of them doesn't end where the next should start.
+    """
+    var memory = _single_bytes()
+    var lengths = U16Ptr(unsafe_from_address=Int(memory.unsafe_ptr()))
+    var is_good = True
+    for piece in range(first, stop):
+        var start = FIRST_PIECE + piece * bits
+        var found = _measure(source, size, start, lengths)
+        sizes[unsafe_offset=piece] = Int64(found[0])
+        var is_last = start + bits >= size * 8
+        if found[2] < 0 or (
+            not is_last and (found[2] != CLEAR or found[1] != start + bits)
+        ):
+            is_good = False
+            break
+    _ = memory^
+    return is_good
+
+
+def unpack_pieces(
+    source: BytePtr,
+    size: Int,
+    bits: Int,
+    first: Int,
+    stop: Int,
+    places: I64Ptr,
+    into: BytePtr,
+) -> Bool:
+    """Unpack pieces `first` to `stop`, each to its place, which ends at that of the
+    next. False if one is damaged."""
+    var table = LZWTable()
+    for piece in range(first, stop):
+        var place = Int(places[unsafe_offset=piece])
+        var length = Int(places[unsafe_offset=piece + 1]) - place
+        var n = unpack_lzw(
+            source,
+            size,
+            into.unsafe_offset(place),
+            length,
+            table,
+            FIRST_PIECE + piece * bits,
+        )
+        if n != length:
+            return False
+    return True
+
+
+def _single_bytes() -> List[UInt16]:
+    """The lengths of the strings of all codes, before any is added."""
+    return List[UInt16](length=CODES, fill=1)
 
 
 comptime U32Ptr = Pointer[UInt32, UntrackedOrigin[mut=True]]

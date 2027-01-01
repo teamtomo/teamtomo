@@ -36,6 +36,7 @@ def read(
     frames: int | slice | None = None,
     dtype: DTypeLike | None = None,
     threads: int | None = None,
+    out: np.ndarray | None = None,
 ) -> np.ndarray:
     """Read a movie, an image or a gain reference from a TIFF file.
 
@@ -51,12 +52,18 @@ def read(
         float32 here is faster than converting the array afterwards.
     threads
         At most this many threads read; by default, one per CPU up to 16.
+    out
+        An array to read into, rather than a new one: reading many movies of one
+        shape into the same array is faster. It has the shape of the data, is
+        C-contiguous, and has the type `dtype` if that is given, or else one that
+        can hold all values of the file's. If reading fails, it may hold part of
+        the data.
 
     Returns
     -------
     numpy.ndarray
-        The data, with the shape `TIFFHeader.shape`. The first row is the first in
-        the file, whatever `TIFFHeader.orientation` is.
+        The data, with the shape `TIFFHeader.shape`: `out`, if given. The first row
+        is the first in the file, whatever `TIFFHeader.orientation` is.
     """
     threads = _checked(threads)
     if not hasattr(os, "pread"):
@@ -72,12 +79,22 @@ def read(
             start = range(layout.n_pages)[frames]
             stop = start + 1
         native = layout.header.dtype
+        is_one = not isinstance(frames, slice) and stop - start == 1
+        if out is not None:
+            image = (layout.height, layout.width)
+            shape = image if is_one else (stop - start, *image)
+            _check_out(out, shape, native, dtype)
+            dtype = out.dtype
         wanted = native if dtype is None else np.dtype(dtype)
         # the kernels convert to float32 only
         read_as = wanted if wanted in (native, np.float32) else native
-        images = read_pages(fd, layout, start, stop, read_as, threads)
+        into = out if read_as == wanted else None
+        images = read_pages(fd, layout, start, stop, read_as, threads, into)
+    if out is not None:
+        if into is None:
+            np.copyto(out, images[0] if is_one else images, casting="unsafe")
+        return out
     images = images.astype(wanted, copy=False)
-    is_one = isinstance(frames, slice) is False and stop - start == 1
     return images[0] if is_one else images
 
 
@@ -164,6 +181,29 @@ def write(
     except BaseException:
         partial.unlink(missing_ok=True)
         raise
+
+
+def _check_out(
+    out: np.ndarray,
+    shape: tuple[int, ...],
+    stored: np.dtype,
+    dtype: DTypeLike | None,
+) -> None:
+    """Refuse an array that the data can't be read into."""
+    if out.shape != shape:
+        raise ValueError(f"out has shape {out.shape}, and the data {shape}")
+    if not (out.flags.c_contiguous and out.flags["W"] and out.dtype.isnative):
+        raise ValueError(
+            "out must be C-contiguous, writable and in this machine's byte order"
+        )
+    if dtype is not None:
+        if out.dtype != np.dtype(dtype):
+            raise ValueError(f"out is {out.dtype}, and dtype {np.dtype(dtype)}")
+    elif not np.can_cast(stored, out.dtype, "safe"):
+        raise ValueError(
+            f"out is {out.dtype}, which can't hold all {stored} values: pass "
+            f"dtype={out.dtype.name!r} to convert them anyway"
+        )
 
 
 def _two(pixel_size: float | Sequence[float]) -> tuple[float, float]:

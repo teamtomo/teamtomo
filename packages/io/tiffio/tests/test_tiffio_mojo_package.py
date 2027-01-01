@@ -44,6 +44,20 @@ def test_reads_as_tiffio(mojo, tmp_path, dtype, compression, byteorder):
     np.testing.assert_array_equal(mojo.read(str(path), 2), data[2:].astype("float32"))
 
 
+@pytest.mark.parametrize("byteorder, predictor", [("<", 1), (">", 1), (">", 2)])
+@pytest.mark.parametrize("dtype", ["uint8", "uint16", "float32"])
+def test_large_strips(mojo, tmp_path, dtype, byteorder, predictor):
+    """Images that are one strip each, which several threads unpack together."""
+    if dtype == "float32" and predictor == 2:
+        pytest.skip("differences are of integers")
+    data = np.random.default_rng(0).normal(100, 30, (1, 1500, 1400)).astype(dtype)
+    path = tmp_path / "gain.tif"
+    write(path, data.astype(data.dtype.newbyteorder(byteorder)), rows=1500,
+          byteorder=byteorder, predictor=predictor)  # fmt: skip
+    found = mojo.read(str(path), 0)
+    np.testing.assert_array_equal(found, data.astype("float32"))
+
+
 @pytest.mark.parametrize("compression", ["lzw", "deflate", "none"])
 @pytest.mark.parametrize("dtype", ["uint8", "int16", "float32"])
 @pytest.mark.parametrize("shape", [(3, 37, 53), (24, 1100, 700)])

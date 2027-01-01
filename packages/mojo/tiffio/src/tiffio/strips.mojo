@@ -46,10 +46,13 @@ def read_strips[
     stop: Int,
     packing: Packing,
     into: Ptr[dtype],
+    memory: Int = 0,
 ) -> Int:
     """Read strips `first` to `stop` of a table, as `dtype`.
 
-    Returns -1, or the first strip that is damaged or cut short.
+    Returns -1, or the first strip that is damaged or cut short. If `memory` isn't 0,
+    the strips are read from there, rather than from the file: the table has their
+    places after that address, and `PADDING` bytes after the last can be read.
     """
     comptime size = size_of[Scalar[stored]]()
     comptime is_direct = stored == dtype
@@ -70,7 +73,7 @@ def read_strips[
         ):
             end += Int(table[unsafe_offset=FIELDS * after + 1])
             after += 1
-        if packing.compression != NONE:
+        if packing.compression != NONE and memory == 0:
             if len(packed) < end - start + PADDING:
                 packed = List[UInt8](unsafe_uninit_length=end - start + PADDING)
             if not read_bytes(fd, start, end - start, _bytes(packed)):
@@ -91,14 +94,22 @@ def read_strips[
             var bytes = BytePtr(unsafe_from_address=Int(values))
             var limit = count * size
             var n_packed = Int(entry[unsafe_offset=1])
-            var source = _bytes(packed).unsafe_offset(
-                Int(entry[unsafe_offset=0]) - start
-            )
+            var place = Int(entry[unsafe_offset=0])
+            var source = _bytes(packed).unsafe_offset(place - start)
+            if memory != 0:
+                source = BytePtr(unsafe_from_address=memory + place)
             var n = -1
             if packing.compression == LZW:
                 n = unpack_lzw(source, n_packed, bytes, limit, lzw)
             elif packing.compression == NONE:
-                if read_bytes(fd, start, limit, bytes):
+                if memory != 0:
+                    _convert(
+                        Ptr[stored](unsafe_from_address=Int(source)),
+                        values,
+                        count,
+                    )
+                    n = limit
+                elif read_bytes(fd, start, limit, bytes):
                     n = limit
             else:
                 n = inflater.unpack(source, n_packed, bytes, limit)
