@@ -31,7 +31,8 @@ def read(file_or_pdb_id: os.PathLike | str, *, assembly: bool = True) -> pd.Data
     Returns
     -------
     pd.DataFrame
-        DataFrame containing structure data
+        One row per atom. A residue is the same as another if its `residue_id`,
+        `insertion_code` (often empty) and name `residue` are.
 
     Examples
     --------
