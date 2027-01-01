@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -43,6 +43,7 @@ members = [
     "torch-image-interpolation",
     "torch-local-resolution",
     "torch-motion-correction",
+    "torch-noise2noise",
     "torch-reconstruct-tomogram",
     "torch-refine-tilt-axis-angle",
     "torch-scattering",
@@ -63,6 +64,7 @@ members = [
     "ttts-level-sample",
     "ttts-membrane-subtraction",
     "ttts-membrane-template-matching",
+    "ttts-noise2noise-and-wedge-filling",
     "ttts-particle-averaging",
     "ttts-particle-classification-3d",
     "ttts-pick-from-segmentation",
@@ -421,7 +423,7 @@ name = "cffi"
 version = "2.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/eb/56/b1ba7935a17738ae8453301356628e8147c79dbb825bcbc73dc7401f9846/cffi-2.0.0.tar.gz", hash = "sha256:44d1b5909021139fe36001ae048dbdde8214afa20200eda0f64c068cac5d5529", size = 523588, upload-time = "2025-09-08T23:24:04.541Z" }
 wheels = [
@@ -4186,6 +4188,7 @@ dependencies = [
     { name = "torch-image-interpolation" },
     { name = "torch-local-resolution" },
     { name = "torch-motion-correction" },
+    { name = "torch-noise2noise" },
     { name = "torch-reconstruct-tomogram" },
     { name = "torch-refine-tilt-axis-angle" },
     { name = "torch-scattering" },
@@ -4202,6 +4205,7 @@ dependencies = [
     { name = "torch-tsa-projection-matching" },
     { name = "ttts-level-sample" },
     { name = "ttts-membrane-template-matching" },
+    { name = "ttts-noise2noise-and-wedge-filling" },
     { name = "ttts-particle-averaging" },
     { name = "ttts-particle-classification-3d" },
     { name = "ttts-pick-from-segmentation" },
@@ -4278,6 +4282,7 @@ requires-dist = [
     { name = "torch-image-interpolation", editable = "packages/primitives/torch-image-interpolation" },
     { name = "torch-local-resolution", editable = "packages/algorithms/torch-local-resolution" },
     { name = "torch-motion-correction", editable = "packages/algorithms/torch-motion-correction" },
+    { name = "torch-noise2noise", editable = "packages/algorithms/torch-noise2noise" },
     { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
     { name = "torch-refine-tilt-axis-angle", editable = "packages/algorithms/torch-refine-tilt-axis-angle" },
     { name = "torch-scattering", editable = "packages/primitives/torch-scattering" },
@@ -4294,6 +4299,7 @@ requires-dist = [
     { name = "torch-tsa-projection-matching", editable = "packages/algorithms/torch-tsa-projection-matching" },
     { name = "ttts-level-sample", editable = "packages/algorithms/ttts-level-sample" },
     { name = "ttts-membrane-template-matching", editable = "packages/algorithms/ttts-membrane-template-matching" },
+    { name = "ttts-noise2noise-and-wedge-filling", editable = "packages/algorithms/ttts-noise2noise-and-wedge-filling" },
     { name = "ttts-particle-averaging", editable = "packages/algorithms/ttts-particle-averaging" },
     { name = "ttts-particle-classification-3d", editable = "packages/algorithms/ttts-particle-classification-3d" },
     { name = "ttts-pick-from-segmentation", editable = "packages/algorithms/ttts-pick-from-segmentation" },
@@ -5934,6 +5940,58 @@ test = [
 ]
 
 [[package]]
+name = "torch-noise2noise"
+source = { editable = "packages/algorithms/torch-noise2noise" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "teamtomo-basemodel" },
+    { name = "torch" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-grid-utils" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-grid-utils" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.0,<3" },
+    { name = "teamtomo-basemodel", editable = "packages/utils/teamtomo-basemodel" },
+    { name = "torch" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+]
+
+[[package]]
 name = "torch-reconstruct-tomogram"
 source = { editable = "packages/algorithms/torch-reconstruct-tomogram" }
 dependencies = [
@@ -7218,6 +7276,72 @@ test = [
     { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
     { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
     { name = "torch-so3", editable = "packages/primitives/torch-so3" },
+]
+
+[[package]]
+name = "ttts-noise2noise-and-wedge-filling"
+source = { editable = "packages/algorithms/ttts-noise2noise-and-wedge-filling" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "torch" },
+    { name = "torch-cryo-image-models" },
+    { name = "torch-ctf" },
+    { name = "torch-grid-utils" },
+    { name = "torch-noise2noise" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-affine-utils" },
+    { name = "torch-fourier-slice" },
+    { name = "torch-reconstruct-tomogram" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-affine-utils" },
+    { name = "torch-fourier-slice" },
+    { name = "torch-reconstruct-tomogram" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.0,<3" },
+    { name = "torch" },
+    { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
+    { name = "torch-ctf", editable = "packages/primitives/torch-ctf" },
+    { name = "torch-grid-utils", editable = "packages/primitives/torch-grid-utils" },
+    { name = "torch-noise2noise", editable = "packages/algorithms/torch-noise2noise" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipython" },
+    { name = "mypy" },
+    { name = "pdbpp" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "rich" },
+    { name = "ruff" },
+    { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
+    { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
+    { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
+]
+test = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "torch-affine-utils", editable = "packages/primitives/torch-affine-utils" },
+    { name = "torch-fourier-slice", editable = "packages/primitives/torch-fourier-slice" },
+    { name = "torch-reconstruct-tomogram", editable = "packages/algorithms/torch-reconstruct-tomogram" },
 ]
 
 [[package]]

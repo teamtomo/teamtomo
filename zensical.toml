@@ -144,6 +144,11 @@ nav = [
       { "Overview" = "algorithms/torch-motion-correction/index.md" },
       { "API reference" = "algorithms/torch-motion-correction/api.md" },
     ] },
+    { "torch-noise2noise" = [
+      { "Overview" = "algorithms/torch-noise2noise/index.md" },
+      { "API reference" = "algorithms/torch-noise2noise/api.md" },
+      { "Examples" = [{ "Denoise a simulated tomogram with Noise2Noise" = "algorithms/torch-noise2noise/examples/denoise_tomogram.md" }] },
+    ] },
     { "torch-reconstruct-tomogram" = [
       { "Overview" = "algorithms/torch-reconstruct-tomogram/index.md" },
       { "API reference" = "algorithms/torch-reconstruct-tomogram/api.md" },
@@ -193,6 +198,11 @@ nav = [
     { "ttts-level-sample" = [
       { "Overview" = "algorithms/ttts-level-sample/index.md" },
       { "API reference" = "algorithms/ttts-level-sample/api.md" },
+    ] },
+    { "ttts-noise2noise-and-wedge-filling" = [
+      { "Overview" = "algorithms/ttts-noise2noise-and-wedge-filling/index.md" },
+      { "API reference" = "algorithms/ttts-noise2noise-and-wedge-filling/api.md" },
+      { "Examples" = [{ "Fill the missing wedge of a simulated tomogram and correct its CTF" = "algorithms/ttts-noise2noise-and-wedge-filling/examples/fill_missing_wedge.md" }] },
     ] },
     { "ttts-pick-from-segmentation" = [
       { "Overview" = "algorithms/ttts-pick-from-segmentation/index.md" },
