@@ -158,7 +158,11 @@ jobs:
           test_modules = pathlib.Path("packages/utils/teamtomo-mojo-utils/tests/_mojo")
           for name in ("cubic_test", "spline_test"):
               load_extension(name, test_modules, [MOJO_INCLUDE_DIR])
-          for package, name in (("eerfile", "eer_file_test"), ("starfile", "star_file_test")):
+          for package, name in (
+              ("eerfile", "eer_file_test"),
+              ("starfile", "star_file_test"),
+              ("tiffio", "tiff_file_test"),
+          ):
               io_package = pathlib.Path("packages/io", package)
               sources = io_package / "src" / package / "_mojo"
               load_extension(name, io_package / "tests/_mojo", [sources.resolve()])
