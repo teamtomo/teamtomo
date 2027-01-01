@@ -7124,7 +7124,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "scipy" },
     { name = "torch" },
     { name = "torch-cryo-image-models", editable = "packages/primitives/torch-cryo-image-models" },
@@ -7368,7 +7368,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pandas" },
     { name = "scipy" },
     { name = "torch" },
