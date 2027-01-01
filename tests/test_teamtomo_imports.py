@@ -84,6 +84,7 @@ def test_wip_packages_available():
 
 IO_PACKAGES = [
     "alnfile",
+    "dmfile",
     "dynamotable",
     "eerfile",
     "emfile",

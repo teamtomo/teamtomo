@@ -7,6 +7,11 @@ except ImportError:
     alnfile = None  # type: ignore[assignment]
 
 try:
+    import dmfile
+except ImportError:
+    dmfile = None  # type: ignore[assignment]
+
+try:
     import dynamotable
 except ImportError:
     dynamotable = None  # type: ignore[assignment]
@@ -48,6 +53,7 @@ except ImportError:
 
 __all__ = [
     "alnfile",
+    "dmfile",
     "dynamotable",
     "eerfile",
     "emfile",
