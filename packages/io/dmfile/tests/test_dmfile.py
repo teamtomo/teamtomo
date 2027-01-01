@@ -49,6 +49,45 @@ def test_reads_images(tmp_path, dtype, version, order):
         assert_same(dmfile.read(path, dtype="float64"), data.astype("float64"))
 
 
+@pytest.mark.parametrize("order", "<>")
+@pytest.mark.parametrize("dtype", IMAGE_TYPES)
+def test_reads_into_an_array(tmp_path, dtype, order):
+    data = values((37, 53), dtype)
+    path = write_dm(tmp_path / "file.dm4", [image_tags(data)], 4, order)
+    wide = "complex128" if data.dtype.kind == "c" else "float64"
+    for into in (data.dtype, wide):
+        out = np.empty(data.shape, into)
+        assert dmfile.read(path, out=out) is out
+        assert_same(out, data.astype(into))
+    if data.dtype.kind != "c":
+        # the array may be part of another, of which the rest stays as it is
+        stack = np.full((3, 37, 53), 7, "float32")
+        dmfile.read(path, dtype="float32", out=stack[1])
+        assert_same(stack[1], data.astype("float32"))
+        assert (stack[[0, 2]] == 7).all()
+
+
+def test_arrays_that_cant_be_read_into(tmp_path):
+    data = values((37, 53), "float32")
+    path = write_dm(tmp_path / "file.dm4", [image_tags(data)])
+    read_only = np.empty(data.shape, "float32")
+    read_only.setflags(write=False)
+    for out, message in (
+        (np.empty((53, 37), "float32"), "shape"),
+        (np.empty(data.shape, "float32", order="F"), "C-contiguous"),
+        (np.empty(data.shape, np.dtype("float32").newbyteorder()), "byte order"),
+        (read_only, "writable"),
+        (np.empty(data.shape, "int16"), "can't hold all float32"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            dmfile.read(path, out=out)
+    out = np.empty(data.shape, "float16")
+    with pytest.raises(ValueError, match="out is float16, and dtype float32"):
+        dmfile.read(path, dtype="float32", out=out)
+    assert dmfile.read(path, dtype="float16", out=out) is out
+    assert_same(out, data.astype("float16"))
+
+
 def test_describes_images(tmp_path):
     stack = values((3, 37, 53), "uint16")
     gain = image_tags(
@@ -79,6 +118,9 @@ def test_colours(tmp_path, order):
     assert thumbnail.shape == dmfile.read_header(path).images[0].shape == (4, 6, 4)
     # the second pixel is 0x01020304: alpha, red, green, blue
     assert thumbnail[0, 1].tolist() == [2, 3, 4, 1]
+    out = np.empty((4, 6, 4), thumbnail.dtype)
+    assert dmfile.read(path, image=0, out=out) is out
+    assert_same(out, thumbnail)
 
 
 def test_an_only_image_is_not_a_thumbnail(tmp_path):

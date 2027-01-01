@@ -20,6 +20,8 @@ header.image.pixel_size_angstroms  # (0.98, 0.98)
 header.image.tags["ImageTags"]["Microscope Info"]["Voltage"]
 ```
 
+`dmfile.read(path, out=array)` reads into an array that there is already, which is faster.
+
 `read` returns the first image that isn't a thumbnail. `header.images` lists all, and
 `dmfile.read(path, image=0)` reads any of them. `header.tags` has every tag of the file,
 as dicts, and lists where the tags have no names.
