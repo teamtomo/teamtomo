@@ -20,6 +20,15 @@ mrcio.write("filtered.mrc", volume, pixel_size=header.pixel_size)
 mrcio.write("tilts.mrc", tilts, pixel_size=1.35, image_stack=True, overwrite=True)
 ```
 
+To read many files of one shape, read them into one array, which takes about half the
+time for files in memory:
+
+```python
+volume = mrcio.read(paths[0], dtype="float32")
+for path in paths:
+    mrcio.read(path, dtype="float32", out=volume)
+```
+
 `mrcio.memmap` maps a file into memory, for data that doesn't fit there.
 
 ## What it reads and writes

@@ -200,6 +200,79 @@ def test_sections(tmp_path, dtype):
         mrcio.read(path, sections=slice(None, None, 2))
 
 
+@pytest.mark.parametrize("suffix", [".mrc", ".mrc.gz"])
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_reads_into_an_array(tmp_path, dtype, suffix):
+    data = values((5, 37, 53), dtype)
+    path = tmp_path / f"file{suffix}"
+    mrcio.write(path, data)
+    for into in (dtype, "complex64" if dtype == "complex64" else "float32", "float64"):
+        if (dtype, into) == ("complex64", "float64"):
+            continue
+        out = np.full(data.shape, 7, into)
+        assert mrcio.read(path, out=out) is out
+        assert_same(out, data.astype(into))
+        # the array may be part of another, of which the rest stays as it is
+        stack = np.full((4, 37, 53), 7, into)
+        mrcio.read(path, sections=slice(1, 3), dtype=into, out=stack[1:3])
+        assert_same(stack[1:3], data[1:3].astype(into))
+        assert (stack[[0, 3]] == 7).all()
+    image = np.empty((37, 53), dtype)
+    assert mrcio.read(path, sections=-1, out=image) is image
+    assert_same(image, data[-1])
+
+
+def test_reads_the_other_byte_order_into_an_array(tmp_path):
+    data = values((5, 37, 53), "int16")
+    path = tmp_path / "big.mrc"
+    path.write_bytes(big_endian(data))
+    for into in ("int16", "float32"):
+        out = np.empty(data.shape, into)
+        assert mrcio.read(path, out=out) is out
+        assert_same(out, data.astype(into))
+
+
+def test_reads_unusual_modes_into_an_array(tmp_path):
+    path = tmp_path / "file.mrc"
+    parts = values((3, 8, 10, 2), "int16")
+    path.write_bytes(
+        big_endian(parts[..., 0], mode=3)[:1024] + parts.astype(">i2").tobytes()
+    )
+    out = np.empty((3, 8, 10), "complex64")
+    assert mrcio.read(path, out=out) is out
+    assert_same(out, mrcio.read(path))
+    packed = values((3, 8, 5), "uint8")
+    path.write_bytes(
+        big_endian(np.empty((3, 8, 10), "int8"), mode=101)[:1024] + packed.tobytes()
+    )
+    for into in ("uint8", "float32"):
+        out = np.empty((3, 8, 10), into)
+        assert mrcio.read(path, out=out) is out
+        assert_same(out, mrcio.read(path, dtype=into))
+
+
+def test_arrays_that_cant_be_read_into(tmp_path):
+    path = tmp_path / "file.mrc"
+    data = values((5, 37, 53), "float32")
+    mrcio.write(path, data)
+    read_only = np.empty(data.shape, "float32")
+    read_only.setflags(write=False)
+    for out, message in (
+        (np.empty((5, 53, 37), "float32"), "shape"),
+        (np.empty(data.shape, "float32", order="F"), "C-contiguous"),
+        (np.empty((5, 37, 106), "float32")[..., ::2], "C-contiguous"),
+        (np.empty(data.shape, np.dtype("float32").newbyteorder()), "byte order"),
+        (read_only, "writable"),
+        (np.empty(data.shape, "int16"), "can't hold all float32"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            mrcio.read(path, out=out)
+    out = np.empty(data.shape, "float16")
+    with pytest.raises(ValueError, match="out is float16, and dtype float32"):
+        mrcio.read(path, dtype="float32", out=out)
+    assert_same(mrcio.read(path, dtype="float16", out=out), data.astype("float16"))
+
+
 @pytest.mark.parametrize("width", [52, 53])
 def test_four_bit_values(tmp_path, width):
     data = np.random.default_rng(0).integers(0, 16, (3, 37, width), np.uint8)

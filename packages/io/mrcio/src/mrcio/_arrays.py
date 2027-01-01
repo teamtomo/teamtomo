@@ -72,6 +72,7 @@ def read_array(
     shape: tuple[int, ...],
     dtype: np.dtype | None = None,
     threads: int | None = None,
+    out: np.ndarray | None = None,
 ) -> np.ndarray:
     """Read an array of `shape` that starts at byte `offset` of a file.
 
@@ -90,11 +91,14 @@ def read_array(
         of this machine.
     threads
         At most this many threads read; by default, one per CPU up to 16.
+    out
+        A contiguous array of this shape and type to read into, rather than a new
+        one, whose memory takes time to set up.
 
     Returns
     -------
     numpy.ndarray
-        The array, contiguous, that can be written to.
+        `out`, or a new array, contiguous, that can be written to.
     """
     if threads is not None and threads < 1:
         raise ValueError(f"threads must be at least 1, not {threads}")
@@ -103,7 +107,8 @@ def read_array(
         threads = 1
     native = stored.newbyteorder("=")
     dtype = native if dtype is None else np.dtype(dtype)
-    out = np.empty(shape, dtype)
+    if out is None:
+        out = np.empty(shape, dtype)
     flat = out.reshape(-1)
     size = stored.itemsize
 

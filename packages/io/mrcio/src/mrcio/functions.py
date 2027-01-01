@@ -51,6 +51,7 @@ def read(
     sections: int | slice | None = None,
     dtype: DTypeLike | None = None,
     threads: int | None = None,
+    out: np.ndarray | None = None,
 ) -> np.ndarray:
     """Read the data of an MRC file.
 
@@ -69,17 +70,28 @@ def read(
         than converting the array afterwards.
     threads
         At most this many threads read; by default, one per CPU up to 16.
+    out
+        An array to read into, rather than a new one: reading many files of one
+        shape into the same array is faster. It has the shape of the data, is
+        C-contiguous, and has the type `dtype` if that is given, or else one that
+        can hold all values of the file's. If reading fails, it may hold part of
+        the data.
 
     Returns
     -------
     numpy.ndarray
-        The data, with the shape `MRCHeader.shape`.
+        The data, with the shape `MRCHeader.shape`: `out`, if given.
     """
     with _open(path) as (file, compressed):
         header = _read_header(file, path)
         shape, first = _select(header.shape, sections)
         try:
-            return _read_data(file, compressed, header, shape, first, dtype, threads)
+            if out is not None:
+                _check_out(out, shape, header.dtype, dtype)
+                dtype = out.dtype
+            return _read_data(
+                file, compressed, header, shape, first, dtype, threads, out
+            )
         except ValueError as error:
             raise ValueError(f"{path}: {error}") from error
 
@@ -298,6 +310,29 @@ def _select(
     return (max(0, stop - start), *shape[1:]), start
 
 
+def _check_out(
+    out: np.ndarray,
+    shape: tuple[int, ...],
+    stored: np.dtype,
+    dtype: DTypeLike | None,
+) -> None:
+    """Refuse an array that the data can't be read into."""
+    if out.shape != shape:
+        raise ValueError(f"out has shape {out.shape}, and the data {shape}")
+    if not (out.flags.c_contiguous and out.flags["W"] and out.dtype.isnative):
+        raise ValueError(
+            "out must be C-contiguous, writable and in this machine's byte order"
+        )
+    if dtype is not None:
+        if out.dtype != np.dtype(dtype):
+            raise ValueError(f"out is {out.dtype}, and dtype {np.dtype(dtype)}")
+    elif not np.can_cast(stored, out.dtype, "safe"):
+        raise ValueError(
+            f"out is {out.dtype}, which can't hold all {stored} values: pass "
+            f"dtype={out.dtype.name!r} to convert them anyway"
+        )
+
+
 def _read_data(
     file: Any,
     compressed: bool,
@@ -306,6 +341,7 @@ def _read_data(
     first: int,
     dtype: DTypeLike | None,
     threads: int | None,
+    out: np.ndarray | None,
 ) -> np.ndarray:
     # the type and shape of the file's own values
     stored, stored_shape = header.dtype.newbyteorder(header.byte_order), shape
@@ -318,24 +354,31 @@ def _read_data(
     offset = header.data_offset + first * int(np.prod(one)) * stored.itemsize
     wanted = None if dtype is None else np.dtype(dtype)
 
-    def values(as_type: np.dtype | None) -> np.ndarray:
+    def values(as_type: np.dtype | None, into: np.ndarray | None = None) -> np.ndarray:
         if not compressed:
-            fd = file.fileno()
-            return read_array(fd, offset, stored, stored_shape, as_type, threads)
+            return read_array(
+                file.fileno(), offset, stored, stored_shape, as_type, threads, into
+            )
         size = int(np.prod(stored_shape)) * stored.itemsize
         file.seek(offset)
         raw = file.read(size)
         if len(raw) < size:
             raise ValueError("the file ends before its data does")
-        flat = np.frombuffer(raw, stored)
-        return flat.astype(as_type or stored.newbyteorder("=")).reshape(stored_shape)
+        array = np.frombuffer(raw, stored).reshape(stored_shape)
+        if into is not None:
+            np.copyto(into, array, casting="unsafe")
+            return into
+        return array.astype(as_type or stored.newbyteorder("="))
 
     if header.mode == _COMPLEX_INT16:
         array = values(np.dtype("float32")).view(np.complex64)[..., 0]
     elif header.mode == _PACKED:
         array = _unpack(values(None), shape, threads)
     else:
-        return values(wanted)
+        return values(wanted, out)
+    if out is not None:
+        np.copyto(out, array, casting="unsafe")
+        return out
     return array if wanted is None else array.astype(wanted, copy=False)
 
 
