@@ -1,5 +1,6 @@
 """Atoms as a table, from and to gemmi's structures."""
 
+from collections.abc import Sequence
 from typing import Any
 
 import gemmi
@@ -38,7 +39,16 @@ def structure_to_df(structure: gemmi.Structure) -> pd.DataFrame:
         return _structure_to_df_by_atom(structure)
     if len(atoms.pos) == 0:
         return _structure_to_df_by_atom(structure)
-    names, of_element = _codes(atoms.element_names)
+    # gemmi 0.7.4 has no columns of these
+    residues = [
+        (r.seqid.num, r.seqid.icode.strip(), r.het_flag, len(r))
+        for model in structure
+        for chain in model
+        for r in chain
+    ]
+    numbers, insertion_codes, het_flags, n_atoms = zip(*residues, strict=True)
+    of_residue = np.repeat(np.arange(len(residues)), n_atoms)
+    names, of_element = _element_codes(structure, atoms)
     elements = [gemmi.Element(name) for name in names]
     x, y, z = np.array(atoms.pos, np.float64).T
     sizes = [model.count_atom_sites() for model in structure]
@@ -50,21 +60,21 @@ def structure_to_df(structure: gemmi.Structure) -> pd.DataFrame:
         "model": np.array(atoms.model_num, np.int64),
         "chain": _strings(atoms.chain_ids),
         "residue": _strings(atoms.residue_names),
-        "residue_id": np.array(atoms.resnums, np.int64),
+        "residue_id": np.array(numbers, np.int64)[of_residue],
         "atom": _strings(atoms.atom_names),
         "element": _take([element.name for element in elements], of_element),
         "atomic_number": np.array([e.atomic_number for e in elements])[of_element],
         "atomic_weight": np.array([e.weight for e in elements])[of_element],
         "covalent_radius": np.array([e.covalent_r for e in elements])[of_element],
         "van_der_waals_radius": np.array([e.vdw_r for e in elements])[of_element],
-        "heteroatom_flag": _strings(atoms.het_flags),
+        "heteroatom_flag": _take(*_numbered(het_flags), of_residue),
         "x": x,
         "y": y,
         "z": z,
         "charge": np.array(atoms.charge, np.int64),
         "occupancy": np.array(atoms.occ, np.float64),
         "b_isotropic": np.array(atoms.b_iso, np.float64),
-        "insertion_code": _strings(atoms.icodes),
+        "insertion_code": _take(*_numbered(insertion_codes), of_residue),
     }
     df = pd.DataFrame(columns, columns=HEADINGS)
     df.index = index
@@ -74,18 +84,47 @@ def structure_to_df(structure: gemmi.Structure) -> pd.DataFrame:
 def _codes(array: np.ndarray) -> tuple[list[str], np.ndarray]:
     """The different strings of an array, and which of them each of its rows is.
 
-    Each row holds the characters of a string, and zeros after them.
+    Each row holds the characters of a string. What follows a zero isn't part of it:
+    gemmi 0.7.4 leaves anything there.
     """
     array = np.ascontiguousarray(array)
     width = array.nbytes // len(array)
-    # strings of 1, 2 or 8 bytes are integers as well, which are faster to compare
-    integers = array.view(f"u{width}").reshape(-1)
-    codes, unique = pd.factorize(integers)
-    names = [name.decode().rstrip() for name in np.asarray(unique).view(f"S{width}")]
+    characters = array.view(np.uint8).reshape(-1, width)
+    characters = characters * np.logical_and.accumulate(characters != 0, axis=1)
+    # strings of 2 or 8 bytes are integers as well, which are faster to compare
+    codes, unique = pd.factorize(characters.view(f"u{width}").reshape(-1))
+    names = [name.decode() for name in np.asarray(unique).view(f"S{width}")]
     return names, codes
 
 
-def _take(names: list[str], codes: np.ndarray) -> pd.Series:
+def _element_codes(
+    structure: gemmi.Structure, atoms: gemmi.FlatStructure
+) -> tuple[list[str], np.ndarray]:
+    """The symbols of the elements, and which of them each atom is."""
+    if hasattr(atoms, "element_names"):  # from gemmi 0.7.5
+        return _codes(atoms.element_names)
+    return _numbered(
+        [
+            atom.element.name
+            for model in structure
+            for chain in model
+            for residue in chain
+            for atom in residue
+        ]
+    )
+
+
+def _numbered(strings: Sequence[str]) -> tuple[list[str], np.ndarray]:
+    """The different strings of a list, and which of them each item is."""
+    codes = {name: code for code, name in enumerate(dict.fromkeys(strings))}
+    return list(codes), np.fromiter(map(codes.__getitem__, strings), np.int64)
+
+
+def _take(
+    names: list[str], codes: np.ndarray, rows: np.ndarray | None = None
+) -> pd.Series:
+    """The string of each code; with `rows`, of the codes in those rows."""
+    codes = codes if rows is None else codes[rows]
     return pd.Series(names).take(codes).reset_index(drop=True)
 
 

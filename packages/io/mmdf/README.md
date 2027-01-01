@@ -61,7 +61,7 @@ df = mmdf.read("pdb:1dat", assembly=False)  # 1 chain, as deposited
 ## Changelog
 
 ### Unreleased
-- reading large structures is about 3 times faster, and writing them about 20 times
+- reading large structures is about 3 times faster, and writing them 15 to 30 times
 - new column `insertion_code`. Without it, `mmdf.write` merged residues 52 and 52A into
   one. Different residues with one number are now kept apart as well
 - needs gemmi 0.7.4

@@ -71,6 +71,13 @@ def test_files_are_the_same_as_atom_by_atom(test_data_directory):
     )
 
 
+def test_what_follows_the_end_of_a_name_is_left_out():
+    rows = np.array([b"CA\0xy\0\0z", b"CA\0\0\0\0\0\0", b"N\0CA\0\0\0\0"], "S8")
+    names, codes = _gemmi_utils._codes(rows.view(np.int8).reshape(3, 8))
+    assert names == ["CA", "N"]
+    assert codes.tolist() == [0, 0, 1]
+
+
 def test_names_of_any_length(insertions, tmp_path):
     df = mmdf.read(insertions)
     df["chain"] = "longchainname" + df["chain"]
