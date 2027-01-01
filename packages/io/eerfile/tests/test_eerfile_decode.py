@@ -8,6 +8,9 @@ against a real movie is ``test_real_movie.py``.
 from __future__ import annotations
 
 import functools
+import io
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -25,6 +28,7 @@ from teamtomo_mojo_utils.testing import MojoDevices
 import eerfile
 from eerfile import _io, _mojo_backend, _render, _tiff
 from eerfile._mojo_backend import _ops, load_error
+from eerfile._tiff import read_layout
 from eerfile.testing import FrameEvents, render_events, write_eer
 
 MOJO = MojoDevices(load_error)
@@ -52,8 +56,6 @@ def cached_reference_groups(path, k: int, factor: int) -> np.ndarray:
 
 
 def max_factor(path) -> int:
-    from eerfile._tiff import read_layout
-
     layout = read_layout(path)
     return 2 ** max(layout.horzbits, layout.vertbits)
 
@@ -287,8 +289,6 @@ def test_explicit_groups(movie, device):
 
 def full_stack(path, k, **kwargs) -> torch.Tensor:
     """Every group of ``k`` frames in one launch (as ``render`` gets them)."""
-    from eerfile._tiff import read_layout
-
     layout = read_layout(path)
     offsets = _render.group_offsets(layout.n_frames, k, drop_incomplete=False)
     frames = np.arange(offsets[-1], dtype=np.int64)
@@ -330,8 +330,8 @@ def _reference_groups_incomplete(path, k, factor):
 
 @pytest.mark.parametrize("batch_size", [1, 3])
 def test_yielded_groups_stay_valid(movie, batch_size):
-    """Each launch renders into a new tensor: a group kept past later launches
-    still holds its own values (no buffer is reused)."""
+    """A group kept past later launches still holds its own values: no launch
+    renders into memory of a group that is held."""
     expected = full_stack(movie, 1, dtype=torch.int32)
     groups = eerfile.render_groups(movie, 1, batch_size=batch_size, dtype=torch.int32)
     kept = list(groups)
@@ -342,6 +342,48 @@ def test_yielded_groups_stay_valid(movie, batch_size):
         for h in range(len(kept)):
             same_launch = g // batch_size == h // batch_size
             assert (storage[g] == storage[h]) == same_launch
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.uint8, torch.float16])
+@pytest.mark.parametrize("batch_size", [1, 3])
+def test_memory_of_groups_that_are_gone_is_used_again(movie, batch_size, dtype):
+    """Two launches' memory is enough for a loop that keeps no group."""
+    if load_error("cpu") is not None:
+        pytest.skip("needs the Mojo CPU kernels")
+    expected = full_stack(movie, 1, dtype=dtype)
+    groups = eerfile.render_groups(movie, 1, batch_size=batch_size, dtype=dtype)
+    memory = set()
+    for g, group in enumerate(groups):
+        assert torch.equal(group, expected[g])
+        memory.add(group.untyped_storage().data_ptr())
+        group.fill_(7)  # what is left there doesn't matter
+    assert len(memory) == 2
+
+
+@pytest.mark.parametrize("keep", [lambda g: g[3:5], lambda g: g.numpy()[::2]])
+def test_memory_of_any_view_is_not_used_again(movie, keep):
+    """Of every other group a part is kept, as a tensor or a numpy array."""
+    expected = full_stack(movie, 1, dtype=torch.int32)
+    kept = {}
+    groups = eerfile.render_groups(movie, 1, batch_size=1, dtype=torch.int32)
+    for g, group in enumerate(groups):
+        if g % 2 == 0:
+            kept[g] = keep(group)
+    del group
+    for g, part in kept.items():
+        np.testing.assert_array_equal(part, keep(expected[g]))
+
+
+@pytest.mark.parametrize("frames_per_group, batch_size", [(1, 8), (8, 4), (40, 2)])
+def test_automatic_batch_size(tmp_path, frames_per_group, batch_size):
+    """About 32 frames on the CPU, in 2 to 8 groups; 8 groups for the reference."""
+    if load_error("cpu") is not None:
+        pytest.skip("needs the Mojo CPU kernels")
+    path, _ = make_movie(tmp_path / "m.eer", "65001", doses=(0.01,) * 80)
+    groups = eerfile.render_groups(path, frames_per_group)
+    assert groups._batch_size == batch_size
+    groups = eerfile.render_groups(path, frames_per_group, backend="reference")
+    assert groups._batch_size == 8
 
 
 def test_stream_resolves_backend_and_arguments_at_the_call(movie, monkeypatch):
@@ -561,6 +603,64 @@ def test_file_read_whole_or_per_launch(movie, device, max_whole_file, monkeypatc
     np.testing.assert_array_equal(got, [frames[6] + frames[1], frames[3]])
 
 
+@pytest.mark.parametrize("max_whole_file", [0, 1024**3])
+def test_launches_wait_for_their_own_frames_only(movie, max_whole_file, monkeypatch):
+    """The first group is there before the last bytes of the file are read, and the
+    next launch's are being read by then."""
+    if load_error("cpu") is not None:
+        pytest.skip("needs the Mojo CPU kernels")
+    monkeypatch.setattr(_io, "MAX_WHOLE_FILE", max_whole_file)
+    monkeypatch.setattr(_io, "_CHUNK", 64)
+    expected = full_stack(movie, 2, dtype=torch.int32)
+    last = int(read_layout(movie).frame_offsets[-1])
+    may_read_last = threading.Event()
+    started = []
+
+    class SlowFile(io.FileIO):
+        def readinto(self, view):
+            started.append(self.tell())
+            if self.tell() >= last:
+                assert may_read_last.wait(60)
+            return super().readinto(view)
+
+    monkeypatch.setattr(
+        _io, "open", lambda path, *args, **kwargs: SlowFile(path), raising=False
+    )
+    groups = eerfile.render_groups(movie, 2, batch_size=1, dtype=torch.int32)
+    first = next(groups)
+    assert torch.equal(first, expected[0])
+    second_starts = int(read_layout(movie).frame_offsets[2])
+    deadline = time.monotonic() + 60
+    while max(started) < second_starts and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert max(started) >= second_starts
+    may_read_last.set()
+    assert torch.equal(torch.stack([first, *groups]), expected)
+
+
+@pytest.mark.parametrize("max_whole_file", [0, 1024**3])
+def test_reads_that_fail_raise(movie, max_whole_file, monkeypatch):
+    """An error on a reading thread reaches the launch that needs the bytes."""
+    if load_error("cpu") is not None:
+        pytest.skip("needs the Mojo CPU kernels")
+    monkeypatch.setattr(_io, "MAX_WHOLE_FILE", max_whole_file)
+    monkeypatch.setattr(_io, "_CHUNK", 64)
+    last = int(read_layout(movie).frame_offsets[-1])
+
+    class BadFile(io.FileIO):
+        def readinto(self, view):
+            return 0 if self.tell() >= last else super().readinto(view)
+
+    monkeypatch.setattr(
+        _io, "open", lambda path, *args, **kwargs: BadFile(path), raising=False
+    )
+    groups = eerfile.render_groups(movie, 2, batch_size=1)
+    for _ in range(3):
+        next(groups)
+    with pytest.raises(OSError, match="unexpected end of file"):
+        next(groups)
+
+
 @pytest.mark.parametrize("why", ["no Mojo kernels", "frames in several strips"])
 def test_file_not_held_when_tifffile_decodes(tmp_path, why, monkeypatch):
     """When the reference decodes (it reads the file itself), the file is not
@@ -581,22 +681,19 @@ def test_file_not_held_when_tifffile_decodes(tmp_path, why, monkeypatch):
         layouts.append(parse_layout(*args))
         return layouts[-1]
 
-    def read(*args):
-        reads.append(args)
-        return read_span(*args)
+    class Read(_io.Span):
+        def __init__(self, *args):
+            reads.append(args)
+            super().__init__(*args)
 
     def decode(*args):
         assert all(layout.data is None for layout in layouts)
         decodes.append(args)
         return reference(*args)
 
-    parse_layout, read_span, reference = (
-        _tiff._read_layout,
-        _io.read_span,
-        _render._render_reference,
-    )
+    parse_layout, reference = _tiff._read_layout, _render._render_reference
     monkeypatch.setattr(_tiff, "_read_layout", parse)
-    monkeypatch.setattr(_io, "read_span", read)
+    monkeypatch.setattr(_io, "Span", Read)
     monkeypatch.setattr(_render, "_render_reference", decode)
     list(eerfile.render_groups(path, 2))
     eerfile.read(path)

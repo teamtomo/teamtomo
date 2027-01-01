@@ -83,7 +83,7 @@ def test_read_past_the_end(tmp_path):
     """A file cut short while it is read raises, rather than decoding garbage."""
     (tmp_path / "short").write_bytes(bytes(100))
     with pytest.raises(OSError, match="unexpected end of file"):
-        _io.read_span(tmp_path / "short", 0, 200)
+        _io.Span(tmp_path / "short", 0, 200).wait()
 
 
 @pytest.mark.parametrize("read_layout", [read_layout, _io.load_layout])

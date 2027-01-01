@@ -11,14 +11,16 @@ reference decoder (tifffile + imagecodecs) when that can't run.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import torch
 
 from . import backend as _backend
 from ._io import FrameData, load_frames, load_layout
+from ._memory import RecycledMemory
 from ._tiff import EERLayout, read_layout
 
 if TYPE_CHECKING:
@@ -53,8 +55,12 @@ def group_offsets(n: int, frames_per_group: int, drop_incomplete: bool) -> np.nd
     return np.minimum(np.arange(n_groups + 1) * frames_per_group, n).astype(np.int64)
 
 
-def open_layout(file: str | os.PathLike, backend: str | None, whole: bool) -> EERLayout:
+def open_layout(
+    file: str | os.PathLike, backend: str | None, whole: bool, ahead: bool = False
+) -> EERLayout:
     """The layout of ``file``, read whole (``whole``) if the Mojo decoder can run.
+
+    With ``ahead``, without waiting for all of it to be read.
 
     The reference reads the file itself, so a copy would only double the reads
     and hold the memory; whether the frames suit the Mojo decoder is known only
@@ -64,7 +70,7 @@ def open_layout(file: str | os.PathLike, backend: str | None, whole: bool) -> EE
         from ._mojo_backend import kernels_available
 
         if kernels_available("cpu"):
-            return load_layout(file)
+            return load_layout(file, ahead)
     return read_layout(file)
 
 
@@ -131,16 +137,33 @@ class _Plan:
         self.plane = (layout.height * vs, layout.width * hs)
         name = _backend.resolve(backend)
         self.mojo = _use_mojo(name, layout, self.device)
-        if not self.mojo:
-            layout.data = None  # the reference reads the file itself
+        if not self.mojo and layout.data is not None:
+            layout.data.cancel()  # the reference reads the file itself
+            layout.data = None
         self.on_gpu = self.mojo and self.device.type != "cpu" and _gpu_usable(name)
 
     @property
     def n_groups(self) -> int:
         return len(self.offsets) - 1
 
-    def render(self, g0: int, g1: int, out: torch.Tensor | None = None) -> torch.Tensor:
-        """Groups ``g0`` to ``g1``, in ``out`` or in a new tensor on the device."""
+    def load(self, g0: int, g1: int) -> FrameData | None:
+        """Start reading the frames of groups ``g0`` to ``g1``, for `render`."""
+        if not self.mojo:
+            return None
+        f0, f1 = int(self.offsets[g0]), int(self.offsets[g1])
+        return load_frames(self.layout, self.frames[f0:f1])
+
+    def render(
+        self,
+        g0: int,
+        g1: int,
+        out: torch.Tensor | None = None,
+        data: FrameData | None = None,
+    ) -> torch.Tensor:
+        """Groups ``g0`` to ``g1``, in ``out`` or in a new tensor on the device.
+
+        ``data`` is what `load` returned for them, if it was called before.
+        """
         layout, dtype, device = self.layout, self.dtype, self.device
         shape = (g1 - g0, *self.plane)
         if out is not None and (
@@ -162,7 +185,9 @@ class _Plan:
 
         from ._mojo_backend import _ops
 
-        data = load_frames(layout, frames)
+        if data is None:
+            data = load_frames(layout, frames)
+        data.wait()
         if self.on_gpu:
             p = _ops.params(
                 n_frames=len(frames),
@@ -367,8 +392,21 @@ def _render_reference(
     return out
 
 
-# groups each launch renders by default (see `render_groups`, README)
+# groups each launch renders at most, and on a GPU always, if `batch_size` is "auto"
+# (see `render_groups`, README)
 DEFAULT_BATCH_SIZE = 8
+# a launch on the CPU renders fewer, as the memory of small launches is soon used
+# again, but at least 2, and enough to have this many frames for the threads
+_CPU_BATCH_FRAMES = 32
+
+
+def _auto_batch_size(plan: _Plan) -> int:
+    """Groups each launch renders, if the caller doesn't say."""
+    if not plan.mojo or plan.device.type != "cpu" or plan.n_groups == 0:
+        return DEFAULT_BATCH_SIZE
+    frames_per_group = max(1.0, len(plan.frames) / plan.n_groups)
+    wanted = math.ceil(_CPU_BATCH_FRAMES / frames_per_group)
+    return min(DEFAULT_BATCH_SIZE, max(2, wanted))
 
 
 def _same_device(a: torch.device, b: torch.device) -> bool:
@@ -411,9 +449,10 @@ def _check_out(
 class GroupIterator(Iterator[torch.Tensor]):
     """Rendered groups, one ``(h, w)`` tensor per ``next()``.
 
-    Each launch renders ``batch_size`` groups into a new tensor and the
-    iterator yields views of it, so a group stays valid however long it is
-    kept, and the launch's memory is freed once none of its groups is. With
+    Each launch renders ``batch_size`` groups into a tensor and the iterator
+    yields views of it. A group stays valid however long it is kept: on the CPU,
+    a later launch uses the memory of an earlier one again only once none of its
+    groups is held. The frames of the next launch are read meanwhile. With
     ``out``, each launch renders straight into its slice of ``out`` and the
     iterator yields views of ``out``. ``len()`` is the number of groups,
     ``shape`` that of the whole stack.
@@ -425,15 +464,20 @@ class GroupIterator(Iterator[torch.Tensor]):
     ----------
     plan: _Plan
         The groups to render, and how.
-    batch_size: int or None
+    batch_size: int, "auto" or None
         Groups each launch renders; ``None`` renders all at once.
     out: torch.Tensor or None
         Optional tensor of the iterator's ``shape`` to render every group into.
     """
 
     def __init__(
-        self, plan: _Plan, batch_size: int | None, out: torch.Tensor | None = None
+        self,
+        plan: _Plan,
+        batch_size: int | Literal["auto"] | None,
+        out: torch.Tensor | None = None,
     ) -> None:
+        if batch_size == "auto":
+            batch_size = _auto_batch_size(plan)
         if batch_size is None:
             batch_size = max(plan.n_groups, 1)
         if batch_size < 1:
@@ -446,6 +490,12 @@ class GroupIterator(Iterator[torch.Tensor]):
         self._next_group = 0  # first group of the next launch
         self._batch: torch.Tensor | None = None
         self._i = 0  # next group of `_batch` to yield
+        self._next_data: FrameData | None = None  # of the next launch
+        # with fewer launches, there is no memory to use again
+        recycles = plan.mojo and plan.device.type == "cpu" and out is None
+        self._memory: RecycledMemory | None = None
+        if recycles and plan.n_groups > 2 * batch_size:
+            self._memory = RecycledMemory()
 
     def __len__(self) -> int:
         return self._plan.n_groups
@@ -463,13 +513,23 @@ class GroupIterator(Iterator[torch.Tensor]):
             if g0 >= self._plan.n_groups:
                 raise StopIteration
             g1 = min(self._plan.n_groups, g0 + self._batch_size)
-            if self._out is None:
-                self._batch = self._plan.render(g0, g1)  # a new tensor each launch
-            else:
-                self._batch = self._plan.render(g0, g1, self._out[g0:g1])
+            out = None
+            if self._out is not None:
+                out = self._out[g0:g1]
+            elif self._memory is not None:
+                out = self._memory.empty((g1 - g0, *self._plan.plane), self._plan.dtype)
+            data = self._next_data
+            self._next_data = None
+            if data is None:
+                data = self._plan.load(g0, g1)
+            if g1 < self._plan.n_groups:
+                g2 = min(self._plan.n_groups, g1 + self._batch_size)
+                self._next_data = self._plan.load(g1, g2)
+            self._batch = self._plan.render(g0, g1, out, data)
             self._next_group = g1
-            if g1 == self._plan.n_groups:
-                self._plan.layout.data = None  # the file's bytes: no more launches
+            if g1 == self._plan.n_groups:  # no more launches
+                self._plan.layout.data = None  # the file's bytes
+                self._memory = None
             self._i = 0
         group = self._batch[self._i]
         self._i += 1
@@ -486,7 +546,7 @@ def render_groups(
     start: int = 0,
     stop: int | None = None,
     drop_incomplete: bool = True,
-    batch_size: int | None = DEFAULT_BATCH_SIZE,
+    batch_size: int | Literal["auto"] | None = "auto",
     dtype: torch.dtype = torch.float32,
     device: torch.device | str = "cpu",
     backend: str | None = None,
@@ -501,9 +561,10 @@ def render_groups(
     fused pass, and no per-frame image is ever made.
 
     The groups are rendered ``batch_size`` at a time, as you iterate: each
-    launch decodes that many groups at once into a new tensor, and the
-    iterator yields views of it one by one: a group stays valid after later
-    launches, and a launch's memory is freed once none of its groups is held.
+    launch decodes that many groups at once into a tensor, and the iterator
+    yields views of it one by one. A group stays valid after later launches: on
+    the CPU, the memory of a launch is used again once none of its groups is
+    held, and is freed with the iterator or when the last launch is done.
     A larger ``batch_size`` takes more memory and can give more throughput
     (``None``: all groups in one launch).
 
@@ -529,11 +590,11 @@ def render_groups(
     drop_incomplete: bool
         Drop a last group with fewer than ``frames_per_group`` frames (default),
         or keep it.
-    batch_size: int or None
-        Groups each launch renders (default 8); ``None`` renders all at once.
-        Larger batches are faster on a GPU at 1x (up to 1.4x on an M4 Pro),
-        barely on the CPU, and hold ``batch_size`` groups (two launches' worth
-        while the next launch runs, if you keep the last group).
+    batch_size: int, "auto" or None
+        Groups each launch renders; ``None`` renders all at once. By default 8 on
+        a GPU, where larger batches are faster at 1x, and 2 to 8 on the CPU, where
+        smaller ones are: about 32 frames. Two launches' groups are held at a time
+        (more if you keep some).
     dtype: torch.dtype
         Output dtype: ``torch.float32`` (default), ``float16``, ``int32``,
         ``int16``, ``uint16``, ``uint8`` or any other torch dtype; the counts
@@ -561,7 +622,8 @@ def render_groups(
         ``s = super_resolution``; ``groups.shape`` is that of the whole stack.
     """
     # every frame is used: read the file at once
-    layout = open_layout(file, backend, whole=start <= 0 and stop is None)
+    whole = start <= 0 and stop is None
+    layout = open_layout(file, backend, whole, ahead=True)
     stop = layout.n_frames if stop is None else min(stop, layout.n_frames)
     start = max(0, start)
     frames = np.arange(start, max(start, stop), dtype=np.int64)
@@ -599,7 +661,7 @@ def render_frame_groups(
     groups: Sequence[Sequence[int]],
     *,
     super_resolution: int = 1,
-    batch_size: int | None = DEFAULT_BATCH_SIZE,
+    batch_size: int | Literal["auto"] | None = "auto",
     dtype: torch.dtype = torch.float32,
     device: torch.device | str = "cpu",
     backend: str | None = None,
@@ -619,11 +681,11 @@ def render_frame_groups(
         1 renders on the sensor pixels; 2 or 4 also use the sub-pixel position
         of each event (output 2x or 4x larger along each axis). Capped per axis
         at the sub-pixel resolution of the file (4 for Falcon 4 / 4i).
-    batch_size: int or None
-        Groups each launch renders (default 8); ``None`` renders all at once.
-        Larger batches are faster on a GPU at 1x (up to 1.4x on an M4 Pro),
-        barely on the CPU, and hold ``batch_size`` groups (two launches' worth
-        while the next launch runs, if you keep the last group).
+    batch_size: int, "auto" or None
+        Groups each launch renders; ``None`` renders all at once. By default 8 on
+        a GPU, where larger batches are faster at 1x, and 2 to 8 on the CPU, where
+        smaller ones are: about 32 frames. Two launches' groups are held at a time
+        (more if you keep some).
     dtype: torch.dtype
         Output dtype: ``torch.float32`` (default), ``float16``, ``int32``,
         ``int16``, ``uint16``, ``uint8`` or any other torch dtype; the counts
