@@ -64,6 +64,8 @@ df = mmdf.read("pdb:1dat", assembly=False)  # 1 chain, as deposited
 - reading large structures is about 3 times faster, and writing them 15 to 30 times
 - new column `insertion_code`. Without it, `mmdf.write` merged residues 52 and 52A into
   one. Different residues with one number are now kept apart as well
+- assemblies whose operators are products, such as `(1-60)(61-88)` in the capsid 1m4x,
+  have all copies: gemmi applies one of the two groups only
 - needs gemmi 0.7.4
 - **breaking:** `mmdf.read` builds the first biological assembly by default; pass
   `assembly=False` for the deposited coordinates

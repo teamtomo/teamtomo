@@ -142,3 +142,47 @@ def test_identity_assembly_keeps_chain_names(c3_file, tmp_path):
     path.write_text(_C3_CIF.replace("1 1,2,3 A,B", "1 1 A,B"))
     df = mmdf.read(path)
     assert df.equals(mmdf.read(path, assembly=False))
+
+
+# Products: each operator of the first group with each of the second, which is applied
+# first. 1 to 3 are the rotations about z, and 4 and P are translations along x.
+_TRANSLATIONS = """\
+4 'translation' 1 0 0 5 0 1 0 0 0 0 1 0
+P 'translation' 1 0 0 50 0 1 0 0 0 0 1 0
+"""
+
+
+def _rotate(x, y, third):
+    angle = 2 * np.pi * third / 3
+    return (
+        x * np.cos(angle) - y * np.sin(angle),
+        x * np.sin(angle) + y * np.cos(angle),
+    )
+
+
+@pytest.mark.parametrize("expression", ["(1-3)(4,P)", "'( 1,2,3 ) (4,P)'"])
+def test_products_of_operators(tmp_path, expression):
+    path = tmp_path / "product.cif"
+    text = _C3_CIF.replace("1 1,2,3 A,B", f"1 {expression} A,B")
+    path.write_text(text + _TRANSLATIONS)
+    df = mmdf.read(path)
+    first = df[df["atom"] == "N"]
+    assert first["chain"].tolist() == ["A1", "A2", "A3", "A4", "A5", "A6"]
+    expected = [
+        _rotate(10 + shift, 0, third) for third in range(3) for shift in (5, 50)
+    ]
+    np.testing.assert_allclose(first[["x", "y"]], expected, atol=1e-6)
+
+
+def test_products_in_one_of_several_rows(tmp_path):
+    """Rows with a single group are as gemmi reads them."""
+    path = tmp_path / "product.cif"
+    text = _C3_CIF.replace("1 1,2,3 A,B", "1 1,2 A\n1 (2)(4,P) B")
+    path.write_text(text + _TRANSLATIONS)
+    df = mmdf.read(path)
+    assert df[df["atom"] == "CA"]["chain"].tolist() == ["A1", "A2"]
+    water = df[df["residue"] == "HOH"]
+    assert len(water) == 2
+    np.testing.assert_allclose(
+        water[["x", "y"]], [_rotate(5, 0, 1), _rotate(50, 0, 1)], atol=1e-6
+    )
