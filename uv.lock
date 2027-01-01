@@ -2365,6 +2365,7 @@ name = "mmdf"
 source = { editable = "packages/io/mmdf" }
 dependencies = [
     { name = "gemmi" },
+    { name = "numpy" },
     { name = "pandas" },
 ]
 
@@ -2389,7 +2390,8 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "gemmi", specifier = ">=0.7.0" },
+    { name = "gemmi", specifier = ">=0.7.4" },
+    { name = "numpy", specifier = ">=2.3" },
     { name = "pandas" },
 ]
 

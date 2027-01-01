@@ -34,6 +34,10 @@ Out[3]:
 mmdf.write('4v6x_new.cif', df)
 ```
 
+Some files number residues 52, 52A, 52B, 53: `residue_id` is the number, and
+`insertion_code` the letter, or an empty string. `mmdf.write` takes tables without that
+column as well.
+
 You can also fetch structures by their PDB ID, they will be cached in your home directory.
 
 ```python
@@ -57,6 +61,12 @@ df = mmdf.read("pdb:1dat", assembly=False)  # 1 chain, as deposited
 ## Changelog
 
 ### Unreleased
+- reading large structures is about 3 times faster, and writing them 15 to 30 times
+- new column `insertion_code`. Without it, `mmdf.write` merged residues 52 and 52A into
+  one. Different residues with one number are now kept apart as well
+- assemblies whose operators are products, such as `(1-60)(61-88)` in the capsid 1m4x,
+  have all copies: gemmi applies one of the two groups only
+- needs gemmi 0.7.4
 - **breaking:** `mmdf.read` builds the first biological assembly by default; pass
   `assembly=False` for the deposited coordinates
 - `mmdf.write` picks the format from the suffix: `.cif`/`.mmcif` write mmCIF (previously

@@ -6,6 +6,7 @@ from pathlib import Path
 import gemmi
 import pandas as pd
 
+from ._assembly import first_assembly
 from ._gemmi_utils import df_to_structure, structure_to_df
 from ._pdb_utils import fetch_pdb
 
@@ -31,7 +32,8 @@ def read(file_or_pdb_id: os.PathLike | str, *, assembly: bool = True) -> pd.Data
     Returns
     -------
     pd.DataFrame
-        DataFrame containing structure data
+        One row per atom. A residue is the same as another if its `residue_id`,
+        `insertion_code` (often empty) and name `residue` are.
 
     Examples
     --------
@@ -56,22 +58,11 @@ def read(file_or_pdb_id: os.PathLike | str, *, assembly: bool = True) -> pd.Data
     else:
         filepath = filename_str
 
-    structure = gemmi.read_structure(filepath)
+    document = gemmi.cif.Document()  # stays empty for a PDB file
+    structure = gemmi.read_structure(filepath, save_doc=document)
     if assembly and len(structure.assemblies) > 0:
-        structure = _first_assembly(structure)
+        structure = first_assembly(structure, document)
     return structure_to_df(structure)
-
-
-def _first_assembly(structure: gemmi.Structure) -> gemmi.Structure:
-    """Return the first biological assembly of ``structure`` (which is consumed)."""
-    name = structure.assemblies[0].name
-    # Dup keeps chain names; number them only if that leaves duplicate names
-    kept_names = structure.clone()
-    kept_names.transform_to_assembly(name, gemmi.HowToNameCopiedChain.Dup)
-    if all(len({chain.name for chain in model}) == len(model) for model in kept_names):
-        return kept_names
-    structure.transform_to_assembly(name, gemmi.HowToNameCopiedChain.AddNumber)
-    return structure
 
 
 def write(

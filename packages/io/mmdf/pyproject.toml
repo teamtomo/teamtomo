@@ -45,7 +45,8 @@ classifiers = [
 ]
 # add your package dependencies here
 dependencies = [
-    "gemmi>=0.7.0",
+    "gemmi>=0.7.4",
+    "numpy>=2.3",
     "pandas",
 ]
 
