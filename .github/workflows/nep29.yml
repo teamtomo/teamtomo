@@ -38,7 +38,7 @@ jobs:
         run: uv run scripts/nep29.py --apply
 
       - name: Open pull request
-        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
         with:
           token: ${{ secrets.NEP29_BUMP_TOKEN || github.token }}
           branch: chore/nep29-version-bump
